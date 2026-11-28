@@ -4631,6 +4631,24 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
+                // Issue #4321: let valid covariant overloads (such as `string.Join(string?, IEnumerable<string?>)`)
+                // beat an incompatible invariant container overload (`params string?[]`) while still resolving a
+                // sole mismatched overload so argument lowering reports GS0154.
+                if !clrParameterType.IsByRef && sourceType != TypeSymbol.Error && !Conversion.Classify(
+                    sourceType,
+                    nativeTarget
+                )
+                    .Exists &&
+                    Conversion.TryRelatePlatformContainer(
+                    sourceType,
+                    nativeTarget,
+                    out var containerImplicit,
+                    out var rejectsImportedParameter
+                ) &&
+                    !containerImplicit &&
+                    rejectsImportedParameter {
+                    return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
+                }
                 // A CLR erasure can invent identity just as it can hide a valid conversion.
                 // Function arguments retain the contextual delegate classifier's return-conversion rank.
                 if !clrParameterType.IsByRef &&
@@ -4888,6 +4906,11 @@ internal partial class ExpressionBinder {
                     boundArguments[argIndex],
                     targetType
                 ) ||
+                    nativeConversions?.RequiresRuntimeDelegateReturnValidation(
+                    boundArguments[argIndex],
+                    targetType,
+                    out _
+                ) == true ||
                     (
                     sourceType is StructSymbol{IsClass: false} userStruct &&
                         clrParameterType.IsInterface &&

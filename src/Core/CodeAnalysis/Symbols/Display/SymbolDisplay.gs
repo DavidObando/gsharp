@@ -697,9 +697,15 @@ shared class SymbolDisplay {
         }
     }
 
+    internal func FormatTypeWithInnerNullability(type TypeSymbol?) string -> FormatType(
+        type,
+        qualifyNames: true,
+        includeAnnotatedNullability: true
+    )
+
     private func FormatType(type TypeSymbol?) string -> FormatType(type, qualifyNames: true)
 
-    private func FormatType(type TypeSymbol?, qualifyNames bool) string {
+    private func FormatType(type TypeSymbol?, qualifyNames bool, includeAnnotatedNullability bool = false) string {
         if type == nil || IsVoid(type) {
             return "void"
         }
@@ -749,9 +755,9 @@ shared class SymbolDisplay {
                 // (or `[]string?`), ADR-0132's spelling of a slice of nullable
                 // ELEMENTS. The positional form is `[]?string!`.
                 if TryGetImportedArrayElement(nullable.UnderlyingType, out var nullableImportedElement) {
-                    return "[]?${FormatType(nullableImportedElement, qualifyNames)}"
+                    return "[]?${FormatType(nullableImportedElement, qualifyNames, includeAnnotatedNullability)}"
                 }
-                let underlying = FormatType(nullable.UnderlyingType, qualifyNames)
+                let underlying = FormatType(nullable.UnderlyingType, qualifyNames, includeAnnotatedNullability)
                 return if nullable.UnderlyingType is FunctionTypeSymbol or FunctionPointerTypeSymbol {
                     "($underlying)?"
                 } else {
@@ -791,10 +797,15 @@ shared class SymbolDisplay {
                 }
             }
             case annotated is NullabilityAnnotatedTypeSymbol {
-                return if TryFormatWithPlatformArguments(annotated, out var withPlatformArguments, qualifyNames) {
+                return if TryFormatWithPlatformArguments(
+                    annotated,
+                    out var withPlatformArguments,
+                    qualifyNames,
+                    includeAnnotatedNullability
+                ) {
                     withPlatformArguments
                 } else {
-                    FormatType(annotated.BaseType, qualifyNames)
+                    FormatType(annotated.BaseType, qualifyNames, includeAnnotatedNullability)
                 }
             }
             case function is FunctionTypeSymbol {
@@ -931,15 +942,16 @@ shared class SymbolDisplay {
     private func TryFormatWithPlatformArguments(
         annotated NullabilityAnnotatedTypeSymbol,
         @NotNullWhen(true) out formatted string?,
-        qualifyNames bool = true
+        qualifyNames bool = true,
+        includeAnnotatedNullability bool = false
     ) bool {
         formatted = nil
         let clr = annotated.ClrType
         if TryGetImportedArrayElement(annotated, out var element) {
-            if !ContainsPlatformType(element) {
+            if !includeAnnotatedNullability && !ContainsPlatformType(element) {
                 return false
             }
-            formatted = "[]${FormatType(element, qualifyNames)}"
+            formatted = "[]${FormatType(element, qualifyNames, includeAnnotatedNullability)}"
             return true
         }
         if !(clr != nil && clr.IsGenericType == true && clr.IsGenericTypeDefinition == false) {
@@ -953,24 +965,30 @@ shared class SymbolDisplay {
             anyPlatform |= ContainsPlatformType(argument)
             arguments.Add(argument)
         }
-        if !anyPlatform {
+        if !includeAnnotatedNullability && !anyPlatform {
             return false
         }
-        // Only the platform-bearing arguments change spelling. A sibling with
-        // no platform wrapper keeps the rendering it always had — its own
-        // reference `?` stays unshown — so this path widens the display by
-        // exactly the `!` it exists for and no more (review round 3).
-        let displayArguments = arguments
-            .MoveToImmutable()
-            .Select(
-            (argument TypeSymbol) -> if ContainsPlatformType(argument) {
-                argument
-            } else {
-                StripReferenceNullable(argument)
-            }
+        // Only the platform-bearing arguments change spelling unless inner nullability is requested.
+        let displayArguments = if includeAnnotatedNullability {
+            arguments.MoveToImmutable()
+        } else {
+            arguments
+                .MoveToImmutable()
+                .Select(
+                (argument TypeSymbol) -> if ContainsPlatformType(argument) {
+                    argument
+                } else {
+                    StripReferenceNullable(argument)
+                }
+            )
+                .ToImmutableArray()
+        }
+        formatted = FormatImportedGenericTypeName(
+            clr.GetGenericTypeDefinition(),
+            displayArguments,
+            qualifyNames,
+            includeAnnotatedNullability
         )
-            .ToImmutableArray()
-        formatted = FormatImportedGenericTypeName(clr.GetGenericTypeDefinition(), displayArguments, qualifyNames)
         return true
     }
 
@@ -1313,21 +1331,22 @@ shared class SymbolDisplay {
     private func FormatImportedGenericTypeName(
         definition Type,
         typeArguments ImmutableArray[TypeSymbol],
-        qualifyNames bool = true
+        qualifyNames bool = true,
+        includeAnnotatedNullability bool = false
     ) string {
         let declaringArgumentCount = definition.DeclaringType?.GetGenericArguments().Length ?? 0
         let ownArguments = typeArguments.Skip(declaringArgumentCount).ToImmutableArray()
         var name = StripGenericArity(definition.Name)
         if definition.IsNested {
             // A nested type always has a declaring type.
-            name = "${FormatImportedGenericTypeName(definition.DeclaringType!!, typeArguments.Take(declaringArgumentCount).ToImmutableArray(), qualifyNames)}.$name"
+            name = "${FormatImportedGenericTypeName(definition.DeclaringType!!, typeArguments.Take(declaringArgumentCount).ToImmutableArray(), qualifyNames, includeAnnotatedNullability)}.$name"
         } else if qualifyNames && !string.IsNullOrEmpty(definition.Namespace) {
             name = "${definition.Namespace}.$name"
         }
         return if ownArguments.IsDefaultOrEmpty {
             name
         } else {
-            "$name[${string.Join(", ", ownArguments.Select((t TypeSymbol) -> FormatType(t, qualifyNames)))}]"
+            "$name[${string.Join(", ", ownArguments.Select((t TypeSymbol) -> FormatType(t, qualifyNames, includeAnnotatedNullability)))}]"
         }
     }
 

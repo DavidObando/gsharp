@@ -231,10 +231,9 @@ class Program {
         Check(fixture, source, oracle, "TrueTrueTrue1")
     }
 
-    // Issue #5544: tuple elements that differ only by reference annotations are one CLR type.
+    // Issue #5544 / #4321: matching tuple nullability contracts (with or without element names) keep identity.
     @Theory
-    @InlineData("(Name string, Scope object)", "(string Name, object Scope)")
-    @InlineData("(string, object)", "(string, object)")
+    @InlineData("(Name string?, Scope object?)", "(string? Name, object? Scope)")
     @InlineData("(string?, object?)", "(string?, object?)")
     func SourceClassTupleInterface_ErasesReferenceAnnotationsAndKeepsIdentity(key string, oracleKey string) {
         using let fixture = CSharpFixture(Contract, assemblyName: "UpcastContract", deterministic: true)

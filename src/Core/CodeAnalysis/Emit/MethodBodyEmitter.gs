@@ -899,6 +899,8 @@ internal partial class MethodBodyEmitter {
             t.IsSameAs(typeof(char)) || t.IsSameAs(typeof(bool))
 
         private func IsReferenceCompatible(a TypeSymbol?, b TypeSymbol?) bool {
+            let annotatedA = a
+            let annotatedB = b
             var a = a
             var b = b
             // Issue #3501: inner generic nullability metadata does not change the
@@ -1165,7 +1167,7 @@ internal partial class MethodBodyEmitter {
                     (a is SequenceTypeSymbol or AsyncSequenceTypeSymbol)
             ) &&
                 (b is ImportedTypeSymbol or SequenceTypeSymbol or AsyncSequenceTypeSymbol) &&
-                Conversion.ClassifyNonStructural(a!!, b!!) is {Exists: true, IsImplicit: true} {
+                Conversion.ClassifyNonStructural(annotatedA!!, annotatedB!!) is {Exists: true, IsImplicit: true} {
                 return true
             }
             // Issue #2516: slice/fixed-array-to-array/interface compatibility is
@@ -1182,7 +1184,7 @@ internal partial class MethodBodyEmitter {
                     b?.ClrType?.IsArray == true ||
                     b?.ClrType?.IsInterface == true
             ) {
-                return Conversion.ClassifyNonStructural(a!!, b!!) is {Exists: true, IsImplicit: true}
+                return Conversion.ClassifyNonStructural(annotatedA!!, annotatedB!!) is {Exists: true, IsImplicit: true}
             }
             // Issue #521: standard CLR reference upcast. A reference-typed
             // value of CLR type `a` widens to any base class or implemented

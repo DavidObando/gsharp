@@ -542,31 +542,59 @@ class Adr0186PlatformTypeConversionTests {
         Assert.True(Conversion.Classify(platform, nilable).IsImplicit)
     }
 
-    /// ADR-0186 §3 rule 4: `C[T] ↔ C[T?]` is "unchanged by this ADR",
-    /// and this test records what "unchanged" actually is on this compiler so
-    /// the container arm cannot quietly acquire responsibility for it.
-    ///
-    /// <b>Measured, not assumed.</b> The ADR asserts that plain invariance
-    /// "has always and correctly rejected" that pair. <em>That is not true of
-    /// gsc.</em> `ClassifyCore` opens by stripping
-    /// `NullabilityAnnotatedTypeSymbol` outright, on the documented
-    /// ground that "inner generic nullability metadata does not change the
-    /// outer CLR type's conversion rules", so `List[string]` and
-    /// `List[string?]` convert freely in both directions — which is the
-    /// aliasing hole §3 describes, minus the platform type, and reachable
-    /// today with the flag off. Closing it is a change to `T?`'s own
-    /// semantics, which ADR-0186 puts explicitly out of scope; it deserves
-    /// its own issue rather than a silent fix smuggled in here.
-    ///
-    /// This test therefore pins the <em>status quo</em> deliberately. If a
-    /// later change closes the pre-existing hole, this assertion should flip
-    /// and the ADR's claim becomes true — which is exactly the signal wanted.
+    /// Issue #4321 & ADR-0186 §3 rule 4: `C[T]` and `C[T?]` are distinct
+    /// invariant container types and do not convert in either direction.
+    /// Runtime equivalence (`AreRuntimeEquivalentIgnoringReferenceNullability`)
+    /// remains true because both erase to one CLR type, while conversion
+    /// classification rejects both directions to prevent aliasing a mutable
+    /// container across non-null and nullable views.
     @Fact
-    func GenericContainers_PreExistingInnerNullabilityLaxity_Is_Left_Unchanged() {
+    func GenericContainers_InnerNullability_Is_Invariant() {
         let nonNull = ConstructedList(TypeSymbol.String)
         let nilable = ConstructedList(NullableTypeSymbol.Get(TypeSymbol.String))
-        Assert.True(Conversion.Classify(nonNull, nilable).Exists)
-        Assert.True(Conversion.Classify(nilable, nonNull).Exists)
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(nonNull, nilable))
+        Assert.False(Conversion.Classify(nonNull, nilable).Exists)
+        Assert.False(Conversion.Classify(nilable, nonNull).Exists)
+
+        let nonNullSlice = SliceTypeSymbol.Get(TypeSymbol.String)
+        let nilableSlice = SliceTypeSymbol.Get(NullableTypeSymbol.Get(TypeSymbol.String))
+        Assert.False(Conversion.Classify(nonNullSlice, nilableSlice).Exists)
+        Assert.False(Conversion.Classify(nilableSlice, nonNullSlice).Exists)
+
+        let nonNullMap = MapTypeSymbol.Get(TypeSymbol.String, TypeSymbol.String)
+        let nilableMap = MapTypeSymbol.Get(TypeSymbol.String, NullableTypeSymbol.Get(TypeSymbol.String))
+        Assert.False(Conversion.Classify(nonNullMap, nilableMap).Exists)
+        Assert.False(Conversion.Classify(nilableMap, nonNullMap).Exists)
+
+        let nonNullEnum = ImportedTypeSymbol.GetConstructed(
+            typeof(IEnumerable[string]),
+            typeof(IEnumerable[_]),
+            ImmutableArray.Create(TypeSymbol.String)
+        )
+        let nilableEnum = ImportedTypeSymbol.GetConstructed(
+            typeof(IEnumerable[string]),
+            typeof(IEnumerable[_]),
+            ImmutableArray.Create(cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String)))
+        )
+        // Covariant `out T`: widening `string -> string?` is sound; narrowing `string? -> string` is rejected.
+        Assert.True(Conversion.Classify(nonNull, nilableEnum).IsImplicit)
+        Assert.True(Conversion.Classify(nonNullEnum, nilableEnum).IsImplicit)
+        Assert.False(Conversion.Classify(nilable, nonNullEnum).Exists)
+        Assert.False(Conversion.Classify(nilableEnum, nonNullEnum).Exists)
+
+        let nonNullComparer = ImportedTypeSymbol.GetConstructed(
+            typeof(IComparer[string]),
+            typeof(IComparer[_]),
+            ImmutableArray.Create(TypeSymbol.String)
+        )
+        let nilableComparer = ImportedTypeSymbol.GetConstructed(
+            typeof(IComparer[string]),
+            typeof(IComparer[_]),
+            ImmutableArray.Create(cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String)))
+        )
+        // Contravariant `in T`: `IComparer[string?] -> IComparer[string]` is sound; reverse is rejected.
+        Assert.True(Conversion.Classify(nilableComparer, nonNullComparer).IsImplicit)
+        Assert.False(Conversion.Classify(nonNullComparer, nilableComparer).Exists)
     }
 
     /// The whole table is inert for value types. ADR-0186 §2 excludes them

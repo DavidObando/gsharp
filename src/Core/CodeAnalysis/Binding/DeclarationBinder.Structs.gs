@@ -182,9 +182,9 @@ internal partial class DeclarationBinder {
                     }
                 }
             )
-            if prerequisite != nil {
+            if prerequisite is {} next {
                 work.Push((symbol, true))
-                work.Push((prerequisite, false))
+                work.Push((next, false))
                 continue
             }
             active.Remove(symbol)

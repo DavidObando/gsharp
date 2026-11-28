@@ -45,7 +45,8 @@ internal shared class ClrOverloadResolution {
         DelegateReturnNumericWidening,
         ConstantNarrowing,
         StructuralProjection,
-        DelegateRefKindMismatch
+        DelegateRefKindMismatch,
+        ContainerNullabilityMismatch
     }
 
     /// Outcome of an overload-resolution attempt.
@@ -874,7 +875,8 @@ internal shared class ClrOverloadResolution {
 
     private func HasRefKindMismatch(conversions[]ImplicitConversionKind) bool {
         for conversion in conversions {
-            if conversion == ImplicitConversionKind.DelegateRefKindMismatch {
+            if conversion == ImplicitConversionKind.DelegateRefKindMismatch ||
+                conversion == ImplicitConversionKind.ContainerNullabilityMismatch {
                 return true
             }
         }
@@ -6062,6 +6064,12 @@ internal shared class ClrOverloadResolution {
                             break
                         }
                         conv = ImplicitConversionKind.DelegateRefKindMismatch
+                    } else if symbolicConversion == ImplicitConversionKind.ContainerNullabilityMismatch {
+                        if conv == ImplicitConversionKind.None {
+                            ok = false
+                            break
+                        }
+                        conv = ImplicitConversionKind.ContainerNullabilityMismatch
                     } else {
                         conv = symbolicConversion
                     }
@@ -6603,6 +6611,11 @@ internal shared class ClrOverloadResolution {
                         return
                     }
                     conv = ImplicitConversionKind.DelegateRefKindMismatch
+                } else if symbolicConversion == ImplicitConversionKind.ContainerNullabilityMismatch {
+                    if conv == ImplicitConversionKind.None {
+                        return
+                    }
+                    conv = ImplicitConversionKind.ContainerNullabilityMismatch
                 } else {
                     conv = symbolicConversion
                 }
@@ -7698,7 +7711,9 @@ internal shared class ClrOverloadResolution {
         source Type?
     ) int32 {
         if ka == ImplicitConversionKind.DelegateRefKindMismatch ||
-            kb == ImplicitConversionKind.DelegateRefKindMismatch {
+            kb == ImplicitConversionKind.DelegateRefKindMismatch ||
+            ka == ImplicitConversionKind.ContainerNullabilityMismatch ||
+            kb == ImplicitConversionKind.ContainerNullabilityMismatch {
             return (int32(ka)).CompareTo(int32(kb))
         }
         // Issue #377 sub-item 4: when one candidate offers a Tier-4

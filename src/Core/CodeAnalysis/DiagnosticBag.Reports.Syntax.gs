@@ -478,7 +478,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                 ImmutableArray.Create(TextChange(location.Span, "nil"))
             )
         ),
-        Array.Empty[object]()
+        Array.Empty[object?]()
     )
 
     // The span of a token and the spaces or tabs before it on its line: `case 0 ->` becomes `case 0:`.
@@ -511,7 +511,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                 ImmutableArray.Create(TextChange(WithSpacesBefore(location), ":"))
             )
         ),
-        Array.Empty[object]()
+        Array.Empty[object?]()
     )
 
     /// ADR-0075 / issue #715: GS0303 (warning) — a type-clause slot used the

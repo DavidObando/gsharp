@@ -2679,8 +2679,18 @@ internal class MemberLookup {
                     symbolicMethodTypeArgs
                 )
             }
-            return if TypeSymbol.RequiresSymbolicProjection(mapped) || TypeSymbol.ContainsSourceArrayShape(mapped) ||
-                mapped is PlatformTypeSymbol {
+            if TypeSymbol.RequiresSymbolicProjection(mapped) || TypeSymbol.ContainsSourceArrayShape(mapped) {
+                if (openReturn.IsGenericType && !openReturn.IsGenericTypeDefinition) || openReturn.IsArray {
+                    return GetClrOpenMethodReturnTypeSymbol(
+                        openMethod,
+                        receiverOpenDef,
+                        receiverTypeArgs,
+                        symbolicMethodTypeArgs
+                    )
+                }
+                return mapped
+            }
+            return if mapped is PlatformTypeSymbol {
                 mapped
             } else {
                 default(TypeSymbol?)
@@ -7585,7 +7595,10 @@ internal class MemberLookup {
                         targetImported.TypeArguments[i]
                     ) &&
                         (
-                        SameTypeSymbol(sourceArguments[i], targetImported.TypeArguments[i]) ||
+                        Conversion.HaveIdenticalTypeArgumentContracts(
+                            sourceArguments[i],
+                            targetImported.TypeArguments[i]
+                        ) ||
                             Conversion.IsPlatformArgumentWidening(sourceArguments[i], targetImported.TypeArguments[i])
                     )
                 }
@@ -9670,7 +9683,7 @@ internal class MemberLookup {
         /// still stripped to its underlying type, preserving the pre-existing CLR
         /// encoding expectations for value-type projections.
         private func NormalizeRecoveredNullability(t TypeSymbol) TypeSymbol {
-            if t is NullableTypeSymbol nn && nn.UnderlyingType?.ClrType is {IsValueType: true} {
+            if t is NullableTypeSymbol nn && NullableLifting.IsValueTypeNullableClr(nn.UnderlyingType?.ClrType) {
                 return nn.UnderlyingType
             }
             return t

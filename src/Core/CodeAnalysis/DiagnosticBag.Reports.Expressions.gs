@@ -469,12 +469,23 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param name The parameter name.
     /// @param expectedType The expected type.
     /// @param actualType The actual type.
-    func ReportWrongArgumentType(
-        location TextLocation,
-        name string,
-        expectedType TypeSymbol,
-        actualType TypeSymbol
-    ) -> ReportCallResolution(location, DiagnosticDescriptors.WrongArgumentType, name, expectedType, actualType)
+    func ReportWrongArgumentType(location TextLocation, name string, expectedType TypeSymbol, actualType TypeSymbol) {
+        if string.Equals(expectedType.ToString(), actualType.ToString(), StringComparison.Ordinal) {
+            let expectedDisplay = SymbolDisplay.FormatTypeWithInnerNullability(expectedType)
+            let actualDisplay = SymbolDisplay.FormatTypeWithInnerNullability(actualType)
+            if !string.Equals(expectedDisplay, actualDisplay, StringComparison.Ordinal) {
+                ReportCallResolution(
+                    location,
+                    DiagnosticDescriptors.WrongArgumentType,
+                    name,
+                    expectedDisplay,
+                    actualDisplay
+                )
+                return
+            }
+        }
+        ReportCallResolution(location, DiagnosticDescriptors.WrongArgumentType, name, expectedType, actualType)
+    }
 
     /// Issue #4422: GS0154 for a by-reference argument whose storage is a
     /// value-type `V?` at a `V` parameter (or the reverse). The text
@@ -552,14 +563,24 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location where the error was found.
     /// @param fromType From type.
     /// @param toType To type.
-    func ReportCannotConvert(location TextLocation, fromType TypeSymbol, toType TypeSymbol) -> ReportConversion(
-        location,
-        DiagnosticDescriptors.CannotConvert,
-        fromType,
-        toType,
-        fromType,
-        toType
-    )
+    func ReportCannotConvert(location TextLocation, fromType TypeSymbol, toType TypeSymbol) {
+        if string.Equals(fromType.ToString(), toType.ToString(), StringComparison.Ordinal) {
+            let fromDisplay = SymbolDisplay.FormatTypeWithInnerNullability(fromType)
+            let toDisplay = SymbolDisplay.FormatTypeWithInnerNullability(toType)
+            if !string.Equals(fromDisplay, toDisplay, StringComparison.Ordinal) {
+                ReportConversion(
+                    location,
+                    DiagnosticDescriptors.CannotConvert,
+                    fromType,
+                    toType,
+                    fromDisplay,
+                    toDisplay
+                )
+                return
+            }
+        }
+        ReportConversion(location, DiagnosticDescriptors.CannotConvert, fromType, toType, fromType, toType)
+    }
 
     /// Reports why a requested structural projection is unsafe or incomplete.
     /// @param location The projection source location.

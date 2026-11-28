@@ -1117,8 +1117,27 @@ class Conversion {
             // element type round-trips through `TypeSymbol.FromClrType`. Treat
             // them as identity so iterators returning tuple element types
             // accept tuple literals.
-            if IsTupleClrEquivalent(from, to) {
+            if IsTupleClrEquivalent(annotatedFrom, annotatedTo) {
                 return Conversion.Identity
+            }
+            if from is not NullableTypeSymbol &&
+                to is not NullableTypeSymbol &&
+                annotatedFrom != nil &&
+                annotatedTo != nil &&
+                (from is TupleTypeSymbol || to is TupleTypeSymbol) &&
+                !(from is TupleTypeSymbol && to is TupleTypeSymbol) &&
+                IsTupleTypeArgumentPair(annotatedFrom, annotatedTo) {
+                let fromElements = annotatedFrom.GetElementPositions()
+                let toElements = annotatedTo.GetElementPositions()
+                if fromElements.Length != toElements.Length {
+                    return Conversion.None
+                }
+                for var i = 0; i < fromElements.Length; i++ {
+                    if !Classify(fromElements[i], toElements[i]).IsImplicit {
+                        return Conversion.None
+                    }
+                }
+                return Conversion.Implicit
             }
             // ADR-0172: element names are metadata over the positional shape —
             // two tuples whose shapes agree (recursively ignoring names) denote
@@ -1163,7 +1182,7 @@ class Conversion {
                                 out _
                             )
                         ) &&
-                            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fromElement, toElement)
+                            HaveIdenticalTypeArgumentContracts(fromElement, toElement)
                     )
                     if !isElementImplicit {
                         allElementsImplicit = false
@@ -1308,7 +1327,10 @@ class Conversion {
                     }
                     if fromUnderlying is TupleTypeSymbol &&
                         toUnderlying is TupleTypeSymbol &&
-                        TypeSymbol.ContainsNeverType(fromUnderlying) {
+                        (
+                        TypeSymbol.ContainsNeverType(fromUnderlying) ||
+                            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fromUnderlying, toUnderlying)
+                    ) {
                         let underlyingTupleConversion = ClassifyCore(
                             fromUnderlying,
                             toUnderlying,
@@ -1360,10 +1382,15 @@ class Conversion {
                 ).IsIdentity {
                     return Conversion.Implicit
                 }
-                if from is TupleTypeSymbol{HasNilElement: true} fromNilTuple &&
-                    toNullable.UnderlyingType is TupleTypeSymbol toUnderlyingTuple &&
-                    fromNilTuple.Arity == toUnderlyingTuple.Arity &&
-                    ClassifyNonStructural(fromNilTuple, toUnderlyingTuple).IsImplicit {
+                if from is TupleTypeSymbol fromTupleToNullable &&
+                    IsTupleTypeArgumentPair(fromTupleToNullable, toNullable.UnderlyingType) &&
+                    (
+                    fromTupleToNullable.HasNilElement || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        fromTupleToNullable,
+                        toNullable.UnderlyingType
+                    )
+                ) &&
+                    ClassifyNonStructural(fromTupleToNullable, toNullable.UnderlyingType).IsImplicit {
                     return Conversion.Implicit
                 }
                 // Issue #1121: a non-nullable T is implicitly convertible to U?
@@ -1915,8 +1942,15 @@ class Conversion {
             // Issue #2516: the exact-element branches above are the only implicit
             // slice-to-slice/array conversions G# permits. Stop here before the
             // general CLR reference-upcast rule can admit unsafe array covariance.
-            if from is SliceTypeSymbol &&
+            if from is SliceTypeSymbol fromSliceGuard &&
                 (to is SliceTypeSymbol || to is ArrayTypeSymbol || to?.ClrType?.IsArray == true) {
+                if to is ArrayTypeSymbol toArrayGuard && TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    fromSliceGuard.ElementType,
+                    toArrayGuard.ElementType
+                ) &&
+                    !HaveIdenticalTypeArgumentContracts(fromSliceGuard.ElementType, toArrayGuard.ElementType) {
+                    return InvariantArgumentMismatch
+                }
                 return if allowExplicitReference &&
                     (HasCheckedReferenceConversion(from, to) || IsCovariantArrayUpcast(from, to)) {
                     Conversion.Explicit
@@ -1976,6 +2010,14 @@ class Conversion {
                 // and reference-nullability pairs the CLR-backed elements need.
                 let sameElement = fixedTargetElement != nil &&
                     IsCrossContextIdenticalElement(fromFixedArray.ElementType, fixedTargetElement)
+                if !sameElement &&
+                    fixedTargetElement != nil &&
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    fromFixedArray.ElementType,
+                    fixedTargetElement
+                ) {
+                    return InvariantArgumentMismatch
+                }
                 if sameElement &&
                     (
                     to is SliceTypeSymbol ||
@@ -2752,7 +2794,7 @@ class Conversion {
             if sourceShape is StructSymbol sourceClass && sourceClass.IsClass {
                 if targetShape is StructSymbol targetClass &&
                     targetClass.IsClass &&
-                    DerivesFromConstructed(sourceClass, targetClass) {
+                    DerivesFromConstructed(sourceClass, targetClass, requireIdenticalContracts: false) {
                     return true
                 }
                 for c in GetStructHierarchy(sourceClass) {
@@ -3112,6 +3154,8 @@ class Conversion {
         /// @param to Requested target type.
         /// @returns `true` for an explicit checked reference conversion.
         internal func HasCheckedReferenceConversion(from TypeSymbol?, to TypeSymbol?) bool {
+            let rawFrom = from
+            let rawTo = to
             var from = from
             var to = to
             if from != nil && to != nil && !HaveCompatibleOptionalContracts(from, to) {
@@ -3126,7 +3170,14 @@ class Conversion {
                 return false
             }
             if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(from, to) {
-                return removesReferenceNullability
+                if !removesReferenceNullability {
+                    return false
+                }
+                let contractFrom = UnwrapPlatformAndNullable(rawFrom)
+                let contractTo = UnwrapPlatformAndNullable(rawTo)
+                return contractFrom != nil &&
+                    contractTo != nil &&
+                    HaveIdenticalTypeArgumentContracts(contractFrom, contractTo)
             }
             // Slice covariance must be explicitly spelled, including when either
             // array reference is nullable. Reuse the same element relationship as
@@ -3519,6 +3570,10 @@ class Conversion {
         private func IsReferenceTypeArgument(type TypeSymbol) bool {
             return switch type {
                 case nil: false
+                case nullable is NullableTypeSymbol: !NullableLifting.IsAnyValueTypeNullable(nullable) &&
+                    IsReferenceTypeArgument(nullable.UnderlyingType)
+                case platform is PlatformTypeSymbol: IsReferenceTypeArgument(platform.UnderlyingType)
+                case annotated is NullabilityAnnotatedTypeSymbol: IsReferenceTypeArgument(annotated.BaseType)
                 case _ is EnumSymbol: false
                 case s is StructSymbol: s.IsClass
                 case tp is TypeParameterSymbol: tp.ProvesNonUniversalReferenceConstraint
@@ -3849,12 +3904,47 @@ class Conversion {
             return AreTypeArgumentsEquivalent(a, b)
         }
 
+        private func TryUnwrapValueTypeNullable(type TypeSymbol?, @NotNullWhen(true) out underlying TypeSymbol?) bool {
+            underlying = nil
+            if type == nil {
+                return false
+            }
+            if type is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
+                underlying = nullable.UnderlyingType
+                return true
+            }
+            if type is NullabilityAnnotatedTypeSymbol annotated && NullableLifting.IsValueTypeNullableClr(
+                annotated.ClrType
+            ) {
+                underlying = annotated.GetTypeArgumentSymbol(0)
+                return underlying != TypeSymbol.Error
+            }
+            if type is ImportedTypeSymbol imported && NullableLifting.IsValueTypeNullableClr(imported.ClrType) {
+                underlying = if !imported.TypeArguments.IsDefaultOrEmpty {
+                    imported.TypeArguments[0]
+                } else if imported.ClrType is {} clr && Nullable.GetUnderlyingType(clr) is {} innerClr {
+                    TypeSymbol.FromClrTypeWithoutNullability(innerClr, NullabilityFreeReason.TypeStructure)
+                } else {
+                    default(TypeSymbol?)
+                }
+                return underlying != nil
+            }
+            return false
+        }
+
         internal func HaveIdenticalTypeArgumentContracts(from TypeSymbol, to TypeSymbol) bool {
             if (from is ByRefTypeSymbol) != (to is ByRefTypeSymbol) {
                 return false
             }
             if from is ByRefTypeSymbol fromByRef && to is ByRefTypeSymbol toByRef {
                 return HaveIdenticalTypeArgumentContracts(fromByRef.PointeeType, toByRef.PointeeType)
+            }
+            let fromIsValueNullable = TryUnwrapValueTypeNullable(from, out var fromValueUnderlying)
+            let toIsValueNullable = TryUnwrapValueTypeNullable(to, out var toValueUnderlying)
+            if fromIsValueNullable || toIsValueNullable {
+                return fromIsValueNullable &&
+                    toIsValueNullable &&
+                    HaveIdenticalTypeArgumentContracts(fromValueUnderlying!!, toValueUnderlying!!)
             }
             let fromBare = from.StripToBareShape()
             let toBare = to.StripToBareShape()
@@ -4111,14 +4201,23 @@ class Conversion {
         /// generic base), type-parameter renaming, and partial type-parameter flow
         /// (only some of the derived's parameters reaching the base). A wrong type
         /// argument or an unrelated definition still fails (GS0155).
-        private func DerivesFromConstructed(fromClass StructSymbol, toClass StructSymbol) bool {
+        private func DerivesFromConstructed(
+            fromClass StructSymbol,
+            toClass StructSymbol,
+            requireIdenticalContracts bool = true
+        ) bool {
             let targetArgs = GetEffectiveStructTypeArguments(toClass)
             if !TryProjectConstructedBaseArguments(fromClass, toClass, out var projected) ||
                 projected.Length != targetArgs.Length {
                 return false
             }
             for var i = 0; i < projected.Length; i++ {
-                if !AreTypeArgumentsEquivalent(projected[i], targetArgs[i]) {
+                let matches = if requireIdenticalContracts {
+                    HaveIdenticalTypeArgumentContracts(projected[i], targetArgs[i])
+                } else {
+                    AreTypeArgumentsEquivalent(projected[i], targetArgs[i])
+                }
+                if !matches {
                     return false
                 }
             }
@@ -4325,6 +4424,9 @@ class Conversion {
             out conversion Conversion
         ) bool -> TryClassifyPlatformTypeArgumentMismatch(from, to, out conversion, out _)
 
+        @ThreadStatic
+        private var activeTypeArgumentMismatchPairs List[(From TypeSymbol, To TypeSymbol)]?
+
         private func TryClassifyPlatformTypeArgumentMismatch(
             from TypeSymbol?,
             to TypeSymbol?,
@@ -4333,7 +4435,7 @@ class Conversion {
         ) bool {
             conversion = Conversion.None
             rejectsImportedParameter = false
-            if from == nil || to == nil {
+            if from == nil || to == nil || object.ReferenceEquals(from, to) {
                 return false
             }
             // ADR-0186 open question 13: function and delegate conversions are
@@ -4357,222 +4459,204 @@ class Conversion {
             ) {
                 return false
             }
-            // #4420: an UPCAST (`List[string!]` to `IEnumerable[string]`,
-            // `[]string!` to `IReadOnlyList[string]`) is the same aliasing hazard
-            // through a supertype view: the callee reads non-null elements from a
-            // container that may hold nil, and no check point exists. The pair
-            // has two different generic definitions, so the same-shape comparison
-            // below declines it, and the ordinary upcast rules strip the nested
-            // annotation and admit it. Project the source's own positions onto
-            // the destination's definition through its bases and interfaces and
-            // apply rule 3 there. Only the illegal direction is decided here;
-            // a legal pair falls through to the rules below, unchanged.
-            // This projection does not apply to function shapes or value-type containers.
-            // A projection onto the source's own definition that yields the same argument pairs
-            // as the same-shape comparison below is decided there, so each pair is related once.
-            if !IsValueTypeLikeFrom(UnwrapPlatformAndNullable(from)) &&
-                TryProjectTypeArgumentsToSupertype(from, to, out var projected, out var supertypeArguments) &&
-                (AnyContainsPlatformType(projected) || AnyContainsPlatformType(supertypeArguments)) &&
-                !IsSameShapeComparison(from, to, projected, supertypeArguments) {
-                var hasIllegalProjection = false
-                var hasIncompatibleProjection = false
-                var hasUnrelatedProjection = false
-                var allProjectionsLegal = true
-                var widensProjection = false
-                for var i = 0; i < projected.Length; i++ {
-                    let directionalEscape = IsVariantPlatformEscape(projected[i], supertypeArguments[i])
-                    if IsProjectedPlatformArgumentIllegal(
-                        projected[i],
-                        supertypeArguments[i],
-                        to,
-                        i,
-                        out var projectedRejectsImported,
-                        out var projectedIsUnrelated,
-                        out var projectedIsIncompatible,
-                        out var projectedRelation
-                    ) ||
-                        IsCovariantPlatformEscape(projected[i], supertypeArguments[i]) {
-                        hasIllegalProjection = true
-                        rejectsImportedParameter |= projectedRejectsImported || directionalEscape
-                    } else {
-                        hasUnrelatedProjection |= projectedIsUnrelated
-                    }
-                    hasIncompatibleProjection |= projectedIsIncompatible
-                    widensProjection |= projectedRelation == PlatformArgumentRelation.Widening
-                    allProjectionsLegal &= projectedRelation is PlatformArgumentRelation.Same or
-                        PlatformArgumentRelation.Widening
-                }
-                if hasIncompatibleProjection {
-                    return true
-                }
-                if hasUnrelatedProjection {
-                    rejectsImportedParameter = false
+            let active = activeTypeArgumentMismatchPairs ?? {
+                let created = List[(From TypeSymbol, To TypeSymbol)]()
+                activeTypeArgumentMismatchPairs = created
+                created
+            }
+            for pair in active {
+                if pair.From == from && pair.To == to {
                     return false
                 }
-                if hasIllegalProjection {
-                    return true
-                }
-                // Each position is the same or a proven widening of the supertype view, so the
-                // relation is decided here. The ordinary upcast rules would classify each
-                // variant position again (#5413). The outer nullability guard is the one below.
-                if allProjectionsLegal &&
-                    widensProjection &&
-                    !(from is NullableTypeSymbol && !(to is NullableTypeSymbol)) {
+            }
+            active.Add((from, to))
+            try {
+                // Issue #4321 and ADR-0186 §3: same-shape generic containers and
+                // magic collections enforce both stated nullability (`C[T]` vs `C[T?]`)
+                // and platform nullability (`C[T!]` -> `C[T?]`) before the annotation
+                // carrier is stripped. Checking same-shape first avoids repeating the
+                // comparison through supertype projection on nested views (#5413).
+                let valueContainer = IsValueTypeLikeFrom(UnwrapPlatformAndNullable(from))
+                if TryGetPlatformArgumentPairs(from, to, out var fromArguments, out var toArguments) {
+                    var widens = false
+                    var hasIllegal = false
+                    var hasIncompatible = false
+                    var hasUnrelated = false
+                    for var i = 0; i < fromArguments.Length; i++ {
+                        if IsCovariantPlatformEscape(fromArguments[i], toArguments[i]) {
+                            conversion = InvariantArgumentMismatch
+                            if IsVariantPlatformEscape(fromArguments[i], toArguments[i]) {
+                                rejectsImportedParameter = true
+                            }
+                            hasIllegal = true
+                            continue
+                        }
+                        switch RelatePlatformViewArgument(to, i, fromArguments[i], toArguments[i]) {
+                            case PlatformArgumentRelation.Same { }
+                            case PlatformArgumentRelation.Unrelated {
+                                hasUnrelated = true
+                            }
+                            case PlatformArgumentRelation.Widening {
+                                widens = true
+                            }
+                            case PlatformArgumentRelation.IllegalFromPlatform {
+                                rejectsImportedParameter = true
+                                conversion = InvariantArgumentMismatch
+                                hasIllegal = true
+                            }
+                            case PlatformArgumentRelation.IllegalToPlatform {
+                                // A stated source reaches a platform target. The relation
+                                // remains illegal, but imported CLR targets deliberately
+                                // keep this direction lenient.
+                                conversion = InvariantArgumentMismatch
+                                hasIllegal = true
+                            }
+                            case PlatformArgumentRelation.IllegalUnknown {
+                                conversion = InvariantArgumentMismatch
+                                hasIllegal = true
+                            }
+                            case PlatformArgumentRelation.IllegalMixed {
+                                rejectsImportedParameter = true
+                                conversion = InvariantArgumentMismatch
+                                hasIllegal = true
+                            }
+                            case PlatformArgumentRelation.Incompatible {
+                                hasIncompatible = true
+                            }
+                            default {
+                                throw InvalidOperationException("Unknown platform argument relation.")
+                            }
+                        }
+                    }
+                    if hasIncompatible {
+                        conversion = InvariantArgumentMismatch
+                        rejectsImportedParameter = true
+                        return true
+                    }
+                    if hasUnrelated {
+                        rejectsImportedParameter = false
+                        return false
+                    }
+                    if hasIllegal {
+                        if valueContainer {
+                            rejectsImportedParameter = false
+                            return false
+                        }
+                        return true
+                    }
+                    if !widens {
+                        return false
+                    }
+                    if from is NullableTypeSymbol && !(to is NullableTypeSymbol) {
+                        return false
+                    }
                     conversion = Conversion.Implicit
                     return true
                 }
-            }
-            if !ContainsPlatformType(from) && !ContainsPlatformType(to) {
-                return false
-            }
-            // A FUNCTION SHAPE is a conformance boundary, not a container, and
-            // rule 3 must not answer for it in either direction.
-            //
-            // Rule 3's soundness argument is entirely about ALIASING: two views
-            // of one existing object, where a write through one view is read
-            // through the other. A function type has no such object — it is a
-            // signature, and converting to or from one is a *signature relation*
-            // whose parameter/return compatibility is decided by CLR delegate
-            // variance (`IsFunctionToDelegateConvertible`,
-            // `IsFunctionShapeAssignable`), a different question with a
-            // different answer.
-            //
-            // Letting it through was not academic. A `FunctionTypeSymbol`'s
-            // `ClrType` is its materialized delegate type, so
-            // `TryGetPlatformArgumentPairs`' `AreSame` check passed and
-            // `(ViewModel) -> void` against an oblivious event's
-            // `Action[ViewModel!]!` was read as `C[T] -> C[T!]` — rule 3's
-            // illegal write direction — and rejected outright:
-            // `Issue2585SemanticQualificationTests` reported *"Cannot convert
-            // type '(Oahu.App.ViewModel) -> void' to
-            // 'System.Action[Oahu.App.ViewModel!]!'"* for an ordinary lambda
-            // subscribed to an ordinary oblivious event.
-            //
-            // <b>Both sides, and that is deliberate rather than an oversight.</b>
-            // Copilot review on this PR pointed out that gating only the source
-            // still leaves, say, `(List[string!]) -> void -> (List[string]) -> void`
-            // admitted by `IsFunctionShapeAssignable`, whose runtime-equivalence
-            // test erases nested platform annotations — the callee could write
-            // nil through a view whose caller expects non-null elements. That is
-            // true, and it is <b>ADR-0186 open question 13</b>, which states the
-            // hole and accepts it: *"Interface implementation, delegate
-            // conversion and generic-constraint substitution are signature
-            // relations, not value conversions, so there is no expression at
-            // which a `T! -> T` check could be inserted … Kotlin has the
-            // identical hole."* Rule 3 catching a subset of those pairs — only
-            // the shapes `TryGetPlatformArgumentPairs` happens to recognise, and
-            // only when a platform type is present somewhere — is an accident,
-            // not a design, and an accident that rejects the ordinary
-            // lambda-to-oblivious-event case while missing the interface one is
-            // worse than a consistently open boundary. Pinned as the status quo
-            // by `Adr0186PlatformTypeConversionTests.Section3_AFunctionShape_Is_AConformanceBoundary_Not_AContainer`,
-            // so closing open question 13 flips a deliberate assertion rather
-            // than silently changing untested behaviour.
-            //
-            // Declining hands the pair back to the rules that already answer it,
-            // which is what this arm does for every pair it cannot speak to.
-            // Value containers can widen reference arguments without changing CLR storage (issue #5413).
-            // Other mismatches retain their existing value-container conversion rules.
-            let valueContainer = IsValueTypeLikeFrom(UnwrapPlatformAndNullable(from))
-            if !TryGetPlatformArgumentPairs(from, to, out var fromArguments, out var toArguments) {
-                return false
-            }
-            var widens = false
-            var hasIllegal = false
-            var hasIncompatible = false
-            var hasUnrelated = false
-            for var i = 0; i < fromArguments.Length; i++ {
-                // #4420: a same-definition variant view is decided here too. A
-                // metadata-backed `IEnumerable[string!]!` reaches the ordinary
-                // variance check only after its argument flags are stripped, so
-                // the guard there never sees the `!`. A pair of DIFFERENT types
-                // at an invariant position is rejected by the ordinary rules
-                // anyway, so rejecting the escape here costs nothing.
-                if IsCovariantPlatformEscape(fromArguments[i], toArguments[i]) {
-                    conversion = Conversion.None
-                    if IsVariantPlatformEscape(fromArguments[i], toArguments[i]) {
-                        rejectsImportedParameter = true
-                    }
-                    hasIllegal = true
-                    continue
-                }
-                switch RelatePlatformViewArgument(to, i, fromArguments[i], toArguments[i]) {
-                    case PlatformArgumentRelation.Same { }
-                    case PlatformArgumentRelation.Unrelated {
-                        // A platform-free position that does not agree. This arm
-                        // has no opinion about such a pair; the ordinary rules do.
-                        hasUnrelated = true
-                    }
-                    case PlatformArgumentRelation.Widening {
-                        widens = true
-                    }
-                    case PlatformArgumentRelation.IllegalFromPlatform {
-                        rejectsImportedParameter = true
-                        conversion = Conversion.None
-                        hasIllegal = true
-                    }
-                    case PlatformArgumentRelation.IllegalToPlatform {
-                        // A stated source reaches a platform target. The relation
-                        // remains illegal, but imported CLR targets deliberately
-                        // keep this direction lenient.
-                        conversion = Conversion.None
-                        hasIllegal = true
-                    }
-                    case PlatformArgumentRelation.IllegalUnknown {
-                        conversion = Conversion.None
-                        hasIllegal = true
-                    }
-                    case PlatformArgumentRelation.IllegalMixed {
-                        rejectsImportedParameter = true
-                        conversion = Conversion.None
-                        hasIllegal = true
-                    }
-                    case PlatformArgumentRelation.Incompatible {
-                        hasIncompatible = true
-                    }
-                    default {
-                        throw InvalidOperationException("Unknown platform argument relation.")
+                // #4420 / #4321: an upcast through a base or interface view must obey
+                // the same invariance and variance rules for both stated (`T?`) and
+                // platform (`T!`) arguments. Collect every projection onto `to`'s
+                // definition so multi-instantiation interfaces accept any valid view
+                // before rejecting incompatible views.
+                if !valueContainer || IsInterfaceLikeType(UnwrapPlatformAndNullable(to)) {
+                    let views = List[ImmutableArray[TypeSymbol]]()
+                    let _ = TryProjectTypeArgumentsToSupertype(
+                        from,
+                        to,
+                        out _,
+                        out var supertypeArguments,
+                        includeAllPositions: true,
+                        acceptProjection: (projected ImmutableArray[TypeSymbol]) -> {
+                            views.Add(projected)
+                            return false
+                        }
+                    )
+                    if views.Count > 0 {
+                        var anyExactLegal = false
+                        var anyWideningLegal = false
+                        var anyLegalWithOuterNullable = false
+                        var anyIncompatible = false
+                        var anyIllegalOnly = false
+                        var anyRejectsImported = false
+                        for projected in views {
+                            if projected.Length != supertypeArguments.Length {
+                                continue
+                            }
+                            var hasIllegalProjection = false
+                            var hasIncompatibleProjection = false
+                            var hasUnrelatedProjection = false
+                            var allProjectionsLegal = true
+                            var widensProjection = false
+                            var viewRejectsImported = false
+                            for var i = 0; i < projected.Length; i++ {
+                                let directionalEscape = IsVariantPlatformEscape(projected[i], supertypeArguments[i])
+                                if IsProjectedPlatformArgumentIllegal(
+                                    projected[i],
+                                    supertypeArguments[i],
+                                    to,
+                                    i,
+                                    out var projectedRejectsImported,
+                                    out var projectedIsUnrelated,
+                                    out var projectedIsIncompatible,
+                                    out var projectedRelation
+                                ) ||
+                                    IsCovariantPlatformEscape(projected[i], supertypeArguments[i]) {
+                                    hasIllegalProjection = true
+                                    viewRejectsImported |= projectedRejectsImported || directionalEscape
+                                } else {
+                                    hasUnrelatedProjection |= projectedIsUnrelated
+                                }
+                                hasIncompatibleProjection |= projectedIsIncompatible
+                                widensProjection |= projectedRelation == PlatformArgumentRelation.Widening
+                                allProjectionsLegal &= projectedRelation is PlatformArgumentRelation.Same or
+                                    PlatformArgumentRelation.Widening
+                            }
+                            if allProjectionsLegal && !hasIllegalProjection && !hasIncompatibleProjection {
+                                if !widensProjection {
+                                    anyExactLegal = true
+                                    break
+                                }
+                                if from is NullableTypeSymbol && !(to is NullableTypeSymbol) {
+                                    anyLegalWithOuterNullable = true
+                                } else {
+                                    anyWideningLegal = true
+                                }
+                                continue
+                            }
+                            if hasIncompatibleProjection {
+                                anyIncompatible = true
+                                anyRejectsImported = true
+                            } else if hasIllegalProjection && !hasUnrelatedProjection {
+                                anyIllegalOnly = true
+                                anyRejectsImported |= viewRejectsImported
+                            }
+                        }
+                        if anyExactLegal {
+                            return false
+                        }
+                        if anyWideningLegal {
+                            conversion = Conversion.Implicit
+                            return true
+                        }
+                        if anyLegalWithOuterNullable {
+                            return false
+                        }
+                        if anyIncompatible {
+                            conversion = InvariantArgumentMismatch
+                            rejectsImportedParameter = true
+                            return true
+                        }
+                        if anyIllegalOnly {
+                            conversion = InvariantArgumentMismatch
+                            rejectsImportedParameter = anyRejectsImported
+                            return true
+                        }
                     }
                 }
-            }
-            if hasIncompatible {
-                rejectsImportedParameter = true
-                return true
-            }
-            if hasUnrelated {
-                rejectsImportedParameter = false
                 return false
+            } finally {
+                active.RemoveAt(active.Count - 1)
             }
-            if hasIllegal {
-                if valueContainer {
-                    rejectsImportedParameter = false
-                    return false
-                }
-                return true
-            }
-            if !widens {
-                // Platform-ness present but identical on both sides: not this
-                // arm's business, and the ordinary rules give the right answer.
-                return false
-            }
-            // The arm may only ACCEPT when the OUTER nullability is acceptable on
-            // its own terms. `TryGetPlatformArgumentPairs` strips a top-level `?`
-            // from both sides — it has to, so that `C[T!] -> C[T?]?` can be
-            // compared at all — and that strip was silently deciding a question
-            // it had no business deciding: a `C[T!]?` source reached a non-null
-            // `C[T?]` slot as an implicit conversion, because this arm answered
-            // before the ordinary nullable-to-non-null rejection ever ran. A nil
-            // CONTAINER then reaches a slot declared never to hold one.
-            //
-            // Rejecting is always safe, so only the accept path is guarded;
-            // declining hands the pair to the rules that already answer it
-            // correctly (measured: the same pair without platform-ness is
-            // rejected there today).
-            if from is NullableTypeSymbol && !(to is NullableTypeSymbol) {
-                return false
-            }
-            conversion = Conversion.Implicit
-            return true
         }
 
         /// Relates one pair of corresponding type arguments.
@@ -4583,15 +4667,33 @@ class Conversion {
             if a == nil || b == nil {
                 return PlatformArgumentRelation.Unrelated
             }
+            let aIsValueNullable = TryUnwrapValueTypeNullable(a, out var aValueUnderlying)
+            let bIsValueNullable = TryUnwrapValueTypeNullable(b, out var bValueUnderlying)
+            if aIsValueNullable && bIsValueNullable {
+                return RelatePlatformArguments(aValueUnderlying, bValueUnderlying)
+            }
+            if aIsValueNullable != bIsValueNullable {
+                let unwrappedA = if aIsValueNullable {
+                    aValueUnderlying
+                } else {
+                    UnwrapPlatformAndNullable(a)
+                }
+                let unwrappedB = if bIsValueNullable {
+                    bValueUnderlying
+                } else {
+                    UnwrapPlatformAndNullable(b)
+                }
+                return if TryGetPlatformArgumentPairs(unwrappedA, unwrappedB, out _, out _) ||
+                    AreTypeArgumentsEquivalent(unwrappedA, unwrappedB) {
+                    PlatformArgumentRelation.Incompatible
+                } else {
+                    PlatformArgumentRelation.Unrelated
+                }
+            }
             // Stated outer contracts remain invariant even when a descendant is platform-typed.
             if a is not PlatformTypeSymbol &&
                 b is not PlatformTypeSymbol &&
-                (
-                a.ReferenceNullability != b.ReferenceNullability || NullableLifting.IsAnyValueTypeNullable(
-                    a as NullableTypeSymbol
-                ) !=
-                NullableLifting.IsAnyValueTypeNullable(b as NullableTypeSymbol)
-            ) {
+                a.ReferenceNullability != b.ReferenceNullability {
                 return if TryGetPlatformArgumentPairs(a, b, out _, out _) ||
                     AreTypeArgumentsEquivalent(UnwrapPlatformAndNullable(a), UnwrapPlatformAndNullable(b)) {
                     PlatformArgumentRelation.Incompatible
@@ -5137,7 +5239,9 @@ class Conversion {
                 return false
             }
             // Preserve nullability stated on imported base and interface type arguments.
-            if includeAllPositions && MemberLookup.GetProjectionReceiverImportedType(from) is {} importedReceiver &&
+            if includeAllPositions &&
+                !AnyContainsPlatformType(positions) &&
+                MemberLookup.GetProjectionReceiverImportedType(from) is {} importedReceiver &&
                 importedReceiver.ClrType is {} receiverClr {
                 for candidate in SupertypesOf(receiverClr).Prepend(receiverClr) {
                     if !candidate.IsGenericType || !ClrTypeUtilities.AreSame(
@@ -5161,6 +5265,8 @@ class Conversion {
             }
             let sourceClr = if from is ImportedTypeSymbol{OpenDefinition: {} importedOpen} {
                 importedOpen
+            } else if from is MapTypeSymbol && from.ClrType == nil {
+                typeof(Dictionary[_, _])
             } else {
                 from.ClrType
             }
@@ -5359,50 +5465,76 @@ class Conversion {
             source TypeSymbol,
             target TypeSymbol
         ) PlatformArgumentRelation {
-            // Unchanged arguments use identity, not reference variance, even without a CLR backing.
-            if RelatePlatformArguments(source, target) == PlatformArgumentRelation.Same {
-                return PlatformArgumentRelation.Same
-            }
-            if TryGetConstructedGenericShape(UnwrapPlatformAndNullable(container), out var definition, out _) &&
-                definition != nil {
+            let unwrappedContainer = UnwrapPlatformAndNullable(container)
+            var variance = TypeParameterVariance.None
+            if unwrappedContainer is InterfaceSymbol sourceInterface {
+                let definition = sourceInterface.Definition ?? sourceInterface
+                let ownIndex = index - StructSymbol.CollectEnclosingTypeParameters(definition).Length
+                let parameters = definition.DeclaredTypeParameters
+                if ownIndex >= 0 && ownIndex < parameters.Length {
+                    variance = parameters[ownIndex].Variance
+                }
+            } else if TryGetConstructedGenericShape(unwrappedContainer, out var definition, out _) &&
+                definition != nil &&
+                definition.IsInterface {
                 let parameters = definition.GetGenericArguments()
                 if index < parameters.Length {
-                    let variance = parameters[
-                        index
-                    ].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
-                    if variance != GenericParameterAttributes.None &&
-                        IsReferenceTypeArgument(source) &&
-                        IsReferenceTypeArgument(target) {
-                        if IsRejectedFixedArrayShapeMismatch(source, target) {
-                            return PlatformArgumentRelation.Incompatible
-                        }
-                        let from = if variance == GenericParameterAttributes.Contravariant {
-                            target
-                        } else {
-                            source
-                        }
-                        let to = if variance == GenericParameterAttributes.Contravariant {
-                            source
-                        } else {
-                            target
-                        }
-                        // Symbolic tuple positions can erase a known CLR family. Prove the actual reference view first.
-                        if !ContainsOpenElement(from) &&
-                            !ContainsOpenElement(to) &&
-                            from.ClrType is {} sourceClr &&
-                            to.ClrType is {} targetClr &&
-                            !sourceClr.IsGenericTypeDefinition &&
-                            !targetClr.IsGenericTypeDefinition &&
-                            !IsClrReferenceViewAssignable(targetClr, sourceClr) {
-                            return PlatformArgumentRelation.Incompatible
-                        }
-                        // One classification and nominal proof decide the variant slot.
-                        if IsVarianceArgumentCompatible(from, to, allowPlatformNilCheck: false) &&
-                            IsReferenceLikeSlot(from) &&
-                            IsReferenceLikeSlot(to) {
-                            return PlatformArgumentRelation.Widening
-                        }
+                    variance = switch parameters[index].GenericParameterAttributes & GenericParameterAttributes
+                        .VarianceMask {
+                        case GenericParameterAttributes.Covariant: TypeParameterVariance.Out
+                        case GenericParameterAttributes.Contravariant: TypeParameterVariance.In
+                        default: TypeParameterVariance.None
+                    }
+                }
+            }
+            if variance != TypeParameterVariance.None {
+                if HaveIdenticalTypeArgumentContracts(source, target) {
+                    return PlatformArgumentRelation.Same
+                }
+                if IsReferenceTypeArgument(source) && IsReferenceTypeArgument(target) {
+                    if IsRejectedFixedArrayShapeMismatch(source, target) {
                         return PlatformArgumentRelation.Incompatible
+                    }
+                    let from = if variance == TypeParameterVariance.In {
+                        target
+                    } else {
+                        source
+                    }
+                    let to = if variance == TypeParameterVariance.In {
+                        source
+                    } else {
+                        target
+                    }
+                    // Symbolic tuple positions can erase a known CLR family. Prove the actual reference view first.
+                    if !ContainsOpenElement(from) &&
+                        !ContainsOpenElement(to) &&
+                        from.ClrType is {} sourceClr &&
+                        to.ClrType is {} targetClr &&
+                        !sourceClr.IsGenericTypeDefinition &&
+                        !targetClr.IsGenericTypeDefinition &&
+                        !IsClrReferenceViewAssignable(targetClr, sourceClr) {
+                        let sameInvariantGenericClass = TryGetConstructedGenericShape(from, out var fromOpen, out _) &&
+                            TryGetConstructedGenericShape(to, out var toOpen, out _) &&
+                            ClrTypeUtilities.AreSame(fromOpen, toOpen) && !IsInterfaceLikeType(from)
+                        return if ContainsPlatformType(from) ||
+                            ContainsPlatformType(to) ||
+                            ContainsPlatformType(container) ||
+                            sameInvariantGenericClass {
+                            PlatformArgumentRelation.Incompatible
+                        } else {
+                            PlatformArgumentRelation.Unrelated
+                        }
+                    }
+                    // One classification and nominal proof decide the variant slot.
+                    if IsVarianceArgumentCompatible(from, to, allowPlatformNilCheck: false) &&
+                        IsReferenceLikeSlot(from) &&
+                        IsReferenceLikeSlot(to) {
+                        return PlatformArgumentRelation.Widening
+                    }
+                    return if ProvesNominalReference(from, to) {
+                        PlatformArgumentRelation.Incompatible
+                    } else {
+                        PlatformArgumentRelation.Unrelated
                     }
                 }
             }
@@ -5478,11 +5610,46 @@ class Conversion {
                 toArguments = toElements
                 return true
             }
-            if !TryGetConstructedGenericArguments(from, out var fromGeneric, out var fromClr) ||
-                !TryGetConstructedGenericArguments(to, out var toGeneric, out var toClr) ||
+            if MapTypeSymbol.TryGetMapShape(from, out var fromKey, out var fromValue) && MapTypeSymbol.TryGetMapShape(
+                to,
+                out var toKey,
+                out var toValue
+            ) {
+                fromArguments = ImmutableArray.Create(fromKey, fromValue)
+                toArguments = ImmutableArray.Create(toKey, toValue)
+                return true
+            }
+            if ChannelTypeSymbol.TryGetChannelShape(from, out var fromChannelElement, out var fromDirection, out _) &&
+                ChannelTypeSymbol.TryGetChannelShape(
+                to,
+                out var toChannelElement,
+                out var toDirection,
+                out var toConstructed
+            ) &&
+                !toConstructed &&
+                (fromDirection == toDirection || fromDirection == ChannelDirection.Both) {
+                fromArguments = ImmutableArray.Create(fromChannelElement)
+                toArguments = ImmutableArray.Create(toChannelElement)
+                return true
+            }
+            if from is InterfaceSymbol fromInterface && to is InterfaceSymbol toInterface && object.ReferenceEquals(
+                fromInterface.Definition ?? fromInterface,
+                toInterface.Definition ?? toInterface
+            ) {
+                let ifaceFromArgs = GetEffectiveInterfaceTypeArguments(fromInterface)
+                let ifaceToArgs = GetEffectiveInterfaceTypeArguments(toInterface)
+                if ifaceFromArgs.Length == 0 || ifaceFromArgs.Length != ifaceToArgs.Length {
+                    return false
+                }
+                fromArguments = ifaceFromArgs
+                toArguments = ifaceToArgs
+                return true
+            }
+            if !TryGetConstructedGenericShape(from, out var fromOpen, out var fromGeneric) ||
+                !TryGetConstructedGenericShape(to, out var toOpen, out var toGeneric) ||
                 fromGeneric.Length == 0 ||
                 fromGeneric.Length != toGeneric.Length ||
-                !ClrTypeUtilities.AreSame(fromClr, toClr) {
+                !ClrTypeUtilities.AreSame(fromOpen, toOpen) {
                 return false
             }
             fromArguments = fromGeneric
@@ -6659,6 +6826,19 @@ class Conversion {
                 out var toElements
             ) {
                 identical = AreCrossContextIdenticalTupleElements(fromElements, toElements)
+                if !identical && fromElements.Length == toElements.Length {
+                    var allImplicit = true
+                    for var i = 0; i < fromElements.Length; i++ {
+                        if !Classify(fromElements[i], toElements[i]).IsImplicit {
+                            allImplicit = false
+                            break
+                        }
+                    }
+                    if allImplicit {
+                        conversion = Conversion.Implicit
+                        return true
+                    }
+                }
             } else {
                 return false
             }
@@ -6926,6 +7106,7 @@ class Conversion {
         private func AreSameRuntimeChannelElement(from TypeSymbol, to TypeSymbol) bool -> (
             IsMetadataRecoveredElement(from) || IsMetadataRecoveredElement(to)
         ) &&
+            HaveIdenticalTypeArgumentContracts(from, to) &&
             ClrTypeUtilities.AreSame(
             NullableTypeSymbol.GetEffectiveClrType(from),
             NullableTypeSymbol.GetEffectiveClrType(to)
@@ -6934,13 +7115,8 @@ class Conversion {
         private func IsMetadataRecoveredElement(type TypeSymbol) bool -> type is ImportedTypeSymbol &&
             type.TypeArguments.IsDefaultOrEmpty == true
 
-        // Issue #2299: element-level identity check used by
-        // `TryClassifyWrappedElementIdentity`. Reference-equal elements are
-        // trivially identical; otherwise recurses through `Classify` itself so
-        // the direct ImportedTypeSymbol/StructSymbol check (and, transitively,
-        // this same wrapper check) applies to the element too — this is what
-        // lets nested wrappers (e.g. `[]?Series`, `[][]Series`) unwind depth-first
-        // without duplicating the cross-context comparison per level.
+        // Issue #2299 / #4321: element-level identity check used by
+        // `TryClassifyWrappedElementIdentity` and structural spelling rules.
         private func IsCrossContextIdenticalElement(a TypeSymbol?, b TypeSymbol?) bool {
             if a == b {
                 return true
@@ -6948,10 +7124,7 @@ class Conversion {
             if a == nil || b == nil {
                 return false
             }
-            if TypeSymbol.ContainsFunctionPointer(a) || TypeSymbol.ContainsFunctionPointer(b) {
-                return HaveIdenticalTypeArgumentContracts(a, b)
-            }
-            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a, b) {
+            if HaveIdenticalTypeArgumentContracts(a, b) {
                 return true
             }
             let elementConversion = Classify(a, b)
@@ -7250,17 +7423,16 @@ class Conversion {
             if a is NullableTypeSymbol || b is NullableTypeSymbol {
                 return false
             }
-            // Issue #3552: the two closed `ValueTuple<…>` shapes can live in
-            // DIFFERENT reflection contexts (a live-runtime `MakeGenericType`
-            // product on the TupleTypeSymbol vs a MetadataLoadContext signature
-            // type recovered from an indexer/method parameter), so reference
-            // equality spuriously failed and a tuple-keyed `Dictionary` rejected
-            // its own key. Compare via the cross-context-safe identity helper.
-            if a is TupleTypeSymbol ta && !(b is TupleTypeSymbol) {
-                return ta.ClrType != nil && b.ClrType != nil && ta.ClrType.IsSameAs(b.ClrType)
+            let bareA = a.StripToBareShape()
+            let bareB = b.StripToBareShape()
+            // Issue #3552 / #4321: closed ValueTuple shapes preserve element contracts.
+            if bareA is TupleTypeSymbol ta && !(bareB is TupleTypeSymbol) {
+                return ta.ClrType != nil && b.ClrType != nil && ta.ClrType.IsSameAs(b.ClrType) &&
+                    HaveIdenticalTypeArgumentContracts(a, b)
             }
-            if b is TupleTypeSymbol tb && !(a is TupleTypeSymbol) {
-                return tb.ClrType != nil && a.ClrType != nil && tb.ClrType.IsSameAs(a.ClrType)
+            if bareB is TupleTypeSymbol tb && !(bareA is TupleTypeSymbol) {
+                return tb.ClrType != nil && a.ClrType != nil && tb.ClrType.IsSameAs(a.ClrType) &&
+                    HaveIdenticalTypeArgumentContracts(a, b)
             }
             return false
         }

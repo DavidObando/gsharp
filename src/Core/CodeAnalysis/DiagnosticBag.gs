@@ -480,7 +480,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         }
     }
 
-    private func Report(location TextLocation, descriptor DiagnosticDescriptor, messageArguments ...object) {
+    private func Report(location TextLocation, descriptor DiagnosticDescriptor, messageArguments ...object?) {
         Report(location, descriptor, descriptor.Severity, messageArguments)
     }
 
@@ -488,7 +488,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         promoteToError bool,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let severity = if promoteToError {
             DiagnosticSeverity.Error
@@ -502,7 +502,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         severity DiagnosticSeverity,
-        messageArguments[]object
+        messageArguments[]object?
     ) -> ReportWithSuggestions(
         location,
         descriptor,
@@ -517,7 +517,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         descriptor DiagnosticDescriptor,
         severity DiagnosticSeverity,
         suggestions ImmutableArray[DiagnosticSuggestion],
-        messageArguments[]object
+        messageArguments[]object?
     ) {
         let created = Diagnostic.CreateReported(descriptor, location, severity, messageArguments, suggestions)
         // ADR-0225: the binder states the premise when it reports, so the finality is fixed at

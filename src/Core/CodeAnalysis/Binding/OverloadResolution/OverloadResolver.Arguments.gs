@@ -738,7 +738,7 @@ internal partial class OverloadResolver {
             // Pure positional: pad with nulls when fewer args than parameters and
             // optional slots are permitted.
             if sourceArguments.Count == parameterCount || isOptionalAt == nil {
-                let identitySyntax = [sourceArguments.Count]ExpressionSyntax
+                let identitySyntax = [sourceArguments.Count]ExpressionSyntax?
                 for var i = 0; i < sourceArguments.Count; i++ {
                     identitySyntax[i] = sourceArguments[i]
                 }
@@ -746,7 +746,7 @@ internal partial class OverloadResolver {
                 permutedBound = sourceBound
                 return true
             }
-            let paddedSyntax = [parameterCount]ExpressionSyntax
+            let paddedSyntax = [parameterCount]ExpressionSyntax?
             let paddedBound = [parameterCount]BoundExpression
             let supplied = if sourceArguments.Count < parameterCount {
                 sourceArguments.Count

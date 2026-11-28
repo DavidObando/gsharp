@@ -576,7 +576,7 @@ internal partial class OverloadResolver {
                 boundArguments.Add(permutedBound[i])
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -1156,7 +1156,7 @@ internal partial class OverloadResolver {
         var parameterSyntax[]ExpressionSyntax?
         var boundArguments = boundArgumentsBuilder
         if ctorIsVariadic {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -1224,7 +1224,7 @@ internal partial class OverloadResolver {
                 boundArguments.Add(permutedBound[i])
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -2243,7 +2243,7 @@ internal partial class OverloadResolver {
                 boundArgs.Add(permutedBound[i])
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -2499,7 +2499,7 @@ internal partial class OverloadResolver {
         out parameterSyntax[]ExpressionSyntax?,
         out permutedBound ImmutableArray[BoundExpression]
     ) bool {
-        parameterSyntax = [parameters.Length]ExpressionSyntax
+        parameterSyntax = [parameters.Length]ExpressionSyntax?
         let slotted = [parameters.Length]BoundExpression
         let filled = [parameters.Length]bool
         for var i = 0; i < rawArguments.Count; i++ {

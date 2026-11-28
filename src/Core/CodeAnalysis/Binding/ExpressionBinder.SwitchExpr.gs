@@ -641,6 +641,8 @@ internal partial class ExpressionBinder {
                 }
                 if common == nil {
                     common = JoinTupleArmsWithNilElements(significant)
+                } else if common is TupleTypeSymbol commonTuple && !commonTuple.HasNames {
+                    common = MergeUnconflictingTupleElementNames(commonTuple, significant)
                 }
             }
             // Issue #1151: when a `nil` arm was present and the common type of the
@@ -671,6 +673,52 @@ internal partial class ExpressionBinder {
                 common = PlatformTypeSymbol.Get(common)
             }
             return common
+        }
+
+        private func MergeUnconflictingTupleElementNames(
+            common TupleTypeSymbol,
+            arms IReadOnlyList[TypeSymbol]
+        ) TypeSymbol {
+            var anyNamedArm = false
+            for arm in arms {
+                if arm is not TupleTypeSymbol tuple || tuple.Arity != common.Arity {
+                    return common
+                }
+                anyNamedArm |= tuple.HasNames
+            }
+            if !anyNamedArm {
+                return common
+            }
+            let names = ImmutableArray.CreateBuilder[string?](common.Arity)
+            var anyKept = false
+            for var i = 0; i < common.Arity; i++ {
+                var agreed string? = nil
+                var conflict = false
+                for arm in arms {
+                    let tuple = cast[TupleTypeSymbol](arm)
+                    if !tuple.HasNames || tuple.ElementNames[i] is not{} candidate {
+                        continue
+                    }
+                    if agreed == nil {
+                        agreed = candidate
+                    } else if agreed != candidate {
+                        conflict = true
+                        break
+                    }
+                }
+                let slotName string? = if conflict {
+                    nil
+                } else {
+                    agreed
+                }
+                anyKept |= slotName != nil
+                names.Add(slotName)
+            }
+            return if anyKept {
+                TupleTypeSymbol.Get(common.ElementTypes, names.MoveToImmutable())
+            } else {
+                common
+            }
         }
 
         /// Issue #4316: tuple arms that hold a `nil` element join element by element, with the same

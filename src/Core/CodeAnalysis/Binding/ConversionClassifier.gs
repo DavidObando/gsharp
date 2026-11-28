@@ -4022,16 +4022,8 @@ internal class ConversionClassifier {
                 } else {
                     BindImplicitInArgument(location, argument, pointeeType, parameter: nil)
                 }
-            } else if paramIndex < parameters.Length &&
-                (
-                Conversion.ContainsPlatformTypeInStructure(argument.Type) || TypeSymbol.ContainsNullLiteralType(
-                    argument.Type
-                ) ||
-                    argument.Type is NullableTypeSymbol
-            ) &&
-                parameterType != nil {
-                if Conversion.ContainsPlatformTypeInStructure(argument.Type) &&
-                    TryRejectClrPlatformContainerArgument(
+            } else if paramIndex < parameters.Length && parameterType != nil {
+                if TryRejectClrPlatformContainerArgument(
                     argument,
                     parameters[paramIndex],
                     parameterType,
