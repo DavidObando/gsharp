@@ -1790,24 +1790,51 @@ func Helper(item Widget) int32 -> item.First() + item.Second(2)
         Assert.Same(widget0, model2.GetSymbolInfo(paramType.Identifier).Symbol)
         Assert.Equal(1L, measurements.GetCounter("semantic-model.partition-builds"))
 
-        let updatedTree0 = SyntaxTree.Parse(SourceText.From(`package Multi
+        let bodyOnlyTree2 = SyntaxTree.Parse(SourceText.From(`package Multi
+import System
+func Helper(item Widget) int32 -> item.First() + item.Second(3)
+`, "helper.gs"))
+        let bodyOnlySuccessor = compilation.ReplaceSyntaxTree(tree2, bodyOnlyTree2)
+        Assert.Same(compilation.GlobalScope, bodyOnlySuccessor.GlobalScope)
+        Assert.Empty(bodyOnlySuccessor.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        let bodyOnlyModel = bodyOnlySuccessor.GetSemanticModel(bodyOnlyTree2)
+        let updatedHelper = bodyOnlyTree2
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .Single((f FunctionDeclarationSyntax) -> f.Identifier.Text == "Helper")
+        let updatedHelperSymbol = Assert.IsType[FunctionSymbol](bodyOnlyModel.GetDeclaredSymbol(updatedHelper))
+        Assert.Equal("Helper", updatedHelperSymbol.Name)
+        let updatedLiteral = bodyOnlyTree2.Root.DescendantNodes().OfType[LiteralExpressionSyntax]().Single()
+        Assert.Equal(TypeSymbol.Int32, bodyOnlyModel.GetTypeInfo(updatedLiteral).Type)
+        Assert.Null(model2.GetDeclaredSymbol(updatedHelper))
+        Assert.Null(model2.GetTypeInfo(updatedLiteral).Type)
+        Assert.Throws[ArgumentException](
+            func () object? {
+                return compilation.GetSemanticModel(bodyOnlyTree2)
+            }
+        )
+        Assert.Equal(2L, measurements.GetCounter("semantic-model.partition-builds"))
+
+        let structuralTree0 = SyntaxTree.Parse(SourceText.From(`package Multi
 partial class Widget {
     func First() int32 -> 2
     func Extra() int32 -> 3
 }
 `, "widget0.gs"))
-        let successor = compilation.ReplaceSyntaxTree(tree0, updatedTree0)
+        let successor = bodyOnlySuccessor.ReplaceSyntaxTree(tree0, structuralTree0)
+        Assert.NotSame(bodyOnlySuccessor.GlobalScope, successor.GlobalScope)
         Assert.Empty(successor.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
-        let updatedExtra = updatedTree0
+        let updatedExtra = structuralTree0
             .Root
             .DescendantNodes()
             .OfType[FunctionDeclarationSyntax]()
             .Single((f FunctionDeclarationSyntax) -> f.Identifier.Text == "Extra")
         let extraSymbol = Assert.IsType[FunctionSymbol](
-            successor.GetSemanticModel(updatedTree0).GetDeclaredSymbol(updatedExtra)
+            successor.GetSemanticModel(structuralTree0).GetDeclaredSymbol(updatedExtra)
         )
         Assert.Equal("Extra", extraSymbol.Name)
-        Assert.Equal(2L, measurements.GetCounter("semantic-model.partition-builds"))
+        Assert.Equal(3L, measurements.GetCounter("semantic-model.partition-builds"))
     }
 
     shared {

@@ -323,6 +323,16 @@ interface Child : Base {
 
     @Fact
     func StructHierarchyAndMethodNameIndexes_InvalidateOnBaseAndMethodMutations() {
+        let grandBase = StructSymbol(
+            "GrandBase2189",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            nil,
+            "P",
+            isData: false,
+            isInline: false,
+            isClass: true
+        )
         let baseClass = StructSymbol(
             "Base2189",
             ImmutableArray[FieldSymbol].Empty,
@@ -346,6 +356,35 @@ interface Child : Base {
         Assert.Equal([]StructSymbol{derived}, derived.GetHierarchy())
         derived.SetBaseClass(baseClass)
         Assert.Equal([]StructSymbol{derived, baseClass}, derived.GetHierarchy())
+        baseClass.SetBaseClass(grandBase)
+        Assert.Equal([]StructSymbol{derived, baseClass, grandBase}, derived.GetHierarchy())
+        grandBase.SetBaseClass(derived)
+        Assert.Equal([]StructSymbol{derived, baseClass, grandBase}, derived.GetHierarchy())
+
+        // Deep hierarchies beyond the per-symbol cache depth cap stay exact without retaining O(N^2) snapshots.
+        let deepChain = List[StructSymbol](24)
+        for var i = 0; i < 24; i++ {
+            let level = StructSymbol(
+                "Deep$i",
+                ImmutableArray[FieldSymbol].Empty,
+                Accessibility.Public,
+                nil,
+                "P",
+                isData: false,
+                isInline: false,
+                isClass: true
+            )
+            if i > 0 {
+                level.SetBaseClass(deepChain[i - 1])
+            }
+            deepChain.Add(level)
+        }
+        let deepest = deepChain[23]
+        let expectedDeep = deepChain.AsEnumerable().Reverse().ToArray()
+        let firstDeep = deepest.GetHierarchy()
+        let secondDeep = deepest.GetHierarchy()
+        Assert.Equal(expectedDeep, firstDeep)
+        Assert.NotSame(firstDeep, secondDeep)
 
         let instanceMethods = ImmutableArray.CreateBuilder[FunctionSymbol]()
         let staticMethods = ImmutableArray.CreateBuilder[FunctionSymbol]()

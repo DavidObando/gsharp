@@ -2277,6 +2277,8 @@ class StructSymbol : TypeSymbol {
         }
     }
 
+    private const MaxCachedHierarchyDepth int32 = 16
+
     private var cachedHierarchy HierarchySnapshot?
 
     internal func GetHierarchy() List[StructSymbol] {
@@ -2290,8 +2292,15 @@ class StructSymbol : TypeSymbol {
         if firstBase == nil {
             hierarchy = List[StructSymbol](1)
             hierarchy.Add(this)
-        } else {
+        } else if firstBase.BaseClass == nil && !object.ReferenceEquals(
+            firstBase.Definition ?? firstBase,
+            Definition ?? this
+        ) {
             hierarchy = List[StructSymbol](2)
+            hierarchy.Add(this)
+            hierarchy.Add(firstBase)
+        } else {
+            hierarchy = List[StructSymbol](4)
             let visited = HashSet[StructSymbol]()
             var current StructSymbol? = this
             while current != nil && visited.Add(current.Definition ?? current) {
@@ -2300,7 +2309,11 @@ class StructSymbol : TypeSymbol {
             }
         }
         if Volatile.Read(&baseClassMutationVersion) == version {
-            Volatile.Write(&cachedHierarchy, HierarchySnapshot(version, hierarchy))
+            if hierarchy.Count <= MaxCachedHierarchyDepth {
+                Volatile.Write(&cachedHierarchy, HierarchySnapshot(version, hierarchy))
+            } else if cached != nil {
+                Volatile.Write(&cachedHierarchy, default(HierarchySnapshot?))
+            }
         }
         return hierarchy
     }

@@ -192,7 +192,7 @@ shared class GsgenProgram {
             resolver = GsReferenceResolver.WithReferences(parsed.References)
         }
         using let referenceLifetime = resolver
-        let compilation = Compilation(resolver, syntaxTrees){WorkBudget = workBudget}
+        let compilation = Compilation(resolver, syntaxTrees)
         // Issue #2223: forward the project's non-source inputs (.axaml) and the
         // MSBuild options file/options-driven generators (e.g. Avalonia) read.
         let additionalTexts IReadOnlyList[AdditionalText] = parsed

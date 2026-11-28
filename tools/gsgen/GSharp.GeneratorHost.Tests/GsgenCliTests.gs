@@ -530,7 +530,7 @@ partial class Foo {
         Assert.Equal(1L, oneWorkers)
         Assert.Equal(0L, oneBatches)
         if Environment.ProcessorCount > 1 {
-            Assert.True(fourBatches >= 1L)
+            Assert.Equal(1L, fourBatches)
         }
         Assert.Equal(stdoutOne.ToString(), stdoutFour.ToString())
 
@@ -538,6 +538,13 @@ partial class Foo {
         let filesFour = File.ReadAllLines(manifestFour).Select(Path.GetFileName).ToArray()
         Assert.Equal(6, filesOne.Length)
         Assert.Equal(filesOne, filesFour)
+        for var i = 0; i < 6; i++ {
+            let expectedName = "Type$i.g.gs"
+            Assert.Contains(expectedName, filesOne)
+            let generatedText = File.ReadAllText(Path.Combine(outOne, expectedName))
+            Assert.Contains("partial class Type$i", generatedText)
+            Assert.Contains("prop Greeting string", generatedText)
+        }
         for name in filesOne {
             Assert.Equal(File.ReadAllBytes(Path.Combine(outOne, name)), File.ReadAllBytes(Path.Combine(outFour, name)))
         }

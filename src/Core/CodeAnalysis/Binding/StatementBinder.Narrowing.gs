@@ -93,56 +93,47 @@ internal partial class StatementBinder {
     private let verifyingArgumentSyntaxes HashSet[SyntaxNode] = HashSet[SyntaxNode](ReferenceEqualityComparer.Instance)
     private var pendingMultiAssignmentValueSyntax SyntaxNode?
     private var pendingMultiAssignmentValueSnapshot NarrowingBindSnapshot?
-    private let emptyVariableSet HashSet[VariableSymbol] = HashSet[VariableSymbol]()
-    private var hasRecordedNonEmptyCallableAliases bool = false
-    private let expressionEntryAliases Dictionary[BoundExpression, HashSet[VariableSymbol]] = Dictionary[
+    private let expressionEntryAliases Dictionary[BoundExpression, IReadOnlyCollection[VariableSymbol]] = Dictionary[
         BoundExpression,
-        HashSet[VariableSymbol]
+        IReadOnlyCollection[VariableSymbol]
     ](ReferenceEqualityComparer.Instance)
     private let appliedBinaryLefts HashSet[BoundBinaryExpression] = HashSet[BoundBinaryExpression](
         ReferenceEqualityComparer.Instance
     )
     private let appliedBinaryLeftsLog List[BoundBinaryExpression] = List[BoundBinaryExpression]()
-    private let binaryRightEntryAliases Dictionary[BoundBinaryExpression, HashSet[VariableSymbol]] = Dictionary[
+    private let binaryRightEntryAliases Dictionary[
         BoundBinaryExpression,
-        HashSet[VariableSymbol]
-    ](ReferenceEqualityComparer.Instance)
+        IReadOnlyCollection[VariableSymbol]
+    ] = Dictionary[BoundBinaryExpression, IReadOnlyCollection[VariableSymbol]](ReferenceEqualityComparer.Instance)
     private let fullyAppliedSubExpressions HashSet[BoundExpression] = HashSet[BoundExpression](
         ReferenceEqualityComparer.Instance
     )
     private let fullyAppliedSubExpressionsLog List[BoundExpression] = List[BoundExpression]()
-    private let fullyAppliedExitAliases Dictionary[BoundExpression, HashSet[VariableSymbol]] = Dictionary[
+    private let fullyAppliedExitAliases Dictionary[BoundExpression, IReadOnlyCollection[VariableSymbol]] = Dictionary[
         BoundExpression,
-        HashSet[VariableSymbol]
+        IReadOnlyCollection[VariableSymbol]
     ](ReferenceEqualityComparer.Instance)
+
+    private func SnapshotAliasCollection(aliases IReadOnlyCollection[VariableSymbol]) IReadOnlyCollection[
+        VariableSymbol
+    ] -> if aliases.Count == 0 {
+        Array.Empty[VariableSymbol]()
+    } else {
+        aliases.ToArray()
+    }
 
     internal func RecordExpressionEntryAliases(expression BoundExpression?, entryAliases HashSet[VariableSymbol]?) {
         if expression == nil || entryAliases == nil {
             return
         }
-        if entryAliases.Count == 0 {
-            if !hasRecordedNonEmptyCallableAliases {
-                return
-            }
-            expressionEntryAliases[expression] = emptyVariableSet
-            return
-        }
-        hasRecordedNonEmptyCallableAliases = true
-        expressionEntryAliases[expression] = HashSet[VariableSymbol](entryAliases)
+        expressionEntryAliases[expression] = SnapshotAliasCollection(entryAliases)
     }
 
     internal func RecordAppliedBinaryLeft(binary BoundBinaryExpression, rightEntryAliases HashSet[VariableSymbol]?) {
         if appliedBinaryLefts.Add(binary) {
             appliedBinaryLeftsLog.Add(binary)
             if rightEntryAliases != nil {
-                if rightEntryAliases.Count == 0 {
-                    if hasRecordedNonEmptyCallableAliases {
-                        binaryRightEntryAliases[binary] = emptyVariableSet
-                    }
-                } else {
-                    hasRecordedNonEmptyCallableAliases = true
-                    binaryRightEntryAliases[binary] = HashSet[VariableSymbol](rightEntryAliases)
-                }
+                binaryRightEntryAliases[binary] = SnapshotAliasCollection(rightEntryAliases)
             }
         }
     }
@@ -372,25 +363,18 @@ internal partial class StatementBinder {
         }
         externalCallableAliases.Clear()
         if aliases.Count > 0 {
-            hasRecordedNonEmptyCallableAliases = true
             externalCallableAliases.UnionWith(aliases)
         }
         binderCtx.NarrowedVariables.SetExternalCallables(externalCallableAliases)
     }
 
-    private func CaptureExternalCallableAliases() HashSet[VariableSymbol] -> if externalCallableAliases.Count == 0 {
-        emptyVariableSet
-    } else {
-        HashSet[VariableSymbol](externalCallableAliases)
-    }
+    private func CaptureExternalCallableAliases() HashSet[VariableSymbol] -> HashSet[VariableSymbol](
+        externalCallableAliases
+    )
 
-    internal func CaptureExternalCallableAliasesForExpression() HashSet[
-        VariableSymbol
-    ] -> if externalCallableAliases.Count == 0 {
-        emptyVariableSet
-    } else {
-        HashSet[VariableSymbol](externalCallableAliases)
-    }
+    internal func CaptureExternalCallableAliasesForExpression() HashSet[VariableSymbol] -> HashSet[VariableSymbol](
+        externalCallableAliases
+    )
 
     internal func EvolveCallableAliases(operand BoundExpression, before HashSet[VariableSymbol]) HashSet[
         VariableSymbol
@@ -3982,7 +3966,7 @@ internal partial class StatementBinder {
     private func ApplySubExpressionNarrowingEffectsCore(
         syntax SyntaxNode?,
         operand BoundExpression?,
-        entryAliases HashSet[VariableSymbol]? = nil
+        entryAliases IReadOnlyCollection[VariableSymbol]? = nil
     ) {
         if operand == nil {
             return
@@ -4052,11 +4036,7 @@ internal partial class StatementBinder {
             )
             if fullyAppliedSubExpressions.Add(conditionalExpr) {
                 fullyAppliedSubExpressionsLog.Add(conditionalExpr)
-                fullyAppliedExitAliases[conditionalExpr] = if externalCallableAliases.Count == 0 {
-                    emptyVariableSet
-                } else {
-                    HashSet[VariableSymbol](externalCallableAliases)
-                }
+                fullyAppliedExitAliases[conditionalExpr] = SnapshotAliasCollection(externalCallableAliases)
             }
             return
         }
@@ -4081,11 +4061,7 @@ internal partial class StatementBinder {
             }
             if fullyAppliedSubExpressions.Add(binExpr) {
                 fullyAppliedSubExpressionsLog.Add(binExpr)
-                fullyAppliedExitAliases[binExpr] = if externalCallableAliases.Count == 0 {
-                    emptyVariableSet
-                } else {
-                    HashSet[VariableSymbol](externalCallableAliases)
-                }
+                fullyAppliedExitAliases[binExpr] = SnapshotAliasCollection(externalCallableAliases)
             }
             return
         }
@@ -4105,7 +4081,7 @@ internal partial class StatementBinder {
             expression.Syntax is not NullCoalescingAssignmentExpressionSyntax {
             if expression is not BoundErrorExpression && fullyAppliedSubExpressions.Add(expression) {
                 fullyAppliedSubExpressionsLog.Add(expression)
-                fullyAppliedExitAliases[expression] = HashSet[VariableSymbol](externalCallableAliases)
+                fullyAppliedExitAliases[expression] = SnapshotAliasCollection(externalCallableAliases)
             }
             return
         }
@@ -4119,7 +4095,7 @@ internal partial class StatementBinder {
         if anchor == nil || ExpressionHasNoNarrowingEffects(expression, anchor) {
             if expression is not BoundErrorExpression && fullyAppliedSubExpressions.Add(expression) {
                 fullyAppliedSubExpressionsLog.Add(expression)
-                fullyAppliedExitAliases[expression] = HashSet[VariableSymbol](externalCallableAliases)
+                fullyAppliedExitAliases[expression] = SnapshotAliasCollection(externalCallableAliases)
             }
             return
         }
@@ -4136,7 +4112,7 @@ internal partial class StatementBinder {
         }
         if expression is not BoundErrorExpression && fullyAppliedSubExpressions.Add(expression) {
             fullyAppliedSubExpressionsLog.Add(expression)
-            fullyAppliedExitAliases[expression] = HashSet[VariableSymbol](externalCallableAliases)
+            fullyAppliedExitAliases[expression] = SnapshotAliasCollection(externalCallableAliases)
         }
     }
 
@@ -10689,7 +10665,6 @@ internal partial class StatementBinder {
             binderCtx.NonNullByRefVariables.Add(declaredVariable)
         }
         if convertedInitializer is {} callableInitializer && IsExternalCallableSource(callableInitializer) {
-            hasRecordedNonEmptyCallableAliases = true
             externalCallableAliases.Add(declaredVariable)
             binderCtx.NarrowedVariables.SetExternalCallables(externalCallableAliases)
         }

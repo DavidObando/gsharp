@@ -9,7 +9,9 @@ import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import System
 import System.Collections.Immutable
+import System.Linq
 import Xunit
 
 /// Issue #5197 — the native protocol safety pass asked an uncached question
@@ -34,6 +36,38 @@ class Issue5197NativeProtocolMemoTests {
         let second = Bind(Body(5))
         Assert.True(first.Walks > 0)
         Assert.Equal(first.Walks, second.Walks)
+    }
+
+    @Fact
+    func RichAnonymousObject_AdaptOnThis_BeforeCaptureFields_StillReportsGS0629OnEscape() {
+        const Source = `package ProtoEscape
+protocol P {
+    func Read() int32;
+}
+struct S {
+    func Read() int32 -> 1
+}
+interface IHelper {
+    func Helper() int32;
+}
+private func Escape() object {
+    let p P = S{}
+    let rich = object {
+        func Helper() int32 -> p.Read()
+        func Run() IHelper -> adapt[IHelper](this)
+    }
+    return rich
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(Source))
+        Assert.Empty(tree.Diagnostics)
+        let diagnostics = Compilation(tree){IsLibrary = true}
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.IsError)
+            .ToArray()
+        let escapeReturnStart = Source.IndexOf("return rich", StringComparison.Ordinal)
+        Assert.True(escapeReturnStart >= 0)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0629" && d.Location.Span.Start >= escapeReturnStart)
     }
 
     private data struct Counts(Walks int64, Hits int64)
