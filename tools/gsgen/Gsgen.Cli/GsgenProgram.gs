@@ -173,10 +173,16 @@ shared class GsgenProgram {
         discovery GeneratorDiscovery,
         metadataRefs IReadOnlyList[MetadataReference]
     ) GeneratorHostResult {
+        var granted = parsed.MaxWorkers
+        if int32.TryParse(Environment.GetEnvironmentVariable("GSHARP_WORKER_GRANT"), out var requestGrant) &&
+            requestGrant > 0 {
+            granted = Math.Min(granted, requestGrant)
+        }
+        let workBudget = CompilationWorkBudget(granted, parsed.WorkerMemoryBudgetMiB)
         var syntaxTrees[]GsSyntaxTree
         {
             using let sourceLoading = CompilationMeasurements.BeginPhase("generator.source_loading")
-            syntaxTrees = parsed.GsFiles.Select(GsSyntaxTree.Load).ToArray()
+            syntaxTrees = GeneratorHostRunner.LoadSyntaxTrees(parsed.GsFiles, workBudget)
             CompilationMeasurements.Count("generator.source_files", syntaxTrees.Length)
         }
         // (a) the G# reference resolver the Compilation binds imports against.
@@ -186,7 +192,7 @@ shared class GsgenProgram {
             resolver = GsReferenceResolver.WithReferences(parsed.References)
         }
         using let referenceLifetime = resolver
-        let compilation = Compilation(resolver, syntaxTrees)
+        let compilation = Compilation(resolver, syntaxTrees){WorkBudget = workBudget}
         // Issue #2223: forward the project's non-source inputs (.axaml) and the
         // MSBuild options file/options-driven generators (e.g. Avalonia) read.
         let additionalTexts IReadOnlyList[AdditionalText] = parsed

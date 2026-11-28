@@ -28,6 +28,8 @@ open class GsgenTask : Task, ICancelableTask {
     /// Initializes a task with a conservative serial worker grant.
     init() {
         WorkerGrant = 1
+        MaxWorkers = 1
+        WorkerMemoryBudgetMiB = 1024
     }
 
     /// Gets or sets the full path to gsgen.dll.
@@ -139,8 +141,14 @@ open class GsgenTask : Task, ICancelableTask {
     /// Gets or sets whether to reuse a bounded generator worker within this build.
     prop UseSharedCompilation bool
 
-    /// Gets or sets the resource grant forwarded to the serial generator request.
+    /// Gets or sets the resource grant forwarded to the generator request.
     prop WorkerGrant int32
+
+    /// Gets or sets the requested maximum within-request workers (GSharpMaxWorkers).
+    prop MaxWorkers int32
+
+    /// Gets or sets the concurrent workspace memory budget in MiB (GSharpWorkerMemoryBudgetMiB).
+    prop WorkerMemoryBudgetMiB int32
 
     /// ```xmldoc
     /// <inheritdoc />
@@ -268,13 +276,21 @@ open class GsgenTask : Task, ICancelableTask {
     ) bool {
         var resourceGrant WorkerCoreLease
         try {
-            resourceGrant = WorkerCoreLease.Acquire(this.BuildEngine, 1, 1024, this.cts.Token)
+            resourceGrant = WorkerCoreLease.Acquire(
+                this.BuildEngine,
+                this.MaxWorkers,
+                this.WorkerMemoryBudgetMiB,
+                this.cts.Token
+            )
         } catch (ex OperationCanceledException) {
+            return false
+        } catch (ex ArgumentException) {
+            this.Log.LogError(ex.Message)
             return false
         }
         using let grantLifetime = resourceGrant
         this.WorkerGrant = resourceGrant.Grant
-        let args = List[string]()
+        let args = List[string]{"--workers:${resourceGrant.Grant}", "--worker-memory-mib:${this.WorkerMemoryBudgetMiB}"}
         for s in compile {
             args.Add(BuildTask.QuoteIfNeeded("/gs:${s.ItemSpec}"))
         }

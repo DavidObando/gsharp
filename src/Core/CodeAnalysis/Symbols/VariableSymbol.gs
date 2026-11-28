@@ -4,12 +4,25 @@
 
 package GSharp.Core.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Syntax
 import System.Collections.Immutable
+import System.Threading
 
 /// Represents a variable symbol in the language.
 abstract class VariableSymbol : Symbol {
     private var declaringSyntax SyntaxNode?
+    private var variableAccessPath AccessPath?
+
+    internal func GetOrCreateVariableAccessPath(factory(VariableSymbol) -> AccessPath) AccessPath {
+        let existing = Volatile.Read(&variableAccessPath)
+        if existing != nil {
+            return existing
+        }
+        let created = factory(this)
+        let winner = Interlocked.CompareExchange(&variableAccessPath, created, nil)
+        return winner ?? created
+    }
 
     /// Initializes a new instance of the (cref:VariableSymbol) class.
     /// @param name The variable's name.

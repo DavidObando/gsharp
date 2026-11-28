@@ -227,22 +227,36 @@ internal shared class NativeProtocolSafety {
                 if !includeStorage {
                     return false
                 }
-                if aggregate.PrimaryConstructorParameters.Any(
-                    (parameter ParameterSymbol) -> ContainsDependency(parameter.Type, true, seen, importedDelegates)
-                ) ||
-                    aggregate
-                    .Fields
-                    .Concat(aggregate.StaticFields)
-                    .Concat(
-                    aggregate
-                        .Properties
-                        .Concat(aggregate.StaticProperties)
-                        .Select((property PropertySymbol) -> property.BackingField)
-                        .OfType[FieldSymbol]()
-                )
-                    .Any((field FieldSymbol) -> ContainsDependency(field.Type, true, seen, importedDelegates)) ||
-                    aggregate.ClrType is {} importedAggregate &&
-                    NativeProtocolMetadata.HasFeatureMarker(importedAggregate) {
+                for parameter in aggregate.PrimaryConstructorParameters {
+                    if ContainsDependency(parameter.Type, true, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                for field in aggregate.Fields {
+                    if ContainsDependency(field.Type, true, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                for field in aggregate.StaticFields {
+                    if ContainsDependency(field.Type, true, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                for property in aggregate.Properties {
+                    if property.BackingField is {} backing &&
+                        ContainsDependency(backing.Type, true, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                for property in aggregate.StaticProperties {
+                    if property.BackingField is {} backing &&
+                        ContainsDependency(backing.Type, true, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                if aggregate.ClrType is {} importedAggregate && NativeProtocolMetadata.HasFeatureMarker(
+                    importedAggregate
+                ) {
                     return true
                 }
                 // Declaration scheduling permits deep base chains. Follow this edge without a native-stack continuation.

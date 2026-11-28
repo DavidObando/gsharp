@@ -1439,6 +1439,7 @@ class StructSymbol : TypeSymbol {
     /// @param baseClass The resolved base class symbol, or `null`.
     func SetBaseClass(baseClass StructSymbol?) {
         Volatile.Write(&baseClassStore, baseClass)
+        Interlocked.Increment(&baseClassMutationVersion)
     }
 
     /// Issue #525: sets (cref:ImplementedClrInterfaces) after binding
@@ -1764,17 +1765,116 @@ class StructSymbol : TypeSymbol {
         return false
     }
 
+    private class MethodNameIndex {
+        internal let Source ImmutableArray[FunctionSymbol]
+        internal let ByName Dictionary[string, ImmutableArray[FunctionSymbol]]
+
+        internal init(
+            source ImmutableArray[FunctionSymbol],
+            byName Dictionary[string, ImmutableArray[FunctionSymbol]]
+        ) {
+            Source = source
+            ByName = byName
+        }
+    }
+
+    private var instanceMethodsIndex MethodNameIndex?
+    private var staticMethodsIndex MethodNameIndex?
+
+    private func LookupMethodsByName(
+        source ImmutableArray[FunctionSymbol],
+        ref cache MethodNameIndex?,
+        name string
+    ) ImmutableArray[FunctionSymbol] {
+        if source.IsDefaultOrEmpty {
+            return ImmutableArray[FunctionSymbol].Empty
+        }
+        if source.Length <= 4 {
+            var first FunctionSymbol? = nil
+            var builder ImmutableArray[FunctionSymbol].Builder? = nil
+            for var i = 0; i < source.Length; i++ {
+                let m = source[i]
+                if m.Name == name {
+                    if first == nil {
+                        first = m
+                    } else {
+                        if builder == nil {
+                            builder = ImmutableArray.CreateBuilder[FunctionSymbol](2)
+                            builder.Add(first)
+                        }
+                        builder.Add(m)
+                    }
+                }
+            }
+            if builder != nil {
+                return builder.ToImmutable()
+            }
+            return if first != nil {
+                ImmutableArray.Create(first)
+            } else {
+                ImmutableArray[FunctionSymbol].Empty
+            }
+        }
+        let cached = Volatile.Read(&cache)
+        var resolved MethodNameIndex
+        if cached != nil && cached.Source.Equals(source) {
+            resolved = cached
+        } else {
+            let grouped = Dictionary[string, List[FunctionSymbol]](StringComparer.Ordinal)
+            for var i = 0; i < source.Length; i++ {
+                let m = source[i]
+                if !grouped.TryGetValue(m.Name, out var list) {
+                    list = List[FunctionSymbol](1)
+                    grouped.Add(m.Name, list)
+                }
+                list.Add(m)
+            }
+            let byName = Dictionary[string, ImmutableArray[FunctionSymbol]](grouped.Count, StringComparer.Ordinal)
+            for pair in grouped {
+                byName.Add(pair.Key, pair.Value.ToImmutableArray())
+            }
+            resolved = MethodNameIndex(source, byName)
+            Volatile.Write(&cache, resolved)
+        }
+        return if resolved.ByName.TryGetValue(name, out var found) {
+            found
+        } else {
+            ImmutableArray[FunctionSymbol].Empty
+        }
+    }
+
     /// ADR-0063: returns every instance method whose name equals [`name`](paramref) (the overload set).
     /// @param name The method name.
     /// @returns The overload set; empty if none.
     func GetMethods(name string) ImmutableArray[FunctionSymbol] {
-        let builder = ImmutableArray.CreateBuilder[FunctionSymbol]()
-        for m in GetDeclaredInstanceMethods() {
+        if (!IsData && !IsInline) || ClrType != nil {
+            return LookupMethodsByName(Methods, &instanceMethodsIndex, name)
+        }
+        let declared = GetDeclaredInstanceMethods()
+        var first FunctionSymbol? = nil
+        var builder ImmutableArray[FunctionSymbol].Builder? = nil
+        for var i = 0; i < declared.Length; i++ {
+            let m = declared[i]
             if m.Name == name {
-                builder.Add(m)
+                if first == nil {
+                    first = m
+                } else {
+                    if builder == nil {
+                        builder = ImmutableArray.CreateBuilder[FunctionSymbol](2)
+                        builder.Add(first)
+                    }
+                    builder.Add(m)
+                }
             }
         }
-        return builder.ToImmutable()
+        if builder != nil {
+            return builder.ToImmutable()
+        }
+        return if first != nil {
+            ImmutableArray.Create(first)
+        } else {
+            ImmutableArray[FunctionSymbol].Empty
+        }
     }
 
     /// ADR-0063: returns every method named [`name`](paramref) visible on this
@@ -1931,18 +2031,11 @@ class StructSymbol : TypeSymbol {
     /// set).
     /// @param name The method name.
     /// @returns The overload set; empty if none.
-    func GetStaticMethods(name string) ImmutableArray[FunctionSymbol] {
-        if StaticMethods.IsDefaultOrEmpty {
-            return ImmutableArray[FunctionSymbol].Empty
-        }
-        let builder = ImmutableArray.CreateBuilder[FunctionSymbol]()
-        for m in StaticMethods {
-            if m.Name == name {
-                builder.Add(m)
-            }
-        }
-        return builder.ToImmutable()
-    }
+    func GetStaticMethods(name string) ImmutableArray[FunctionSymbol] -> LookupMethodsByName(
+        StaticMethods,
+        &staticMethodsIndex,
+        name
+    )
 
     /// Tries to find a field by name.
     /// @param name The field name.
@@ -2174,13 +2267,40 @@ class StructSymbol : TypeSymbol {
     /// independently missed by a sibling copy again.
     /// Constructed ancestors are visited by definition because generic cycles can expand arguments indefinitely.
     /// @returns This class and its ancestors, most-derived first.
+    private class HierarchySnapshot {
+        internal let Version int64
+        internal let Hierarchy List[StructSymbol]
+
+        internal init(version int64, hierarchy List[StructSymbol]) {
+            Version = version
+            Hierarchy = hierarchy
+        }
+    }
+
+    private var cachedHierarchy HierarchySnapshot?
+
     internal func GetHierarchy() List[StructSymbol] {
-        let hierarchy = List[StructSymbol]()
-        let visited = HashSet[StructSymbol]()
-        var current StructSymbol? = this
-        while current != nil && visited.Add(current.Definition ?? current) {
-            hierarchy.Add(current)
-            current = current.BaseClass
+        let version = Volatile.Read(&baseClassMutationVersion)
+        let cached = Volatile.Read(&cachedHierarchy)
+        if cached != nil && cached.Version == version {
+            return cached.Hierarchy
+        }
+        let firstBase = BaseClass
+        var hierarchy List[StructSymbol]
+        if firstBase == nil {
+            hierarchy = List[StructSymbol](1)
+            hierarchy.Add(this)
+        } else {
+            hierarchy = List[StructSymbol](2)
+            let visited = HashSet[StructSymbol]()
+            var current StructSymbol? = this
+            while current != nil && visited.Add(current.Definition ?? current) {
+                hierarchy.Add(current)
+                current = current.BaseClass
+            }
+        }
+        if Volatile.Read(&baseClassMutationVersion) == version {
+            Volatile.Write(&cachedHierarchy, HierarchySnapshot(version, hierarchy))
         }
         return hierarchy
     }
@@ -2536,6 +2656,8 @@ class StructSymbol : TypeSymbol {
     }
 
     shared {
+        private var baseClassMutationVersion int64 = 0
+
         private let ConstructedCache ConcurrentDictionary[
             (Def StructSymbol, ArgsKey TypeArgsKey),
             StructSymbol

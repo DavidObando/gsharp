@@ -21,6 +21,8 @@ class GsgenArgs {
         CsFiles = List[string]()
         AdditionalFiles = List[AdditionalFileSpec]()
         GlobalOptions = Dictionary[string, string](StringComparer.OrdinalIgnoreCase)
+        MaxWorkers = 1
+        WorkerMemoryBudgetMiB = 1024
     }
 
     /// Gets the G# source files (`/gs:`), required except for existing-manifest cleanup without generators or C#.
@@ -74,6 +76,12 @@ class GsgenArgs {
     /// Gets or sets the optional manifest path (`/manifest:`) that receives the newline-separated
     /// generated-file list.
     prop ManifestPath string
+
+    /// Gets or sets the maximum number of concurrent workers (`--workers:<n>`).
+    prop MaxWorkers int32
+
+    /// Gets or sets the concurrent workspace memory budget in MiB (`--worker-memory-mib:<n>`).
+    prop WorkerMemoryBudgetMiB int32
 
     /// Validates that the required flags are present, throwing an
     /// (cref:ArgumentException) (surfaced by the caller as a
@@ -167,6 +175,20 @@ class GsgenArgs {
                     parsed.RootNamespace = ns!!
                 } else if TryMatch(arg, "/manifest:", out var manifest) {
                     parsed.ManifestPath = manifest!!
+                } else if TryMatch(arg, "--workers:", out var workersText) {
+                    if !int32.TryParse(workersText, out var workers) || workers < 1 || workers > 32 {
+                        throw ArgumentException(
+                            "Invalid --workers value '$workersText'; expected an integer from 1 to 32."
+                        )
+                    }
+                    parsed.MaxWorkers = workers
+                } else if TryMatch(arg, "--worker-memory-mib:", out var memoryText) {
+                    if !int32.TryParse(memoryText, out var memoryMiB) || memoryMiB < 256 {
+                        throw ArgumentException(
+                            "Invalid --worker-memory-mib value '$memoryText'; expected an integer of at least 256."
+                        )
+                    }
+                    parsed.WorkerMemoryBudgetMiB = memoryMiB
                 } else {
                     notes?.Add("ignoring unrecognized argument '$arg'")
                 }

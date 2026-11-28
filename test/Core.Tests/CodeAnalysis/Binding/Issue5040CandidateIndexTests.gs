@@ -158,4 +158,48 @@ namespace Extensions5040 {
         resolver.CurrentAssemblyName = "Other5040"
         Assert.Empty(lookup.CollectImportedExtensionMethods("Hidden"))
     }
+
+    @Fact
+    func QualifiedAndExplicitSourceAliasLookups_DoNotScanUnrelatedAliases_AndRespectShadowing() {
+        let declarations = Binder.BindGlobalScope(nil, ImmutableArray.Create(SyntaxTree.Parse(`package Pkg
+class Outer { class Inner {} }
+class Target {}
+`)))
+        Assert.Empty(declarations.Diagnostics)
+        let target = declarations.Structs.Single((s StructSymbol) -> s.Name == "Target")
+        let inner = declarations.Structs.Single((s StructSymbol) -> s.Name == "Inner")
+        let parent = BoundScope(nil)
+        for var i = 0; i < 1000; i++ {
+            Assert.True(parent.TryDeclareTypeAlias("Unrelated$i", TypeSymbol.Int32, "Noise"))
+        }
+        Assert.True(parent.TryDeclareTypeAlias("Target", target))
+        Assert.True(parent.TryDeclareTypeAlias("Outer.Inner", inner))
+        Assert.True(parent.TryDeclareTypeAlias("AliasLeaf", TypeSymbol.String, "Pkg"))
+        Assert.True(parent.TryImport(ImportSymbol("SysObj", "System.Object", declaration: nil)))
+        Assert.True(parent.TryImport(ImportSymbol("SrcTarget", "Pkg.Target", declaration: nil)))
+
+        using let measurements = CompilationMeasurements.Start("test")
+        Assert.False(parent.TryLookupQualifiedSourceType("System.Collections.Generic.List", 1, out _))
+        Assert.False(parent.TryResolveExplicitSourceTypeAlias("SysObj", 0, out _))
+        Assert.Equal(0L, measurements.GetCounter("alias.qualified-candidate-visits"))
+
+        Assert.True(parent.TryLookupQualifiedSourceType("Pkg.Target", 0, out var foundTarget))
+        Assert.Same(target, foundTarget)
+        Assert.True(parent.TryLookupQualifiedSourceType("Pkg.Outer.Inner", 0, out var foundInner))
+        Assert.Same(inner, foundInner)
+        Assert.True(parent.TryLookupQualifiedSourceType("Pkg.AliasLeaf", 0, out var foundAlias))
+        Assert.Same(TypeSymbol.String, foundAlias)
+        Assert.True(parent.TryResolveExplicitSourceTypeAlias("SrcTarget", 0, out var resolvedImport))
+        Assert.Same(target, resolvedImport)
+        Assert.InRange(measurements.GetCounter("alias.qualified-candidate-visits"), 1L, 6L)
+
+        let child = BoundScope(parent)
+        let otherPkg = StructSymbol("Target", ImmutableArray[FieldSymbol].Empty, Accessibility.Public, nil, "Pkg2")
+        Assert.True(child.TryDeclareTypeAlias("Target", otherPkg))
+        Assert.True(child.TryLookupQualifiedSourceType("Pkg2.Target", 0, out var childTarget))
+        Assert.Same(otherPkg, childTarget)
+        Assert.True(child.TryLookupQualifiedSourceType("Pkg.Target", 0, out var inheritedTarget))
+        Assert.Same(target, inheritedTarget)
+        Assert.False(parent.TryLookupQualifiedSourceType("Pkg2.Target", 0, out _))
+    }
 }

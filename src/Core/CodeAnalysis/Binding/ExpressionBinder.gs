@@ -694,7 +694,11 @@ internal partial class ExpressionBinder {
         for var i = expressionNarrowingFrames.Count - 1; i >= 0; i-- {
             let entry = expressionNarrowingFrames[i]
             if IsExpressionFrameActive(entry) {
-                return HashSet[VariableSymbol](entry.Aliases)
+                return if entry.Aliases.Count == 0 {
+                    emptyCallableAliases
+                } else {
+                    HashSet[VariableSymbol](entry.Aliases)
+                }
             }
         }
         return getCallableAliases()
@@ -1038,11 +1042,12 @@ internal partial class ExpressionBinder {
         if !HasActiveExpressionNarrowings() {
             return
         }
+        let hasActiveState = HasActiveNarrowingEntriesOrAliases()
         if !forceFullSubtree {
-            if processedExpressionEffects.Contains(bound) {
+            if processedExpressionEffects.Count > 0 && processedExpressionEffects.Contains(bound) {
                 return
             }
-            if IsPureExpressionWithProcessedChildren(bound) {
+            if hasActiveState && IsPureExpressionWithProcessedChildren(bound) {
                 processedExpressionEffects.Add(bound)
                 expressionExitAliases[bound] = GetCurrentExpressionCallableAliases()
                 return
@@ -1064,8 +1069,10 @@ internal partial class ExpressionBinder {
             }
         }
         if activeCount == 0 {
-            processedExpressionEffects.Add(bound)
-            expressionExitAliases[bound] = GetCurrentExpressionCallableAliases()
+            if hasActiveState {
+                processedExpressionEffects.Add(bound)
+                expressionExitAliases[bound] = GetCurrentExpressionCallableAliases()
+            }
             return
         }
         var seenActive = 0
@@ -1162,16 +1169,16 @@ internal partial class ExpressionBinder {
             return
         }
         if IsPureConversionWrapper(original, converted) {
-            if processedExpressionEffects.Contains(original) {
+            if processedExpressionEffects.Count > 0 && processedExpressionEffects.Contains(original) {
                 processedExpressionEffects.Add(converted)
             }
-            if expressionExitAliases.TryGetValue(original, out var origAliases) {
+            if expressionExitAliases.Count > 0 && expressionExitAliases.TryGetValue(original, out var origAliases) {
                 expressionExitAliases[converted] = origAliases
             }
-            if expressionExitSteps.TryGetValue(original, out var origStep) {
+            if expressionExitSteps.Count > 0 && expressionExitSteps.TryGetValue(original, out var origStep) {
                 expressionExitSteps[converted] = origStep
             }
-            if expressionExitSnapshots.TryGetValue(original, out var origSnap) {
+            if expressionExitSnapshots.Count > 0 && expressionExitSnapshots.TryGetValue(original, out var origSnap) {
                 expressionExitSnapshots[converted] = origSnap
             }
             return

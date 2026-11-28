@@ -7675,172 +7675,111 @@ partial class Binder {
             let diagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
             let nativeBinder = Binder(parentScope, function: nil)
             RegisterNativeProtocolOperations(globalScope, parentScope)
-            nativeBinder.CheckExplicitNativeProtocolConformance(globalScope.Structs)
-            for member in GetDeclaredBodyFunctions(globalScope) {
-                let function = member.Function
-                if function.Declaration?.Body != nil && HasInferredRichAnonymousReturn(function, parentScope) {
-                    functionBodies[function] = BindDeclaredFunctionBody(
-                        parentScope,
-                        function,
-                        member.Owner,
-                        diagnostics
-                    )
+            NativeProtocolSafety.BeginMemo()
+            try {
+                nativeBinder.CheckExplicitNativeProtocolConformance(globalScope.Structs)
+                for member in GetDeclaredBodyFunctions(globalScope) {
+                    let function = member.Function
+                    if function.Declaration?.Body != nil && HasInferredRichAnonymousReturn(function, parentScope) {
+                        functionBodies[function] = BindDeclaredFunctionBody(
+                            parentScope,
+                            function,
+                            member.Owner,
+                            diagnostics
+                        )
+                    }
                 }
-            }
-            // Declarations, field initializers, and rich inferred returns are complete.
-            // Workers cannot reach synthesis registries; dependent bodies retain their established order.
-            let independentBodies = BindIndependentBodies(globalScope, parentScope, functionBodies, workBudget)
-            for function in globalScope.Functions {
-                if functionBodies.ContainsKey(function) {
-                    continue
-                }
-                if independentBodies.TryGetValue(function, out var independent) {
-                    functionBodies.Add(function, independent.Body)
-                    AppendBodyDiagnostics(diagnostics, independent.Diagnostics, function)
-                    continue
-                }
-                // ADR-0086 / issue #727: P/Invoke functions have no managed
-                // body — the binder skips body binding and the emitter writes
-                // a PinvokeImpl method with an ImplMap row instead. We still
-                // register the function in functionBodies (with an empty
-                // synthetic block) so the emitter's per-package method-row
-                // planner produces a MethodDef handle for it.
-                // Issue #6116: bodyless non-P/Invoke top-level functions also
-                // skip body binding because declaration binding already
-                // reported GS0325.
-                if function.IsPInvoke || function.Declaration?.Body == nil {
+                // Declarations, field initializers, and rich inferred returns are complete.
+                // Workers cannot reach synthesis registries; dependent bodies retain their established order.
+                let independentBodies = BindIndependentBodies(globalScope, parentScope, functionBodies, workBudget)
+                for function in globalScope.Functions {
+                    if functionBodies.ContainsKey(function) {
+                        continue
+                    }
+                    if independentBodies.TryGetValue(function, out var independent) {
+                        functionBodies.Add(function, independent.Body)
+                        AppendBodyDiagnostics(diagnostics, independent.Diagnostics, function)
+                        continue
+                    }
+                    // ADR-0086 / issue #727: P/Invoke functions have no managed
+                    // body — the binder skips body binding and the emitter writes
+                    // a PinvokeImpl method with an ImplMap row instead. We still
+                    // register the function in functionBodies (with an empty
+                    // synthetic block) so the emitter's per-package method-row
+                    // planner produces a MethodDef handle for it.
+                    // Issue #6116: bodyless non-P/Invoke top-level functions also
+                    // skip body binding because declaration binding already
+                    // reported GS0325.
+                    if function.IsPInvoke || function.Declaration?.Body == nil {
+                        functionBodies.Add(
+                            function,
+                            BoundBlockStatement(function.Declaration, ImmutableArray[BoundStatement].Empty)
+                        )
+                        continue
+                    }
                     functionBodies.Add(
                         function,
-                        BoundBlockStatement(function.Declaration, ImmutableArray[BoundStatement].Empty)
+                        BindDeclaredFunctionBody(parentScope, function, owner: nil, diagnostics)
                     )
-                    continue
                 }
-                functionBodies.Add(function, BindDeclaredFunctionBody(parentScope, function, owner: nil, diagnostics))
-            }
-            // Phase 3.B.3 sub-step 2b: bind class method bodies. Methods are not
-            // in globalScope.Functions (they're addressed via the dot operator),
-            // so we walk Structs explicitly here. globalScope is this method's
-            // own non-nullable parameter, never reassigned above.
-            for kv in parentScope.GetLatestRichAnonymousObjectPlans() {
-                globalScope.LatestRichAnonymousObjectPlans[kv.Key] = kv.Value
-            }
-            for structSym in globalScope.Structs {
-                if structSym.Methods.IsDefaultOrEmpty {
-                    continue
+                // Phase 3.B.3 sub-step 2b: bind class method bodies. Methods are not
+                // in globalScope.Functions (they're addressed via the dot operator),
+                // so we walk Structs explicitly here. globalScope is this method's
+                // own non-nullable parameter, never reassigned above.
+                for kv in parentScope.GetLatestRichAnonymousObjectPlans() {
+                    globalScope.LatestRichAnonymousObjectPlans[kv.Key] = kv.Value
                 }
-                for method in structSym.Methods {
-                    if functionBodies.ContainsKey(method) {
+                for structSym in globalScope.Structs {
+                    if structSym.Methods.IsDefaultOrEmpty {
                         continue
                     }
-                    if independentBodies.TryGetValue(method, out var independent) {
-                        functionBodies.Add(method, independent.Body)
-                        AppendBodyDiagnostics(diagnostics, independent.Diagnostics, method)
-                        continue
-                    }
-                    if parentScope.GetLatestRichAnonymousObjectPlans().TryGetValue(structSym, out var richPlan) &&
-                        richPlan.MethodBodies.TryGetValue(method, out var richBody) {
-                        functionBodies[method] = richBody
-                        continue
-                    }
-                    // Issue #987: abstract methods (a no-body `open func F() R;`)
-                    // have no managed body — register an empty synthetic block so
-                    // the emitter still mints a MethodDef handle (it writes an
-                    // abstract virtual slot with no IL body) and skip body binding,
-                    // which would otherwise dereference the null `Declaration.Body`
-                    // and crash with GS9998 (the original ICE in issue #987).
-                    // Issue #6116: bodyless non-abstract instance methods also
-                    // skip body binding after declaration binding reports GS0325.
-                    if method.IsAbstract || method.Declaration?.Body == nil {
+                    for method in structSym.Methods {
+                        if functionBodies.ContainsKey(method) {
+                            continue
+                        }
+                        if independentBodies.TryGetValue(method, out var independent) {
+                            functionBodies.Add(method, independent.Body)
+                            AppendBodyDiagnostics(diagnostics, independent.Diagnostics, method)
+                            continue
+                        }
+                        if parentScope.GetLatestRichAnonymousObjectPlans().TryGetValue(structSym, out var richPlan) &&
+                            richPlan.MethodBodies.TryGetValue(method, out var richBody) {
+                            functionBodies[method] = richBody
+                            continue
+                        }
+                        // Issue #987: abstract methods (a no-body `open func F() R;`)
+                        // have no managed body — register an empty synthetic block so
+                        // the emitter still mints a MethodDef handle (it writes an
+                        // abstract virtual slot with no IL body) and skip body binding,
+                        // which would otherwise dereference the null `Declaration.Body`
+                        // and crash with GS9998 (the original ICE in issue #987).
+                        // Issue #6116: bodyless non-abstract instance methods also
+                        // skip body binding after declaration binding reports GS0325.
+                        if method.IsAbstract || method.Declaration?.Body == nil {
+                            functionBodies.Add(
+                                method,
+                                BoundBlockStatement(method.Declaration, ImmutableArray[BoundStatement].Empty)
+                            )
+                            continue
+                        }
                         functionBodies.Add(
                             method,
-                            BoundBlockStatement(method.Declaration, ImmutableArray[BoundStatement].Empty)
-                        )
-                        continue
-                    }
-                    functionBodies.Add(method, BindDeclaredFunctionBody(parentScope, method, structSym, diagnostics))
-                }
-            }
-            // ADR-0085 / issue #726: bind default-interface-method bodies. An
-            // interface method whose declaration carries a non-null Body is a
-            // DIM; bind it through the same pipeline as a class method so the
-            // resulting BoundBlockStatement is registered in functionBodies
-            // (interpreter + emit both look it up by FunctionSymbol). Abstract
-            // interface methods (no body) are skipped — they remain abstract
-            // MethodDef rows in metadata and have no entry in functionBodies.
-            for ifaceSym in globalScope.Interfaces {
-                if ifaceSym.Methods.IsDefaultOrEmpty {
-                    continue
-                }
-                for method in ifaceSym.Methods {
-                    if method?.Declaration?.Body == nil {
-                        continue
-                    }
-                    if functionBodies.ContainsKey(method) {
-                        continue
-                    }
-                    BindInterfaceMethodBody(parentScope, method, functionBodies, diagnostics)
-                }
-            }
-            // ADR-0089 / issue #755: bind default bodies on static-virtual
-            // interface methods. The shape mirrors the DIM loop above but
-            // walks StaticMethods. Abstract static-virtuals (no body) skip
-            // body binding and leave only the abstract MethodDef row.
-            for ifaceSym in globalScope.Interfaces {
-                if ifaceSym.StaticMethods.IsDefaultOrEmpty {
-                    continue
-                }
-                for method in ifaceSym.StaticMethods {
-                    if method?.Declaration?.Body == nil {
-                        continue
-                    }
-                    if functionBodies.ContainsKey(method) {
-                        continue
-                    }
-                    BindInterfaceMethodBody(parentScope, method, functionBodies, diagnostics)
-                }
-            }
-            // Issue #1030 / #2293: bind default bodies on interface *property*
-            // accessors (get_/set_), both static-virtual and ordinary instance
-            // properties. This mirrors the default-interface-method loop above: a
-            // default-bodied accessor (arrow `->` or block body) is a
-            // non-abstract Virtual slot whose lowered body is registered in
-            // functionBodies keyed by the accessor FunctionSymbol. Abstract
-            // accessors (no body) are skipped and remain abstract MethodDef rows.
-            for ifaceSym in globalScope.Interfaces {
-                if ifaceSym.Properties.IsDefaultOrEmpty {
-                    continue
-                }
-                for prop in ifaceSym.Properties {
-                    if prop.GetterSymbol != nil && prop.GetterBodySyntax != nil {
-                        BindInterfaceAccessorBody(
-                            parentScope,
-                            prop.GetterSymbol!!,
-                            prop.GetterBodySyntax!!,
-                            functionBodies,
-                            diagnostics,
-                            requireAllPathsReturn: true
-                        )
-                    }
-                    if prop.SetterSymbol != nil && prop.SetterBodySyntax != nil {
-                        BindInterfaceAccessorBody(
-                            parentScope,
-                            prop.SetterSymbol!!,
-                            prop.SetterBodySyntax!!,
-                            functionBodies,
-                            diagnostics,
-                            requireAllPathsReturn: false
+                            BindDeclaredFunctionBody(parentScope, method, structSym, diagnostics)
                         )
                     }
                 }
-            }
-            // ADR-0090 / issue #756: bind bodies on private interface helper
-            // methods (both instance and static). Private helpers are required
-            // to carry a body (GS0335 fires when the body is omitted), so a
-            // missing body here is an already-diagnosed surface error — we
-            // simply skip it rather than re-diagnose.
-            for ifaceSym in globalScope.Interfaces {
-                if !ifaceSym.PrivateMethods.IsDefaultOrEmpty {
-                    for method in ifaceSym.PrivateMethods {
+                // ADR-0085 / issue #726: bind default-interface-method bodies. An
+                // interface method whose declaration carries a non-null Body is a
+                // DIM; bind it through the same pipeline as a class method so the
+                // resulting BoundBlockStatement is registered in functionBodies
+                // (interpreter + emit both look it up by FunctionSymbol). Abstract
+                // interface methods (no body) are skipped — they remain abstract
+                // MethodDef rows in metadata and have no entry in functionBodies.
+                for ifaceSym in globalScope.Interfaces {
+                    if ifaceSym.Methods.IsDefaultOrEmpty {
+                        continue
+                    }
+                    for method in ifaceSym.Methods {
                         if method?.Declaration?.Body == nil {
                             continue
                         }
@@ -7850,8 +7789,15 @@ partial class Binder {
                         BindInterfaceMethodBody(parentScope, method, functionBodies, diagnostics)
                     }
                 }
-                if !ifaceSym.StaticPrivateMethods.IsDefaultOrEmpty {
-                    for method in ifaceSym.StaticPrivateMethods {
+                // ADR-0089 / issue #755: bind default bodies on static-virtual
+                // interface methods. The shape mirrors the DIM loop above but
+                // walks StaticMethods. Abstract static-virtuals (no body) skip
+                // body binding and leave only the abstract MethodDef row.
+                for ifaceSym in globalScope.Interfaces {
+                    if ifaceSym.StaticMethods.IsDefaultOrEmpty {
+                        continue
+                    }
+                    for method in ifaceSym.StaticMethods {
                         if method?.Declaration?.Body == nil {
                             continue
                         }
@@ -7861,62 +7807,196 @@ partial class Binder {
                         BindInterfaceMethodBody(parentScope, method, functionBodies, diagnostics)
                     }
                 }
-            }
-            // Issue #306: bind standalone user-defined constructor bodies. Like
-            // instance methods, the constructor body sees `this`, the constructor
-            // parameters, and the aggregate's fields (via bare names). The body is keyed
-            // in functionBodies by the constructor's underlying FunctionSymbol.
-            // ADR-0063 §9 / issue #2766: an aggregate may declare multiple init(...) constructors; each
-            // body is bound independently.
-            for structSym in globalScope.Structs {
-                if structSym.ExplicitConstructors.IsDefaultOrEmpty {
-                    continue
-                }
-                for ctor in structSym.ExplicitConstructors {
-                    // ADR-0065 §5: skip synthesized primary-ctor symbols; the
-                    // emitter materializes their field-assignment body directly.
-                    let ctorDeclaration ConstructorDeclarationSyntax? = ctor.Declaration
-                    if ctor.IsSynthesizedFromPrimaryConstructor || ctorDeclaration == nil {
+                // Issue #1030 / #2293: bind default bodies on interface *property*
+                // accessors (get_/set_), both static-virtual and ordinary instance
+                // properties. This mirrors the default-interface-method loop above: a
+                // default-bodied accessor (arrow `->` or block body) is a
+                // non-abstract Virtual slot whose lowered body is registered in
+                // functionBodies keyed by the accessor FunctionSymbol. Abstract
+                // accessors (no body) are skipped and remain abstract MethodDef rows.
+                for ifaceSym in globalScope.Interfaces {
+                    if ifaceSym.Properties.IsDefaultOrEmpty {
                         continue
                     }
-                    let ctorLoweredBody = BindBodyWithCache(
+                    for prop in ifaceSym.Properties {
+                        if prop.GetterSymbol != nil && prop.GetterBodySyntax != nil {
+                            BindInterfaceAccessorBody(
+                                parentScope,
+                                prop.GetterSymbol!!,
+                                prop.GetterBodySyntax!!,
+                                functionBodies,
+                                diagnostics,
+                                requireAllPathsReturn: true
+                            )
+                        }
+                        if prop.SetterSymbol != nil && prop.SetterBodySyntax != nil {
+                            BindInterfaceAccessorBody(
+                                parentScope,
+                                prop.SetterSymbol!!,
+                                prop.SetterBodySyntax!!,
+                                functionBodies,
+                                diagnostics,
+                                requireAllPathsReturn: false
+                            )
+                        }
+                    }
+                }
+                // ADR-0090 / issue #756: bind bodies on private interface helper
+                // methods (both instance and static). Private helpers are required
+                // to carry a body (GS0335 fires when the body is omitted), so a
+                // missing body here is an already-diagnosed surface error — we
+                // simply skip it rather than re-diagnose.
+                for ifaceSym in globalScope.Interfaces {
+                    if !ifaceSym.PrivateMethods.IsDefaultOrEmpty {
+                        for method in ifaceSym.PrivateMethods {
+                            if method?.Declaration?.Body == nil {
+                                continue
+                            }
+                            if functionBodies.ContainsKey(method) {
+                                continue
+                            }
+                            BindInterfaceMethodBody(parentScope, method, functionBodies, diagnostics)
+                        }
+                    }
+                    if !ifaceSym.StaticPrivateMethods.IsDefaultOrEmpty {
+                        for method in ifaceSym.StaticPrivateMethods {
+                            if method?.Declaration?.Body == nil {
+                                continue
+                            }
+                            if functionBodies.ContainsKey(method) {
+                                continue
+                            }
+                            BindInterfaceMethodBody(parentScope, method, functionBodies, diagnostics)
+                        }
+                    }
+                }
+                // Issue #306: bind standalone user-defined constructor bodies. Like
+                // instance methods, the constructor body sees `this`, the constructor
+                // parameters, and the aggregate's fields (via bare names). The body is keyed
+                // in functionBodies by the constructor's underlying FunctionSymbol.
+                // ADR-0063 §9 / issue #2766: an aggregate may declare multiple init(...) constructors; each
+                // body is bound independently.
+                for structSym in globalScope.Structs {
+                    if structSym.ExplicitConstructors.IsDefaultOrEmpty {
+                        continue
+                    }
+                    for ctor in structSym.ExplicitConstructors {
+                        // ADR-0065 §5: skip synthesized primary-ctor symbols; the
+                        // emitter materializes their field-assignment body directly.
+                        let ctorDeclaration ConstructorDeclarationSyntax? = ctor.Declaration
+                        if ctor.IsSynthesizedFromPrimaryConstructor || ctorDeclaration == nil {
+                            continue
+                        }
+                        let ctorLoweredBody = BindBodyWithCache(
+                            parentScope,
+                            structSym.PackageName,
+                            ctor.Function,
+                            ctorDeclaration.Body,
+                            ctorDeclaration.Body,
+                            structSym,
+                            allPathsReturnLocation: nil,
+                            ctor,
+                            diagnostics
+                        )
+                        functionBodies.Add(ctor.Function, ctorLoweredBody)
+                    }
+                }
+                // ADR-0068 / issue #698: bind class destructor (`deinit { … }`) bodies.
+                // The body sees `this` and the class's fields (via bare names) — just
+                // like an instance-method or constructor body. The emitter wraps the
+                // bound body in `try { … } finally { base.Finalize(); }` directly in
+                // IL, so we do not synthesize the wrapper here.
+                for structSym in globalScope.Structs {
+                    let deinit DeinitSymbol? = structSym.Deinitializer
+                    if deinit == nil || deinit.Declaration == nil {
+                        continue
+                    }
+                    BindStructMemberBody(
                         parentScope,
-                        structSym.PackageName,
-                        ctor.Function,
-                        ctorDeclaration.Body,
-                        ctorDeclaration.Body,
+                        deinit.Function,
+                        deinit.Declaration.Body,
                         structSym,
-                        allPathsReturnLocation: nil,
-                        ctor,
+                        functionBodies,
                         diagnostics
                     )
-                    functionBodies.Add(ctor.Function, ctorLoweredBody)
                 }
-            }
-            // ADR-0068 / issue #698: bind class destructor (`deinit { … }`) bodies.
-            // The body sees `this` and the class's fields (via bare names) — just
-            // like an instance-method or constructor body. The emitter wraps the
-            // bound body in `try { … } finally { base.Finalize(); }` directly in
-            // IL, so we do not synthesize the wrapper here.
-            for structSym in globalScope.Structs {
-                let deinit DeinitSymbol? = structSym.Deinitializer
-                if deinit == nil || deinit.Declaration == nil {
-                    continue
+                // ADR-0051: bind computed property accessor bodies. These are analogous
+                // to method bodies but hang off PropertySymbol.GetterSymbol/SetterSymbol.
+                for structSym in globalScope.Structs {
+                    if !structSym.Properties.IsDefaultOrEmpty {
+                        for prop in structSym.Properties {
+                            if prop.IsAutoProperty {
+                                continue
+                            }
+                            if prop.GetterSymbol != nil && prop.GetterBodySyntax != nil {
+                                BindStructMemberBody(
+                                    parentScope,
+                                    prop.GetterSymbol!!,
+                                    prop.GetterBodySyntax!!,
+                                    structSym,
+                                    functionBodies,
+                                    diagnostics,
+                                    prop.GetterBodySyntax!!.OpenBraceToken.Location
+                                )
+                            }
+                            if prop.SetterSymbol != nil && prop.SetterBodySyntax != nil {
+                                BindStructMemberBody(
+                                    parentScope,
+                                    prop.SetterSymbol!!,
+                                    prop.SetterBodySyntax!!,
+                                    structSym,
+                                    functionBodies,
+                                    diagnostics
+                                )
+                            }
+                        }
+                    }
+                    // ADR-0052: bind explicit event accessor bodies (add/remove/raise).
+                    if !structSym.Events.IsDefaultOrEmpty {
+                        for ev in structSym.Events {
+                            if ev.IsFieldLike {
+                                continue
+                            }
+                            if ev.AddMethodSymbol != nil && ev.AddBodySyntax != nil {
+                                BindStructMemberBody(
+                                    parentScope,
+                                    ev.AddMethodSymbol!!,
+                                    ev.AddBodySyntax!!,
+                                    structSym,
+                                    functionBodies,
+                                    diagnostics
+                                )
+                            }
+                            if ev.RemoveMethodSymbol != nil && ev.RemoveBodySyntax != nil {
+                                BindStructMemberBody(
+                                    parentScope,
+                                    ev.RemoveMethodSymbol!!,
+                                    ev.RemoveBodySyntax!!,
+                                    structSym,
+                                    functionBodies,
+                                    diagnostics
+                                )
+                            }
+                            // Issue #257: bind raise accessor body.
+                            if ev.RaiseMethodSymbol != nil && ev.RaiseBodySyntax != nil {
+                                BindStructMemberBody(
+                                    parentScope,
+                                    ev.RaiseMethodSymbol!!,
+                                    ev.RaiseBodySyntax!!,
+                                    structSym,
+                                    functionBodies,
+                                    diagnostics
+                                )
+                            }
+                        }
+                    }
                 }
-                BindStructMemberBody(
-                    parentScope,
-                    deinit.Function,
-                    deinit.Declaration.Body,
-                    structSym,
-                    functionBodies,
-                    diagnostics
-                )
-            }
-            // ADR-0051: bind computed property accessor bodies. These are analogous
-            // to method bodies but hang off PropertySymbol.GetterSymbol/SetterSymbol.
-            for structSym in globalScope.Structs {
-                if !structSym.Properties.IsDefaultOrEmpty {
-                    for prop in structSym.Properties {
+                // Issue #263: bind static property accessor bodies declared in `shared` blocks.
+                for structSym in globalScope.Structs {
+                    if structSym.StaticProperties.IsDefaultOrEmpty {
+                        continue
+                    }
+                    for prop in structSym.StaticProperties {
                         if prop.IsAutoProperty {
                             continue
                         }
@@ -7943,9 +8023,12 @@ partial class Binder {
                         }
                     }
                 }
-                // ADR-0052: bind explicit event accessor bodies (add/remove/raise).
-                if !structSym.Events.IsDefaultOrEmpty {
-                    for ev in structSym.Events {
+                // Issue #263: bind static event accessor bodies declared in `shared` blocks.
+                for structSym in globalScope.Structs {
+                    if structSym.StaticEvents.IsDefaultOrEmpty {
+                        continue
+                    }
+                    for ev in structSym.StaticEvents {
                         if ev.IsFieldLike {
                             continue
                         }
@@ -7969,7 +8052,7 @@ partial class Binder {
                                 diagnostics
                             )
                         }
-                        // Issue #257: bind raise accessor body.
+                        // Issue #257: bind raise accessor body for static events.
                         if ev.RaiseMethodSymbol != nil && ev.RaiseBodySyntax != nil {
                             BindStructMemberBody(
                                 parentScope,
@@ -7982,311 +8065,239 @@ partial class Binder {
                         }
                     }
                 }
-            }
-            // Issue #263: bind static property accessor bodies declared in `shared` blocks.
-            for structSym in globalScope.Structs {
-                if structSym.StaticProperties.IsDefaultOrEmpty {
-                    continue
-                }
-                for prop in structSym.StaticProperties {
-                    if prop.IsAutoProperty {
+                // ADR-0053 Phase D: bind static method bodies declared in `shared` blocks.
+                for structSym in globalScope.Structs {
+                    if structSym.StaticMethods.IsDefaultOrEmpty {
                         continue
                     }
-                    if prop.GetterSymbol != nil && prop.GetterBodySyntax != nil {
-                        BindStructMemberBody(
-                            parentScope,
-                            prop.GetterSymbol!!,
-                            prop.GetterBodySyntax!!,
-                            structSym,
-                            functionBodies,
-                            diagnostics,
-                            prop.GetterBodySyntax!!.OpenBraceToken.Location
-                        )
-                    }
-                    if prop.SetterSymbol != nil && prop.SetterBodySyntax != nil {
-                        BindStructMemberBody(
-                            parentScope,
-                            prop.SetterSymbol!!,
-                            prop.SetterBodySyntax!!,
-                            structSym,
-                            functionBodies,
-                            diagnostics
-                        )
-                    }
-                }
-            }
-            // Issue #263: bind static event accessor bodies declared in `shared` blocks.
-            for structSym in globalScope.Structs {
-                if structSym.StaticEvents.IsDefaultOrEmpty {
-                    continue
-                }
-                for ev in structSym.StaticEvents {
-                    if ev.IsFieldLike {
-                        continue
-                    }
-                    if ev.AddMethodSymbol != nil && ev.AddBodySyntax != nil {
-                        BindStructMemberBody(
-                            parentScope,
-                            ev.AddMethodSymbol!!,
-                            ev.AddBodySyntax!!,
-                            structSym,
-                            functionBodies,
-                            diagnostics
-                        )
-                    }
-                    if ev.RemoveMethodSymbol != nil && ev.RemoveBodySyntax != nil {
-                        BindStructMemberBody(
-                            parentScope,
-                            ev.RemoveMethodSymbol!!,
-                            ev.RemoveBodySyntax!!,
-                            structSym,
-                            functionBodies,
-                            diagnostics
-                        )
-                    }
-                    // Issue #257: bind raise accessor body for static events.
-                    if ev.RaiseMethodSymbol != nil && ev.RaiseBodySyntax != nil {
-                        BindStructMemberBody(
-                            parentScope,
-                            ev.RaiseMethodSymbol!!,
-                            ev.RaiseBodySyntax!!,
-                            structSym,
-                            functionBodies,
-                            diagnostics
-                        )
+                    for method in structSym.StaticMethods {
+                        if method.Declaration == nil {
+                            continue
+                        }
+                        // Issue #4234: an `@ExtensionOwner`-routed extension function
+                        // (DeclarationBinder.Functions.cs) is added to
+                        // `structSym.StaticMethods` purely so the emitter hosts its
+                        // MethodDef here instead of the package's `<Program>` — it is
+                        // still a genuine top-level declaration, registered (and
+                        // already body-bound, with no `structSym` lowering context,
+                        // which it does not need) through the ordinary
+                        // `globalScope.Functions` loop above via
+                        // `scope.TryDeclareExtensionFunction`. Binding it again here
+                        // would both waste work and throw on the second
+                        // `functionBodies.Add` for the same key.
+                        if method.IsExtension {
+                            continue
+                        }
+                        if functionBodies.ContainsKey(method) {
+                            continue
+                        }
+                        if independentBodies.TryGetValue(method, out var independent) {
+                            functionBodies.Add(method, independent.Body)
+                            AppendBodyDiagnostics(diagnostics, independent.Diagnostics, method)
+                            continue
+                        }
+                        // ADR-0086 / issue #1203: a bodyless `shared`-block method (a
+                        // static `@DllImport` P/Invoke extern) has no managed body to
+                        // bind. Register an empty synthetic block so the emitter still
+                        // mints a MethodDef handle (it routes P/Invokes through the
+                        // ImplMap path and writes no IL body) and skip body binding,
+                        // which would otherwise dereference the null `Declaration.Body`
+                        // and crash with GS9998 (the static-path analogue of issue #987).
+                        if method.Declaration!!.Body == nil {
+                            functionBodies.Add(
+                                method,
+                                BoundBlockStatement(method.Declaration, ImmutableArray[BoundStatement].Empty)
+                            )
+                            continue
+                        }
+                        BindStructMethodBody(parentScope, method, structSym, functionBodies, diagnostics)
                     }
                 }
-            }
-            // ADR-0053 Phase D: bind static method bodies declared in `shared` blocks.
-            for structSym in globalScope.Structs {
-                if structSym.StaticMethods.IsDefaultOrEmpty {
-                    continue
+                // ADR-0140 / issue #2131: bind `shared { init { … } }` static-initializer
+                // blocks. Their statements run in the type's `.cctor` after the
+                // static-field initializers. Bound in a static context whose owner is
+                // the enclosing type so bare static-member names resolve (and are
+                // assignable), then lowered once and stored on the type symbol.
+                for structSym in globalScope.Structs {
+                    BindStaticInitializerBlocks(parentScope, structSym, diagnostics)
                 }
-                for method in structSym.StaticMethods {
-                    if method.Declaration == nil {
-                        continue
-                    }
-                    // Issue #4234: an `@ExtensionOwner`-routed extension function
-                    // (DeclarationBinder.Functions.cs) is added to
-                    // `structSym.StaticMethods` purely so the emitter hosts its
-                    // MethodDef here instead of the package's `<Program>` — it is
-                    // still a genuine top-level declaration, registered (and
-                    // already body-bound, with no `structSym` lowering context,
-                    // which it does not need) through the ordinary
-                    // `globalScope.Functions` loop above via
-                    // `scope.TryDeclareExtensionFunction`. Binding it again here
-                    // would both waste work and throw on the second
-                    // `functionBodies.Add` for the same key.
-                    if method.IsExtension {
-                        continue
-                    }
-                    if functionBodies.ContainsKey(method) {
-                        continue
-                    }
-                    if independentBodies.TryGetValue(method, out var independent) {
-                        functionBodies.Add(method, independent.Body)
-                        AppendBodyDiagnostics(diagnostics, independent.Diagnostics, method)
-                        continue
-                    }
-                    // ADR-0086 / issue #1203: a bodyless `shared`-block method (a
-                    // static `@DllImport` P/Invoke extern) has no managed body to
-                    // bind. Register an empty synthetic block so the emitter still
-                    // mints a MethodDef handle (it routes P/Invokes through the
-                    // ImplMap path and writes no IL body) and skip body binding,
-                    // which would otherwise dereference the null `Declaration.Body`
-                    // and crash with GS9998 (the static-path analogue of issue #987).
-                    if method.Declaration!!.Body == nil {
-                        functionBodies.Add(
-                            method,
-                            BoundBlockStatement(method.Declaration, ImmutableArray[BoundStatement].Empty)
-                        )
-                        continue
-                    }
-                    BindStructMethodBody(parentScope, method, structSym, functionBodies, diagnostics)
+                var statement = Lowerer.Lower(BoundBlockStatement(nil, globalScope.Statements))
+                // If the entry point is the synthesized top-level function, its body is
+                // the lowered top-level statements block. Register it under EntryPoint so
+                // the emitter sees a uniform "Functions[EntryPoint]" view.
+                if globalScope.EntryPoint != nil && globalScope.EntryPoint.Declaration == nil {
+                    functionBodies[globalScope.EntryPoint] = statement
                 }
-            }
-            // ADR-0140 / issue #2131: bind `shared { init { … } }` static-initializer
-            // blocks. Their statements run in the type's `.cctor` after the
-            // static-field initializers. Bound in a static context whose owner is
-            // the enclosing type so bare static-member names resolve (and are
-            // assignable), then lowered once and stored on the type symbol.
-            for structSym in globalScope.Structs {
-                BindStaticInitializerBlocks(parentScope, structSym, diagnostics)
-            }
-            var statement = Lowerer.Lower(BoundBlockStatement(nil, globalScope.Statements))
-            // If the entry point is the synthesized top-level function, its body is
-            // the lowered top-level statements block. Register it under EntryPoint so
-            // the emitter sees a uniform "Functions[EntryPoint]" view.
-            if globalScope.EntryPoint != nil && globalScope.EntryPoint.Declaration == nil {
-                functionBodies[globalScope.EntryPoint] = statement
-            }
-            // #191: surface user-declared top-level var/let/const so the emitter can
-            // round-trip them as CLR static fields on <Program>. Filter out
-            // compiler-synthesized temps (e.g. tuple-destructuring "<>m_..." vars)
-            // by the C#-style "<>" name prefix — those remain local-slot scoped.
-            let globals = globalScope
-                .Variables
-                .OfType[GlobalVariableSymbol]()
-                .Where((g GlobalVariableSymbol) -> !g.Name.StartsWith("<>"))
-                .ToImmutableArray()
-            NativeProtocolOperations.Complete(parentScope, nativeBinder.Diagnostics)
-            globalScope.StructuralAdapters.CollectedProtocolCoverage = NativeProtocolOperations.CaptureCoverage(
-                parentScope.GetStructuralAdapterRegistry()
-            )
-            if parentScope.GetStructuralAdapterRegistry().ProtocolCoverageFailed {
-                nativeBinder.Diagnostics.ReportNativeProtocol(
-                    globalScope.Interfaces.FirstOrDefault()?.Declaration.Location ?? default(TextLocation),
-                    "native insertion coverage did not reach a stable finite closure"
+                // #191: surface user-declared top-level var/let/const so the emitter can
+                // round-trip them as CLR static fields on <Program>. Filter out
+                // compiler-synthesized temps (e.g. tuple-destructuring "<>m_..." vars)
+                // by the C#-style "<>" name prefix — those remain local-slot scoped.
+                let globals = globalScope
+                    .Variables
+                    .OfType[GlobalVariableSymbol]()
+                    .Where((g GlobalVariableSymbol) -> !g.Name.StartsWith("<>"))
+                    .ToImmutableArray()
+                NativeProtocolOperations.Complete(parentScope, nativeBinder.Diagnostics)
+                globalScope.StructuralAdapters.CollectedProtocolCoverage = NativeProtocolOperations.CaptureCoverage(
+                    parentScope.GetStructuralAdapterRegistry()
                 )
-            }
-            diagnostics.AddRange(nativeBinder.Diagnostics)
-            for pair in parentScope.GetStructuralAdapterRegistry().MethodBodies {
-                functionBodies[pair.Key] = pair.Value
-            }
-            // Issue #2224: union the anonymous-class types synthesized while
-            // binding top-level statements (globalScope.AnonymousTypes) with
-            // those synthesized while binding function/method bodies just above
-            // (parentScope's own AnonymousTypeCache — a fresh scope chain
-            // derived from globalScope, so it has its own cache instance) into
-            // BoundProgram.Structs. Everything downstream (TypeDef planning,
-            // field rows, the data-class Equals/GetHashCode/ToString/ctor
-            // synthesizer) drives entirely off BoundProgram.Structs, so no
-            // further emitter changes are needed to give each synthesized shape
-            // a real CLR type.
-            // Issue #5281: the body pass continues the declaration pass's cache, so its symbols
-            // already include globalScope.AnonymousTypes; add each type exactly once, in creation order.
-            let anonymousTypes = List[StructSymbol](globalScope.AnonymousTypes)
-            let seenAnonymous = HashSet[StructSymbol](ReferenceEqualityComparer.Instance)
-            for anonymous in globalScope.AnonymousTypes {
-                seenAnonymous.Add(anonymous)
-            }
-            for anonymous in parentScope.GetAnonymousTypeCache().Symbols {
-                if seenAnonymous.Add(anonymous) {
-                    anonymousTypes.Add(anonymous)
+                if parentScope.GetStructuralAdapterRegistry().ProtocolCoverageFailed {
+                    nativeBinder.Diagnostics.ReportNativeProtocol(
+                        globalScope.Interfaces.FirstOrDefault()?.Declaration.Location ?? default(TextLocation),
+                        "native insertion coverage did not reach a stable finite closure"
+                    )
                 }
-            }
-            let allStructs = globalScope
-                .Structs
-                .AddRange(anonymousTypes)
-                .AddRange(parentScope.GetStructuralAdapterRegistry().Types)
-            // ADR-0169: guarantee a syntax anchor on every dispatchable bound node
-            // the program exposes. Construction sites and the bind dispatchers
-            // anchor most nodes precisely; nodes synthesized during binding or
-            // per-member lowering inherit the nearest anchored ancestor here.
-            for (function, body) in functionBodies {
-                SyntaxAnchoringWalker.Anchor(body, function.Declaration)
-            }
-            // The synthesized top-level block has no syntax of its own; anchor it
-            // (and any synthesized statements inside it) at the first top-level
-            // statement that has one. A program with no top-level statements keeps
-            // the empty synthetic block unanchored — there is nothing to point at.
-            SyntaxAnchoringWalker.Anchor(
-                statement,
-                statement.Statements.FirstOrDefault((s BoundStatement) -> s.Syntax != nil)?.Syntax
-            )
-            // ADR-0174 D4: infer which functions suspend, retype the calls to them,
-            // and complete those calls (implicit await / blocking root bridge).
-            // Runs after every body is bound and anchored, so the fixed point sees
-            // the whole call graph; the entry point's body is one of the bodies.
-            using let analysisPhase = CompilationMeasurements.BeginPhase("bodies.whole-program-analyses")
-            let entryBodyWasTheStatementBlock = globalScope.EntryPoint is {} entryBefore && functionBodies.TryGetValue(
-                entryBefore,
-                out var entryBodyBefore
-            ) &&
-                object.ReferenceEquals(entryBodyBefore, statement)
-            // The root scope already fell back to ReferenceResolver.Default() when
-            // the caller passed none; inference must see the same references the
-            // bodies were bound against, or a references-less compilation would
-            // bind channel operations yet never colour the functions around them.
-            let inferenceBinders = Dictionary[FunctionSymbol, Binder]()
-            SuspensionInference.Run(
-                functionBodies,
-                globalScope.EntryPoint,
-                parentScope.References,
-                diagnostics,
-                (container FunctionSymbol, group BoundMethodGroupExpression) -> {
-                    if !inferenceBinders.TryGetValue(container, out var inferenceBinder) {
-                        inferenceBinder = Binder(parentScope, container)
-                        inferenceBinders.Add(container, inferenceBinder)
+                diagnostics.AddRange(nativeBinder.Diagnostics)
+                for pair in parentScope.GetStructuralAdapterRegistry().MethodBodies {
+                    functionBodies[pair.Key] = pair.Value
+                }
+                // Issue #2224: union the anonymous-class types synthesized while
+                // binding top-level statements (globalScope.AnonymousTypes) with
+                // those synthesized while binding function/method bodies just above
+                // (parentScope's own AnonymousTypeCache — a fresh scope chain
+                // derived from globalScope, so it has its own cache instance) into
+                // BoundProgram.Structs. Everything downstream (TypeDef planning,
+                // field rows, the data-class Equals/GetHashCode/ToString/ctor
+                // synthesizer) drives entirely off BoundProgram.Structs, so no
+                // further emitter changes are needed to give each synthesized shape
+                // a real CLR type.
+                // Issue #5281: the body pass continues the declaration pass's cache, so its symbols
+                // already include globalScope.AnonymousTypes; add each type exactly once, in creation order.
+                let anonymousTypes = List[StructSymbol](globalScope.AnonymousTypes)
+                let seenAnonymous = HashSet[StructSymbol](ReferenceEqualityComparer.Instance)
+                for anonymous in globalScope.AnonymousTypes {
+                    seenAnonymous.Add(anonymous)
+                }
+                for anonymous in parentScope.GetAnonymousTypeCache().Symbols {
+                    if seenAnonymous.Add(anonymous) {
+                        anonymousTypes.Add(anonymous)
                     }
-                    return inferenceBinder.Lambdas.CreateUserMethodGroupAdapter(group)
-                },
-                allStructs,
-                globalScope.Interfaces
-            )
-            let orderedFunctions = BoundProgramOrder.SortFunctions(functionBodies.ToImmutable())
-            // ADR-0174 D10 / GS0562: batching a rendezvous channel is correct and
-            // pointless. Reported here, over the bound bodies, because the question
-            // is about the receiver's declaration rather than the call.
-            RendezvousBatchAnalyzer.Run(functionBodies, diagnostics)
-            let managedReferenceDiagnostics = DiagnosticBag()
-            for named in globalScope.Delegates {
-                let location = named.Declaration?.Location ?? default(TextLocation)
-                NativeProtocolSafety.ValidateStorageType(named, location, managedReferenceDiagnostics)
-                if named.Accessibility == Accessibility.Public {
-                    NativeProtocolSafety.ValidatePublicContractType(named, location, managedReferenceDiagnostics)
                 }
-            }
-            ManagedReferenceSafetyAnalyzer.Analyze(
-                functionBodies,
-                allStructs,
-                globalScope.Interfaces,
-                managedReferenceDiagnostics
-            )
-            diagnostics.AddRange(managedReferenceDiagnostics.ToImmutableArray())
-            analysisPhase?.Dispose()
-            if entryBodyWasTheStatementBlock && functionBodies.TryGetValue(
-                globalScope.EntryPoint!!,
-                out var inferredEntryBody
-            ) {
-                // The synthesized top-level block IS the entry point's body; a user
-                // `func Main()` keeps its own body and the (empty) statement block.
-                statement = inferredEntryBody
-            }
-            RefStructAsyncLivenessAnalyzer.AnalyzeProgram(
-                orderedFunctions,
-                statement,
-                allStructs,
-                globalScope.Interfaces,
-                diagnostics,
-                parentScope.References
-            )
-            // Issue #3501 A2: union the ref-kind delegates synthesized while
-            // binding top-level statements (already in globalScope.Delegates via
-            // BindGlobalScope) with those synthesized while binding
-            // function/method bodies just above (parentScope's own cache — a
-            // fresh scope chain, mirroring the anonymous-type union above).
-            let allDelegates = globalScope.Delegates.AddRange(
-                parentScope
-                    .GetSynthesizedRefDelegateCache()
-                    .Symbols
-                    .Where((d DelegateTypeSymbol) -> !globalScope.Delegates.Contains(d))
-            )
-            return BoundProgram(
-                globalScope.Package,
-                globalScope.Packages,
-                diagnostics.ToImmutable(),
-                functionBodies.ToImmutable(),
-                globalScope.EntryPoint,
-                statement,
-                allStructs,
-                globalScope.Interfaces,
-                globalScope.Enums,
-                globals,
-                allDelegates
-            ){
-                OrderedFunctions = orderedFunctions,
-                BodyDiagnostics = recordedBodyDiagnostics,
-                Imports = globalScope.Imports,
-                FriendAssemblies = globalScope.FriendAssemblies,
-                AssemblyAttributes = globalScope.AssemblyAttributes,
-                ModuleAttributes = globalScope.ModuleAttributes,
-                ConsumerAssemblyName = parentScope.ConsumerAssemblyName,
-                HasExplicitConsumerAssemblyName = parentScope.HasExplicitConsumerAssemblyName,
-                NativeProtocols = NativeProtocolCompilationPlan(
-                    parentScope.GetStructuralAdapterRegistry().ProtocolOperations.ToImmutableDictionary(),
-                    parentScope.GetStructuralAdapterRegistry().ImportedProtocolEntries.ToImmutableArray()
+                let allStructs = globalScope
+                    .Structs
+                    .AddRange(anonymousTypes)
+                    .AddRange(parentScope.GetStructuralAdapterRegistry().Types)
+                // ADR-0169: guarantee a syntax anchor on every dispatchable bound node
+                // the program exposes. Construction sites and the bind dispatchers
+                // anchor most nodes precisely; nodes synthesized during binding or
+                // per-member lowering inherit the nearest anchored ancestor here.
+                for (function, body) in functionBodies {
+                    SyntaxAnchoringWalker.Anchor(body, function.Declaration)
+                }
+                // The synthesized top-level block has no syntax of its own; anchor it
+                // (and any synthesized statements inside it) at the first top-level
+                // statement that has one. A program with no top-level statements keeps
+                // the empty synthetic block unanchored — there is nothing to point at.
+                SyntaxAnchoringWalker.Anchor(
+                    statement,
+                    statement.Statements.FirstOrDefault((s BoundStatement) -> s.Syntax != nil)?.Syntax
                 )
+                // ADR-0174 D4: infer which functions suspend, retype the calls to them,
+                // and complete those calls (implicit await / blocking root bridge).
+                // Runs after every body is bound and anchored, so the fixed point sees
+                // the whole call graph; the entry point's body is one of the bodies.
+                using let analysisPhase = CompilationMeasurements.BeginPhase("bodies.whole-program-analyses")
+                let entryBodyWasTheStatementBlock = globalScope.EntryPoint is {} entryBefore &&
+                    functionBodies.TryGetValue(entryBefore, out var entryBodyBefore) && object.ReferenceEquals(
+                    entryBodyBefore,
+                    statement
+                )
+                // The root scope already fell back to ReferenceResolver.Default() when
+                // the caller passed none; inference must see the same references the
+                // bodies were bound against, or a references-less compilation would
+                // bind channel operations yet never colour the functions around them.
+                let inferenceBinders = Dictionary[FunctionSymbol, Binder]()
+                SuspensionInference.Run(
+                    functionBodies,
+                    globalScope.EntryPoint,
+                    parentScope.References,
+                    diagnostics,
+                    (container FunctionSymbol, group BoundMethodGroupExpression) -> {
+                        if !inferenceBinders.TryGetValue(container, out var inferenceBinder) {
+                            inferenceBinder = Binder(parentScope, container)
+                            inferenceBinders.Add(container, inferenceBinder)
+                        }
+                        return inferenceBinder.Lambdas.CreateUserMethodGroupAdapter(group)
+                    },
+                    allStructs,
+                    globalScope.Interfaces
+                )
+                let orderedFunctions = BoundProgramOrder.SortFunctions(functionBodies.ToImmutable())
+                // ADR-0174 D10 / GS0562: batching a rendezvous channel is correct and
+                // pointless. Reported here, over the bound bodies, because the question
+                // is about the receiver's declaration rather than the call.
+                RendezvousBatchAnalyzer.Run(functionBodies, diagnostics)
+                let managedReferenceDiagnostics = DiagnosticBag()
+                for named in globalScope.Delegates {
+                    let location = named.Declaration?.Location ?? default(TextLocation)
+                    NativeProtocolSafety.ValidateStorageType(named, location, managedReferenceDiagnostics)
+                    if named.Accessibility == Accessibility.Public {
+                        NativeProtocolSafety.ValidatePublicContractType(named, location, managedReferenceDiagnostics)
+                    }
+                }
+                ManagedReferenceSafetyAnalyzer.Analyze(
+                    functionBodies,
+                    allStructs,
+                    globalScope.Interfaces,
+                    managedReferenceDiagnostics
+                )
+                diagnostics.AddRange(managedReferenceDiagnostics.ToImmutableArray())
+                analysisPhase?.Dispose()
+                if entryBodyWasTheStatementBlock && functionBodies.TryGetValue(
+                    globalScope.EntryPoint!!,
+                    out var inferredEntryBody
+                ) {
+                    // The synthesized top-level block IS the entry point's body; a user
+                    // `func Main()` keeps its own body and the (empty) statement block.
+                    statement = inferredEntryBody
+                }
+                RefStructAsyncLivenessAnalyzer.AnalyzeProgram(
+                    orderedFunctions,
+                    statement,
+                    allStructs,
+                    globalScope.Interfaces,
+                    diagnostics,
+                    parentScope.References
+                )
+                // Issue #3501 A2: union the ref-kind delegates synthesized while
+                // binding top-level statements (already in globalScope.Delegates via
+                // BindGlobalScope) with those synthesized while binding
+                // function/method bodies just above (parentScope's own cache — a
+                // fresh scope chain, mirroring the anonymous-type union above).
+                let allDelegates = globalScope.Delegates.AddRange(
+                    parentScope
+                        .GetSynthesizedRefDelegateCache()
+                        .Symbols
+                        .Where((d DelegateTypeSymbol) -> !globalScope.Delegates.Contains(d))
+                )
+                return BoundProgram(
+                    globalScope.Package,
+                    globalScope.Packages,
+                    diagnostics.ToImmutable(),
+                    functionBodies.ToImmutable(),
+                    globalScope.EntryPoint,
+                    statement,
+                    allStructs,
+                    globalScope.Interfaces,
+                    globalScope.Enums,
+                    globals,
+                    allDelegates
+                ){
+                    OrderedFunctions = orderedFunctions,
+                    BodyDiagnostics = recordedBodyDiagnostics,
+                    Imports = globalScope.Imports,
+                    FriendAssemblies = globalScope.FriendAssemblies,
+                    AssemblyAttributes = globalScope.AssemblyAttributes,
+                    ModuleAttributes = globalScope.ModuleAttributes,
+                    ConsumerAssemblyName = parentScope.ConsumerAssemblyName,
+                    HasExplicitConsumerAssemblyName = parentScope.HasExplicitConsumerAssemblyName,
+                    NativeProtocols = NativeProtocolCompilationPlan(
+                        parentScope.GetStructuralAdapterRegistry().ProtocolOperations.ToImmutableDictionary(),
+                        parentScope.GetStructuralAdapterRegistry().ImportedProtocolEntries.ToImmutableArray()
+                    )
+                }
+            } finally {
+                NativeProtocolSafety.EndMemo()
             }
         }
 

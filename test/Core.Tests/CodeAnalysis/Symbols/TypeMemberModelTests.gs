@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.Linq
 import Xunit
 
@@ -318,6 +319,61 @@ interface Child : Base {
         Assert.Contains("Make", names)
         Assert.DoesNotContain("Name", names)
         Assert.DoesNotContain("BaseProp", names)
+    }
+
+    @Fact
+    func StructHierarchyAndMethodNameIndexes_InvalidateOnBaseAndMethodMutations() {
+        let baseClass = StructSymbol(
+            "Base2189",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            nil,
+            "P",
+            isData: false,
+            isInline: false,
+            isClass: true
+        )
+        let derived = StructSymbol(
+            "Derived2189",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            nil,
+            "P",
+            isData: false,
+            isInline: false,
+            isClass: true
+        )
+        Assert.Equal([]StructSymbol{derived}, derived.GetHierarchy())
+        derived.SetBaseClass(baseClass)
+        Assert.Equal([]StructSymbol{derived, baseClass}, derived.GetHierarchy())
+
+        let instanceMethods = ImmutableArray.CreateBuilder[FunctionSymbol]()
+        let staticMethods = ImmutableArray.CreateBuilder[FunctionSymbol]()
+        for var i = 0; i < 6; i++ {
+            instanceMethods.Add(FunctionSymbol("M$i", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Int32))
+            staticMethods.Add(FunctionSymbol("S$i", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Int32))
+        }
+        derived.SetMethods(instanceMethods.ToImmutable())
+        derived.SetStaticMethods(staticMethods.ToImmutable())
+
+        Assert.Single(derived.GetMethods("M3"))
+        Assert.Single(derived.GetStaticMethods("S4"))
+        Assert.Empty(derived.GetMethods("Added"))
+        Assert.Empty(TypeMemberModel.GetMethods(derived, "AddedStatic", MemberQuery.Static()))
+
+        let addedInstance = FunctionSymbol("Added", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Int32)
+        let addedStatic = FunctionSymbol("AddedStatic", ImmutableArray[ParameterSymbol].Empty, TypeSymbol.Int32)
+        derived.AddMethods(ImmutableArray.Create(addedInstance))
+        derived.AddStaticMethods(ImmutableArray.Create(addedStatic))
+
+        Assert.Same(addedInstance, Assert.Single(derived.GetMethods("Added")))
+        Assert.Same(
+            addedStatic,
+            Assert.Single(TypeMemberModel.GetMethods(derived, "AddedStatic", MemberQuery.Static()))
+        )
+
+        derived.RemoveMethods([]FunctionSymbol{addedInstance})
+        Assert.Empty(derived.GetMethods("Added"))
     }
 
     shared {

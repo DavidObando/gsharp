@@ -256,6 +256,11 @@ class ImportedTypeSymbol : TypeSymbol {
         private let NoOpenDefinition object = SystemObject()
 
         private let Cache ConditionalWeakTable[Assembly, CacheBucket] = ConditionalWeakTable[Assembly, CacheBucket]()
+        // Reference-keyed fast path avoids bucket lock contention on repeated lookups of the same Type instance.
+        private let DirectCache ConditionalWeakTable[Type, ImportedTypeSymbol] = ConditionalWeakTable[
+            Type,
+            ImportedTypeSymbol
+        ]()
 
         /// Gets or creates the imported type symbol for the given CLR type.
         /// @param type The CLR type.
@@ -269,6 +274,9 @@ class ImportedTypeSymbol : TypeSymbol {
         func Get(type Type?) ImportedTypeSymbol {
             if type == nil {
                 throw ArgumentNullException("type")
+            }
+            if DirectCache.TryGetValue(type, out var direct) {
+                return direct
             }
             // Issue #3826: the comparer must be load-context sensitive. Keying on
             // the assembly-qualified name alone (TypeIdentityComparer) aliases two
@@ -305,11 +313,13 @@ class ImportedTypeSymbol : TypeSymbol {
                     if !symbols[i].TryGetTarget(out var symbol) {
                         symbols.RemoveAt(i)
                     } else if LoadContextSensitiveTypeComparer.Instance.Equals(symbol.Type, type) {
+                        DirectCache.TryAdd(type, symbol)
                         return symbol
                     }
                 }
                 let created = ImportedTypeSymbol(type)
                 symbols.Add(WeakReference[ImportedTypeSymbol](created))
+                DirectCache.TryAdd(type, created)
                 return created
             }
         }

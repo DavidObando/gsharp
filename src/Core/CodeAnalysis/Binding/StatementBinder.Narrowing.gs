@@ -93,6 +93,8 @@ internal partial class StatementBinder {
     private let verifyingArgumentSyntaxes HashSet[SyntaxNode] = HashSet[SyntaxNode](ReferenceEqualityComparer.Instance)
     private var pendingMultiAssignmentValueSyntax SyntaxNode?
     private var pendingMultiAssignmentValueSnapshot NarrowingBindSnapshot?
+    private let emptyVariableSet HashSet[VariableSymbol] = HashSet[VariableSymbol]()
+    private var hasRecordedNonEmptyCallableAliases bool = false
     private let expressionEntryAliases Dictionary[BoundExpression, HashSet[VariableSymbol]] = Dictionary[
         BoundExpression,
         HashSet[VariableSymbol]
@@ -118,6 +120,14 @@ internal partial class StatementBinder {
         if expression == nil || entryAliases == nil {
             return
         }
+        if entryAliases.Count == 0 {
+            if !hasRecordedNonEmptyCallableAliases {
+                return
+            }
+            expressionEntryAliases[expression] = emptyVariableSet
+            return
+        }
+        hasRecordedNonEmptyCallableAliases = true
         expressionEntryAliases[expression] = HashSet[VariableSymbol](entryAliases)
     }
 
@@ -125,7 +135,14 @@ internal partial class StatementBinder {
         if appliedBinaryLefts.Add(binary) {
             appliedBinaryLeftsLog.Add(binary)
             if rightEntryAliases != nil {
-                binaryRightEntryAliases[binary] = HashSet[VariableSymbol](rightEntryAliases)
+                if rightEntryAliases.Count == 0 {
+                    if hasRecordedNonEmptyCallableAliases {
+                        binaryRightEntryAliases[binary] = emptyVariableSet
+                    }
+                } else {
+                    hasRecordedNonEmptyCallableAliases = true
+                    binaryRightEntryAliases[binary] = HashSet[VariableSymbol](rightEntryAliases)
+                }
             }
         }
     }
@@ -350,18 +367,30 @@ internal partial class StatementBinder {
     }
 
     internal func SetExternalCallableAliasesFromExpression(aliases HashSet[VariableSymbol]) {
+        if aliases.Count == 0 && externalCallableAliases.Count == 0 {
+            return
+        }
         externalCallableAliases.Clear()
-        externalCallableAliases.UnionWith(aliases)
+        if aliases.Count > 0 {
+            hasRecordedNonEmptyCallableAliases = true
+            externalCallableAliases.UnionWith(aliases)
+        }
         binderCtx.NarrowedVariables.SetExternalCallables(externalCallableAliases)
     }
 
-    private func CaptureExternalCallableAliases() HashSet[VariableSymbol] -> HashSet[VariableSymbol](
-        externalCallableAliases
-    )
+    private func CaptureExternalCallableAliases() HashSet[VariableSymbol] -> if externalCallableAliases.Count == 0 {
+        emptyVariableSet
+    } else {
+        HashSet[VariableSymbol](externalCallableAliases)
+    }
 
-    internal func CaptureExternalCallableAliasesForExpression() HashSet[VariableSymbol] -> HashSet[VariableSymbol](
-        externalCallableAliases
-    )
+    internal func CaptureExternalCallableAliasesForExpression() HashSet[
+        VariableSymbol
+    ] -> if externalCallableAliases.Count == 0 {
+        emptyVariableSet
+    } else {
+        HashSet[VariableSymbol](externalCallableAliases)
+    }
 
     internal func EvolveCallableAliases(operand BoundExpression, before HashSet[VariableSymbol]) HashSet[
         VariableSymbol
@@ -4023,7 +4052,11 @@ internal partial class StatementBinder {
             )
             if fullyAppliedSubExpressions.Add(conditionalExpr) {
                 fullyAppliedSubExpressionsLog.Add(conditionalExpr)
-                fullyAppliedExitAliases[conditionalExpr] = HashSet[VariableSymbol](externalCallableAliases)
+                fullyAppliedExitAliases[conditionalExpr] = if externalCallableAliases.Count == 0 {
+                    emptyVariableSet
+                } else {
+                    HashSet[VariableSymbol](externalCallableAliases)
+                }
             }
             return
         }
@@ -4048,7 +4081,11 @@ internal partial class StatementBinder {
             }
             if fullyAppliedSubExpressions.Add(binExpr) {
                 fullyAppliedSubExpressionsLog.Add(binExpr)
-                fullyAppliedExitAliases[binExpr] = HashSet[VariableSymbol](externalCallableAliases)
+                fullyAppliedExitAliases[binExpr] = if externalCallableAliases.Count == 0 {
+                    emptyVariableSet
+                } else {
+                    HashSet[VariableSymbol](externalCallableAliases)
+                }
             }
             return
         }
@@ -6383,10 +6420,22 @@ internal partial class StatementBinder {
         // A variable with a known local target on any branch is a mixed alias;
         // the exported alias set forgets local bodies, so treat it as unknown
         // rather than external-only (fail-safe).
-        prop DefinitelyExternalFunctionValues IEnumerable[VariableSymbol] -> normalCallableState
-            .External
-            .Except(normalCallableState.Unknown)
-            .Where((variable VariableSymbol) -> !normalCallableState.Literals.ContainsKey(variable))
+        prop DefinitelyExternalFunctionValues IEnumerable[VariableSymbol] {
+            get {
+                if normalCallableState.External.Count == 0 {
+                    return Array.Empty[VariableSymbol]()
+                }
+                let result = List[VariableSymbol](normalCallableState.External.Count)
+                for variable in normalCallableState.External {
+                    if !normalCallableState.Unknown.Contains(variable) && !normalCallableState.Literals.ContainsKey(
+                        variable
+                    ) {
+                        result.Add(variable)
+                    }
+                }
+                return result
+            }
+        }
 
         open override func VisitStatement(node BoundStatement?) {
             if node == nil {
@@ -10640,6 +10689,7 @@ internal partial class StatementBinder {
             binderCtx.NonNullByRefVariables.Add(declaredVariable)
         }
         if convertedInitializer is {} callableInitializer && IsExternalCallableSource(callableInitializer) {
+            hasRecordedNonEmptyCallableAliases = true
             externalCallableAliases.Add(declaredVariable)
             binderCtx.NarrowedVariables.SetExternalCallables(externalCallableAliases)
         }
