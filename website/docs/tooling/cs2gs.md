@@ -157,8 +157,8 @@ The annotation goes on each method, property, field, constructor, event or final
 
 Each project in a migration emits its own member signatures independently. A downstream consumer cannot retroactively widen an upstream source project's already-emitted non-nullable `Task` or `Task[T]` return contract.
 
-- When a consumer method, property, or indexer overrides or implements a cross-project source contract whose producer emits a non-nullable `Task` or `Task[T]`, and the consumer requires a nullable task envelope (through `[return: MaybeNull]`, `[MaybeNull]`, a nullable return annotation, or a nullable return expression), `cs2gs` reports a `CS2GS-CROSS-PROJECT-RETURN-CONTRACT` error and fails the translate stage.
-- To migrate that boundary without widening upstream output from downstream evidence, annotate the owning producer declaration(s) with `[return: MaybeNull]` (or `[MaybeNull]` on a property/indexer) or a nullable return type (`Task<T>?` / `Task?`).
+- When a consumer method, property, or indexer overrides or implements a cross-project source contract whose producer emits a non-nullable `Task` or `Task[T]`, and the consumer requires a nullable task envelope (through `[return: MaybeNull]`, `[AllowNull]`, a nullable return annotation, or a nullable return expression or storage flow), `cs2gs` reports a `CS2GS-CROSS-PROJECT-RETURN-CONTRACT` error and fails the translate stage.
+- To migrate that boundary without widening upstream output from downstream evidence, annotate the owning producer declaration(s) with `[return: MaybeNull]` or a nullable return type (`Task<T>?` / `Task?`) on methods, or a nullable property type on properties and indexers.
 - Same-project contracts, owner-annotated producers, awaited nullable payloads (`Task<string?>` / `async Task<string>` returning `null`), `ValueTask`/`ValueTask<T>` value types, open generic invariants, and external compiled metadata are not flagged.
 
 ## Validate a translated repository

@@ -1362,7 +1362,7 @@ public class ExplicitNullableReturn : ITaskInt { public Task<int>? Read() => Tas
             diagnosed,
             (d TranslationDiagnostic) -> d.Message!!.Contains("TaskPropImpl.Current")
         )
-        Assert.Contains("[MaybeNull]", propDiag.Message!!, StringComparison.Ordinal)
+        Assert.Contains("nullable property type", propDiag.Message!!, StringComparison.Ordinal)
         Assert.Contains(diagnosed, (d TranslationDiagnostic) -> d.Message!!.Contains("ExplicitNullableReturn.Read"))
 
         // False-positive controls: nullable payload vs envelope, guarded locals, value types,
@@ -1417,6 +1417,270 @@ public class SameProjectImpl : ISameProject
 `
         Assert.Empty(TranslatePair(cleanSource, true))
         Assert.Empty(TranslatePair(diagnosedSource, false))
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_HandlesAllowNullConversionsCrossFileIndexersCoalesceAndAssignments() {
+        let librarySource = `
+#nullable disable
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface ITaskInt { Task<int> Read(); }
+    public interface ITaskProp { Task<int> Current { get; set; } }
+    public interface ITaskPayloadProp { Task<string> Current { get; } }
+}`
+        let TranslateMultiFile = (consumerFiles[](Path string, Source string)) -> {
+            let libraryTree = CSharpSyntaxTree.ParseText(librarySource, path: "Library.cs")
+            let library = CSharpCompilation.Create(
+                "Library",
+                []SyntaxTree{libraryTree},
+                CSharpProjectLoader.RuntimeReferences(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Disable
+                )
+            )
+            using let image = MemoryStream()
+            let emit = library.Emit(image)
+            Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
+            let consumer = CSharpProjectLoader.LoadInMemory(
+                consumerFiles,
+                CSharpProjectLoader
+                    .RuntimeReferences()
+                    .Append(MetadataReference.CreateFromImage(image.ToArray()))
+                    .ToArray(),
+                assemblyName: "Consumer",
+                outputKind: OutputKind.DynamicallyLinkedLibrary
+            )
+            Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
+            let compilations = []CSharpCompilation{library, consumer.Compilation}
+            let reported = List[TranslationDiagnostic]()
+            for document in consumer.Documents {
+                let context = TranslationContext(
+                    consumer.Compilation,
+                    document.SemanticModel,
+                    document.FilePath,
+                    compilations,
+                    compilations
+                )
+                CSharpToGSharpTranslator().TranslateDocument(document, context)
+                reported.AddRange(
+                    context.Diagnostics.Where(
+                        (
+                            d TranslationDiagnostic
+                        ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    )
+                )
+            }
+            return reported
+        }
+
+        // Positive cases covering all 6 review findings:
+        // 1. [AllowNull] property with non-null initializer.
+        // 2. User-defined implicit and explicit conversions returning Task<int>?.
+        // 3. Cross-file property and partial-class assignment in another source file.
+        // 4. Indexer getter returning null (same-file and cross-file).
+        // 5. Stale null guard after write and ref mutation before `t ?? null`.
+        // 6. Assignment-valued return `=> current = null`.
+        let positiveFiles = [](Path string, Source string){("Helper.cs", `
+#nullable disable
+using System.Threading.Tasks;
+public static class CrossFileHelper
+{
+    public static Task<int> Backing => null;
+}
+public sealed class CrossFileBox
+{
+    public Task<int> this[int index] => null;
+}
+public static partial class PartialHolder
+{
+    public static Task<int> Shared { get; set; } = Task.FromResult(1);
+}
+`), ("PartialHolder.Part2.cs", `
+#nullable disable
+public static partial class PartialHolder
+{
+    public static void Clear() { Shared = null; }
+}
+`), ("Consumer.cs", `
+#nullable enable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public sealed class AllowNullPropImpl : ITaskProp
+{
+    [AllowNull]
+    public Task<int> Current { get; set; } = Task.FromResult(1);
+}
+public sealed class NullableImplicitBox
+{
+    public static implicit operator Task<int>?(NullableImplicitBox value) => null;
+}
+public sealed class NullableExplicitBox
+{
+    public static explicit operator Task<int>?(NullableExplicitBox value) => null;
+}
+public sealed class ImplicitNullableConversionImpl : ITaskInt
+{
+    public Task<int> Read() => new NullableImplicitBox()!;
+}
+public sealed class ImplicitNullableConversionDirectImpl : ITaskInt
+{
+    public Task<int> Read() => new NullableImplicitBox();
+}
+public sealed class ExplicitNullableConversionImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>?)new NullableExplicitBox();
+}
+#nullable disable
+public sealed class CrossFileBackingImpl : ITaskInt
+{
+    public Task<int> Read() => CrossFileHelper.Backing;
+}
+public sealed class CrossFilePartialPropImpl : ITaskInt
+{
+    public Task<int> Read() => PartialHolder.Shared;
+}
+public sealed class CrossFileIndexerImpl : ITaskInt
+{
+    readonly CrossFileBox _box = new CrossFileBox();
+    public Task<int> Read() => _box[0];
+}
+public sealed class StaleGuardWriteCoalesceImpl : ITaskInt
+{
+    [return: MaybeNull] static Task<int> Empty() => null;
+    public Task<int> Read()
+    {
+        var t = Empty();
+        if (t != null)
+        {
+            t = Empty();
+            return t ?? null;
+        }
+        return Task.FromResult(1);
+    }
+}
+public sealed class StaleGuardRefCoalesceImpl : ITaskInt
+{
+    [return: MaybeNull] static Task<int> Empty() => null;
+    static void Reset(ref Task<int> slot) { slot = null; }
+    public Task<int> Read()
+    {
+        var t = Empty();
+        if (t != null)
+        {
+            Reset(ref t);
+            return t ?? null;
+        }
+        return Task.FromResult(1);
+    }
+}
+public sealed class AssignmentNullReturnImpl : ITaskInt
+{
+    Task<int> _current;
+    public Task<int> Read() => _current = null;
+}
+`)}
+        let positive = TranslateMultiFile(positiveFiles)
+        Assert.NotEmpty(positive)
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("AllowNullPropImpl.Current"))
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ImplicitNullableConversionImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ImplicitNullableConversionDirectImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ExplicitNullableConversionImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CrossFileBackingImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CrossFilePartialPropImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CrossFileIndexerImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("StaleGuardWriteCoalesceImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("StaleGuardRefCoalesceImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("AssignmentNullReturnImpl.Read"))
+        Assert.Equal(10, positive.Count)
+        Assert.All(
+            positive,
+            (d TranslationDiagnostic) -> {
+                Assert.True(d.IsUnsupported)
+                Assert.Equal(CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId, d.DiagnosticId)
+                Assert.NotNull(d.Location)
+                Assert.Equal("Consumer.cs", d.Location!!.GetLineSpan().Path)
+            }
+        )
+
+        // Negative false-positive controls:
+        // - Non-null explicit conversion from null operand: `(Task<int>)(NonNullBox?)null`.
+        // - Guarded non-null left operand of `t ?? null`.
+        // - Assignment-valued return of non-null task `=> _current = Task.FromResult(1)`.
+        // - Non-null cross-file property and indexer.
+        // - Payload-only nullability on a Task<string> property.
+        let cleanFiles = [](Path string, Source string){("CleanHelper.cs", `
+#nullable disable
+using System.Threading.Tasks;
+public static class CleanHelper
+{
+    public static Task<int> Backing => Task.FromResult(1);
+}
+public sealed class CleanBox
+{
+    public Task<int> this[int index] => Task.FromResult(index);
+}
+`), ("CleanConsumer.cs", `
+#nullable enable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public sealed class NonNullExplicitBox
+{
+    public static explicit operator Task<int>(NonNullExplicitBox? value) => Task.FromResult(1);
+}
+public sealed class ExplicitNonNullConversionFromNullImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(NonNullExplicitBox?)null;
+}
+#nullable disable
+public sealed class GuardedLeftCoalesceNullImpl : ITaskInt
+{
+    [return: MaybeNull] static Task<int> Empty() => null;
+    public Task<int> Read()
+    {
+        var t = Empty();
+        if (t != null)
+        {
+            return t ?? null;
+        }
+        return Task.FromResult(1);
+    }
+}
+public sealed class AssignmentNonNullReturnImpl : ITaskInt
+{
+    Task<int> _current;
+    public Task<int> Read() => _current = Task.FromResult(1);
+}
+public sealed class CleanCrossFileBackingImpl : ITaskInt
+{
+    readonly CleanBox _box = new CleanBox();
+    public Task<int> Read() => CleanHelper.Backing;
+    public Task<int> FromIndexer() => _box[0];
+}
+public sealed class CleanCrossFileIndexerImpl : ITaskInt
+{
+    readonly CleanBox _box = new CleanBox();
+    public Task<int> Read() => _box[0];
+}
+public sealed class PayloadNullPropertyImpl : ITaskPayloadProp
+{
+    static async Task<string> Inner() { await Task.Yield(); return null; }
+    public Task<string> Current => Inner();
+}
+`)}
+        Assert.Empty(TranslateMultiFile(cleanFiles))
     }
 
     @Fact
@@ -1689,6 +1953,220 @@ class P
                 LiteralConstructionRuntimeParity.RunDotnet(
                     []string{emittedConsumerDll},
                     File.ReadAllText(annotatedConsumerGs)
+                )
+            )
+
+            // 3. Review-revision driver witness: assignment-valued nil return fails translate
+            // (compile=skipped) with CS2GS-CROSS-PROJECT-RETURN-CONTRACT, while non-null explicit
+            // conversion from null operand, guarded-left coalesce, and non-null assignment pass
+            // translate + gsc + strict ILVerify + native runtime byte parity.
+            let BuildCustomConsumerFixture = (name string, consumerSource string) -> {
+                let corpusRoot = Path.Combine(root, name)
+                let libDir = Path.Combine(corpusRoot, "src", "Library")
+                let consumerDir = Path.Combine(corpusRoot, "src", "Consumer")
+                Directory.CreateDirectory(libDir)
+                Directory.CreateDirectory(consumerDir)
+                File.WriteAllText(Path.Combine(corpusRoot, "Directory.Build.props"), "<Project></Project>")
+                File.Copy(Path.Combine(unannotated.LibDir, "Library.csproj"), Path.Combine(libDir, "Library.csproj"))
+                File.Copy(Path.Combine(unannotated.LibDir, "Library.cs"), Path.Combine(libDir, "Library.cs"))
+                let consumerCsproj = Path.Combine(consumerDir, "Consumer.csproj")
+                File.Copy(unannotated.ConsumerCsproj, consumerCsproj)
+                File.WriteAllText(Path.Combine(consumerDir, "Consumer.cs"), consumerSource)
+                let buildInfo = ProcessStartInfo("dotnet"){
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }
+                buildInfo.ArgumentList.Add("build")
+                buildInfo.ArgumentList.Add(consumerCsproj)
+                buildInfo.ArgumentList.Add("--nologo")
+                buildInfo.ArgumentList.Add("--verbosity:quiet")
+                using let buildProc = Process.Start(buildInfo) ??
+                    throw InvalidOperationException("Could not start dotnet build.")
+                let buildOut = buildProc.StandardOutput.ReadToEnd() + buildProc.StandardError.ReadToEnd()
+                buildProc.WaitForExit()
+                Assert.True(buildProc.ExitCode == 0, "Fixture C# build failed:\n" + buildOut)
+                return (CorpusRoot: corpusRoot, ConsumerDir: consumerDir)
+            }
+
+            let assignNil = BuildCustomConsumerFixture("assign-nil", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : Base, I
+{
+    Task<int> _current;
+    public override Task<int> Read() => _current = null;
+}
+class P { static void Main() { _ = new Value(); } }
+`)
+            let assignNilOut = Path.Combine(root, "out-assign-nil")
+            let assignNilRun = await RunDriver(assignNil.CorpusRoot, assignNilOut, "compile")
+            Assert.NotEqual(0, assignNilRun.ExitCode)
+            let assignNilConsumer = Assert.Single(
+                assignNilRun.RunResult.Apps,
+                (a AppResult) -> a.AppId.EndsWith("/Consumer", StringComparison.Ordinal)
+            )
+            Assert.False(assignNilConsumer.Succeeded)
+            Assert.Equal(
+                []string{"translate=failed", "compile=skipped"},
+                assignNilConsumer.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status).ToArray()
+            )
+            let assignNilArtifacts = Directory
+                .GetFiles(
+                Path.Combine(assignNilRun.RunDir, MigrationPipeline.SanitizeAppId(assignNilConsumer.AppId)),
+                "translate-*.json",
+                SearchOption.TopDirectoryOnly
+            )
+                .Select(
+                (p string) -> JsonSerializer.Deserialize[TriageArtifact](
+                    File.ReadAllText(p),
+                    TriageSerialization.Options
+                )
+            )
+                .Where(
+                (a TriageArtifact) -> a
+                    .Diagnostic
+                    ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+            let assignNilDiag = Assert.Single(assignNilArtifacts)
+            Assert.Contains("Value.Read", assignNilDiag.Diagnostic!!.Message, StringComparison.Ordinal)
+
+            let cleanControl = BuildCustomConsumerFixture("clean-control", `
+#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public sealed class Box
+{
+    public static explicit operator Task<int>(Box? value) => Task.FromResult(1);
+}
+public sealed class ConvertedValue : Base, I
+{
+    public override Task<int> Read() => (Task<int>)(Box?)null;
+}
+#nullable disable
+public sealed class GuardedCoalesceValue : Base, I
+{
+    [return: MaybeNull] static Task<int> MaybeTask(bool present) => present ? Task.FromResult(2) : null;
+    public override Task<int> Read()
+    {
+        var t = MaybeTask(true);
+        if (t != null)
+        {
+            return t ?? null;
+        }
+        return Task.FromResult(0);
+    }
+}
+public sealed class AssignNonNullValue : Base, I
+{
+    Task<int> _current;
+    public override Task<int> Read() => _current = Task.FromResult(3);
+}
+class P
+{
+    static void Main()
+    {
+        Console.WriteLine(((I)new ConvertedValue()).Read().Result);
+        Console.WriteLine(((I)new GuardedCoalesceValue()).Read().Result);
+        Console.WriteLine(((Base)new AssignNonNullValue()).Read().Result);
+    }
+}
+`)
+            let cleanNativeStdout = LiteralConstructionRuntimeParity.RunDotnet(
+                []string{Path.Combine(cleanControl.ConsumerDir, "bin", "Debug", "net10.0", "Consumer.dll")}
+            )
+            Assert.Equal(
+                Encoding.UTF8.GetBytes(string.Join(Environment.NewLine, []string{"1", "2", "3"}) + Environment.NewLine),
+                cleanNativeStdout
+            )
+            let cleanOut = Path.Combine(root, "out-clean-control")
+            let cleanRun = await RunDriver(cleanControl.CorpusRoot, cleanOut, "translate")
+            Assert.Equal(0, cleanRun.ExitCode)
+            Assert.True(cleanRun.RunResult.Succeeded)
+            Assert.NotEmpty(cleanRun.RunResult.Apps)
+            Assert.All(cleanRun.RunResult.Apps, (a AppResult) -> Assert.True(a.Succeeded))
+
+            let assignNonNullControl = BuildCustomConsumerFixture("assign-nonnull", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class AssignNonNullValue : Base, I
+{
+    Task<int> _current;
+    public override Task<int> Read() => _current = Task.FromResult(3);
+}
+class P
+{
+    static void Main()
+    {
+        I iface = new AssignNonNullValue();
+        Base parent = new AssignNonNullValue();
+        Console.WriteLine(iface.Read().Result);
+        Console.WriteLine(parent.Read().Result);
+    }
+}
+`)
+            let assignNonNullNativeStdout = LiteralConstructionRuntimeParity.RunDotnet(
+                []string{Path.Combine(assignNonNullControl.ConsumerDir, "bin", "Debug", "net10.0", "Consumer.dll")}
+            )
+            Assert.Equal(
+                Encoding.UTF8.GetBytes(string.Join(Environment.NewLine, []string{"3", "3"}) + Environment.NewLine),
+                assignNonNullNativeStdout
+            )
+            let assignNonNullOut = Path.Combine(root, "out-assign-nonnull")
+            let assignNonNullRun = await RunDriver(assignNonNullControl.CorpusRoot, assignNonNullOut, "translate")
+            Assert.Equal(0, assignNonNullRun.ExitCode)
+            Assert.True(assignNonNullRun.RunResult.Succeeded)
+            Assert.NotEmpty(assignNonNullRun.RunResult.Apps)
+            Assert.All(assignNonNullRun.RunResult.Apps, (a AppResult) -> Assert.True(a.Succeeded))
+            let assignLibGs = Directory.GetFiles(assignNonNullRun.RunDir, "Library.gs", SearchOption.AllDirectories)
+                .Single()
+            let assignConsumerGs = Directory.GetFiles(
+                assignNonNullRun.RunDir,
+                "Consumer.gs",
+                SearchOption.AllDirectories
+            )
+                .Single()
+            let assignGscDir = Path.Combine(root, "gsc-assign-nonnull")
+            Directory.CreateDirectory(assignGscDir)
+            let assignLibDll = Path.Combine(assignGscDir, "Library.dll")
+            let assignConsumerDll = Path.Combine(assignGscDir, "Consumer.dll")
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    compiler,
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Library",
+                    "/out:" + assignLibDll,
+                    assignLibGs
+                },
+                File.ReadAllText(assignLibGs)
+            )
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    compiler,
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Consumer",
+                    "/reference:" + assignLibDll,
+                    "/out:" + assignConsumerDll,
+                    assignConsumerGs
+                },
+                File.ReadAllText(assignConsumerGs)
+            )
+            let assignVerified = IlVerifyRunner().Verify(assignConsumerDll)
+            Assert.True(assignVerified.Status == IlVerifyStatus.Passed, assignVerified.Output)
+            Assert.Empty(assignVerified.Errors)
+            Assert.Equal(
+                assignNonNullNativeStdout,
+                LiteralConstructionRuntimeParity.RunDotnet(
+                    []string{assignConsumerDll},
+                    File.ReadAllText(assignConsumerGs)
                 )
             )
         } finally {

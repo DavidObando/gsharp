@@ -4616,6 +4616,52 @@ partial class CSharpToGSharpTranslator {
                     "$typeName.$memberName"
                 }
             }
+
+            private func IsSuppressedNullableSyntax(syntax SyntaxNode?) bool {
+                var current = syntax
+                while current is ParenthesizedExpressionSyntax || current is CheckedExpressionSyntax {
+                    current = if current is ParenthesizedExpressionSyntax parenthesized {
+                        parenthesized.Expression
+                    } else {
+                        (cast[CheckedExpressionSyntax](current)).Expression
+                    }
+                }
+                return current is PostfixUnaryExpressionSyntax suppress && suppress.IsKind(
+                    SyntaxKind.SuppressNullableWarningExpression
+                )
+            }
+
+            private func EnumeratePropertyParts(property IPropertySymbol) sequence[IPropertySymbol] {
+                yield property
+                if property.PartialDefinitionPart is {} definition && !SymbolEqualityComparer.Default.Equals(
+                    definition,
+                    property
+                ) {
+                    yield definition
+                }
+                if property.PartialImplementationPart is {} implementation && !SymbolEqualityComparer.Default.Equals(
+                    implementation,
+                    property
+                ) {
+                    yield implementation
+                }
+            }
+
+            private func EnumerateMethodParts(method IMethodSymbol) sequence[IMethodSymbol] {
+                yield method
+                if method.PartialDefinitionPart is {} definition && !SymbolEqualityComparer.Default.Equals(
+                    definition,
+                    method
+                ) {
+                    yield definition
+                }
+                if method.PartialImplementationPart is {} implementation && !SymbolEqualityComparer.Default.Equals(
+                    implementation,
+                    method
+                ) {
+                    yield implementation
+                }
+            }
         }
 
         // Issue #5964: diagnose a downstream task-envelope return that requires
@@ -4624,7 +4670,8 @@ partial class CSharpToGSharpTranslator {
         private func ReportUnsupportedCrossProjectMethodReturnEnvelope(
             symbol IMethodSymbol?,
             node MethodDeclarationSyntax,
-            signatureFactsNode MethodDeclarationSyntax
+            signatureFactsNode MethodDeclarationSyntax,
+            emittedType GTypeReference?
         ) {
             if symbol == nil || symbol.ReturnsVoid || symbol.IsAsync {
                 return
@@ -4641,13 +4688,15 @@ partial class CSharpToGSharpTranslator {
                 symbol,
                 node,
                 EnumerateOwnReturnExpressions(bodyNode.ExpressionBody?.Expression, bodyNode.Body),
+                emittedType,
                 isProperty: false
             )
         }
 
         private func ReportUnsupportedCrossProjectPropertyReturnEnvelope(
             symbol IPropertySymbol?,
-            node PropertyDeclarationSyntax
+            node PropertyDeclarationSyntax,
+            emittedType GTypeReference?
         ) {
             if symbol == nil || symbol.IsPartialDefinition || symbol.GetMethod == nil {
                 return
@@ -4660,13 +4709,15 @@ partial class CSharpToGSharpTranslator {
                     node.AccessorList,
                     node.Initializer
                 ),
+                emittedType,
                 isProperty: true
             )
         }
 
         private func ReportUnsupportedCrossProjectIndexerReturnEnvelope(
             symbol IPropertySymbol?,
-            node IndexerDeclarationSyntax
+            node IndexerDeclarationSyntax,
+            emittedType GTypeReference?
         ) {
             if symbol == nil || symbol.IsPartialDefinition || symbol.GetMethod == nil {
                 return
@@ -4675,6 +4726,7 @@ partial class CSharpToGSharpTranslator {
                 symbol,
                 node,
                 EnumerateOwnPropertyReturnExpressions(node.ExpressionBody?.Expression, node.AccessorList, nil),
+                emittedType,
                 isProperty: true
             )
         }
@@ -4683,6 +4735,7 @@ partial class CSharpToGSharpTranslator {
             symbol ISymbol,
             node SyntaxNode,
             returnExpressions IEnumerable[ExpressionSyntax],
+            emittedType GTypeReference?,
             isProperty bool
         ) {
             let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(symbol)
@@ -4697,7 +4750,7 @@ partial class CSharpToGSharpTranslator {
             if blockingContracts.Count == 0 {
                 return
             }
-            if !this.ConsumerMemberRequiresNullableEnvelope(symbol, returnExpressions) {
+            if !this.ConsumerMemberRequiresNullableEnvelope(symbol, returnExpressions, emittedType) {
                 return
             }
             let ordered = blockingContracts
@@ -4716,7 +4769,7 @@ partial class CSharpToGSharpTranslator {
                 )
             )
             let remedy = if isProperty {
-                "Annotate the owning producer declaration(s) with [MaybeNull] or a nullable property type."
+                "Annotate the owning producer declaration(s) with a nullable property type."
             } else {
                 "Annotate the owning producer declaration(s) with [return: MaybeNull] or a nullable return type."
             }
@@ -4794,7 +4847,8 @@ partial class CSharpToGSharpTranslator {
             }
             if source is IPropertySymbol sourceProperty {
                 if ObliviousNullabilityAnalyzer.ValueContractIsPromoted(owner, sourceProperty) ||
-                    ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(sourceProperty) {
+                    ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(sourceProperty) ||
+                    this.DeclaringCompilationPromotes(owner, sourceProperty) {
                     return false
                 }
                 if sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
@@ -4808,144 +4862,404 @@ partial class CSharpToGSharpTranslator {
 
         private func ConsumerMemberRequiresNullableEnvelope(
             symbol ISymbol,
-            returnExpressions IEnumerable[ExpressionSyntax]
+            returnExpressions IEnumerable[ExpressionSyntax],
+            emittedType GTypeReference?
         ) bool {
+            if emittedType?.IsNullable == true {
+                return true
+            }
             let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(symbol)
-            if declaredType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+            if declaredType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                CarriesDirectMaybeNullContract(symbol) ||
+                ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(symbol) {
                 return true
             }
-            if CarriesDirectMaybeNullContract(symbol) {
-                return true
-            }
+            let model = this.context.SemanticModel
+            let visited = HashSet[ISymbol](SymbolEqualityComparer.Default){symbol.OriginalDefinition}
             for expression in returnExpressions {
-                if this.ReturnEnvelopeExpressionMayBeNull(expression) {
+                if this.ExpressionEnvelopeMayBeNull(expression, model, visited) {
                     return true
                 }
             }
             return false
         }
 
-        private func ReturnEnvelopeExpressionMayBeNull(
+        private func ExpressionEnvelopeMayBeNull(
             expression ExpressionSyntax?,
+            model SemanticModel,
             visitedSymbols HashSet[ISymbol]? = nil
         ) bool {
             if expression == nil {
                 return false
             }
-            switch expression {
-                case parenthesized is ParenthesizedExpressionSyntax {
-                    return this.ReturnEnvelopeExpressionMayBeNull(parenthesized.Expression, visitedSymbols)
+            let conversion = ObliviousNullabilityAnalyzer.GetResultConversion(expression, model)
+            var operation IOperation? = if conversion != nil {
+                cast[IOperation](conversion)
+            } else {
+                model.GetOperation(expression)
+            }
+            if operation == nil && IsSuppressedNullableSyntax(expression) {
+                var unwrapped ExpressionSyntax = expression
+                var keepUnwrapping = true
+                while keepUnwrapping {
+                    switch unwrapped {
+                        case parenthesized is ParenthesizedExpressionSyntax {
+                            unwrapped = parenthesized.Expression
+                        }
+                        case checkedExpression is CheckedExpressionSyntax {
+                            unwrapped = checkedExpression.Expression
+                        }
+                        case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                            SyntaxKind.SuppressNullableWarningExpression
+                        ) {
+                            unwrapped = suppress.Operand
+                        }
+                        default {
+                            keepUnwrapping = false
+                        }
+                    }
                 }
-                case checkedExpression is CheckedExpressionSyntax {
-                    return this.ReturnEnvelopeExpressionMayBeNull(checkedExpression.Expression, visitedSymbols)
-                }
-                case cast is CastExpressionSyntax {
-                    return this.ReturnEnvelopeExpressionMayBeNull(cast.Expression, visitedSymbols)
-                }
-                case conditional is ConditionalExpressionSyntax {
-                    return this.ReturnEnvelopeExpressionMayBeNull(conditional.WhenTrue, visitedSymbols) ||
-                        this.ReturnEnvelopeExpressionMayBeNull(conditional.WhenFalse, visitedSymbols)
-                }
-                case switchExpression is SwitchExpressionSyntax {
-                    return switchExpression.Arms.Any(
-                        (arm SwitchExpressionArmSyntax) -> this.ReturnEnvelopeExpressionMayBeNull(
-                            arm.Expression,
-                            visitedSymbols
-                        )
-                    )
-                }
-                case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
-                    return this.ReturnEnvelopeExpressionMayBeNull(coalesce.Right, visitedSymbols)
-                }
-                case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
-                    SyntaxKind.SuppressNullableWarningExpression
-                ) {
+                let innerConversion = ObliviousNullabilityAnalyzer.GetResultConversion(unwrapped, model)
+                if innerConversion?.OperatorMethod != nil {
+                    operation = innerConversion
+                } else if model.GetOperation(unwrapped)
+                    ?.Parent is IConversionOperation{OperatorMethod: not nil} parentConv {
+                    operation = parentConv
+                } else {
                     return false
                 }
             }
-            let model = this.context.SemanticModel
-            if model
-                .GetTypeInfo(expression)
-                .Nullability
-                .FlowState == Microsoft
-                .CodeAnalysis
-                .NullableFlowState
-                .NotNull ||
-                ObliviousNullabilityAnalyzer.IsNullGuardDominatedRead(expression, model) ||
-                this.IsGSharpFlowNarrowedLocal(expression, requireRoslynFlowNotNull: false) {
-                return false
-            }
-            if ObliviousNullabilityAnalyzer.IsDirectlyNullable(
-                model.GetOperation(expression),
-                model,
-                respectNullGuards: true
-            ) {
-                return true
-            }
-            let targetSymbol ISymbol? = this.context.GetSymbolInfo(expression).Symbol
-            if targetSymbol is IMethodSymbol callee {
-                return ObliviousNullabilityAnalyzer.ReturnContractIsNullable(this.context.Compilation, callee) ||
-                    (
-                    !callee.IsAsync && !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(callee) &&
-                        this.ShouldPromoteToNullableReference(callee)
-                )
-            }
-            if targetSymbol is {} storage &&
-                (
-                storage is ILocalSymbol ||
-                    storage is IFieldSymbol ||
-                    storage is IPropertySymbol ||
-                    storage is IParameterSymbol
-            ) {
-                if ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, storage) {
-                    return true
-                }
-                return this.StorageReceivesNullableEnvelope(storage, visitedSymbols)
+            if operation != nil {
+                return this.OperationEnvelopeMayBeNull(operation, model, visitedSymbols)
             }
             return false
         }
 
-        private func StorageReceivesNullableEnvelope(storage ISymbol, visitedSymbols HashSet[ISymbol]?) bool {
+        private func OperationEnvelopeMayBeNull(
+            operation IOperation?,
+            model SemanticModel,
+            visitedSymbols HashSet[ISymbol]?
+        ) bool {
+            if operation == nil {
+                return false
+            }
+            if operation is IConversionOperation conversion {
+                if conversion.IsTryCast {
+                    return true
+                }
+                if conversion.OperatorMethod is {} operatorMethod {
+                    return this.MethodSymbolReturnsNullableEnvelope(operatorMethod, visitedSymbols)
+                }
+                if IsSuppressedNullableSyntax(conversion.Syntax) {
+                    return false
+                }
+                return this.OperationEnvelopeMayBeNull(conversion.Operand, model, visitedSymbols)
+            }
+            if IsSuppressedNullableSyntax(operation.Syntax) {
+                return false
+            }
+            switch operation {
+                case assignment is ISimpleAssignmentOperation {
+                    return this.OperationEnvelopeMayBeNull(assignment.Value, model, visitedSymbols)
+                }
+                case coalesceAssignment is ICoalesceAssignmentOperation {
+                    return this.OperationEnvelopeMayBeNull(coalesceAssignment.Target, model, visitedSymbols) &&
+                        this.OperationEnvelopeMayBeNull(coalesceAssignment.Value, model, visitedSymbols)
+                }
+                case coalesce is ICoalesceOperation {
+                    return this.OperationEnvelopeMayBeNull(coalesce.Value, model, visitedSymbols) &&
+                        this.OperationEnvelopeMayBeNull(coalesce.WhenNull, model, visitedSymbols)
+                }
+                case conditional is IConditionalOperation {
+                    return this.OperationEnvelopeMayBeNull(conditional.WhenTrue, model, visitedSymbols) ||
+                        this.OperationEnvelopeMayBeNull(conditional.WhenFalse, model, visitedSymbols)
+                }
+                case switchExpression is ISwitchExpressionOperation {
+                    return switchExpression.Arms.Any(
+                        (arm ISwitchExpressionArmOperation) -> this.OperationEnvelopeMayBeNull(
+                            arm.Value,
+                            model,
+                            visitedSymbols
+                        )
+                    )
+                }
+                case literal is ILiteralOperation {
+                    return literal.ConstantValue.HasValue && literal.ConstantValue.Value == nil
+                }
+                case defaultValue is IDefaultValueOperation {
+                    return defaultValue.Type == nil || defaultValue.Type?.IsReferenceType == true
+                }
+                case IConditionalAccessOperation {
+                    return true
+                }
+                case awaitOperation is IAwaitOperation {
+                    return ObliviousNullabilityAnalyzer.IsDirectlyNullable(
+                        awaitOperation,
+                        model,
+                        respectNullGuards: true
+                    )
+                }
+            }
+            if operation.Syntax is ExpressionSyntax syntax && this.IsProvenNonNullLeafRead(syntax, model) {
+                return false
+            }
+            if ObliviousNullabilityAnalyzer.IsDirectlyNullable(operation, model, respectNullGuards: true) {
+                return true
+            }
+            return switch operation {
+                case invocation is IInvocationOperation: this.MethodSymbolReturnsNullableEnvelope(
+                    invocation.TargetMethod,
+                    visitedSymbols
+                )
+                case propertyReference is IPropertyReferenceOperation: this.PropertyOrIndexerReturnsNullableEnvelope(
+                    propertyReference.Property,
+                    visitedSymbols
+                )
+                case fieldReference is IFieldReferenceOperation: this.StorageSymbolReceivesNullableEnvelope(
+                    fieldReference.Field,
+                    visitedSymbols
+                )
+                case localReference is ILocalReferenceOperation: this.StorageSymbolReceivesNullableEnvelope(
+                    localReference.Local,
+                    visitedSymbols
+                )
+                case parameterReference is IParameterReferenceOperation: this.StorageSymbolReceivesNullableEnvelope(
+                    parameterReference.Parameter,
+                    visitedSymbols
+                )
+                default: false
+            }
+        }
+
+        private func IsProvenNonNullLeafRead(expression ExpressionSyntax, model SemanticModel) bool {
+            if model.GetTypeInfo(expression).Nullability.FlowState == Microsoft.CodeAnalysis.NullableFlowState.NotNull {
+                return true
+            }
+            if ObliviousNullabilityAnalyzer.IsNullGuardDominatedRead(expression, model) {
+                return true
+            }
+            return model.SyntaxTree == this.context.SemanticModel.SyntaxTree &&
+                (this.state.CurrentBodyScope == nil || this.state.CurrentBodyScope?.SyntaxTree == model.SyntaxTree) &&
+                this.IsGSharpFlowNarrowedLocal(expression, requireRoslynFlowNotNull: false)
+        }
+
+        private func MethodSymbolReturnsNullableEnvelope(method IMethodSymbol, visitedSymbols HashSet[ISymbol]?) bool {
+            if method.IsAsync {
+                return false
+            }
+            if method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                ObliviousNullabilityAnalyzer.ReturnContractIsNullable(this.context.Compilation, method) {
+                return true
+            }
+            if !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(method) && this.ShouldPromoteToNullableReference(
+                method
+            ) {
+                return true
+            }
+            if !ObliviousNullabilityAnalyzer.TryGetSourceMember(
+                this.context.Compilation,
+                method.OriginalDefinition,
+                out var owner,
+                out var source
+            ) ||
+                !object.ReferenceEquals(owner, this.context.Compilation) ||
+                source is not IMethodSymbol sourceMethod ||
+                sourceMethod.IsAsync {
+                return false
+            }
             let visited = visitedSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
-            if !visited.Add(storage) {
+            if !visited.Add(sourceMethod) {
                 return false
             }
-            let scope_ = this.GetNullabilityScope(storage)
-            if scope_ == nil || scope_.SyntaxTree != this.context.SemanticModel.SyntaxTree {
+            for part in EnumerateMethodParts(sourceMethod) {
+                for reference in part.DeclaringSyntaxReferences {
+                    let syntax = reference.GetSyntax()
+                    using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, part)
+                    if modelScope == nil {
+                        continue
+                    }
+                    let owningModel = this.context.SemanticModel
+                    let returned IEnumerable[ExpressionSyntax]? = switch syntax {
+                        case decl is MethodDeclarationSyntax when !IsIteratorBody(decl, owner!!):
+                        EnumerateOwnReturnExpressions(decl.ExpressionBody?.Expression, decl.Body)
+                        case localDecl is LocalFunctionStatementSyntax: EnumerateOwnReturnExpressions(
+                            localDecl.ExpressionBody?.Expression,
+                            localDecl.Body
+                        )
+                        case convDecl is ConversionOperatorDeclarationSyntax: EnumerateOwnReturnExpressions(
+                            convDecl.ExpressionBody?.Expression,
+                            convDecl.Body
+                        )
+                        case opDecl is OperatorDeclarationSyntax: EnumerateOwnReturnExpressions(
+                            opDecl.ExpressionBody?.Expression,
+                            opDecl.Body
+                        )
+                        default: default(IEnumerable[ExpressionSyntax]?)
+                    }
+                    if returned == nil {
+                        continue
+                    }
+                    for expr in returned {
+                        if this.ExpressionEnvelopeMayBeNull(expr, owningModel, visited) {
+                            return true
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        private func PropertyOrIndexerReturnsNullableEnvelope(
+            property IPropertySymbol,
+            visitedSymbols HashSet[ISymbol]?
+        ) bool {
+            let canonical = property.OriginalDefinition
+            if canonical.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                CarriesDirectMaybeNullContract(canonical) ||
+                ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, canonical) ||
+                ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(canonical) {
+                return true
+            }
+            if !ObliviousNullabilityAnalyzer.TryGetSourceMember(
+                this.context.Compilation,
+                canonical,
+                out var owner,
+                out var source
+            ) ||
+                source is not IPropertySymbol sourceProperty {
                 return false
             }
+            if !object.ReferenceEquals(owner, this.context.Compilation) {
+                return !this.CrossProjectSourceContractBlocksNullableEnvelope(owner!!, sourceProperty)
+            }
+            let visited = visitedSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
+            if !visited.Add(sourceProperty) {
+                return false
+            }
+            for part in EnumeratePropertyParts(sourceProperty) {
+                for reference in part.DeclaringSyntaxReferences {
+                    let syntax = reference.GetSyntax()
+                    using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, part)
+                    if modelScope == nil {
+                        continue
+                    }
+                    let owningModel = this.context.SemanticModel
+                    let returned IEnumerable[ExpressionSyntax]? = switch syntax {
+                        case propDecl is PropertyDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
+                            propDecl.ExpressionBody?.Expression,
+                            propDecl.AccessorList,
+                            propDecl.Initializer
+                        )
+                        case indexerDecl is IndexerDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
+                            indexerDecl.ExpressionBody?.Expression,
+                            indexerDecl.AccessorList,
+                            nil
+                        )
+                        default: default(IEnumerable[ExpressionSyntax]?)
+                    }
+                    if returned == nil {
+                        continue
+                    }
+                    for expr in returned {
+                        if this.ExpressionEnvelopeMayBeNull(expr, owningModel, visited) {
+                            return true
+                        }
+                    }
+                }
+            }
+            return sourceProperty.SetMethod != nil && this.MemberReceivesNullableAssignmentInContainingType(
+                sourceProperty,
+                visited
+            )
+        }
+
+        private func StorageSymbolReceivesNullableEnvelope(storage ISymbol, visitedSymbols HashSet[ISymbol]?) bool {
+            let canonical = storage.OriginalDefinition
+            let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(canonical)
+            if declaredType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, canonical) ||
+                ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(canonical) {
+                return true
+            }
+            let visited = visitedSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
+            if !visited.Add(canonical) {
+                return false
+            }
+            if canonical is IFieldSymbol field {
+                for reference in field.DeclaringSyntaxReferences {
+                    let syntax = reference.GetSyntax()
+                    using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, field)
+                    if modelScope != nil &&
+                        syntax is VariableDeclaratorSyntax{Initializer: {} initializer} &&
+                        this.ExpressionEnvelopeMayBeNull(initializer.Value, this.context.SemanticModel, visited) {
+                        return true
+                    }
+                }
+                return this.MemberReceivesNullableAssignmentInContainingType(field, visited)
+            }
+            let scope_ = this.GetNullabilityScope(canonical)
+            if scope_ == nil {
+                return false
+            }
+            using let scopeModel = this.context.UseSemanticModelForSymbol(scope_.SyntaxTree, canonical)
+            if scopeModel == nil {
+                return false
+            }
+            let owningModel = this.context.SemanticModel
             for candidate in scope_.DescendantNodes() {
                 switch candidate {
                     case declarator is VariableDeclaratorSyntax when declarator.Initializer != nil &&
-                        SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(declarator), storage) {
-                        if this.ReturnEnvelopeExpressionMayBeNull(declarator.Initializer!!.Value, visited) {
+                        SymbolEqualityComparer.Default.Equals(
+                        owningModel.GetDeclaredSymbol(declarator)?.OriginalDefinition,
+                        canonical
+                    ) {
+                        if this.ExpressionEnvelopeMayBeNull(declarator.Initializer!!.Value, owningModel, visited) {
                             return true
                         }
                     }
-                    case property is PropertyDeclarationSyntax when SymbolEqualityComparer.Default.Equals(
-                        this.context.GetDeclaredSymbol(property),
-                        storage
-                    ) {
-                        for returned in EnumerateOwnPropertyReturnExpressions(
-                            property.ExpressionBody?.Expression,
-                            property.AccessorList,
-                            property.Initializer
-                        ) {
-                            if this.ReturnEnvelopeExpressionMayBeNull(returned, visited) {
-                                return true
-                            }
-                        }
-                    }
-                    case assignment is AssignmentExpressionSyntax when assignment.IsKind(
-                        SyntaxKind.SimpleAssignmentExpression
+                    case assignment is AssignmentExpressionSyntax when(
+                        assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
+                            SyntaxKind.CoalesceAssignmentExpression
+                        )
                     ) &&
                         SymbolEqualityComparer.Default.Equals(
-                        this.context.GetSymbolInfo(assignment.Left).Symbol,
-                        storage
+                        owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition,
+                        canonical
                     ) {
-                        if this.ReturnEnvelopeExpressionMayBeNull(assignment.Right, visited) {
+                        if this.ExpressionEnvelopeMayBeNull(assignment.Right, owningModel, visited) {
                             return true
                         }
+                    }
+                }
+            }
+            return false
+        }
+
+        private func MemberReceivesNullableAssignmentInContainingType(member ISymbol, visited HashSet[ISymbol]) bool {
+            let containingType = member.ContainingType
+            if containingType == nil {
+                return false
+            }
+            for typeRef in containingType.DeclaringSyntaxReferences {
+                let typeSyntax = typeRef.GetSyntax()
+                using let modelScope = this.context.UseSemanticModelForSymbol(typeSyntax.SyntaxTree, containingType)
+                if modelScope == nil {
+                    continue
+                }
+                let owningModel = this.context.SemanticModel
+                for candidate in typeSyntax.DescendantNodes() {
+                    if candidate is AssignmentExpressionSyntax assignment &&
+                        (
+                        assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
+                            SyntaxKind.CoalesceAssignmentExpression
+                        )
+                    ) &&
+                        SymbolEqualityComparer.Default.Equals(
+                        owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition,
+                        member
+                    ) &&
+                        this.ExpressionEnvelopeMayBeNull(assignment.Right, owningModel, visited) {
+                        return true
                     }
                 }
             }
