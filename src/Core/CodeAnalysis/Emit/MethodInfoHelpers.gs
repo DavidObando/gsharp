@@ -125,7 +125,7 @@ internal shared class MethodInfoHelpers {
     /// `MethodAttributes.NewSlot` and `[PreserveBaseOverrides]` alongside its
     /// `MethodImpl` row on .NET 11+.
     func IsCovariantMethodOverride(function FunctionSymbol) bool {
-        if !function.IsOverride || function.IsAsync || function.ReturnRefKind != RefKind.None {
+        if !function.IsOverride || function.IsAsyncOrSuspending || function.ReturnRefKind != RefKind.None {
             return false
         }
         if function.ExternalOverriddenMethod is not{} externalMethod ||
