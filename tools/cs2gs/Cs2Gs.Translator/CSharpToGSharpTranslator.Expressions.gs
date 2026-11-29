@@ -1836,9 +1836,6 @@ partial class CSharpToGSharpTranslator {
         private func ManagedReferenceArrayWidenedExpressionMayBeNull(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
         ) bool {
-            if this.IsGSharpFlowNarrowedLocal(expression) {
-                return false
-            }
             let effectiveType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(expression)
             let declaredType ITypeSymbol? = this.GetDeclaredValueType(expression) ??
                 this.context.GetTypeInfo(expression).Type
