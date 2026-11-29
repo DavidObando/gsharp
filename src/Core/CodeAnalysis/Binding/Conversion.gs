@@ -759,6 +759,20 @@ class Conversion {
             from = Invariant.Required(from, "conversion classification always has a source type", expression: "from")
             to = Invariant.Required(to, "conversion classification always has a target type", expression: "to")
             if from == to {
+                if (annotatedFrom is NullabilityAnnotatedTypeSymbol || annotatedTo is NullabilityAnnotatedTypeSymbol) &&
+                    annotatedFrom != nil &&
+                    annotatedTo != nil &&
+                    !HaveIdenticalTypeArgumentContracts(annotatedFrom, annotatedTo) {
+                    if TupleTypeSymbol.TryGetTupleShape(annotatedFrom, out var sameFromTuple) &&
+                        TupleTypeSymbol.TryGetTupleShape(annotatedTo, out var sameToTuple) {
+                        return if IsRepresentationPreservingTupleWidening(sameFromTuple, sameToTuple) {
+                            Conversion.Implicit
+                        } else {
+                            Conversion.None
+                        }
+                    }
+                    return InvariantArgumentMismatch
+                }
                 return Conversion.Identity
             }
             // Issue #3093: sequence[T] is an identity alias, not merely a

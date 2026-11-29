@@ -319,7 +319,7 @@ try {
 
     @Fact
     func TryGetTupleShape_PreservesNullabilityAnnotatedValueTupleElements() {
-        let basePair = TypeSymbol.FromClrTypeWithoutNullability(
+        let basePair = ImportedTypeSymbol.GetWithoutNullability(
             typeof(ValueTuple[string, int32]),
             NullabilityFreeReason.TypeStructure
         )
@@ -336,7 +336,7 @@ try {
         Assert.False(Conversion.Classify(annotatedPair, nonNullTuple).Exists)
         Assert.True(Conversion.Classify(annotatedPair, nullableTuple).IsImplicit)
 
-        let baseLong = TypeSymbol.FromClrTypeWithoutNullability(
+        let baseLong = ImportedTypeSymbol.GetWithoutNullability(
             typeof(ValueTuple[int32, int32, int32, int32, int32, int32, int32, ValueTuple[string]]),
             NullabilityFreeReason.TypeStructure
         )
