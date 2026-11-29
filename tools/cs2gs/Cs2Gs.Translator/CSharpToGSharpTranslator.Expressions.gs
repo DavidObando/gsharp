@@ -1837,12 +1837,13 @@ partial class CSharpToGSharpTranslator {
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
         ) bool {
             let effectiveType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(expression)
-            let declaredType ITypeSymbol? = this.GetDeclaredValueType(expression) ??
-                this.context.GetTypeInfo(expression).Type
             return effectiveType != nil &&
                 effectiveType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                declaredType?.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                this.IsReferenceLikeOrManagedReference(effectiveType)
+                this.IsReferenceLikeOrManagedReference(effectiveType) &&
+                CSharpToGSharpTranslator.TypeContainsRecognizedManagedReferenceConsumer(
+                effectiveType,
+                this.context.Compilation
+            )
         }
 
         private let projectedInitializerAliases Dictionary[
