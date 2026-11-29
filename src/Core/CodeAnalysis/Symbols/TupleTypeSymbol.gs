@@ -596,11 +596,11 @@ class TupleTypeSymbol : TypeSymbol {
             if open_?.FullName?.StartsWith(ValueTupleDefinitionPrefix, StringComparison.Ordinal) != true {
                 return false
             }
-            var arguments = if !annotatedArguments.IsDefaultOrEmpty {
-                annotatedArguments
-            } else {
-                imported.TypeArguments
+            if !annotatedArguments.IsDefaultOrEmpty {
+                elements.AddRange(annotatedArguments)
+                return true
             }
+            var arguments = imported.TypeArguments
             if arguments.IsDefaultOrEmpty {
                 if imported.ClrType is not{IsGenericType: true} closedShape {
                     return false
