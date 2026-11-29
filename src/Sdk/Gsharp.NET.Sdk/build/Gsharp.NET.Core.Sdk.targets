@@ -34,7 +34,7 @@
     <GsharpHotReloadManifestPath Condition=" '$(GsharpHotReloadManifestPath)' == '' ">$(IntermediateOutputPath)gsharp-hotreload\$(MSBuildProjectName).manifest</GsharpHotReloadManifestPath>
     <GsharpHotReloadBootstrapPath Condition=" '$(GsharpHotReloadBootstrapPath)' == '' ">$(IntermediateOutputPath)gsharp-hotreload\Gsharp.HotReload.Bootstrap.g.gs</GsharpHotReloadBootstrapPath>
     <GsharpHotReloadOutputDirectory Condition=" '$(GsharpHotReloadOutputDirectory)' == '' ">$(IntermediateOutputPath)gsharp-hotreload\updates\</GsharpHotReloadOutputDirectory>
-    <CustomCollectWatchItems Condition=" '$(GsharpEnableHotReload)' == 'true' ">$(CustomCollectWatchItems);_GsharpFilterHotReloadWatchItems</CustomCollectWatchItems>
+    <CustomCollectWatchItems Condition=" '$(GsharpEnableHotReload)' != 'false' and '$(_GsharpHotReloadSupported)' == 'true' ">$(CustomCollectWatchItems);_GsharpFilterHotReloadWatchItems</CustomCollectWatchItems>
   </PropertyGroup>
 
   <ItemGroup Condition=" '$(GsharpEnableHotReload)' == 'true' and '$(_GsharpHotReloadSupported)' == 'true' ">
@@ -70,7 +70,7 @@
   </Target>
 
   <Target Name="_GsharpFilterHotReloadWatchItems"
-          Condition=" '$(GsharpEnableHotReload)' == 'true' ">
+          Condition=" '$(GsharpEnableHotReload)' != 'false' and '$(_GsharpHotReloadSupported)' == 'true' ">
     <ItemGroup>
       <_GsharpAgentOwnedWatch Include="@(Compile->'%(FullPath)');
                                       @(AdditionalFiles->'%(FullPath)');
@@ -106,13 +106,17 @@
   </Target>
 
   <!-- dotnet-watch's first ordinary `dotnet build` does not carry its
-       DotNetWatchBuild marker. The following design-time build does. Rebuild
-       this TFM once with the runtime bootstrap before watch launches it. -->
+       DotNetWatchBuild marker. The following design-time build does (on .NET 10
+       via DotNetWatchBuild=true, on .NET 11 via EnableHotReloadInRuntimeConfigDevFile=true
+       evaluated after Microsoft.NET.Sdk.targets; #5765). Rebuild this TFM once
+       with the runtime bootstrap before watch launches it. -->
   <Target Name="_GsharpBuildHotReloadBaseline"
           BeforeTargets="CompileDesignTime"
-          Condition=" '$(DotNetWatchBuild)' == 'true' and
+          Condition=" ('$(DotNetWatchBuild)' == 'true' or '$(EnableHotReloadInRuntimeConfigDevFile)' == 'true') and
                       '$(DesignTimeBuild)' == 'true' and
                       '$(SkipCompilerExecution)' == 'true' and
+                      '$(ProvideCommandLineArgs)' == 'true' and
+                      '$(BuildingInsideVisualStudio)' != 'true' and
                       '$(_GsharpHotReloadSupported)' == 'true' ">
     <Delete Files="@(IntermediateAssembly);
                    $(IntermediateOutputPath)$(AssemblyName)$(TargetExt);

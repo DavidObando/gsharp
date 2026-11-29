@@ -322,7 +322,9 @@ jobs:
 
       - name: Restore the final C# tree for the cs2gs tests
         if: contains(matrix.project, 'Cs2Gs.Tests')
-        run: dotnet restore csharp-source/GSharp.sln --locked-mode
+        run: |
+          dotnet restore csharp-source/GSharp.sln --locked-mode
+          (cd csharp-source && dotnet tool restore)
 
       - name: Download built test outputs
         uses: actions/download-artifact@v8

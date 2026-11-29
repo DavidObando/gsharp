@@ -120,6 +120,25 @@ internal shared class MethodInfoHelpers {
     ) bool -> function.AssociatedSymbol is PropertySymbol property &&
         object.ReferenceEquals(property.GetterSymbol, function) && IsCovariantPropertyGetter(property)
 
+    /// Issue #5765: returns true when an override of an imported CLR base
+    /// method narrows the return type covariantly and therefore requires
+    /// `MethodAttributes.NewSlot` and `[PreserveBaseOverrides]` alongside its
+    /// `MethodImpl` row on .NET 11+.
+    func IsCovariantMethodOverride(function FunctionSymbol) bool {
+        if !function.IsOverride || function.IsAsync || function.ReturnRefKind != RefKind.None {
+            return false
+        }
+        if function.ExternalOverriddenMethod is not{} externalMethod ||
+            function.ExternalOverrideContainingType is not{} externalOwner {
+            return false
+        }
+        if externalMethod.ReturnType.IsByRef {
+            return false
+        }
+        let baseType = MemberLookup.GetClrMethodReturnTypeSymbol(externalOwner, externalMethod)
+        return !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(baseType, function.Type)
+    }
+
     func IsCovariantPropertyGetter(property PropertySymbol) bool {
         if !property.IsOverride || !property.HasGetter {
             return false

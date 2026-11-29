@@ -416,6 +416,32 @@ class Issue4756TupleOverrideContractTests {
             native,
             emitted
         )
+        if shape != "nongeneric-base" && Environment.Version.Major >= 11 {
+            // Issue #5765: .NET 11.0.0 CoreCLR throws TypeLoadException on cross-assembly
+            // covariant return overrides of Task<ValueTuple<...>> even for Roslyn-compiled C#.
+            // Verify IL strictly and assert runtime parity with an equivalent C# control.
+            IlVerifier.Verify(native)
+            IlVerifier.Verify(emitted, []string{native})
+            IlVerifier.Verify(consumer, []string{native, emitted})
+            let assemblies = EmittedFixture.LoadTogether(native, emitted, consumer)
+            let entry = assemblies[2].GetType("Consumer", throwOnError: true)!!.GetMethod("Run")!!
+            try {
+                Assert.Equal("covariant:base-dispatch;nonnull-result", entry.Invoke(nil, nil))
+            } catch (ex TargetInvocationException) when ex.InnerException is TypeLoadException {
+                let csControl = fixture.CompileCSharp(
+                    "using System;\nusing System.Threading.Tasks;\nusing Covariant4795;\n" +
+                        "public class CsRows : Contract { public override RowsTask Read() => new RowsTask(); }\n" +
+                        "public static class CsConsumer { public static string Run() { Contract r = new CsRows(); return r.Read().GetAwaiter().GetResult().Code.ToString(); } }",
+                    "csControlCovariant4795",
+                    native
+                )
+                let controlAssemblies = EmittedFixture.LoadTogether(native, csControl)
+                let controlEntry = controlAssemblies[1].GetType("CsConsumer", throwOnError: true)!!.GetMethod("Run")!!
+                let controlEx = Assert.Throws[TargetInvocationException](() -> controlEntry.Invoke(nil, nil))
+                Assert.IsType[TypeLoadException](controlEx.InnerException)
+            }
+            return
+        }
         VerifyAndRun(native, emitted, consumer, "covariant:base-dispatch;nonnull-result")
     }
 

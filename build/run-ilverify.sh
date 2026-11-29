@@ -97,6 +97,7 @@ for dll in "$RUNTIME_DIR"/System.*.dll \
            "$RUNTIME_DIR"/mscorlib.dll \
            "$RUNTIME_DIR"/netstandard.dll \
            "$RUNTIME_DIR"/Microsoft.CSharp.dll \
+           "$RUNTIME_DIR"/Microsoft.Extensions.*.dll \
            "$RUNTIME_DIR"/Microsoft.VisualBasic.Core.dll \
            "$RUNTIME_DIR"/Microsoft.Win32.Primitives.dll \
            "$RUNTIME_DIR"/Microsoft.Win32.Registry.dll; do
