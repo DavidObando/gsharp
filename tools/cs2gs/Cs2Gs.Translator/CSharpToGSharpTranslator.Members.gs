@@ -1306,6 +1306,9 @@ partial class CSharpToGSharpTranslator {
                 iteratorBodySource: signatureFactsNode,
                 preserveEnvelope: isOwnerScopedExtensionCompanion && !isEmittedSuspend
             )
+            if !isDeclaringPart && !isOwnerScopedExtensionCompanion {
+                this.ReportUnsupportedCrossProjectMethodReturnEnvelope(symbol, node, signatureFactsNode)
+            }
             let typeParameters = this.MapMethodTypeParameters(
                 symbol,
                 if isDeclaringPart {
@@ -2510,6 +2513,7 @@ partial class CSharpToGSharpTranslator {
                 // maybe-null ELEMENT renders `[]T?` — `Command.Arguments`,
                 // written `[uri, range.Start]` with `uri` a `string?`.
                 type = this.PromoteArrayElementIfGeneratedNullElement(type, symbol)
+                this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(symbol, node)
             }
             if usesExplicitInterfacePropertyClause &&
                 type != nil &&

@@ -22,6 +22,13 @@ import System.Linq
 import System.Runtime.CompilerServices
 
 partial class CSharpToGSharpTranslator {
+    shared {
+        /// Diagnostic ID for a downstream member returning a nullable task
+        /// envelope against an independently emitted non-nullable producer
+        /// source contract (issue #5964).
+        const CrossProjectReturnContractDiagnosticId string = "CS2GS-CROSS-PROJECT-RETURN-CONTRACT"
+    }
+
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
         // Cache the shared declaring-compilation promotion decision for member reads.
         private let declaringRepositoryMemberPromotions Dictionary[ISymbol, bool] = Dictionary[ISymbol, bool](
@@ -4450,6 +4457,499 @@ partial class CSharpToGSharpTranslator {
                 ): IsNullOrSuppressedNull(suppress.Operand)
                 default: IsNullLiteral(expression)
             }
+
+            private func IsTaskReferenceEnvelope(type ITypeSymbol?) bool {
+                if type is not INamedTypeSymbol named || !named.IsReferenceType {
+                    return false
+                }
+                return named.ContainingNamespace?.ToDisplayString() == "System.Threading.Tasks" &&
+                    named.OriginalDefinition.Name == "Task" &&
+                    (!named.IsGenericType || named.TypeArguments.Length == 1)
+            }
+
+            private func HasPotentialInheritedContract(symbol ISymbol) bool -> switch symbol {
+                case method is IMethodSymbol: method.IsOverride ||
+                    method.ExplicitInterfaceImplementations.Length > 0 ||
+                    (method.ContainingType != nil && !method.ContainingType.AllInterfaces.IsDefaultOrEmpty)
+                case property is IPropertySymbol: property.IsOverride ||
+                    property.ExplicitInterfaceImplementations.Length > 0 ||
+                    (property.ContainingType != nil && !property.ContainingType.AllInterfaces.IsDefaultOrEmpty)
+                default: false
+            }
+
+            private func EnumerateDirectInheritedContracts(symbol ISymbol) sequence[ISymbol] {
+                switch symbol {
+                    case method is IMethodSymbol {
+                        if method.OverriddenMethod != nil {
+                            yield method.OverriddenMethod!!
+                        }
+                        for explicitImpl in method.ExplicitInterfaceImplementations {
+                            yield explicitImpl
+                        }
+                        if method.ContainingType is {} containing {
+                            for iface in containing.AllInterfaces {
+                                for candidate in iface.GetMembers(method.Name).OfType[IMethodSymbol]() {
+                                    if SymbolEqualityComparer.Default.Equals(
+                                        containing.FindImplementationForInterfaceMember(candidate),
+                                        method
+                                    ) {
+                                        yield candidate
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    case property is IPropertySymbol {
+                        if property.OverriddenProperty != nil {
+                            yield property.OverriddenProperty!!
+                        }
+                        for explicitImpl in property.ExplicitInterfaceImplementations {
+                            yield explicitImpl
+                        }
+                        if property.ContainingType is {} containing {
+                            for iface in containing.AllInterfaces {
+                                for candidate in iface.GetMembers(property.Name).OfType[IPropertySymbol]() {
+                                    if SymbolEqualityComparer.Default.Equals(
+                                        containing.FindImplementationForInterfaceMember(candidate),
+                                        property
+                                    ) {
+                                        yield candidate
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            private func CarriesDirectMaybeNullContract(symbol ISymbol?) bool {
+                if symbol == nil {
+                    return false
+                }
+                let IsMaybeNull = (attribute AttributeData) ->
+                attribute.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.MaybeNullAttribute"
+                switch symbol {
+                    case method is IMethodSymbol {
+                        return method.GetReturnTypeAttributes().Any(IsMaybeNull) ||
+                            (
+                            method.PartialDefinitionPart != nil &&
+                                method.PartialDefinitionPart!!.GetReturnTypeAttributes().Any(IsMaybeNull)
+                        ) ||
+                            (
+                            method.PartialImplementationPart != nil &&
+                                method.PartialImplementationPart!!.GetReturnTypeAttributes().Any(IsMaybeNull)
+                        )
+                    }
+                    case property is IPropertySymbol {
+                        return property.GetAttributes().Any(IsMaybeNull) ||
+                            (property.GetMethod != nil && CarriesDirectMaybeNullContract(property.GetMethod)) ||
+                            (
+                            property.PartialDefinitionPart != nil && property.PartialDefinitionPart!!.GetAttributes()
+                                .Any(IsMaybeNull)
+                        ) ||
+                            (
+                            property.PartialImplementationPart != nil &&
+                                property.PartialImplementationPart!!.GetAttributes().Any(IsMaybeNull)
+                        )
+                    }
+                    default {
+                        return false
+                    }
+                }
+            }
+
+            private func EnumerateOwnReturnExpressions(arrow ExpressionSyntax?, body BlockSyntax?) sequence[
+                ExpressionSyntax
+            ] {
+                if arrow != nil {
+                    yield arrow
+                }
+                if body == nil {
+                    yield break
+                }
+                for candidate in body.DescendantNodes(
+                    (child SyntaxNode) -> child is not AnonymousFunctionExpressionSyntax and
+                        not LocalFunctionStatementSyntax
+                ) {
+                    if candidate is ReturnStatementSyntax{Expression: {} returned} {
+                        yield returned
+                    }
+                }
+            }
+
+            private func EnumerateOwnPropertyReturnExpressions(
+                arrow ExpressionSyntax?,
+                accessors AccessorListSyntax?,
+                initializer EqualsValueClauseSyntax?
+            ) sequence[ExpressionSyntax] {
+                if arrow != nil {
+                    yield arrow
+                }
+                if initializer != nil {
+                    yield initializer.Value
+                }
+                if accessors == nil {
+                    yield break
+                }
+                for accessor in accessors.Accessors {
+                    if accessor.IsKind(SyntaxKind.GetAccessorDeclaration) {
+                        for returned in EnumerateOwnReturnExpressions(
+                            accessor.ExpressionBody?.Expression,
+                            accessor.Body
+                        ) {
+                            yield returned
+                        }
+                    }
+                }
+            }
+
+            private func FormatContractSymbolName(symbol ISymbol) string {
+                let typeName = symbol.ContainingType?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)
+                let memberName = if symbol is IPropertySymbol{IsIndexer: true} {
+                    "this[]"
+                } else {
+                    symbol.Name
+                }
+                return if string.IsNullOrEmpty(typeName) {
+                    memberName
+                } else {
+                    "$typeName.$memberName"
+                }
+            }
+        }
+
+        // Issue #5964: diagnose a downstream task-envelope return that requires
+        // nullability against an independently emitted non-nullable producer
+        // source contract.
+        private func ReportUnsupportedCrossProjectMethodReturnEnvelope(
+            symbol IMethodSymbol?,
+            node MethodDeclarationSyntax,
+            signatureFactsNode MethodDeclarationSyntax
+        ) {
+            if symbol == nil || symbol.ReturnsVoid || symbol.IsAsync {
+                return
+            }
+            if IsIteratorBody(signatureFactsNode, this.context.Compilation) {
+                return
+            }
+            let bodyNode = if node.Body != nil || node.ExpressionBody != nil {
+                node
+            } else {
+                signatureFactsNode
+            }
+            this.ReportUnsupportedCrossProjectReturnEnvelope(
+                symbol,
+                node,
+                EnumerateOwnReturnExpressions(bodyNode.ExpressionBody?.Expression, bodyNode.Body),
+                isProperty: false
+            )
+        }
+
+        private func ReportUnsupportedCrossProjectPropertyReturnEnvelope(
+            symbol IPropertySymbol?,
+            node PropertyDeclarationSyntax
+        ) {
+            if symbol == nil || symbol.IsPartialDefinition || symbol.GetMethod == nil {
+                return
+            }
+            this.ReportUnsupportedCrossProjectReturnEnvelope(
+                symbol,
+                node,
+                EnumerateOwnPropertyReturnExpressions(
+                    node.ExpressionBody?.Expression,
+                    node.AccessorList,
+                    node.Initializer
+                ),
+                isProperty: true
+            )
+        }
+
+        private func ReportUnsupportedCrossProjectIndexerReturnEnvelope(
+            symbol IPropertySymbol?,
+            node IndexerDeclarationSyntax
+        ) {
+            if symbol == nil || symbol.IsPartialDefinition || symbol.GetMethod == nil {
+                return
+            }
+            this.ReportUnsupportedCrossProjectReturnEnvelope(
+                symbol,
+                node,
+                EnumerateOwnPropertyReturnExpressions(node.ExpressionBody?.Expression, node.AccessorList, nil),
+                isProperty: true
+            )
+        }
+
+        private func ReportUnsupportedCrossProjectReturnEnvelope(
+            symbol ISymbol,
+            node SyntaxNode,
+            returnExpressions IEnumerable[ExpressionSyntax],
+            isProperty bool
+        ) {
+            let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(symbol)
+            let originalDeclaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(symbol.OriginalDefinition)
+            if !IsTaskReferenceEnvelope(declaredType) || !IsTaskReferenceEnvelope(originalDeclaredType) {
+                return
+            }
+            if !HasPotentialInheritedContract(symbol) {
+                return
+            }
+            let blockingContracts = this.CollectBlockingCrossProjectReturnContracts(symbol)
+            if blockingContracts.Count == 0 {
+                return
+            }
+            if !this.ConsumerMemberRequiresNullableEnvelope(symbol, returnExpressions) {
+                return
+            }
+            let ordered = blockingContracts
+                .OrderBy((entry(Contract ISymbol, ProducerName string)) -> entry.ProducerName, StringComparer.Ordinal)
+                .ThenBy(
+                (entry(Contract ISymbol, ProducerName string)) -> FormatContractSymbolName(entry.Contract),
+                StringComparer.Ordinal
+            )
+                .ToList()
+            let memberName = FormatContractSymbolName(symbol)
+            let contractList = string.Join(
+                ", ",
+                ordered.Select(
+                    (entry(Contract ISymbol, ProducerName string)) ->
+                    "'${FormatContractSymbolName(entry.Contract)}' in '${entry.ProducerName}'"
+                )
+            )
+            let remedy = if isProperty {
+                "Annotate the owning producer declaration(s) with [MaybeNull] or a nullable property type."
+            } else {
+                "Annotate the owning producer declaration(s) with [return: MaybeNull] or a nullable return type."
+            }
+            let message = "'$memberName' returns a nullable task envelope against independently emitted " +
+                "non-nullable source contract(s) $contractList. A downstream project cannot widen an " +
+                "upstream project's emitted signature. $remedy"
+            this.context.ReportUnsupported(
+                node,
+                message,
+                CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+        }
+
+        private func CollectBlockingCrossProjectReturnContracts(symbol ISymbol) List[
+            (Contract ISymbol, ProducerName string)
+        ] {
+            let blocking = List[(Contract ISymbol, ProducerName string)]()
+            let visited = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let seenBlocking = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let queue = Queue[ISymbol]()
+            let root = symbol.OriginalDefinition
+            visited.Add(root)
+            queue.Enqueue(root)
+            while queue.Count != 0 {
+                let current = queue.Dequeue()
+                for inherited in EnumerateDirectInheritedContracts(current) {
+                    let canonical = inherited.OriginalDefinition
+                    if !visited.Add(canonical) {
+                        continue
+                    }
+                    if !ObliviousNullabilityAnalyzer.TryGetSourceMember(
+                        this.context.Compilation,
+                        canonical,
+                        out var owner,
+                        out var source
+                    ) {
+                        continue
+                    }
+                    if object.ReferenceEquals(owner, this.context.Compilation) {
+                        if source != nil {
+                            queue.Enqueue(source)
+                        }
+                        continue
+                    }
+                    if source != nil && this.CrossProjectSourceContractBlocksNullableEnvelope(owner!!, source) &&
+                        seenBlocking.Add(source) {
+                        let producerName = owner!!.AssemblyName ??
+                            source.ContainingAssembly?.Name ??
+                            "referenced project"
+                        blocking.Add((source, producerName))
+                    }
+                }
+            }
+            return blocking
+        }
+
+        private func CrossProjectSourceContractBlocksNullableEnvelope(owner CSharpCompilation, source ISymbol) bool {
+            let sourceType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(source)
+            if sourceType == nil || !IsTaskReferenceEnvelope(sourceType) {
+                return false
+            }
+            if sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return false
+            }
+            if source is IMethodSymbol sourceMethod {
+                if ObliviousNullabilityAnalyzer.ReturnContractIsNullable(owner, sourceMethod) {
+                    return false
+                }
+                if !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(sourceMethod) &&
+                    sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                    ObliviousNullabilityAnalyzer.IsTainted(owner, sourceMethod) {
+                    return false
+                }
+                return true
+            }
+            if source is IPropertySymbol sourceProperty {
+                if ObliviousNullabilityAnalyzer.ValueContractIsPromoted(owner, sourceProperty) ||
+                    ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(sourceProperty) {
+                    return false
+                }
+                if sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                    ObliviousNullabilityAnalyzer.IsTainted(owner, sourceProperty) {
+                    return false
+                }
+                return true
+            }
+            return false
+        }
+
+        private func ConsumerMemberRequiresNullableEnvelope(
+            symbol ISymbol,
+            returnExpressions IEnumerable[ExpressionSyntax]
+        ) bool {
+            let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(symbol)
+            if declaredType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return true
+            }
+            if CarriesDirectMaybeNullContract(symbol) {
+                return true
+            }
+            for expression in returnExpressions {
+                if this.ReturnEnvelopeExpressionMayBeNull(expression) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ReturnEnvelopeExpressionMayBeNull(
+            expression ExpressionSyntax?,
+            visitedSymbols HashSet[ISymbol]? = nil
+        ) bool {
+            if expression == nil {
+                return false
+            }
+            switch expression {
+                case parenthesized is ParenthesizedExpressionSyntax {
+                    return this.ReturnEnvelopeExpressionMayBeNull(parenthesized.Expression, visitedSymbols)
+                }
+                case checkedExpression is CheckedExpressionSyntax {
+                    return this.ReturnEnvelopeExpressionMayBeNull(checkedExpression.Expression, visitedSymbols)
+                }
+                case cast is CastExpressionSyntax {
+                    return this.ReturnEnvelopeExpressionMayBeNull(cast.Expression, visitedSymbols)
+                }
+                case conditional is ConditionalExpressionSyntax {
+                    return this.ReturnEnvelopeExpressionMayBeNull(conditional.WhenTrue, visitedSymbols) ||
+                        this.ReturnEnvelopeExpressionMayBeNull(conditional.WhenFalse, visitedSymbols)
+                }
+                case switchExpression is SwitchExpressionSyntax {
+                    return switchExpression.Arms.Any(
+                        (arm SwitchExpressionArmSyntax) -> this.ReturnEnvelopeExpressionMayBeNull(
+                            arm.Expression,
+                            visitedSymbols
+                        )
+                    )
+                }
+                case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
+                    return this.ReturnEnvelopeExpressionMayBeNull(coalesce.Right, visitedSymbols)
+                }
+                case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                    SyntaxKind.SuppressNullableWarningExpression
+                ) {
+                    return false
+                }
+            }
+            let model = this.context.SemanticModel
+            if model
+                .GetTypeInfo(expression)
+                .Nullability
+                .FlowState == Microsoft
+                .CodeAnalysis
+                .NullableFlowState
+                .NotNull ||
+                ObliviousNullabilityAnalyzer.IsNullGuardDominatedRead(expression, model) ||
+                this.IsGSharpFlowNarrowedLocal(expression, requireRoslynFlowNotNull: false) {
+                return false
+            }
+            if ObliviousNullabilityAnalyzer.IsDirectlyNullable(
+                model.GetOperation(expression),
+                model,
+                respectNullGuards: true
+            ) {
+                return true
+            }
+            let targetSymbol ISymbol? = this.context.GetSymbolInfo(expression).Symbol
+            if targetSymbol is IMethodSymbol callee {
+                return ObliviousNullabilityAnalyzer.ReturnContractIsNullable(this.context.Compilation, callee) ||
+                    (
+                    !callee.IsAsync && !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(callee) &&
+                        this.ShouldPromoteToNullableReference(callee)
+                )
+            }
+            if targetSymbol is {} storage &&
+                (
+                storage is ILocalSymbol ||
+                    storage is IFieldSymbol ||
+                    storage is IPropertySymbol ||
+                    storage is IParameterSymbol
+            ) {
+                if ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, storage) {
+                    return true
+                }
+                return this.StorageReceivesNullableEnvelope(storage, visitedSymbols)
+            }
+            return false
+        }
+
+        private func StorageReceivesNullableEnvelope(storage ISymbol, visitedSymbols HashSet[ISymbol]?) bool {
+            let visited = visitedSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
+            if !visited.Add(storage) {
+                return false
+            }
+            let scope_ = this.GetNullabilityScope(storage)
+            if scope_ == nil || scope_.SyntaxTree != this.context.SemanticModel.SyntaxTree {
+                return false
+            }
+            for candidate in scope_.DescendantNodes() {
+                switch candidate {
+                    case declarator is VariableDeclaratorSyntax when declarator.Initializer != nil &&
+                        SymbolEqualityComparer.Default.Equals(this.context.GetDeclaredSymbol(declarator), storage) {
+                        if this.ReturnEnvelopeExpressionMayBeNull(declarator.Initializer!!.Value, visited) {
+                            return true
+                        }
+                    }
+                    case property is PropertyDeclarationSyntax when SymbolEqualityComparer.Default.Equals(
+                        this.context.GetDeclaredSymbol(property),
+                        storage
+                    ) {
+                        for returned in EnumerateOwnPropertyReturnExpressions(
+                            property.ExpressionBody?.Expression,
+                            property.AccessorList,
+                            property.Initializer
+                        ) {
+                            if this.ReturnEnvelopeExpressionMayBeNull(returned, visited) {
+                                return true
+                            }
+                        }
+                    }
+                    case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                        SyntaxKind.SimpleAssignmentExpression
+                    ) &&
+                        SymbolEqualityComparer.Default.Equals(
+                        this.context.GetSymbolInfo(assignment.Left).Symbol,
+                        storage
+                    ) {
+                        if this.ReturnEnvelopeExpressionMayBeNull(assignment.Right, visited) {
+                            return true
+                        }
+                    }
+                }
+            }
+            return false
         }
     }
 }

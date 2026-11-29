@@ -1,5 +1,6 @@
 package Cs2Gs.Tests
 
+import Cs2Gs.Cli
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Pipeline
 import Cs2Gs.Translator
@@ -12,7 +13,10 @@ import System.Collections.Generic
 import System.Diagnostics
 import System.IO
 import System.Linq
+import System.Security.Cryptography
 import System.Text
+import System.Text.Json
+import System.Threading.Tasks
 import Xunit
 
 class Issue5951SourceMaybeNullReturnTests {
@@ -1111,25 +1115,23 @@ public static class P
         Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
         let compilations = []CSharpCompilation{library, consumer.Compilation}
         let libraryModel = library.GetSemanticModel(libraryTree)
+        let libraryContext = TranslationContext(library, libraryModel, "Library.cs", compilations, compilations)
         let libraryPrinted = GSharpPrinter.Print(
             CSharpToGSharpTranslator().TranslateDocument(
                 LoadedDocument("Library.cs", libraryTree, libraryModel),
-                TranslationContext(library, libraryModel, "Library.cs", compilations, compilations)
+                libraryContext
             )
         )
+        Assert.Empty(libraryContext.Diagnostics.Where((d TranslationDiagnostic) -> d.IsUnsupported))
         let document = Assert.Single(consumer.Documents)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                document,
-                TranslationContext(
-                    consumer.Compilation,
-                    document.SemanticModel,
-                    document.FilePath,
-                    compilations,
-                    compilations
-                )
-            )
+        let consumerContext = TranslationContext(
+            consumer.Compilation,
+            document.SemanticModel,
+            document.FilePath,
+            compilations,
+            compilations
         )
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, consumerContext))
         let contract = if ownerAcceptsNull {
             "Task[int32]?"
         } else {
@@ -1139,6 +1141,20 @@ public static class P
         if !ownerAcceptsNull {
             Assert.DoesNotContain("func Read() Task[int32]?", libraryPrinted)
             Assert.DoesNotContain("func Read() Task[int32]?", printed)
+            let unsupported = consumerContext.Diagnostics.Where((d TranslationDiagnostic) -> d.IsUnsupported).ToList()
+            let diagnostic = Assert.Single(unsupported)
+            Assert.Equal(CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId, diagnostic.DiagnosticId)
+            Assert.NotNull(diagnostic.Location)
+            Assert.True(diagnostic.Location!!.IsInSource)
+            let lineSpan = diagnostic.Location!!.GetLineSpan()
+            Assert.Equal("Consumer.cs", lineSpan.Path)
+            Assert.True(lineSpan.StartLinePosition.Line >= 0)
+            Assert.Contains("Value.Read", diagnostic.Message!!, StringComparison.Ordinal)
+            Assert.Contains("'Library.Base.Read' in 'Library'", diagnostic.Message!!, StringComparison.Ordinal)
+            Assert.Contains("'Library.I.Read' in 'Library'", diagnostic.Message!!, StringComparison.Ordinal)
+            Assert.Contains("[return: MaybeNull]", diagnostic.Message!!, StringComparison.Ordinal)
+        } else {
+            Assert.Empty(consumerContext.Diagnostics.Where((d TranslationDiagnostic) -> d.IsUnsupported))
         }
         let directory = Path.Combine(AppContext.BaseDirectory, "issue-5951-owner", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(directory)
@@ -1181,6 +1197,9 @@ public static class P
             }
             if ownerAcceptsNull {
                 LiteralConstructionRuntimeParity.RunDotnet(arguments, printed)
+                let verified = IlVerifyRunner().Verify(binary)
+                Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+                Assert.Empty(verified.Errors)
                 Assert.Equal(expected, LiteralConstructionRuntimeParity.RunDotnet([]string{binary}, printed))
             } else {
                 let start = ProcessStartInfo("dotnet"){
@@ -1207,6 +1226,473 @@ public static class P
             }
         } finally {
             Directory.Delete(directory, recursive: true)
+        }
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_CoversNullableEvidenceWithoutFalsePositives() {
+        let librarySource = `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface ITaskInt { Task<int> Read(); }
+    public interface ITaskString { Task<string> Read(); }
+    public interface IPlainTask { Task Run(); }
+    public interface IValueTaskInt { ValueTask<int> Read(); }
+    public interface IGeneric<T> { T Read(); }
+    public interface ITaskProp { Task<int> Current { get; } }
+    public abstract class PartiallyAnnotatedBase
+    {
+        [return: MaybeNull]
+        public abstract Task<int> Read();
+    }
+}`
+        let TranslatePair = (consumerSource string, includeSourceSibling bool) -> {
+            let libraryTree = CSharpSyntaxTree.ParseText(librarySource, path: "Library.cs")
+            let library = CSharpCompilation.Create(
+                "Library",
+                []SyntaxTree{libraryTree},
+                CSharpProjectLoader.RuntimeReferences(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Disable
+                )
+            )
+            using let image = MemoryStream()
+            let emit = library.Emit(image)
+            Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
+            let consumer = CSharpProjectLoader.LoadInMemory(
+                [](string, Source string){("Consumer.cs", consumerSource)},
+                CSharpProjectLoader
+                    .RuntimeReferences()
+                    .Append(MetadataReference.CreateFromImage(image.ToArray()))
+                    .ToArray(),
+                assemblyName: "Consumer",
+                outputKind: OutputKind.DynamicallyLinkedLibrary
+            )
+            Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
+            let document = Assert.Single(consumer.Documents)
+            let compilations = if includeSourceSibling {
+                []CSharpCompilation{library, consumer.Compilation}
+            } else {
+                []CSharpCompilation{}
+            }
+            let context = TranslationContext(
+                consumer.Compilation,
+                document.SemanticModel,
+                document.FilePath,
+                compilations,
+                compilations
+            )
+            CSharpToGSharpTranslator().TranslateDocument(document, context)
+            return context
+                .Diagnostics
+                .Where(
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+        }
+
+        // Positive diagnostics: non-attribute nullable evidence, explicit nullable return,
+        // transitive same-project base, partial producer annotation, non-generic Task, property.
+        let diagnosedSource = `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public class DirectNull : ITaskInt { public Task<int> Read() => null; }
+public class ForwardedLocal : ITaskInt
+{
+    public Task<int> Read() { Task<int> t = null; return t; }
+}
+public class ForwardedProperty : ITaskInt
+{
+    Task<int> Backing => null;
+    public Task<int> Read() => Backing;
+}
+public class ForwardedHelper : ITaskInt
+{
+    [return: MaybeNull] static Task<int> Empty() => null;
+    public Task<int> Read() => Empty();
+}
+public abstract class LocalMid : ITaskInt { public abstract Task<int> Read(); }
+public class TransitiveImpl : LocalMid
+{
+    [return: MaybeNull]
+    public override Task<int> Read() => null;
+}
+public class PartialProducerImpl : PartiallyAnnotatedBase, ITaskInt
+{
+    [return: MaybeNull]
+    public override Task<int> Read() => null;
+}
+public class PlainTaskImpl : IPlainTask { public Task Run() => null; }
+public class TaskPropImpl : ITaskProp { public Task<int> Current => null; }
+#nullable enable
+public class ExplicitNullableReturn : ITaskInt { public Task<int>? Read() => Task.FromResult(1); }
+`
+        let diagnosed = TranslatePair(diagnosedSource, true)
+        Assert.Equal(9, diagnosed.Count)
+        Assert.NotEmpty(diagnosed)
+        Assert.All(
+            diagnosed,
+            (d TranslationDiagnostic) -> {
+                Assert.True(d.IsUnsupported)
+                Assert.Equal(CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId, d.DiagnosticId)
+                Assert.NotNull(d.Location)
+                Assert.Equal("Consumer.cs", d.Location!!.GetLineSpan().Path)
+            }
+        )
+        Assert.Contains(diagnosed, (d TranslationDiagnostic) -> d.Message!!.Contains("DirectNull.Read"))
+        Assert.Contains(diagnosed, (d TranslationDiagnostic) -> d.Message!!.Contains("ForwardedLocal.Read"))
+        Assert.Contains(diagnosed, (d TranslationDiagnostic) -> d.Message!!.Contains("ForwardedProperty.Read"))
+        Assert.Contains(diagnosed, (d TranslationDiagnostic) -> d.Message!!.Contains("ForwardedHelper.Read"))
+        Assert.Contains(diagnosed, (d TranslationDiagnostic) -> d.Message!!.Contains("TransitiveImpl.Read"))
+        let partialDiag = Assert.Single(
+            diagnosed,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("PartialProducerImpl.Read")
+        )
+        Assert.Contains("'Library.ITaskInt.Read' in 'Library'", partialDiag.Message!!, StringComparison.Ordinal)
+        Assert.DoesNotContain("PartiallyAnnotatedBase", partialDiag.Message!!, StringComparison.Ordinal)
+        Assert.Contains(diagnosed, (d TranslationDiagnostic) -> d.Message!!.Contains("PlainTaskImpl.Run"))
+        let propDiag = Assert.Single(
+            diagnosed,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("TaskPropImpl.Current")
+        )
+        Assert.Contains("[MaybeNull]", propDiag.Message!!, StringComparison.Ordinal)
+        Assert.Contains(diagnosed, (d TranslationDiagnostic) -> d.Message!!.Contains("ExplicitNullableReturn.Read"))
+
+        // False-positive controls: nullable payload vs envelope, guarded locals, value types,
+        // generic invariants, non-null overrides, same-project contracts, external metadata.
+        let cleanSource = `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public class AsyncPayloadNull : ITaskString
+{
+    public async Task<string> Read() { await Task.Yield(); return null; }
+}
+public class SyncForwardPayloadNull : ITaskString
+{
+    static async Task<string> Inner() { await Task.Yield(); return null; }
+    public Task<string> Read() { var task = Inner(); return task; }
+}
+public class NonNullPayloadNull : ITaskString
+{
+    public Task<string> Read() => Task.FromResult<string>(null);
+}
+public class GuardedLocal : ITaskInt
+{
+    [return: MaybeNull] static Task<int> Empty() => null;
+    public Task<int> Read()
+    {
+        var t = Empty();
+        if (t != null) return t;
+        return t ?? Task.FromResult(1);
+    }
+}
+public class NonNullOverride : ITaskInt
+{
+    public Task<int> Read() => Task.FromResult(1);
+}
+public class ValueTaskImpl : IValueTaskInt
+{
+    public ValueTask<int> Read() => default;
+}
+public class GenericInvariantImpl : IGeneric<Task<int>>
+{
+    [return: MaybeNull]
+    public Task<int> Read() => null;
+}
+public interface ISameProject { Task<int> Read(); }
+public class SameProjectImpl : ISameProject
+{
+    [return: MaybeNull]
+    public Task<int> Read() => null;
+}
+`
+        Assert.Empty(TranslatePair(cleanSource, true))
+        Assert.Empty(TranslatePair(diagnosedSource, false))
+    }
+
+    @Fact
+    async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
+        let compiler = LiteralConstructionRuntimeParity.FindCompiler()
+        let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(root)
+        try {
+            let BuildFixture = (name string, producerAnnotation string) -> {
+                let corpusRoot = Path.Combine(root, name)
+                let libDir = Path.Combine(corpusRoot, "src", "Library")
+                let consumerDir = Path.Combine(corpusRoot, "src", "Consumer")
+                Directory.CreateDirectory(libDir)
+                Directory.CreateDirectory(consumerDir)
+                File.WriteAllText(Path.Combine(corpusRoot, "Directory.Build.props"), "<Project></Project>")
+                let libCsproj = Path.Combine(libDir, "Library.csproj")
+                File.WriteAllText(libCsproj, `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+</Project>`)
+                File.WriteAllText(Path.Combine(libDir, "Library.cs"), `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface I { ` + producerAnnotation + ` Task<int> Read(); }
+    public abstract class Base { ` + producerAnnotation + ` public abstract Task<int> Read(); }
+}
+`)
+                let consumerCsproj = Path.Combine(consumerDir, "Consumer.csproj")
+                File.WriteAllText(consumerCsproj, `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Library/Library.csproj" />
+  </ItemGroup>
+</Project>`)
+                File.WriteAllText(Path.Combine(consumerDir, "Consumer.cs"), `
+#nullable disable
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+class Value : Base, I
+{
+    [return: MaybeNull]
+    public override Task<int> Read() => null;
+}
+class P
+{
+    static void Main()
+    {
+        I value = new Value();
+        Base parent = new Value();
+        Console.WriteLine(value.Read() == null);
+        Console.WriteLine(parent.Read() == null);
+    }
+}
+`)
+                let buildInfo = ProcessStartInfo("dotnet"){
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }
+                buildInfo.ArgumentList.Add("build")
+                buildInfo.ArgumentList.Add(consumerCsproj)
+                buildInfo.ArgumentList.Add("--nologo")
+                buildInfo.ArgumentList.Add("--verbosity:quiet")
+                using let buildProc = Process.Start(buildInfo) ??
+                    throw InvalidOperationException("Could not start dotnet build.")
+                let buildOut = buildProc.StandardOutput.ReadToEnd() + buildProc.StandardError.ReadToEnd()
+                buildProc.WaitForExit()
+                Assert.True(buildProc.ExitCode == 0, "Fixture C# build failed:\n" + buildOut)
+                return (
+                    CorpusRoot: corpusRoot,
+                    LibDir: libDir,
+                    ConsumerDir: consumerDir,
+                    ConsumerCsproj: consumerCsproj
+                )
+            }
+            let RunDriver = async (corpusRoot string, outRoot string, stopAfter string) -> {
+                let originalOut = Console.Out
+                let originalErr = Console.Error
+                let capturedOut = StringWriter()
+                let capturedErr = StringWriter()
+                Console.SetOut(capturedOut)
+                Console.SetError(capturedErr)
+                var exitCode int32
+                try {
+                    exitCode = await Program.Main(
+                        []string{
+                            "migrate",
+                            "--diagnostic-run",
+                            "--corpus",
+                            corpusRoot,
+                            "--out",
+                            outRoot,
+                            "--gsc",
+                            compiler,
+                            "--config",
+                            "Release",
+                            "--stop-after",
+                            stopAfter
+                        }
+                    )
+                } finally {
+                    Console.SetOut(originalOut)
+                    Console.SetError(originalErr)
+                }
+                let runJsonPath = Directory.GetFiles(outRoot, "run.json", SearchOption.AllDirectories).Single()
+                let runResult = JsonSerializer.Deserialize[RunResult](
+                    File.ReadAllText(runJsonPath),
+                    TriageSerialization.Options
+                )
+                return (ExitCode: exitCode, RunResult: runResult, RunDir: Path.GetDirectoryName(runJsonPath)!!)
+            }
+
+            // 1. Unannotated producer: real cs2gs migrate fails consumer at translate with
+            // CS2GS-CROSS-PROJECT-RETURN-CONTRACT, short-circuits before compile, and leaves
+            // producer output unchanged.
+            let unannotated = BuildFixture("unannotated", "")
+            let nativeDll = Path.Combine(unannotated.ConsumerDir, "bin", "Debug", "net10.0", "Consumer.dll")
+            let expectedStdout = LiteralConstructionRuntimeParity.RunDotnet([]string{nativeDll})
+            Assert.Equal(
+                Encoding.UTF8.GetBytes("True" + Environment.NewLine + "True" + Environment.NewLine),
+                expectedStdout
+            )
+
+            let unannotatedOut = Path.Combine(root, "out-unannotated")
+            let unannotatedRun = await RunDriver(unannotated.CorpusRoot, unannotatedOut, "compile")
+            Assert.NotEqual(0, unannotatedRun.ExitCode)
+            Assert.False(unannotatedRun.RunResult.Succeeded)
+            let producerApp = Assert.Single(
+                unannotatedRun.RunResult.Apps,
+                (a AppResult) -> a.AppId.EndsWith("/Library", StringComparison.Ordinal)
+            )
+            let consumerApp = Assert.Single(
+                unannotatedRun.RunResult.Apps,
+                (a AppResult) -> a.AppId.EndsWith("/Consumer", StringComparison.Ordinal)
+            )
+            Assert.True(producerApp.Succeeded, "Independent producer must still succeed.")
+            Assert.False(consumerApp.Succeeded, "Consumer must fail at translate.")
+            Assert.Equal(
+                []string{"translate=failed", "compile=skipped"},
+                consumerApp.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status).ToArray()
+            )
+            Assert.Equal("translation-unsupported", consumerApp.FailureCategory)
+
+            let producerGsPath = Directory.GetFiles(unannotatedRun.RunDir, "Library.gs", SearchOption.AllDirectories)
+                .Single()
+            let producerGsText = File.ReadAllText(producerGsPath)
+            Assert.Contains("func Read() Task[int32]", producerGsText, StringComparison.Ordinal)
+            Assert.DoesNotContain("func Read() Task[int32]?", producerGsText, StringComparison.Ordinal)
+            let producerHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(producerGsPath)))
+
+            // Producer standalone translation hash must match (consumer reverse edge cannot mutate producer).
+            let standaloneCorpus = Path.Combine(root, "standalone-producer")
+            let standaloneLibDir = Path.Combine(standaloneCorpus, "src", "Library")
+            Directory.CreateDirectory(standaloneLibDir)
+            File.WriteAllText(Path.Combine(standaloneCorpus, "Directory.Build.props"), "<Project></Project>")
+            File.Copy(
+                Path.Combine(unannotated.LibDir, "Library.csproj"),
+                Path.Combine(standaloneLibDir, "Library.csproj")
+            )
+            File.Copy(Path.Combine(unannotated.LibDir, "Library.cs"), Path.Combine(standaloneLibDir, "Library.cs"))
+            let standaloneOut = Path.Combine(root, "out-standalone")
+            let standaloneRun = await RunDriver(standaloneCorpus, standaloneOut, "translate")
+            Assert.Equal(0, standaloneRun.ExitCode)
+            let standaloneGsPath = Directory.GetFiles(standaloneRun.RunDir, "Library.gs", SearchOption.AllDirectories)
+                .Single()
+            Assert.Equal(producerHash, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(standaloneGsPath))))
+
+            let consumerArtifactDir = Path.Combine(
+                unannotatedRun.RunDir,
+                MigrationPipeline.SanitizeAppId(consumerApp.AppId)
+            )
+            let artifactFiles = Directory.GetFiles(
+                consumerArtifactDir,
+                "translate-*.json",
+                SearchOption.TopDirectoryOnly
+            )
+                .ToList()
+            Assert.NotEmpty(artifactFiles)
+            let triageArtifacts = artifactFiles
+                .Select(
+                (p string) -> JsonSerializer.Deserialize[TriageArtifact](
+                    File.ReadAllText(p),
+                    TriageSerialization.Options
+                )
+            )
+                .Where(
+                (a TriageArtifact) -> a
+                    .Diagnostic
+                    ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+            let contractArtifact = Assert.Single(triageArtifacts)
+            Assert.Equal("translate", contractArtifact.Stage)
+            let diag = contractArtifact.Diagnostic!!
+            let loc = contractArtifact.SourceLocation
+            Assert.Equal("error", diag.Severity)
+            Assert.NotNull(loc.CsFile)
+            Assert.EndsWith("Consumer.cs", loc.CsFile, StringComparison.OrdinalIgnoreCase)
+            Assert.True(loc.CsLine > 0)
+            let diagMessage = diag.Message
+            Assert.Contains("Value.Read", diagMessage, StringComparison.Ordinal)
+            Assert.Contains("'Library.Base.Read' in 'Library'", diagMessage, StringComparison.Ordinal)
+            Assert.Contains("'Library.I.Read' in 'Library'", diagMessage, StringComparison.Ordinal)
+
+            // 2. ADR-0154 remedy witness: derive [return: MaybeNull] from the diagnostic message,
+            // apply it to the owning producer declarations, and prove migrate + gsc + ILVerify + runtime parity.
+            const expectedRemedy = "[return: MaybeNull]"
+            let remedyIndex = diagMessage.IndexOf(expectedRemedy, StringComparison.Ordinal)
+            Assert.True(remedyIndex >= 0, "Diagnostic message must name the [return: MaybeNull] remedy.")
+            let derivedRemedy = diagMessage.Substring(remedyIndex, expectedRemedy.Length)
+            let annotated = BuildFixture("annotated", derivedRemedy)
+            let annotatedOut = Path.Combine(root, "out-annotated")
+            let annotatedRun = await RunDriver(annotated.CorpusRoot, annotatedOut, "translate")
+            Assert.Equal(0, annotatedRun.ExitCode)
+            Assert.True(annotatedRun.RunResult.Succeeded)
+            Assert.NotEmpty(annotatedRun.RunResult.Apps)
+            Assert.All(annotatedRun.RunResult.Apps, (a AppResult) -> Assert.True(a.Succeeded))
+
+            let annotatedProducerGs = Directory.GetFiles(annotatedRun.RunDir, "Library.gs", SearchOption.AllDirectories)
+                .Single()
+            let annotatedConsumerGs = Directory.GetFiles(
+                annotatedRun.RunDir,
+                "Consumer.gs",
+                SearchOption.AllDirectories
+            )
+                .Single()
+            let gscOutDir = Path.Combine(root, "gsc-out")
+            Directory.CreateDirectory(gscOutDir)
+            let emittedLibDll = Path.Combine(gscOutDir, "Library.dll")
+            let emittedConsumerDll = Path.Combine(gscOutDir, "Consumer.dll")
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    compiler,
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Library",
+                    "/out:" + emittedLibDll,
+                    annotatedProducerGs
+                },
+                File.ReadAllText(annotatedProducerGs)
+            )
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    compiler,
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Consumer",
+                    "/reference:" + emittedLibDll,
+                    "/out:" + emittedConsumerDll,
+                    annotatedConsumerGs
+                },
+                File.ReadAllText(annotatedConsumerGs)
+            )
+            let verified = IlVerifyRunner().Verify(emittedConsumerDll)
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            Assert.Equal(
+                expectedStdout,
+                LiteralConstructionRuntimeParity.RunDotnet(
+                    []string{emittedConsumerDll},
+                    File.ReadAllText(annotatedConsumerGs)
+                )
+            )
+        } finally {
+            Directory.Delete(root, recursive: true)
         }
     }
 

@@ -185,6 +185,7 @@ partial class CSharpToGSharpTranslator {
             // type-checks.
             if symbol != nil {
                 type = this.PromoteIfUsedAsNullable(type, symbol)
+                this.ReportUnsupportedCrossProjectIndexerReturnEnvelope(symbol, node)
             }
             if usesExplicitInterfaceIndexerClause &&
                 type != nil &&
