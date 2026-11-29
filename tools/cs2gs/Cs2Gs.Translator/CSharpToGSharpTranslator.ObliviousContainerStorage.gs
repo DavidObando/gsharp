@@ -875,9 +875,9 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            if MentionsTypeParameter(definition.ReturnType) && !operation.Arguments.Any(
+            if MentionsTypeParameter(definition.ReturnType, targetTypeParam) && !operation.Arguments.Any(
                 (arg IArgumentOperation) -> arg.Parameter is {RefKind: not RefKind.None} rp &&
-                    MentionsTypeParameter(rp.OriginalDefinition.Type)
+                    MentionsTypeParameter(rp.OriginalDefinition.Type, targetTypeParam)
             ) &&
                 this.SinkNullablePositions(invocation, operation.TargetMethod.ReturnType) is {
                 Count: > 0
@@ -918,9 +918,16 @@ partial class CSharpToGSharpTranslator {
                 return nil
             }
             let definition = method.OriginalDefinition
-            if !MentionsTypeParameter(definition.ReturnType) || method.TypeArguments.Any(
-                (t ITypeSymbol) -> t.TypeKind == TypeKind.Error
-            ) {
+            if !MentionsTypeParameter(definition.ReturnType) ||
+                (
+                definition.ReturnType is INamedTypeSymbol{TypeKind: TypeKind.Interface} returnIface &&
+                    !returnIface.OriginalDefinition.TypeParameters.IsDefaultOrEmpty &&
+                    returnIface
+                    .OriginalDefinition
+                    .TypeParameters
+                    .All((tp ITypeParameterSymbol) -> tp.Variance == VarianceKind.Out)
+            ) ||
+                method.TypeArguments.Any((t ITypeSymbol) -> t.TypeKind == TypeKind.Error) {
                 return nil
             }
             let sinkPositions = this.SinkNullablePositions(invocation, method.ReturnType)
@@ -974,11 +981,9 @@ partial class CSharpToGSharpTranslator {
             }
             let byRefTypeParams = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
             for argument in operation.Arguments {
-                if argument.Parameter is {RefKind: not RefKind.None} refParam &&
-                    MentionsTypeParameter(refParam.OriginalDefinition.Type) {
+                if argument.Parameter is {RefKind: not RefKind.None} refParam {
                     for tp in definition.TypeParameters {
-                        if SymbolEqualityComparer.Default.Equals(refParam.OriginalDefinition.Type, tp) ||
-                            refParam.OriginalDefinition.Type.ToDisplayString().Contains(tp.Name) {
+                        if MentionsTypeParameter(refParam.OriginalDefinition.Type, tp) {
                             byRefTypeParams.Add(tp)
                         }
                     }
@@ -2442,9 +2447,15 @@ partial class CSharpToGSharpTranslator {
                 }
                 var argumentPositions = this.ConvertedObliviousPositionsOf(argumentValue, model, flow)
                 if !spelled && argumentPositions != nil && argumentValue != nil {
-                    using let _ = this.context.UseSemanticModelFor(argumentValue.SyntaxTree)
-                    if this.ReadsPlatformTypedImport(argumentValue) && this.ValueFeedsTypeInference(argumentValue) {
-                        argumentPositions = WithoutTopLevel(argumentPositions)
+                    let unwrappedArg = Unparenthesize(argumentValue)
+                    if unwrappedArg != nil && this.IsFrozenObliviousImportMember(
+                        model.GetSymbolInfo(unwrappedArg).Symbol
+                    ) &&
+                        !HasNestedReferencePosition(model.GetTypeInfo(unwrappedArg).Type) {
+                        using let _ = this.context.UseSemanticModelFor(argumentValue.SyntaxTree)
+                        if this.ValueFeedsTypeInference(argumentValue) {
+                            argumentPositions = WithoutTopLevel(argumentPositions)
+                        }
                     }
                 }
                 if (argumentParameter.RefKind != RefKind.None || ContainsArrayType(parameterType)) &&
@@ -3368,16 +3379,6 @@ partial class CSharpToGSharpTranslator {
                     NullableContext.AnnotationsEnabled
                 )
             )
-            if literal is ArrayCreationExpressionSyntax &&
-                initializer == nil &&
-                literalType is IArrayTypeSymbol defaultArrayLit {
-                CollectManagedRefArrayLeafPositions(
-                    defaultArrayLit.ElementType,
-                    "0",
-                    model.Compilation,
-                    positions.Nullable
-                )
-            }
             if initializer != nil {
                 for element in ArrayInitializerLeaves(initializer, literalType) {
                     if seedNullElement && IsNullOrReferenceCastNull(element) {
@@ -4222,14 +4223,7 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     PositionType(type, position)
                 }
-                return positionType != nil &&
-                    (
-                    positionType.IsReferenceType || CSharpTypeMapper.IsRecognizedRuntimeType(
-                        positionType,
-                        "ManagedRef",
-                        "ReadOnlyManagedRef"
-                    )
-                )
+                return positionType != nil && positionType.IsReferenceType
             }
 
             // Adds to [`bindings`](paramref) the positions that a value of type
@@ -4738,31 +4732,6 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
-            private func CollectManagedRefArrayLeafPositions(
-                type ITypeSymbol?,
-                prefix string,
-                compilation Compilation,
-                positions HashSet[string]
-            ) {
-                if type == nil {
-                    return
-                }
-                if CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(type, compilation) {
-                    positions.Add(prefix)
-                    return
-                }
-                if type is INamedTypeSymbol{IsTupleType: true} tuple {
-                    for var i = 0; i < tuple.TupleElements.Length; i++ {
-                        CollectManagedRefArrayLeafPositions(
-                            tuple.TupleElements[i].Type,
-                            JoinPosition(prefix, TupleElementPosition(i)),
-                            compilation,
-                            positions
-                        )
-                    }
-                }
-            }
-
             private func CollectGTypeReferenceNullablePositions(
                 type GTypeReference?,
                 declared ITypeSymbol?,
@@ -4913,18 +4882,14 @@ partial class CSharpToGSharpTranslator {
                 )
             }
 
-            private func IsNonNullReferencePosition(type ITypeSymbol, includeOblivious bool = false) bool -> (
-                type.IsReferenceType || CSharpTypeMapper.IsRecognizedRuntimeType(
-                    type,
-                    "ManagedRef",
-                    "ReadOnlyManagedRef"
-                )
-            ) &&
+            private func IsNonNullReferencePosition(
+                type ITypeSymbol,
+                includeOblivious bool = false
+            ) bool -> type.IsReferenceType &&
                 type is not ITypeParameterSymbol &&
                 (
                 type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated ||
-                    (includeOblivious && type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None) ||
-                    CSharpTypeMapper.IsRecognizedRuntimeType(type, "ManagedRef", "ReadOnlyManagedRef")
+                    (includeOblivious && type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None)
             )
 
             // Makes each recorded nested position nullable. The top level keeps its
@@ -4986,12 +4951,18 @@ partial class CSharpToGSharpTranslator {
                     let offset = FlatTypeArguments(namedSymbol).Count - namedSymbol.TypeArguments.Length
                     let arguments = List[GTypeReference](named.TypeArguments.Count)
                     var changed = !object.ReferenceEquals(containingType, named.ContainingType)
+                    let typeParameters = namedSymbol.OriginalDefinition.TypeParameters
                     for var i = 0; i < named.TypeArguments.Count; i++ {
+                        let allowsNullable = !(
+                            i < typeParameters.Length &&
+                                NullableTypeArgumentViolatesTranslatedConstraints(typeParameters[i])
+                        )
                         let argument = PromoteNestedPosition(
                             named.TypeArguments[i],
                             namedSymbol.TypeArguments[i],
                             positions,
-                            prefix + IndexPosition(offset + i)
+                            prefix + IndexPosition(offset + i),
+                            allowNullable: allowsNullable
                         )
                         changed |= !object.ReferenceEquals(argument, named.TypeArguments[i])
                         arguments.Add(argument)
@@ -5011,10 +4982,11 @@ partial class CSharpToGSharpTranslator {
                 type GTypeReference,
                 declared ITypeSymbol,
                 positions HashSet[string],
-                position string
+                position string,
+                allowNullable bool = true
             ) GTypeReference {
                 let inner = PromoteNestedPositions(type, declared, positions, position + ".")!!
-                return if positions.Contains(position) && !inner.IsNullable {
+                return if allowNullable && positions.Contains(position) && !inner.IsNullable {
                     MakeNullable(inner)!!
                 } else {
                     inner

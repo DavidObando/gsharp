@@ -645,6 +645,11 @@ class Conversion {
             if !(from is PlatformTypeSymbol) &&
                 !(to is PlatformTypeSymbol) &&
                 TryClassifyPlatformTypeArgumentMismatch(from, to, out var platformArgumentMismatch) {
+                if !platformArgumentMismatch.Exists &&
+                    allowExplicitReference &&
+                    HasCheckedReferenceConversion(from, to) {
+                    return Conversion.Explicit
+                }
                 return platformArgumentMismatch
             }
             // #4479: the inference fix can produce the faithful target
@@ -892,9 +897,9 @@ class Conversion {
             // T]` slot by restating it as a `TupleTypeSymbol` pair, and without a
             // rule of its own the general imported machinery quietly accepted the
             // pair and left ILVerify's StackUnexpected in the emitted constructor.
-            if from != nil &&
-                to != nil &&
-                TryClassifyStructuralSpellingConversion(from, to, out var structuralSpelling) {
+            if annotatedFrom != nil &&
+                annotatedTo != nil &&
+                TryClassifyStructuralSpellingConversion(annotatedFrom, annotatedTo, out var structuralSpelling) {
                 return structuralSpelling
             }
             // Issue #4011: the arm above taught the lattice that `map[K, V]` IS
@@ -1126,11 +1131,9 @@ class Conversion {
                 annotatedTo != nil &&
                 (from is TupleTypeSymbol || to is TupleTypeSymbol) &&
                 !(from is TupleTypeSymbol && to is TupleTypeSymbol) &&
-                IsTupleTypeArgumentPair(annotatedFrom, annotatedTo) {
-                return if IsRepresentationPreservingTupleWidening(
-                    annotatedFrom.GetElementPositions(),
-                    annotatedTo.GetElementPositions()
-                ) {
+                TupleTypeSymbol.TryGetTupleShape(annotatedFrom, out var fromTupleElements) &&
+                TupleTypeSymbol.TryGetTupleShape(annotatedTo, out var toTupleElements) {
+                return if IsRepresentationPreservingTupleWidening(fromTupleElements, toTupleElements) {
                     Conversion.Implicit
                 } else {
                     Conversion.None
@@ -3200,10 +3203,11 @@ class Conversion {
             ).IsImplicit {
                 return true
             }
-            // Issue #4321: reject downcasts and interface cross-casts whose target
-            // projects onto the source through a runtime-equivalent generic view
-            // with different inner nullability (`IEnumerable[string?]` -> `List[string]`).
-            if HasIncompatibleCheckedDowncastView(contractFrom, contractTo) {
+            // Issue #4321: reject checked casts (both downcasts and upcasts) whose
+            // visible generic or array inner nullability contract is incompatible
+            // (`IEnumerable[string?]` -> `List[string]`, `IEnumerable[object?]` ->
+            // `List[string]` / `IEnumerable[string]`, `List[string?]` -> `IEnumerable[string]`).
+            if HasIncompatibleCheckedReferenceContract(contractFrom, contractTo) {
                 return false
             }
             // A checked downcast exists whenever the target widens back to the
@@ -3237,9 +3241,131 @@ class Conversion {
             return false
         }
 
-        private func HasIncompatibleCheckedDowncastView(contractFrom TypeSymbol?, contractTo TypeSymbol?) bool {
+        internal func HasIncompatibleCheckedReferenceContract(contractFrom TypeSymbol?, contractTo TypeSymbol?) bool {
+            let from = UnwrapPlatformAndNullable(contractFrom)
+            let to = UnwrapPlatformAndNullable(contractTo)
+            if from == nil || to == nil {
+                return false
+            }
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(from, to) {
+                return !HaveIdenticalTypeArgumentContracts(from, to)
+            }
+            if HasIncompatibleCheckedUpcastView(from, to) {
+                return true
+            }
+            return HasIncompatibleCheckedDowncastView(from, to)
+        }
+
+        private func IsReferenceAssignableIgnoringNullability(target TypeSymbol, source TypeSymbol) bool {
+            let targetBare = UnwrapPlatformAndNullable(target)
+            let sourceBare = UnwrapPlatformAndNullable(source)
+            if targetBare == nil || sourceBare == nil || targetBare.IsValueType || sourceBare.IsValueType {
+                return false
+            }
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetBare, sourceBare) {
+                return true
+            }
+            if targetBare.ClrType is {} targetClr && sourceBare.ClrType is {} sourceClr {
+                return IsClrReferenceViewAssignable(targetClr, sourceClr)
+            }
+            return ClassifyCore(
+                sourceBare,
+                targetBare,
+                allowStructuralProjection: false,
+                allowExplicitReference: false
+            ).IsImplicit
+        }
+
+        private func IsCovariantOnlyInterfaceTarget(contractTo TypeSymbol) bool {
+            if !IsInterfaceLikeType(contractTo) {
+                return false
+            }
+            let positions = contractTo.GetElementPositions()
+            if positions.IsDefaultOrEmpty {
+                return false
+            }
+            for var i = 0; i < positions.Length; i++ {
+                if GetPositionVariance(contractTo, i) != TypeParameterVariance.Out {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func HasIncompatibleCheckedUpcastView(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
+            let views = List[ImmutableArray[TypeSymbol]]()
+            let _ = TryProjectTypeArgumentsToSupertype(
+                contractFrom,
+                contractTo,
+                out _,
+                out var targetArguments,
+                includeAllPositions: true,
+                acceptProjection: (projected ImmutableArray[TypeSymbol]) -> {
+                    views.Add(projected)
+                    return false
+                }
+            )
+            if views.Count == 0 {
+                return false
+            }
+            var sawNullabilityConflict = false
+            for projected in views {
+                if projected.Length != targetArguments.Length {
+                    continue
+                }
+                var viewCompatible = true
+                var viewNullabilityConflict = false
+                for var i = 0; i < projected.Length; i++ {
+                    let fromArg = projected[i]
+                    let toArg = targetArguments[i]
+                    let relation = RelatePlatformViewArgument(contractTo, i, fromArg, toArg)
+                    if relation is PlatformArgumentRelation.Same or PlatformArgumentRelation.Widening {
+                        continue
+                    }
+                    viewCompatible = false
+                    if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fromArg, toArg) {
+                        viewNullabilityConflict = true
+                        continue
+                    }
+                    let variance = GetPositionVariance(contractTo, i)
+                    if variance == TypeParameterVariance.Out &&
+                        IsReferenceAssignableIgnoringNullability(toArg, fromArg) {
+                        viewNullabilityConflict = true
+                    } else if variance == TypeParameterVariance.In &&
+                        IsReferenceAssignableIgnoringNullability(fromArg, toArg) {
+                        viewNullabilityConflict = true
+                    }
+                }
+                if viewCompatible {
+                    return false
+                }
+                sawNullabilityConflict |= viewNullabilityConflict
+            }
+            return sawNullabilityConflict
+        }
+
+        internal func HasIncompatibleCheckedDowncastView(contractFrom TypeSymbol?, contractTo TypeSymbol?) bool {
+            let contractFrom = UnwrapPlatformAndNullable(contractFrom)
+            let contractTo = UnwrapPlatformAndNullable(contractTo)
             if contractFrom == nil || contractTo == nil {
                 return false
+            }
+            if OneDimensionalArrayElement(contractFrom) is {} sourceArrayElem &&
+                OneDimensionalArrayElement(contractTo) is {} targetArrayElem {
+                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetArrayElem, sourceArrayElem) {
+                    return !HaveIdenticalTypeArgumentContracts(targetArrayElem, sourceArrayElem)
+                }
+                if IsReferenceAssignableIgnoringNullability(sourceArrayElem, targetArrayElem) {
+                    let sourceCanBeNull = sourceArrayElem is NullableTypeSymbol || sourceArrayElem is PlatformTypeSymbol
+                    let targetIsNullable = targetArrayElem is NullableTypeSymbol
+                    if sourceCanBeNull != targetIsNullable {
+                        return true
+                    }
+                    return HasIncompatibleCheckedDowncastView(
+                        UnwrapPlatformAndNullable(sourceArrayElem),
+                        UnwrapPlatformAndNullable(targetArrayElem)
+                    )
+                }
             }
             let views = List[ImmutableArray[TypeSymbol]]()
             let _ = TryProjectTypeArgumentsToSupertype(
@@ -3256,16 +3382,57 @@ class Conversion {
             if views.Count == 0 {
                 return false
             }
+            let covariantOnlyTarget = IsCovariantOnlyInterfaceTarget(contractTo)
             for projected in views {
                 if projected.Length != sourceArguments.Length {
                     continue
                 }
                 var viewCompatible = true
                 for var i = 0; i < projected.Length; i++ {
-                    if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(projected[i], sourceArguments[i]) &&
-                        !HaveIdenticalTypeArgumentContracts(projected[i], sourceArguments[i]) {
-                        viewCompatible = false
-                        break
+                    let sourceArg = sourceArguments[i]
+                    let targetArg = projected[i]
+                    if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetArg, sourceArg) {
+                        if !HaveIdenticalTypeArgumentContracts(targetArg, sourceArg) {
+                            viewCompatible = false
+                            break
+                        }
+                        continue
+                    }
+                    let variance = GetPositionVariance(contractFrom, i)
+                    if variance == TypeParameterVariance.Out &&
+                        IsReferenceAssignableIgnoringNullability(sourceArg, targetArg) {
+                        let sourceCanBeNull = sourceArg is NullableTypeSymbol || sourceArg is PlatformTypeSymbol
+                        let targetIsNullable = targetArg is NullableTypeSymbol
+                        if sourceCanBeNull && !targetIsNullable {
+                            viewCompatible = false
+                            break
+                        }
+                        if targetIsNullable && !covariantOnlyTarget {
+                            viewCompatible = false
+                            break
+                        }
+                        if HasIncompatibleCheckedDowncastView(
+                            UnwrapPlatformAndNullable(sourceArg),
+                            UnwrapPlatformAndNullable(targetArg)
+                        ) {
+                            viewCompatible = false
+                            break
+                        }
+                    } else if variance == TypeParameterVariance.In &&
+                        IsReferenceAssignableIgnoringNullability(targetArg, sourceArg) {
+                        let sourceCanBeNull = sourceArg is NullableTypeSymbol || sourceArg is PlatformTypeSymbol
+                        let targetIsNullable = targetArg is NullableTypeSymbol
+                        if targetIsNullable && !sourceCanBeNull {
+                            viewCompatible = false
+                            break
+                        }
+                        if HasIncompatibleCheckedDowncastView(
+                            UnwrapPlatformAndNullable(targetArg),
+                            UnwrapPlatformAndNullable(sourceArg)
+                        ) {
+                            viewCompatible = false
+                            break
+                        }
                     }
                 }
                 if viewCompatible {
@@ -3327,8 +3494,17 @@ class Conversion {
         /// @param to Requested target type.
         /// @returns `true` for a covariant one-dimensional array upcast.
         internal func IsCovariantArrayUpcast(from TypeSymbol?, to TypeSymbol?) bool {
-            let sourceElement TypeSymbol? = UnwrapReferenceNullable(OneDimensionalArrayElement(from))
-            let targetElement TypeSymbol? = UnwrapReferenceNullable(OneDimensionalArrayElement(to))
+            let rawSourceElement = OneDimensionalArrayElement(from)
+            let rawTargetElement = OneDimensionalArrayElement(to)
+            if rawSourceElement == nil || rawTargetElement == nil {
+                return false
+            }
+            if (rawSourceElement is NullableTypeSymbol || rawSourceElement is PlatformTypeSymbol) &&
+                !(rawTargetElement is NullableTypeSymbol) {
+                return false
+            }
+            let sourceElement TypeSymbol? = UnwrapReferenceNullable(rawSourceElement)
+            let targetElement TypeSymbol? = UnwrapReferenceNullable(rawTargetElement)
             if sourceElement == nil ||
                 targetElement == nil ||
                 !IsReferenceLikeTarget(sourceElement) ||
@@ -3368,6 +3544,10 @@ class Conversion {
         /// @param type The candidate array-like type.
         /// @returns The element type, or `null`.
         internal func OneDimensionalArrayElement(type TypeSymbol?) TypeSymbol? -> switch type {
+            case annotated is NullabilityAnnotatedTypeSymbol when OneDimensionalArrayElement(
+                annotated.BaseType
+            ) != nil &&
+                annotated.GetElementPositions() is {Length: 1} positions: positions[0]
             case slice is SliceTypeSymbol: slice.ElementType
             case array is ArrayTypeSymbol: array.ElementType
             case _ is RectangularArrayTypeSymbol: default(TypeSymbol?)
@@ -5146,6 +5326,7 @@ class Conversion {
                         }
                     }
                 }
+                return false
             }
             // A same-compilation G# base class has no CLR type while binding.
             // Reuse the same symbolic hierarchy projection as the ordinary class
@@ -6902,7 +7083,9 @@ class Conversion {
             out conversion Conversion
         ) bool {
             conversion = Conversion.None
-            if from.GetType() == to.GetType() || from is NullableTypeSymbol || to is NullableTypeSymbol {
+            if from.StripToBareShape().GetType() == to.StripToBareShape().GetType() ||
+                from is NullableTypeSymbol ||
+                to is NullableTypeSymbol {
                 return false
             }
             var identical bool

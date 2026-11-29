@@ -270,10 +270,12 @@ class TupleTypeSymbol : TypeSymbol {
         /// @returns True when [`type`](paramref) is tuple-shaped.
         func TryGetTupleShape(type TypeSymbol?, out elementTypes ImmutableArray[TypeSymbol]) bool {
             elementTypes = default(ImmutableArray[TypeSymbol])
-            if type is NullabilityAnnotatedTypeSymbol annotated {
-                return TryGetTupleShape(annotated.BaseType, out elementTypes)
+            let unwrapped TypeSymbol? = if type is NullabilityAnnotatedTypeSymbol annotated {
+                annotated.BaseType
+            } else {
+                type
             }
-            if !((type is TupleTypeSymbol || type is ImportedTypeSymbol)) {
+            if !((unwrapped is TupleTypeSymbol || unwrapped is ImportedTypeSymbol)) {
                 return false
             }
             let builder = ImmutableArray.CreateBuilder[TypeSymbol]()
@@ -568,14 +570,23 @@ class TupleTypeSymbol : TypeSymbol {
         /// @param elements The accumulating element list.
         /// @returns Whether the type was tuple-shaped throughout.
         private func TryFlattenTupleShape(type TypeSymbol?, elements ImmutableArray[TypeSymbol].Builder) bool {
-            if type is NullabilityAnnotatedTypeSymbol annotated {
-                return TryFlattenTupleShape(annotated.BaseType, elements)
+            var annotatedArguments = ImmutableArray[TypeSymbol].Empty
+            var current TypeSymbol? = type
+            if current is NullabilityAnnotatedTypeSymbol annotated {
+                annotatedArguments = annotated.GetElementPositions()
+                current = annotated.BaseType
             }
-            if type is TupleTypeSymbol tuple {
-                elements.AddRange(tuple.ElementTypes)
+            if current is TupleTypeSymbol tuple {
+                elements.AddRange(
+                    if !annotatedArguments.IsDefaultOrEmpty && annotatedArguments.Length == tuple.ElementTypes.Length {
+                        annotatedArguments
+                    } else {
+                        tuple.ElementTypes
+                    }
+                )
                 return true
             }
-            if type is not ImportedTypeSymbol imported {
+            if current is not ImportedTypeSymbol imported {
                 return false
             }
             var open_ Type? = imported.OpenDefinition
@@ -585,7 +596,11 @@ class TupleTypeSymbol : TypeSymbol {
             if open_?.FullName?.StartsWith(ValueTupleDefinitionPrefix, StringComparison.Ordinal) != true {
                 return false
             }
-            var arguments = imported.TypeArguments
+            var arguments = if !annotatedArguments.IsDefaultOrEmpty {
+                annotatedArguments
+            } else {
+                imported.TypeArguments
+            }
             if arguments.IsDefaultOrEmpty {
                 if imported.ClrType is not{IsGenericType: true} closedShape {
                     return false

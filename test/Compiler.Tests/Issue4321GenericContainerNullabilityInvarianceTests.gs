@@ -158,6 +158,16 @@ Pick(2)
     @Theory
     @InlineData("widen", "func Widen[T](pair (int32, T)) System.ValueTuple[int64, T] -> pair", "pair")
     @InlineData("platform-check", "func Narrow[T](v T) System.ValueTuple[string, T] -> Ob.ObPair(v)", "Ob.ObPair(v)")
+    @InlineData(
+        "nested-annotated-tuple-narrowing",
+        "func Leak[T](v T) System.ValueTuple[(string, int32), string?, T] -> (Sinks.Rows()[0], \"ok\", v)",
+        "Sinks.Rows()[0]"
+    )
+    @InlineData(
+        "long-annotated-tuple-narrowing",
+        "func LeakLong[T](v T) System.ValueTuple[(int32, int32, int32, int32, int32, int32, int32, string), T] -> (Sinks.LongRows()[0], v)",
+        "Sinks.LongRows()[0]"
+    )
     func UnsupportedTupleToImportedValueTupleShortcuts_AreRejected(name string, decl string, expectedSnippet string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let runtimeReferences = RuntimeReferences()
@@ -173,6 +183,69 @@ Pick(2)
         Assert.Contains("error GS0155:", output, StringComparison.Ordinal)
         Assert.Contains(expectedSnippet, output, StringComparison.Ordinal)
         Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ValidCheckedCastsAsAndMatchingTupleControls_CompileVerifyAndRun() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        let contract = fixture.CompileCSharp(ContractSource, "Contract4321")
+        let source = `import System
+import System.Collections.Generic
+import Contract4321
+
+open class BaseControl {}
+class DerivedControl : BaseControl {}
+interface IOutControl[out T] {}
+class OutStringControl : IOutControl[string] {}
+
+func KeepNested[T](v T) System.ValueTuple[(string?, int32), string?, T] -> (Sinks.Rows()[0], "ok", v)
+func KeepLong[T](
+    v T
+) System.ValueTuple[(int32, int32, int32, int32, int32, int32, int32, string?), T] -> (Sinks.LongRows()[0], v)
+func CastGenericAs[T class, U class](value T?) U? -> value as U
+
+func Main() {
+    let xs = List[string]{"hi"}
+    let ys = List[string?]{nil, "yo"}
+    let objSeqNonNull IEnumerable[object] = xs
+    let objSeqNullable IEnumerable[object?] = ys
+    let downList = cast[List[string]](objSeqNonNull)
+    let downEnum = cast[IEnumerable[string]](objSeqNonNull)
+    let downNullableEnum = cast[IEnumerable[string?]](objSeqNullable)
+    let asSame = xs as List[string]
+    let asUp = xs as IEnumerable[string?]
+    let asDown = objSeqNonNull as List[string]
+    let asNullableEnum = objSeqNullable as IEnumerable[string?]
+    let boxed object = xs
+    let fromObject = boxed as List[string]
+    let nullList List[string]? = nil
+    let asNull = nullList as List[string]
+    let b BaseControl = DerivedControl()
+    let asDerived = b as DerivedControl
+    let genericHit = CastGenericAs[BaseControl, DerivedControl](b)
+    let outObj IOutControl[object] = OutStringControl()
+    let outStr = cast[IOutControl[string]](outObj)
+    let kept = KeepNested(7)
+    let keptLong = KeepLong(9)
+    Console.WriteLine(
+        "${downList[0]}:${downEnum.GetEnumerator().MoveNext()}:${downNullableEnum.GetEnumerator().MoveNext()}:${asSame != nil}:${asUp != nil}:${asDown != nil}:${asNullableEnum != nil}:${fromObject != nil}:${asNull == nil}:${asDerived != nil}:${genericHit != nil}:${outStr != nil}:${kept.Item1.Item1 == nil}:${kept.Item1.Item2}:${kept.Item3}:${keptLong.Item1.Item8 == nil}:${keptLong.Item2}"
+    )
+}
+`
+        let dll = fixture.Compile(
+            source,
+            "ValidCastAsTupleControls4321",
+            executable: true,
+            []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path)).ToArray()
+        )
+        IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
+        Assert.Equal(
+            Encoding.UTF8.GetBytes(
+                "hi:True:True:True:True:True:True:True:True:True:True:True:True:1:7:True:9" + Environment.NewLine
+            ),
+            fixture.RunBytes(dll)
+        )
     }
 
     shared {
@@ -198,6 +271,9 @@ namespace Contract4321
         public static void TakeNullableList(List<string?> xs) { }
         public static void TakeEnum(IEnumerable<string> xs) { }
         public static IEnumerable<string?> NullableSeq() => new List<string?> { null };
+        public static (string?, int)[] Rows() => new (string?, int)[] { (null, 1) };
+        public static (int, int, int, int, int, int, int, string?)[] LongRows() =>
+            new (int, int, int, int, int, int, int, string?)[] { (1, 2, 3, 4, 5, 6, 7, null) };
     }
 
 #nullable disable
@@ -391,6 +467,73 @@ func Probe(
                 "    let bad = string.Join(\".\", sl, 0, 1)",
                 "GS0154",
                 "sl"
+            }
+            yield []object{
+                "checked-downcast-nullable-object-enum-to-nonnull-list",
+                "    let objSeq IEnumerable[object?] = ys\n    let bad = cast[List[string]](objSeq)",
+                "GS0155",
+                "objSeq"
+            }
+            yield []object{
+                "checked-downcast-nullable-object-enum-to-nonnull-enum",
+                "    let objSeq IEnumerable[object?] = ys\n    let bad = cast[IEnumerable[string]](objSeq)",
+                "GS0155",
+                "objSeq"
+            }
+            yield []object{
+                "checked-downcast-nullable-object-enum-to-nullable-list",
+                "    let objSeq IEnumerable[object?] = xs\n    let bad = cast[List[string?]](objSeq)",
+                "GS0155",
+                "objSeq"
+            }
+            yield []object{
+                "checked-downcast-nullable-object-slice-to-nonnull-slice",
+                "    let objArr = []object?{nil}\n    let bad = cast[[]string](objArr)",
+                "GS0155",
+                "objArr"
+            }
+            yield []object{
+                "checked-upcast-nullable-slice-to-nonnull-object-slice",
+                "    let bad = cast[[]object](slN)",
+                "GS0155",
+                "slN"
+            }
+            yield []object{
+                "checked-upcast-nullable-list-to-nonnull-enum",
+                "    let bad = cast[IEnumerable[string]](ys)",
+                "GS0155",
+                "ys"
+            }
+            yield []object{
+                "as-list-nonnull-to-nullable",
+                "    let bad = xs as List[string?]",
+                "GS0637",
+                "xs as List[string?]"
+            }
+            yield []object{
+                "as-list-nullable-to-nonnull",
+                "    let bad = ys as List[string]",
+                "GS0637",
+                "ys as List[string]"
+            }
+            yield []object{"as-slice-nonnull-to-nullable", "    let bad = sl as []string?", "GS0637", "sl as []string?"}
+            yield []object{
+                "as-nullable-enum-to-nonnull-list",
+                "    let bad = Sinks.NullableSeq() as List[string]",
+                "GS0637",
+                "Sinks.NullableSeq() as List[string]"
+            }
+            yield []object{
+                "as-nullable-object-enum-to-nonnull-list",
+                "    let objSeq IEnumerable[object?] = ys\n    let bad = objSeq as List[string]",
+                "GS0637",
+                "objSeq as List[string]"
+            }
+            yield []object{
+                "as-nullable-list-to-nonnull-enum",
+                "    let bad = ys as IEnumerable[string]",
+                "GS0637",
+                "ys as IEnumerable[string]"
             }
         }
     }

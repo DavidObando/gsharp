@@ -1590,7 +1590,11 @@ internal class ConversionClassifier {
                 type is {} targetType &&
                 sourceType != TypeSymbol.Error &&
                 targetType != TypeSymbol.Error {
-                if !conversion.IsInvariantArgumentMismatch && !StructuralProjectionPlanner.TryCreate(
+                if !conversion.IsInvariantArgumentMismatch && !Conversion.HasIncompatibleCheckedDowncastView(
+                    sourceType,
+                    targetType
+                ) &&
+                    !StructuralProjectionPlanner.TryCreate(
                     sourceType,
                     targetType,
                     strict: true,

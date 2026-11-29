@@ -6,6 +6,7 @@ package GSharp.Core.Tests.CodeAnalysis.Binding
 
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.Linq
 import System.Reflection.Emit
 import GSharp.Core.CodeAnalysis.Binding
@@ -314,6 +315,38 @@ try {
         )
         Assert.Equal(string.Empty, result.ErrorOutput)
         Assert.Equal(0, result.ExitCode)
+    }
+
+    @Fact
+    func TryGetTupleShape_PreservesNullabilityAnnotatedValueTupleElements() {
+        let basePair = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(ValueTuple[string, int32]),
+            NullabilityFreeReason.TypeStructure
+        )
+        let annotatedPair = NullabilityAnnotatedTypeSymbol(basePair, ImmutableArray.Create(uint8(0), uint8(2)))
+        Assert.True(TupleTypeSymbol.TryGetTupleShape(annotatedPair, out var pairElements))
+        Assert.Equal(2, pairElements.Length)
+        Assert.Equal(NullableTypeSymbol.Get(TypeSymbol.String), pairElements[0])
+        Assert.Equal(TypeSymbol.Int32, pairElements[1])
+
+        let nonNullTuple = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32))
+        let nullableTuple = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String), TypeSymbol.Int32)
+        )
+        Assert.False(Conversion.Classify(annotatedPair, nonNullTuple).Exists)
+        Assert.True(Conversion.Classify(annotatedPair, nullableTuple).IsImplicit)
+
+        let baseLong = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(ValueTuple[int32, int32, int32, int32, int32, int32, int32, ValueTuple[string]]),
+            NullabilityFreeReason.TypeStructure
+        )
+        let annotatedLong = NullabilityAnnotatedTypeSymbol(
+            baseLong,
+            ImmutableArray.Create(uint8(0), uint8(0), uint8(2))
+        )
+        Assert.True(TupleTypeSymbol.TryGetTupleShape(annotatedLong, out var longElements))
+        Assert.Equal(8, longElements.Length)
+        Assert.Equal(NullableTypeSymbol.Get(TypeSymbol.String), longElements[7])
     }
 
     private interface IUnrelated3421 { }

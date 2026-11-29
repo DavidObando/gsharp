@@ -1189,10 +1189,15 @@ public static class Use
     static string[] PickConstrained(string p, bool flag)
     {
         string[] kept = new string[] { "c" };
-        string[] fixedElem = new string[] { "d" };
         if (flag) { return Node.Holes(p); }
-        if (p.Length == 0) { return new string[] { KeepElement(fixedElem)[0] }; }
         return Keep(kept);
+    }
+
+    static IReadOnlyList<string> PickConstrainedView(string p, bool flag, string[] fixedElem)
+    {
+        if (flag) { return Node.Holes(p); }
+        if (p.Length == 0) { return KeepElement(fixedElem); }
+        return KeepElement(fixedElem);
     }
 
     static (string[], int) Pair(string p)
@@ -1216,7 +1221,13 @@ public static class Use
         try { return new Outer<string>.Inner(lines[1]).Value.Length; } catch (System.NullReferenceException) { return -1; }
     }
 
-    public static int Indirect(string p) => Pick(p, false).Length + (Pick(p, true)[1] == null ? 10 : 0) + PickConstrained(p, false).Length;
+    public static int Indirect(string p)
+    {
+        string[] fixedElem = new string[] { "d" };
+        var view = PickConstrainedView("", false, fixedElem);
+        int sameAlias = object.ReferenceEquals(view, fixedElem) ? 1 : 0;
+        return Pick(p, false).Length + (Pick(p, true)[1] == null ? 10 : 0) + PickConstrained(p, false).Length + sameAlias;
+    }
 
     public static int TupleCall(string p)
     {
@@ -1297,7 +1308,7 @@ public static class Use
                 "NestedThrows",
                 "-1",
                 "Indirect",
-                "13",
+                "14",
                 "TupleCall",
                 "4",
                 "TupleCallThrows",
@@ -1311,6 +1322,116 @@ public static class Use
                 "DerivedListThrows",
                 "-1"
             })
+    }
+
+    /// Issue #4321 / #5541 witness: returning a `where T : class`-constrained
+    /// whole array `KeepElement(fixedElem)` (`[]string`) directly from a method
+    /// that also returns `Node.Holes(p)` (`[]string?`) preserves the original
+    /// storage and alias (no copy), and `gsc` explicitly rejects the mutable
+    /// `[]string -> []string?` alias with `GS0155`.
+    @Fact
+    func Constrained_Generic_Array_Return_Into_Promoted_Slice_Preserves_Alias_And_Reports_GS0155() {
+        Directory.CreateDirectory(this.directory)
+        let libraryPath = Path.Combine(this.directory, "Lib5541ConstrainedAlias.dll")
+        let library = CSharpCompilation.Create(
+            "Lib5541ConstrainedAlias",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(LibrarySource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        let libraryEmit = library.Emit(libraryPath)
+        Assert.True(libraryEmit.Success, string.Join(Environment.NewLine, libraryEmit.Diagnostics))
+        const source = `using ObLib;
+
+public static class Use
+{
+    static T Keep<T>(T x) where T : class => x;
+    static T[] KeepElement<T>(T[] x) where T : class => x;
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] kept = new string[] { "c" };
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        if (p.Length == 0) { return KeepElement(fixedElem); }
+        return Keep(kept);
+    }
+}`
+        let tree = CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest), path: "Snippet.cs")
+        let consumer = CSharpCompilation.Create(
+            "Use5541ConstrainedAlias",
+            []SyntaxTree{tree},
+            CSharpProjectLoader
+                .RuntimeReferences()
+                .Append(MetadataReference.CreateFromFile(libraryPath))
+                .ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let model = consumer.GetSemanticModel(tree)
+        let document = LoadedDocument("Snippet.cs", tree, model)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                document,
+                TranslationContext(consumer, model, document.FilePath)
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("let kept []string? = []string?{\"c\"}", printed, StringComparison.Ordinal)
+        Assert.Contains("let fixedElem = []string{\"d\"}", printed, StringComparison.Ordinal)
+        Assert.Contains("return KeepElement(fixedElem)", printed, StringComparison.Ordinal)
+        using let resolver = ReferenceResolver.WithReferences([]string{libraryPath})
+        let compilation = GCompilation(resolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(printed))})
+        compilation.IsLibrary = true
+        using let peStream = MemoryStream()
+        let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "Use5541ConstrainedAlias")
+        Assert.False(emit.Success)
+        Assert.Contains(
+            emit.Diagnostics,
+            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" && d.Message.Contains(
+                "[]string",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("[]string?", StringComparison.Ordinal)
+        )
+    }
+
+    /// PR #6265 review (Copilot 3): by-ref type-parameter detection uses
+    /// symbol-aware `MentionsTypeParameter`, not `ToDisplayString().Contains(tp.Name)`,
+    /// so `ref Task<U>` does not suppress promotion of an unrelated `T` (`Make<T, U>`),
+    /// while a real `ref T` parameter remains protected and renaming `T` to `TT`
+    /// behaves identically.
+    @Fact
+    func Generic_Call_With_Unrelated_ByRef_Type_Parameter_Promotes_NonByRef_Type_Parameter() {
+        this.Check("ReviewByRefSymbol", `using System.Threading.Tasks;
+using ObLib;
+
+public static class Use
+{
+    static T[] Make<T, U>(T value, ref Task<U> pending) => new T[] { value };
+    static TT[] MakeRenamed<TT, U>(TT value, ref Task<U> pending) => new TT[] { value };
+    static T ReadRef<T>(ref T slot) => slot;
+
+    public static int Run(string p)
+    {
+        Task<int> pending = Task.FromResult(1);
+        string[] lines = Node.Holes(p);
+        string[] a = Make("a", ref pending);
+        string[] b = MakeRenamed("b", ref pending);
+        lines = a;
+        lines = b;
+        string[] nonNullSlot = new string[] { "c" };
+        string[] same = ReadRef(ref nonNullSlot);
+        return lines[0].Length + same[0].Length + pending.Result;
+    }
+}`, []string{
+                "Make[string?, int32](\"a\", &pending)",
+                "MakeRenamed[string?, int32](\"b\", &pending)",
+                "let same = ReadRef(&nonNullSlot)"
+            }, []string{"Run", "3"})
     }
 
     /// Issue #5567: a coalesce whose right operand is a platform-typed element

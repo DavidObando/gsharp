@@ -4255,8 +4255,13 @@ internal partial class ExpressionBinder {
         if resolvedFrom is FunctionPointerTypeSymbol {
             return CanConvertViaAsCore(TypeSymbol.NInt, targetType, substitutions)
         }
-        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resolvedFrom, resolvedTo) ||
-            Conversion.HaveIdenticalTypeArgumentContracts(resolvedFrom, resolvedTo) {
+        if Conversion.HasIncompatibleCheckedReferenceContract(resolvedFrom, resolvedTo) {
+            return false
+        }
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resolvedFrom, resolvedTo) {
+            return Conversion.HaveIdenticalTypeArgumentContracts(resolvedFrom, resolvedTo)
+        }
+        if Conversion.HaveIdenticalTypeArgumentContracts(resolvedFrom, resolvedTo) {
             return true
         }
         let hasTypeParameter = TypeSymbol.ContainsTypeParameter(resolvedFrom) || TypeSymbol.ContainsTypeParameter(

@@ -323,7 +323,11 @@ partial class CSharpToGSharpTranslator {
                 } else if initializer != nil && this.context.GetDeclaredSymbol(
                     declarator
                 ) is ILocalSymbol containerLocal &&
-                    this.StoresObliviousContainerElements(containerLocal) {
+                    this.StoresObliviousContainerElements(containerLocal) &&
+                    !(
+                    Unparenthesize(declarator.Initializer!!.Value) is ArrayCreationExpressionSyntax &&
+                        !this.InferredLocalDeclarationIsNullable(containerLocal)
+                ) {
                     // Issue #5537: an inferred local that is also assigned an imported
                     // oblivious container states the nullable positions of its storage.
                     let storedType ITypeSymbol = (

@@ -8912,6 +8912,20 @@ internal shared class ObliviousNullabilityAnalyzer {
             default: default(InitializerExpressionSyntax?)
         }
         let valueType = model.GetTypeInfo(value!!).Type
+        if value is ArrayCreationExpressionSyntax &&
+            initializer == nil &&
+            targetType is IArrayTypeSymbol &&
+            target != nil {
+            for slot in targetSlots {
+                for var i = 0; i < slot.Tuple.TupleElements.Length; i++ {
+                    let elementType = slot.Tuple.TupleElements[i].Type
+                    if CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(elementType, model.Compilation) {
+                        tupleTainted.Add(TupleElementKey(target, AppendTuplePath(slot.Path, i)))
+                    }
+                }
+            }
+            return
+        }
         if initializer != nil && valueType != nil && !SymbolEqualityComparer.Default.Equals(valueType, targetType) {
             let direct = HashSet[TupleElementKey](TupleContractKeyComparer.Instance)
             let edges = List[(Target TupleElementKey, Source TupleElementKey)]()
@@ -9518,7 +9532,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         tupleTainted HashSet[TupleElementKey],
         tupleEdges List[(Target TupleElementKey, Source TupleElementKey)]
     ) {
-        if !IsEligibleTupleLeaf(targetType) {
+        let isManagedRefLeaf = CSharpTypeMapper.IsRecognizedRuntimeType(targetType, "ManagedRef", "ReadOnlyManagedRef")
+        if !IsEligibleTupleLeaf(targetType) && !isManagedRefLeaf {
             return
         }
         let targetKey = TupleElementKey(target, targetPath)
@@ -10894,8 +10909,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 path,
                 requireTuple: symbol is INamedTypeSymbol && !sourceOwnedContract
             )
-            if !IsEligibleTupleLeaf(position) ||
-                (declaredPosition != nil && !IsEligibleTupleLeaf(declaredPosition)) ||
+            let isEligibleOrManagedRef = (leaf ITypeSymbol?) -> IsEligibleTupleLeaf(leaf) ||
+                (compilation != nil && CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(leaf, compilation))
+            if !isEligibleOrManagedRef(position) ||
+                (declaredPosition != nil && !isEligibleOrManagedRef(declaredPosition)) ||
                 (symbol is not INamedTypeSymbol && declaredPosition == nil) {
                 return false
             }
