@@ -54,6 +54,8 @@ jobs:
         run: python3 build/test-fixed-array-aot-workspace.py
       - name: Test artifact manifest verification
         run: python3 build/test-artifact-manifest.py
+      - name: Test .NET major isolation helper
+        run: python3 build/test-isolate-dotnet-major.py
       - name: Select affected components
         id: select
         run: python3 build/ci-selection.py
@@ -347,6 +349,9 @@ jobs:
         if: env.GSHARP_5393_PRIVATE_ROUTE != 'true'
         env:
           MSBUILDDISABLENODEREUSE: 1
+          # Issue #5765: force net10.0 test hosts onto the .NET 11 runtime even when
+          # a runner also has .NET 10 installed (e.g. Cs2Gs.Tests or runner images).
+          DOTNET_ROLL_FORWARD: LatestMajor
           TEST_FILTER: ${{ matrix.filter }}
           # Usually one project; the `fast-suites` shard carries several, because
           # a suite that runs in under a second should not cost a whole runner's
@@ -381,6 +386,7 @@ jobs:
         if: env.GSHARP_5393_PRIVATE_ROUTE == 'true' && env.GSHARP_5393_DIAGNOSTIC != 'true'
         env:
           MSBUILDDISABLENODEREUSE: 1
+          DOTNET_ROLL_FORWARD: LatestMajor
           TEST_FILTER: ${{ matrix.filter }}
           TEST_PROJECTS: ${{ matrix.project }}
           DOTNET_DbgEnableMiniDump: 0
@@ -400,6 +406,7 @@ jobs:
         timeout-minutes: 16
         env:
           MSBUILDDISABLENODEREUSE: 1
+          DOTNET_ROLL_FORWARD: LatestMajor
           TEST_FILTER: ${{ matrix.filter }}
           TEST_PROJECTS: ${{ matrix.project }}
           GSHARP_5393_INITIAL_HEAD: ${{ vars.GSHARP_5393_INITIAL_HEAD }}
@@ -507,12 +514,15 @@ jobs:
       - name: Verify every test is run exactly once
         if: github.event_name != 'pull_request'
         shell: bash
+        env:
+          DOTNET_ROLL_FORWARD: LatestMajor
         run: python3 build/verify-ci-test-partition.py | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Verify selected tests are run exactly once
         if: github.event_name == 'pull_request'
         shell: bash
         env:
+          DOTNET_ROLL_FORWARD: LatestMajor
           PROJECTS: ${{ fromJSON(needs.select.outputs.plan).projects }}
         run: python3 build/verify-ci-test-partition.py --projects "$PROJECTS" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -1205,6 +1215,13 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Isolate .NET 11-only host
+        # Issue #5765: hosted runners often pre-install .NET 10 alongside .NET 11.
+        # Expose only .NET 11 so gsc and gsgen must roll forward via their packaged
+        # runtimeconfig.json rather than silently loading a pre-installed .NET 10 runtime.
+        shell: bash
+        run: python3 build/isolate-dotnet-major.py --major 11 --dest "$RUNNER_TEMP/dotnet-11-only" --github-env
+
       - name: Download NuGet packages
         uses: actions/download-artifact@v8
         with:
@@ -1249,18 +1266,9 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Verify host has only .NET 10 installed
+      - name: Isolate .NET 10-only host
         shell: bash
-        run: |
-          sdks=$(dotnet --list-sdks)
-          runtimes=$(dotnet --list-runtimes)
-          echo "$sdks"
-          echo "$runtimes"
-          echo "$sdks" | grep -q '^10\.' || { echo "FAIL: .NET 10 SDK is not installed" >&2; exit 1; }
-          if echo "$runtimes" | grep -q '^Microsoft\.NETCore\.App 11\.'; then
-            echo "FAIL: .NET 11 runtime must not be installed in dotnet10-smoke" >&2
-            exit 1
-          fi
+        run: python3 build/isolate-dotnet-major.py --major 10 --dest "$RUNNER_TEMP/dotnet-10-only" --github-env
 
       - name: Download NuGet packages
         uses: actions/download-artifact@v8

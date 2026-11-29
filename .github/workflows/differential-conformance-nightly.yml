@@ -59,6 +59,7 @@ jobs:
       - name: Differential conformance (full corpus)
         env:
           MSBUILDDISABLENODEREUSE: 1
+          DOTNET_ROLL_FORWARD: LatestMajor
           GSHARP_DIFFERENTIAL_CONFORMANCE: '1'
         run: |
           dotnet test test/Compiler.Tests/Compiler.Tests.gsproj \

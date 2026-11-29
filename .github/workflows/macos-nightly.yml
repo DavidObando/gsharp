@@ -65,6 +65,9 @@ jobs:
         id: core
         env:
           MSBUILDDISABLENODEREUSE: 1
+          # Issue #5765: this job installs .NET 10 alongside .NET 11 for multitarget e2e.
+          # Run test hosts on .NET 11 so host-selected reference packs match the net11.0 baselines.
+          DOTNET_ROLL_FORWARD: LatestMajor
         run: |
           set +e
           dotnet test test/Core.Tests/Core.Tests.gsproj \
@@ -86,6 +89,7 @@ jobs:
         id: sdk
         env:
           MSBUILDDISABLENODEREUSE: 1
+          DOTNET_ROLL_FORWARD: LatestMajor
         run: |
           set +e
           dotnet test test/Sdk.Tests/Sdk.Tests.gsproj \
