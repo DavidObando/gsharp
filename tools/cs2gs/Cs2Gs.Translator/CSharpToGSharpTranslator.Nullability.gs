@@ -4669,6 +4669,40 @@ partial class CSharpToGSharpTranslator {
                     Parent: VariableDeclarationSyntax{Type: {IsVar: true}}
                 }
             )
+
+            private func IsDefinitelyNullOperation(operation IOperation?) bool {
+                var current = operation
+                while true {
+                    switch current {
+                        case conversion is IConversionOperation when conversion.OperatorMethod == nil &&
+                            !conversion.IsTryCast {
+                            current = conversion.Operand
+                        }
+                        case assignment is ISimpleAssignmentOperation {
+                            current = assignment.Value
+                        }
+                        default {
+                            return switch current {
+                                case literal is ILiteralOperation: literal.ConstantValue.HasValue &&
+                                    literal.ConstantValue.Value == nil
+                                case defaultValue is IDefaultValueOperation: defaultValue.Type == nil ||
+                                    defaultValue.Type?.IsReferenceType == true
+                                case conditional is IConditionalOperation: IsDefinitelyNullOperation(
+                                    conditional.WhenTrue
+                                ) &&
+                                    IsDefinitelyNullOperation(conditional.WhenFalse)
+                                default: false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private class EnvelopeQueryState {
+            let ActiveDepth Dictionary[ISymbol, int32] = Dictionary[ISymbol, int32](SymbolEqualityComparer.Default)
+            let Completed Dictionary[ISymbol, bool] = Dictionary[ISymbol, bool](SymbolEqualityComparer.Default)
+            var CutoffDepth int32 = int32.MaxValue
         }
 
         // Issue #5964: diagnose a downstream task-envelope return that requires
@@ -4908,15 +4942,16 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             let model = this.context.SemanticModel
-            let activeSymbols = HashSet[ISymbol](SymbolEqualityComparer.Default){symbol.OriginalDefinition}
+            let state = EnvelopeQueryState()
+            state.ActiveDepth.Add(symbol.OriginalDefinition, 0)
             for expression in returnExpressions {
-                if this.ExpressionEnvelopeMayBeNull(expression, model, activeSymbols) {
+                if this.ExpressionEnvelopeMayBeNull(expression, model, state) {
                     return true
                 }
             }
             if symbol is IPropertySymbol rootProperty &&
                 rootProperty.SetMethod != nil &&
-                this.MemberReceivesNullableAssignmentInContainingType(rootProperty.OriginalDefinition, activeSymbols) {
+                this.MemberReceivesNullableAssignmentInContainingType(rootProperty.OriginalDefinition, state) {
                 return true
             }
             return false
@@ -4925,7 +4960,7 @@ partial class CSharpToGSharpTranslator {
         private func ExpressionEnvelopeMayBeNull(
             expression ExpressionSyntax?,
             model SemanticModel,
-            visitedSymbols HashSet[ISymbol]? = nil
+            state EnvelopeQueryState? = nil
         ) bool {
             if expression == nil {
                 return false
@@ -4968,7 +5003,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if operation != nil {
-                return this.OperationEnvelopeMayBeNull(operation, model, visitedSymbols)
+                return this.OperationEnvelopeMayBeNull(operation, model, state)
             }
             return false
         }
@@ -4976,7 +5011,7 @@ partial class CSharpToGSharpTranslator {
         private func OperationEnvelopeMayBeNull(
             operation IOperation?,
             model SemanticModel,
-            visitedSymbols HashSet[ISymbol]?
+            state EnvelopeQueryState?
         ) bool {
             if operation == nil {
                 return false
@@ -4986,39 +5021,45 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
                 if conversion.OperatorMethod is {} operatorMethod {
-                    return this.MethodSymbolReturnsNullableEnvelope(operatorMethod, visitedSymbols)
+                    return this.MethodSymbolReturnsNullableEnvelope(operatorMethod, state)
                 }
                 if IsSuppressedNullableSyntax(conversion.Syntax) {
                     return false
                 }
-                return this.OperationEnvelopeMayBeNull(conversion.Operand, model, visitedSymbols)
+                return this.OperationEnvelopeMayBeNull(conversion.Operand, model, state)
             }
             if IsSuppressedNullableSyntax(operation.Syntax) {
                 return false
             }
             switch operation {
                 case assignment is ISimpleAssignmentOperation {
-                    return this.OperationEnvelopeMayBeNull(assignment.Value, model, visitedSymbols)
+                    return this.OperationEnvelopeMayBeNull(assignment.Value, model, state)
                 }
                 case coalesceAssignment is ICoalesceAssignmentOperation {
-                    return this.OperationEnvelopeMayBeNull(coalesceAssignment.Target, model, visitedSymbols) &&
-                        this.OperationEnvelopeMayBeNull(coalesceAssignment.Value, model, visitedSymbols)
+                    return this.OperationEnvelopeMayBeNull(coalesceAssignment.Target, model, state) &&
+                        this.OperationEnvelopeMayBeNull(coalesceAssignment.Value, model, state)
                 }
                 case coalesce is ICoalesceOperation {
-                    return this.OperationEnvelopeMayBeNull(coalesce.Value, model, visitedSymbols) &&
-                        this.OperationEnvelopeMayBeNull(coalesce.WhenNull, model, visitedSymbols)
+                    // ICoalesceOperation.ValueConversion runs on the non-null left branch
+                    // before returning, without executing WhenNull. Evaluate the converted
+                    // non-null branch separately from the null/fallback branch (#5964).
+                    let leftDefinitelyNull = IsDefinitelyNullOperation(coalesce.Value)
+                    if !leftDefinitelyNull &&
+                        coalesce.ValueConversion.IsUserDefined &&
+                        coalesce.ValueConversion.MethodSymbol is {} valueConvMethod &&
+                        this.MethodSymbolReturnsNullableEnvelope(valueConvMethod, state) {
+                        return true
+                    }
+                    return (leftDefinitelyNull || this.OperationEnvelopeMayBeNull(coalesce.Value, model, state)) &&
+                        this.OperationEnvelopeMayBeNull(coalesce.WhenNull, model, state)
                 }
                 case conditional is IConditionalOperation {
-                    return this.OperationEnvelopeMayBeNull(conditional.WhenTrue, model, visitedSymbols) ||
-                        this.OperationEnvelopeMayBeNull(conditional.WhenFalse, model, visitedSymbols)
+                    return this.OperationEnvelopeMayBeNull(conditional.WhenTrue, model, state) ||
+                        this.OperationEnvelopeMayBeNull(conditional.WhenFalse, model, state)
                 }
                 case switchExpression is ISwitchExpressionOperation {
                     return switchExpression.Arms.Any(
-                        (arm ISwitchExpressionArmOperation) -> this.OperationEnvelopeMayBeNull(
-                            arm.Value,
-                            model,
-                            visitedSymbols
-                        )
+                        (arm ISwitchExpressionArmOperation) -> this.OperationEnvelopeMayBeNull(arm.Value, model, state)
                     )
                 }
                 case literal is ILiteralOperation {
@@ -5043,19 +5084,28 @@ partial class CSharpToGSharpTranslator {
             }
             switch operation {
                 case invocation is IInvocationOperation {
-                    return this.MethodSymbolReturnsNullableEnvelope(invocation.TargetMethod, visitedSymbols)
+                    if invocation.Syntax is ExpressionSyntax invocationSyntax &&
+                        ConditionalNotNullPostcondition.TryGetForwardedArgument(
+                        invocationSyntax,
+                        (node ExpressionSyntax) -> model.GetSymbolInfo(node).Symbol,
+                        out var forwardedArgument
+                    ) &&
+                        forwardedArgument != nil {
+                        return this.ExpressionEnvelopeMayBeNull(forwardedArgument, model, state)
+                    }
+                    return this.MethodSymbolReturnsNullableEnvelope(invocation.TargetMethod, state)
                 }
                 case propertyReference is IPropertyReferenceOperation {
-                    return this.PropertyOrIndexerReturnsNullableEnvelope(propertyReference.Property, visitedSymbols)
+                    return this.PropertyOrIndexerReturnsNullableEnvelope(propertyReference.Property, state)
                 }
                 case fieldReference is IFieldReferenceOperation {
-                    return this.StorageSymbolReceivesNullableEnvelope(fieldReference.Field, visitedSymbols)
+                    return this.StorageSymbolReceivesNullableEnvelope(fieldReference.Field, state)
                 }
                 case localReference is ILocalReferenceOperation {
-                    return this.StorageSymbolReceivesNullableEnvelope(localReference.Local, visitedSymbols)
+                    return this.StorageSymbolReceivesNullableEnvelope(localReference.Local, state)
                 }
                 case parameterReference is IParameterReferenceOperation {
-                    return this.StorageSymbolReceivesNullableEnvelope(parameterReference.Parameter, visitedSymbols)
+                    return this.StorageSymbolReceivesNullableEnvelope(parameterReference.Parameter, state)
                 }
                 default {
                     return ObliviousNullabilityAnalyzer.IsDirectlyNullable(operation, model, respectNullGuards: true)
@@ -5076,7 +5126,45 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        private func MethodSymbolReturnsNullableEnvelope(method IMethodSymbol, activeSymbols HashSet[ISymbol]?) bool {
+        private func EvaluateIntrinsicEnvelopeSymbol(
+            symbol ISymbol,
+            queryState EnvelopeQueryState?,
+            evaluate((EnvelopeQueryState) -> bool)
+        ) bool {
+            let state = queryState ?? EnvelopeQueryState()
+            if state.Completed.TryGetValue(symbol, out var cached) {
+                return cached
+            }
+            if state.ActiveDepth.TryGetValue(symbol, out var hitDepth) {
+                if hitDepth < state.CutoffDepth {
+                    state.CutoffDepth = hitDepth
+                }
+                return false
+            }
+            CompilationMeasurements.Count("translation.cross_project_envelope_symbol_scans")
+            let myDepth = state.ActiveDepth.Count
+            let savedCutoff = state.CutoffDepth
+            state.CutoffDepth = int32.MaxValue
+            state.ActiveDepth.Add(symbol, myDepth)
+            var result = false
+            try {
+                result = evaluate(state)
+            } finally {
+                state.ActiveDepth.Remove(symbol)
+                let subtreeCutoff = state.CutoffDepth
+                state.CutoffDepth = if subtreeCutoff < myDepth {
+                    Math.Min(savedCutoff, subtreeCutoff)
+                } else {
+                    savedCutoff
+                }
+                if result || subtreeCutoff >= myDepth {
+                    state.Completed[symbol] = result
+                }
+            }
+            return result
+        }
+
+        private func MethodSymbolReturnsNullableEnvelope(method IMethodSymbol, state EnvelopeQueryState?) bool {
             if ObliviousNullabilityAnalyzer.TryGetSourceMember(
                 this.context.Compilation,
                 method.OriginalDefinition,
@@ -5105,50 +5193,48 @@ partial class CSharpToGSharpTranslator {
                 if sourceMethod.IsAsync {
                     return false
                 }
-                let active = activeSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
-                if !active.Add(sourceMethod) {
-                    return false
-                }
-                try {
-                    for part in EnumerateMethodParts(sourceMethod) {
-                        for reference in part.DeclaringSyntaxReferences {
-                            let syntax = reference.GetSyntax()
-                            using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, part)
-                            if modelScope == nil {
-                                continue
-                            }
-                            let owningModel = this.context.SemanticModel
-                            let returned IEnumerable[ExpressionSyntax]? = switch syntax {
-                                case decl is MethodDeclarationSyntax when !IsIteratorBody(decl, owner!!):
-                                EnumerateOwnReturnExpressions(decl.ExpressionBody?.Expression, decl.Body)
-                                case localDecl is LocalFunctionStatementSyntax: EnumerateOwnReturnExpressions(
-                                    localDecl.ExpressionBody?.Expression,
-                                    localDecl.Body
-                                )
-                                case convDecl is ConversionOperatorDeclarationSyntax: EnumerateOwnReturnExpressions(
-                                    convDecl.ExpressionBody?.Expression,
-                                    convDecl.Body
-                                )
-                                case opDecl is OperatorDeclarationSyntax: EnumerateOwnReturnExpressions(
-                                    opDecl.ExpressionBody?.Expression,
-                                    opDecl.Body
-                                )
-                                default: default(IEnumerable[ExpressionSyntax]?)
-                            }
-                            if returned == nil {
-                                continue
-                            }
-                            for expr in returned {
-                                if this.ExpressionEnvelopeMayBeNull(expr, owningModel, active) {
-                                    return true
+                return this.EvaluateIntrinsicEnvelopeSymbol(
+                    sourceMethod,
+                    state,
+                    (innerState EnvelopeQueryState) -> {
+                        for part in EnumerateMethodParts(sourceMethod) {
+                            for reference in part.DeclaringSyntaxReferences {
+                                let syntax = reference.GetSyntax()
+                                using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, part)
+                                if modelScope == nil {
+                                    continue
+                                }
+                                let owningModel = this.context.SemanticModel
+                                let returned IEnumerable[ExpressionSyntax]? = switch syntax {
+                                    case decl is MethodDeclarationSyntax when !IsIteratorBody(decl, owner!!):
+                                    EnumerateOwnReturnExpressions(decl.ExpressionBody?.Expression, decl.Body)
+                                    case localDecl is LocalFunctionStatementSyntax: EnumerateOwnReturnExpressions(
+                                        localDecl.ExpressionBody?.Expression,
+                                        localDecl.Body
+                                    )
+                                    case convDecl is ConversionOperatorDeclarationSyntax: EnumerateOwnReturnExpressions(
+                                        convDecl.ExpressionBody?.Expression,
+                                        convDecl.Body
+                                    )
+                                    case opDecl is OperatorDeclarationSyntax: EnumerateOwnReturnExpressions(
+                                        opDecl.ExpressionBody?.Expression,
+                                        opDecl.Body
+                                    )
+                                    default: default(IEnumerable[ExpressionSyntax]?)
+                                }
+                                if returned == nil {
+                                    continue
+                                }
+                                for expr in returned {
+                                    if this.ExpressionEnvelopeMayBeNull(expr, owningModel, innerState) {
+                                        return true
+                                    }
                                 }
                             }
                         }
+                        return false
                     }
-                    return false
-                } finally {
-                    active.Remove(sourceMethod)
-                }
+                )
             }
             if method.IsAsync && IsTaskReferenceEnvelope(method.ReturnType) {
                 return false
@@ -5160,7 +5246,7 @@ partial class CSharpToGSharpTranslator {
 
         private func PropertyOrIndexerReturnsNullableEnvelope(
             property IPropertySymbol,
-            activeSymbols HashSet[ISymbol]?
+            state EnvelopeQueryState?
         ) bool {
             let canonical = property.OriginalDefinition
             if ObliviousNullabilityAnalyzer.TryGetSourceMember(
@@ -5184,55 +5270,53 @@ partial class CSharpToGSharpTranslator {
                     ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(canonical) {
                     return true
                 }
-                let active = activeSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
-                if !active.Add(sourceProperty) {
-                    return false
-                }
-                try {
-                    for part in EnumeratePropertyParts(sourceProperty) {
-                        for reference in part.DeclaringSyntaxReferences {
-                            let syntax = reference.GetSyntax()
-                            using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, part)
-                            if modelScope == nil {
-                                continue
-                            }
-                            let owningModel = this.context.SemanticModel
-                            let returned IEnumerable[ExpressionSyntax]? = switch syntax {
-                                case propDecl is PropertyDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
-                                    propDecl.ExpressionBody?.Expression,
-                                    propDecl.AccessorList,
-                                    propDecl.Initializer
-                                )
-                                case indexerDecl is IndexerDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
-                                    indexerDecl.ExpressionBody?.Expression,
-                                    indexerDecl.AccessorList,
-                                    nil
-                                )
-                                default: default(IEnumerable[ExpressionSyntax]?)
-                            }
-                            if returned == nil {
-                                continue
-                            }
-                            for expr in returned {
-                                if this.ExpressionEnvelopeMayBeNull(expr, owningModel, active) {
-                                    return true
+                return this.EvaluateIntrinsicEnvelopeSymbol(
+                    sourceProperty,
+                    state,
+                    (innerState EnvelopeQueryState) -> {
+                        for part in EnumeratePropertyParts(sourceProperty) {
+                            for reference in part.DeclaringSyntaxReferences {
+                                let syntax = reference.GetSyntax()
+                                using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, part)
+                                if modelScope == nil {
+                                    continue
+                                }
+                                let owningModel = this.context.SemanticModel
+                                let returned IEnumerable[ExpressionSyntax]? = switch syntax {
+                                    case propDecl is PropertyDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
+                                        propDecl.ExpressionBody?.Expression,
+                                        propDecl.AccessorList,
+                                        propDecl.Initializer
+                                    )
+                                    case indexerDecl is IndexerDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
+                                        indexerDecl.ExpressionBody?.Expression,
+                                        indexerDecl.AccessorList,
+                                        nil
+                                    )
+                                    default: default(IEnumerable[ExpressionSyntax]?)
+                                }
+                                if returned == nil {
+                                    continue
+                                }
+                                for expr in returned {
+                                    if this.ExpressionEnvelopeMayBeNull(expr, owningModel, innerState) {
+                                        return true
+                                    }
                                 }
                             }
                         }
+                        return sourceProperty.SetMethod != nil && this.MemberReceivesNullableAssignmentInContainingType(
+                            sourceProperty,
+                            innerState
+                        )
                     }
-                    return sourceProperty.SetMethod != nil && this.MemberReceivesNullableAssignmentInContainingType(
-                        sourceProperty,
-                        active
-                    )
-                } finally {
-                    active.Remove(sourceProperty)
-                }
+                )
             }
             return property.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
                 ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(property, this.context.Compilation)
         }
 
-        private func StorageSymbolReceivesNullableEnvelope(storage ISymbol, activeSymbols HashSet[ISymbol]?) bool {
+        private func StorageSymbolReceivesNullableEnvelope(storage ISymbol, state EnvelopeQueryState?) bool {
             let canonical = storage.OriginalDefinition
             if canonical is IFieldSymbol && ObliviousNullabilityAnalyzer.TryGetSourceMember(
                 this.context.Compilation,
@@ -5266,73 +5350,79 @@ partial class CSharpToGSharpTranslator {
                 ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(storage, this.context.Compilation) {
                 return true
             }
-            let active = activeSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
-            if !active.Add(canonical) {
-                return false
-            }
-            try {
-                if canonical is IFieldSymbol field {
-                    for reference in field.DeclaringSyntaxReferences {
-                        let syntax = reference.GetSyntax()
-                        using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, field)
-                        if modelScope != nil &&
-                            syntax is VariableDeclaratorSyntax{Initializer: {} initializer} &&
-                            this.ExpressionEnvelopeMayBeNull(initializer.Value, this.context.SemanticModel, active) {
-                            return true
-                        }
-                    }
-                    return this.MemberReceivesNullableAssignmentInContainingType(field, active)
-                }
-                let scope_ = this.GetNullabilityScope(canonical)
-                if scope_ == nil {
-                    return false
-                }
-                let scopeOwner = this.context.SourceCompilation(canonical) ??
-                    (
-                    if canonical.ContainingSymbol != nil {
-                        this.context.SourceCompilation(canonical.ContainingSymbol)
-                    } else {
-                        default(CSharpCompilation?)
-                    }
-                )
-                if scopeOwner == nil || !scopeOwner.ContainsSyntaxTree(scope_.SyntaxTree) {
-                    return false
-                }
-                using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
-                let owningModel = this.context.SemanticModel
-                for candidate in scope_.DescendantNodes() {
-                    switch candidate {
-                        case declarator is VariableDeclaratorSyntax when declarator.Initializer != nil &&
-                            SymbolEqualityComparer.Default.Equals(
-                            owningModel.GetDeclaredSymbol(declarator)?.OriginalDefinition,
-                            canonical
-                        ) {
-                            if this.ExpressionEnvelopeMayBeNull(declarator.Initializer!!.Value, owningModel, active) {
+            return this.EvaluateIntrinsicEnvelopeSymbol(
+                canonical,
+                state,
+                (innerState EnvelopeQueryState) -> {
+                    if canonical is IFieldSymbol field {
+                        for reference in field.DeclaringSyntaxReferences {
+                            let syntax = reference.GetSyntax()
+                            using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, field)
+                            if modelScope != nil &&
+                                syntax is VariableDeclaratorSyntax{Initializer: {} initializer} &&
+                                this.ExpressionEnvelopeMayBeNull(
+                                initializer.Value,
+                                this.context.SemanticModel,
+                                innerState
+                            ) {
                                 return true
                             }
                         }
-                        case assignment is AssignmentExpressionSyntax when(
-                            assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
-                                SyntaxKind.CoalesceAssignmentExpression
-                            )
-                        ) &&
-                            SymbolEqualityComparer.Default.Equals(
-                            owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition,
-                            canonical
-                        ) {
-                            if this.ExpressionEnvelopeMayBeNull(assignment.Right, owningModel, active) {
-                                return true
+                        return this.MemberReceivesNullableAssignmentInContainingType(field, innerState)
+                    }
+                    let scope_ = this.GetNullabilityScope(canonical)
+                    if scope_ == nil {
+                        return false
+                    }
+                    let scopeOwner = this.context.SourceCompilation(canonical) ??
+                        (
+                        if canonical.ContainingSymbol != nil {
+                            this.context.SourceCompilation(canonical.ContainingSymbol)
+                        } else {
+                            default(CSharpCompilation?)
+                        }
+                    )
+                    if scopeOwner == nil || !scopeOwner.ContainsSyntaxTree(scope_.SyntaxTree) {
+                        return false
+                    }
+                    using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
+                    let owningModel = this.context.SemanticModel
+                    for candidate in scope_.DescendantNodes() {
+                        switch candidate {
+                            case declarator is VariableDeclaratorSyntax when declarator.Initializer != nil &&
+                                SymbolEqualityComparer.Default.Equals(
+                                owningModel.GetDeclaredSymbol(declarator)?.OriginalDefinition,
+                                canonical
+                            ) {
+                                if this.ExpressionEnvelopeMayBeNull(
+                                    declarator.Initializer!!.Value,
+                                    owningModel,
+                                    innerState
+                                ) {
+                                    return true
+                                }
+                            }
+                            case assignment is AssignmentExpressionSyntax when(
+                                assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
+                                    SyntaxKind.CoalesceAssignmentExpression
+                                )
+                            ) &&
+                                SymbolEqualityComparer.Default.Equals(
+                                owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition,
+                                canonical
+                            ) {
+                                if this.ExpressionEnvelopeMayBeNull(assignment.Right, owningModel, innerState) {
+                                    return true
+                                }
                             }
                         }
                     }
+                    return false
                 }
-                return false
-            } finally {
-                active.Remove(canonical)
-            }
+            )
         }
 
-        private func MemberReceivesNullableAssignmentInContainingType(member ISymbol, visited HashSet[ISymbol]) bool {
+        private func MemberReceivesNullableAssignmentInContainingType(member ISymbol, state EnvelopeQueryState) bool {
             let containingType = member.ContainingType
             if containingType == nil {
                 return false
@@ -5355,7 +5445,7 @@ partial class CSharpToGSharpTranslator {
                         owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition,
                         member
                     ) &&
-                        this.ExpressionEnvelopeMayBeNull(assignment.Right, owningModel, visited) {
+                        this.ExpressionEnvelopeMayBeNull(assignment.Right, owningModel, state) {
                         return true
                     }
                 }

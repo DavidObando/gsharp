@@ -1,5 +1,6 @@
 package Cs2Gs.Tests
 
+import CompilationMeasurements = GSharp.Core.CodeAnalysis.Compilation.CompilationMeasurements
 import Cs2Gs.Cli
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Pipeline
@@ -1934,6 +1935,205 @@ public sealed class EnabledVarNonNullLocalImpl : ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_HandlesCoalesceValueConversionPostconditionsAndSharedGraphScaling() {
+        let librarySource = `
+#nullable disable
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface ITaskInt { Task<int> Read(); }
+}`
+        let libraryTree = CSharpSyntaxTree.ParseText(librarySource, path: "Library.cs")
+        let library = CSharpCompilation.Create(
+            "Library",
+            []SyntaxTree{libraryTree},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        using let image = MemoryStream()
+        let emit = library.Emit(image)
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
+        let libraryRef = MetadataReference.CreateFromImage(image.ToArray())
+
+        let TranslateConsumer = (consumerSource string) -> {
+            let consumer = CSharpProjectLoader.LoadInMemory(
+                [](string, Source string){("Consumer.cs", consumerSource)},
+                CSharpProjectLoader.RuntimeReferences().Append(libraryRef).ToArray(),
+                assemblyName: "Consumer",
+                outputKind: OutputKind.DynamicallyLinkedLibrary
+            )
+            Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
+            let document = Assert.Single(consumer.Documents)
+            let compilations = []CSharpCompilation{library, consumer.Compilation}
+            let context = TranslationContext(
+                consumer.Compilation,
+                document.SemanticModel,
+                document.FilePath,
+                compilations,
+                compilations
+            )
+            using let measurements = CompilationMeasurements.Start("issue-5964-dag")
+            CSharpToGSharpTranslator().TranslateDocument(document, context)
+            let scans = measurements.GetCounter("translation.cross_project_envelope_symbol_scans")
+            let diagnostics = context
+                .Diagnostics
+                .Where(
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+            return (Diagnostics: diagnostics, Scans: scans)
+        }
+
+        // 1. Coalesce ValueConversion + NotNullIfNotNull + cycle-with-nullable-exit positive cases.
+        let positiveSource = `
+#nullable enable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public sealed class NullableBox
+{
+    public static implicit operator Task<int>?(NullableBox value) => null;
+}
+public static class PostconditionHelpers
+{
+    [return: NotNullIfNotNull(nameof(t))]
+    public static Task<int>? Identity(Task<int>? t) => t;
+}
+public sealed class CoalesceValueConversionNewBoxImpl : ITaskInt
+{
+    public Task<int> Read() => new NullableBox() ?? Task.FromResult(1);
+}
+public sealed class CoalesceValueConversionMaybeBoxImpl : ITaskInt
+{
+    static NullableBox? MaybeBox() => new NullableBox();
+    public Task<int> Read() => MaybeBox() ?? Task.FromResult(1);
+}
+public sealed class PostconditionNullArgImpl : ITaskInt
+{
+    public Task<int> Read() => PostconditionHelpers.Identity(null);
+}
+public sealed class PostconditionNullableConversionArgImpl : ITaskInt
+{
+    public Task<int> Read() => PostconditionHelpers.Identity(new NullableBox());
+}
+#nullable disable
+public sealed class CycleWithNullableExitImpl : ITaskInt
+{
+    static Task<int> A(bool b) => b ? B(false) : C(false);
+    static Task<int> B(bool b) => A(b);
+    static Task<int> C(bool b) => b ? B(false) : null;
+    public Task<int> Read() => A(true) ?? B(true);
+}
+`
+        let positive = TranslateConsumer(positiveSource).Diagnostics
+        Assert.NotEmpty(positive)
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("CoalesceValueConversionNewBoxImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("CoalesceValueConversionMaybeBoxImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("PostconditionNullArgImpl.Read"))
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("PostconditionNullableConversionArgImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CycleWithNullableExitImpl.Read"))
+        Assert.Equal(5, positive.Count)
+        Assert.All(
+            positive,
+            (d TranslationDiagnostic) -> {
+                Assert.True(d.IsUnsupported)
+                Assert.Equal(CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId, d.DiagnosticId)
+                Assert.NotNull(d.Location)
+                Assert.Equal("Consumer.cs", d.Location!!.GetLineSpan().Path)
+            }
+        )
+
+        // 2. Known-null-left ValueConversion, non-null ValueConversion, NotNullIfNotNull with
+        // non-null arg & combined calls (proving no call-site cache leakage).
+        let cleanSource = `
+#nullable enable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public sealed class NullableBox
+{
+    public static implicit operator Task<int>?(NullableBox value) => null;
+}
+public sealed class NonNullBox
+{
+    public static implicit operator Task<int>(NonNullBox value) => Task.FromResult(2);
+}
+public static class PostconditionHelpers
+{
+    [return: NotNullIfNotNull(nameof(t))]
+    public static Task<int>? Identity(Task<int>? t) => t;
+}
+public sealed class CoalesceKnownNullLeftImpl : ITaskInt
+{
+    public Task<int> Read() => (NullableBox?)null ?? Task.FromResult(1);
+}
+public sealed class CoalesceNonNullValueConversionImpl : ITaskInt
+{
+    public Task<int> Read() => new NonNullBox() ?? Task.FromResult(1);
+}
+public sealed class PostconditionNonNullArgImpl : ITaskInt
+{
+    public Task<int> Read() => PostconditionHelpers.Identity(Task.FromResult(1));
+}
+public sealed class PostconditionCombinedCoalesceImpl : ITaskInt
+{
+    public Task<int> Read() => PostconditionHelpers.Identity(null) ?? PostconditionHelpers.Identity(Task.FromResult(1));
+}
+`
+        Assert.Empty(TranslateConsumer(cleanSource).Diagnostics)
+
+        // 3. Shared diamond DAG scaling (17 helpers: 2^17-1 = 131,071 exponential walks vs linear
+        // 17 scans with cycle-independent memoization) — both non-null and nullable-tail outcomes.
+        let BuildDiamondDag = (levels int32, includeNullableBranch bool) -> {
+            let sb = StringBuilder()
+            sb.AppendLine("#nullable disable")
+            sb.AppendLine("using System.Threading.Tasks;")
+            sb.AppendLine("using Library;")
+            sb.AppendLine("public sealed class DiamondDag : ITaskInt")
+            sb.AppendLine("{")
+            sb.AppendLine("    static Task<int> H0(bool b) => Task.FromResult(1);")
+            for var i = 1; i <= levels; i++ {
+                sb.AppendLine("    static Task<int> H$i(bool b) => b ? H${i - 1}(b) : H${i - 1}(b);")
+            }
+            if includeNullableBranch {
+                sb.AppendLine("    static bool Flag;")
+                sb.AppendLine("    static Task<int> Empty() => null;")
+                sb.AppendLine("    public Task<int> Read() => Flag ? H$levels(true) : Empty();")
+            } else {
+                sb.AppendLine("    public Task<int> Read() => H$levels(true);")
+            }
+            sb.AppendLine("}")
+            return sb.ToString()
+        }
+        let nonNullDag = TranslateConsumer(BuildDiamondDag(16, false))
+        Assert.Empty(nonNullDag.Diagnostics)
+        Assert.True(
+            nonNullDag.Scans > 0 && nonNullDag.Scans <= 32,
+            "Expected linear DAG scans, got ${nonNullDag.Scans}."
+        )
+        let nullableTailDag = TranslateConsumer(BuildDiamondDag(16, true))
+        let dagDiag = Assert.Single(nullableTailDag.Diagnostics)
+        Assert.Contains("DiamondDag.Read", dagDiag.Message!!, StringComparison.Ordinal)
+        Assert.True(
+            nullableTailDag.Scans > 0 && nullableTailDag.Scans <= 36,
+            "Expected linear DAG scans with nullable branch, got ${nullableTailDag.Scans}."
+        )
+    }
+
+    @Fact
     async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
         let compiler = LiteralConstructionRuntimeParity.FindCompiler()
         let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))
@@ -2326,6 +2526,142 @@ class P { static void Main() { _ = new Value(); } }
                 .ToList()
             let repeatedHelperDiag = Assert.Single(repeatedHelperArtifacts)
             Assert.Contains("Value.Read", repeatedHelperDiag.Diagnostic!!.Message, StringComparison.Ordinal)
+
+            let coalesceUdc = BuildCustomConsumerFixture("coalesce-udc", `
+#nullable enable
+using System.Threading.Tasks;
+using Library;
+public sealed class Box
+{
+    public static implicit operator Task<int>?(Box value) => null;
+}
+class Value : Base, I
+{
+    public override Task<int> Read() => new Box() ?? Task.FromResult(1);
+}
+class P { static void Main() { _ = new Value(); } }
+`)
+            let coalesceUdcOut = Path.Combine(root, "out-coalesce-udc")
+            let coalesceUdcRun = await RunDriver(coalesceUdc.CorpusRoot, coalesceUdcOut, "compile")
+            Assert.NotEqual(0, coalesceUdcRun.ExitCode)
+            let coalesceUdcConsumer = Assert.Single(
+                coalesceUdcRun.RunResult.Apps,
+                (a AppResult) -> a.AppId.EndsWith("/Consumer", StringComparison.Ordinal)
+            )
+            Assert.False(coalesceUdcConsumer.Succeeded)
+            Assert.Equal(
+                []string{"translate=failed", "compile=skipped"},
+                coalesceUdcConsumer.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status).ToArray()
+            )
+            let coalesceUdcArtifacts = Directory
+                .GetFiles(
+                Path.Combine(coalesceUdcRun.RunDir, MigrationPipeline.SanitizeAppId(coalesceUdcConsumer.AppId)),
+                "translate-*.json",
+                SearchOption.TopDirectoryOnly
+            )
+                .Select(
+                (p string) -> JsonSerializer.Deserialize[TriageArtifact](
+                    File.ReadAllText(p),
+                    TriageSerialization.Options
+                )
+            )
+                .Where(
+                (a TriageArtifact) -> a
+                    .Diagnostic
+                    ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+            let coalesceUdcDiag = Assert.Single(coalesceUdcArtifacts)
+            Assert.Contains("Value.Read", coalesceUdcDiag.Diagnostic!!.Message, StringComparison.Ordinal)
+
+            let postconditionClean = BuildCustomConsumerFixture("postcondition-clean", `
+#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public static class Helpers
+{
+    [return: NotNullIfNotNull(nameof(t))]
+    public static Task<int>? Identity(Task<int>? t) => t;
+}
+public sealed class PostconditionValue : Base, I
+{
+    public override Task<int> Read() => Helpers.Identity(Task.FromResult(4));
+}
+class P
+{
+    static void Main()
+    {
+        I iface = new PostconditionValue();
+        Base parent = new PostconditionValue();
+        Console.WriteLine(iface.Read().Result);
+        Console.WriteLine(parent.Read().Result);
+    }
+}
+`)
+            let postconditionNativeStdout = LiteralConstructionRuntimeParity.RunDotnet(
+                []string{Path.Combine(postconditionClean.ConsumerDir, "bin", "Debug", "net10.0", "Consumer.dll")}
+            )
+            Assert.Equal(
+                Encoding.UTF8.GetBytes(string.Join(Environment.NewLine, []string{"4", "4"}) + Environment.NewLine),
+                postconditionNativeStdout
+            )
+            let postconditionOut = Path.Combine(root, "out-postcondition-clean")
+            let postconditionRun = await RunDriver(postconditionClean.CorpusRoot, postconditionOut, "translate")
+            Assert.Equal(0, postconditionRun.ExitCode)
+            Assert.True(postconditionRun.RunResult.Succeeded)
+            Assert.NotEmpty(postconditionRun.RunResult.Apps)
+            Assert.All(postconditionRun.RunResult.Apps, (a AppResult) -> Assert.True(a.Succeeded))
+            let postconditionLibGs = Directory.GetFiles(
+                postconditionRun.RunDir,
+                "Library.gs",
+                SearchOption.AllDirectories
+            )
+                .Single()
+            let postconditionConsumerGs = Directory.GetFiles(
+                postconditionRun.RunDir,
+                "Consumer.gs",
+                SearchOption.AllDirectories
+            )
+                .Single()
+            let postconditionGscDir = Path.Combine(root, "gsc-postcondition")
+            Directory.CreateDirectory(postconditionGscDir)
+            let postconditionLibDll = Path.Combine(postconditionGscDir, "Library.dll")
+            let postconditionConsumerDll = Path.Combine(postconditionGscDir, "Consumer.dll")
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    compiler,
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Library",
+                    "/out:" + postconditionLibDll,
+                    postconditionLibGs
+                },
+                File.ReadAllText(postconditionLibGs)
+            )
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    compiler,
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Consumer",
+                    "/reference:" + postconditionLibDll,
+                    "/out:" + postconditionConsumerDll,
+                    postconditionConsumerGs
+                },
+                File.ReadAllText(postconditionConsumerGs)
+            )
+            let postconditionVerified = IlVerifyRunner().Verify(postconditionConsumerDll)
+            Assert.True(postconditionVerified.Status == IlVerifyStatus.Passed, postconditionVerified.Output)
+            Assert.Empty(postconditionVerified.Errors)
+            Assert.Equal(
+                postconditionNativeStdout,
+                LiteralConstructionRuntimeParity.RunDotnet(
+                    []string{postconditionConsumerDll},
+                    File.ReadAllText(postconditionConsumerGs)
+                )
+            )
 
             let cleanControl = BuildCustomConsumerFixture("clean-control", `
 #nullable enable
