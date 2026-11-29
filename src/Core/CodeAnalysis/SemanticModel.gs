@@ -15,6 +15,7 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
 import System.Reflection
+import System.Runtime.CompilerServices
 import System.Threading
 
 /// Per-tree semantic queries over a bound compilation: syntax → symbol,
@@ -757,6 +758,64 @@ partial class SemanticModel {
         }
     }
 
+    private class TreeBucket {
+        internal let DeclaredBySyntax List[(Syntax SyntaxNode, Symbol Symbol)] = List[
+            (Syntax SyntaxNode, Symbol Symbol)
+        ]()
+        internal let TypeClauseTokens List[(Token SyntaxToken, Type TypeSymbol)] = List[
+            (Token SyntaxToken, Type TypeSymbol)
+        ]()
+        internal let StructsByIdentifier List[(Token SyntaxToken, Symbol Symbol)] = List[
+            (Token SyntaxToken, Symbol Symbol)
+        ]()
+        internal let Functions List[(Function FunctionSymbol, Body BoundBlockStatement)] = List[
+            (Function FunctionSymbol, Body BoundBlockStatement)
+        ]()
+        internal let StaticInitializerStructs List[StructSymbol] = List[StructSymbol]()
+    }
+
+    private class CompilationTreePartition {
+        internal init(
+            generation int64,
+            globalScope BoundGlobalScope,
+            packagesByName Dictionary[string, PackageSymbol],
+            trees Dictionary[SyntaxTree, TreeBucket],
+            unanchoredFunctions List[(Function FunctionSymbol, Body BoundBlockStatement)],
+            partialStructs List[StructSymbol],
+            partialInterfaces List[InterfaceSymbol]
+        ) {
+            Generation = generation
+            GlobalScope = globalScope
+            PackagesByName = packagesByName
+            Trees = trees
+            UnanchoredFunctions = unanchoredFunctions
+            PartialStructs = partialStructs
+            PartialInterfaces = partialInterfaces
+        }
+
+        internal prop Generation int64 {
+            get;
+        }
+        internal prop GlobalScope BoundGlobalScope {
+            get;
+        }
+        internal prop PackagesByName Dictionary[string, PackageSymbol] {
+            get;
+        }
+        internal prop Trees Dictionary[SyntaxTree, TreeBucket] {
+            get;
+        }
+        internal prop UnanchoredFunctions List[(Function FunctionSymbol, Body BoundBlockStatement)] {
+            get;
+        }
+        internal prop PartialStructs List[StructSymbol] {
+            get;
+        }
+        internal prop PartialInterfaces List[InterfaceSymbol] {
+            get;
+        }
+    }
+
     shared {
         /// Cached, per-bound-node-type accessors for public instance properties
         /// whose values are (cref:Symbol)s or nested (cref:BoundNode)s.
@@ -800,6 +859,107 @@ partial class SemanticModel {
             }
         }
 
+        private let ProgramPartitions ConditionalWeakTable[
+            BoundProgram,
+            CompilationTreePartition
+        ] = ConditionalWeakTable[BoundProgram, CompilationTreePartition]()
+
+        private func GetOrBuildPartition_Locked(
+            compilation Compilation,
+            program BoundProgram,
+            globalScope BoundGlobalScope
+        ) CompilationTreePartition {
+            let generation = compilation.BindingGeneration
+            if ProgramPartitions.TryGetValue(program, out var cached) &&
+                cached.Generation == generation &&
+                object.ReferenceEquals(cached.GlobalScope, globalScope) {
+                return cached
+            }
+            CompilationMeasurements.Count("semantic-model.partition-builds")
+            let trees = Dictionary[SyntaxTree, TreeBucket](ReferenceEqualityComparer.Instance)
+            let GetBucket = func (targetTree SyntaxTree) TreeBucket {
+                if !trees.TryGetValue(targetTree, out var bucket) {
+                    bucket = TreeBucket()
+                    trees.Add(targetTree, bucket)
+                }
+                return bucket
+            }
+            for symbol in EnumerateDeclaredSymbols(program, globalScope) {
+                for declaration in symbol.DeclaringSyntaxNodes {
+                    GetBucket(declaration.SyntaxTree).DeclaredBySyntax.Add((declaration, symbol))
+                }
+                if symbol is TypeAliasSymbol{Declaration: {} aliasDeclaration} {
+                    GetBucket(aliasDeclaration.SyntaxTree).DeclaredBySyntax.Add((aliasDeclaration, symbol))
+                }
+                if symbol is EventSymbol{Declaration: {} eventDeclaration} && !eventDeclaration.Identifier.IsMissing {
+                    GetBucket(eventDeclaration.Identifier.SyntaxTree).DeclaredBySyntax.Add(
+                        (eventDeclaration.Identifier, symbol)
+                    )
+                }
+            }
+            for import_ in globalScope.Imports {
+                if import_.Declaration is {} importDeclaration {
+                    GetBucket(importDeclaration.SyntaxTree).DeclaredBySyntax.Add((importDeclaration, import_))
+                }
+            }
+            let packagesByName = Dictionary[string, PackageSymbol](StringComparer.Ordinal)
+            for package_ in globalScope.Packages {
+                if package_.Declaration != nil {
+                    packagesByName.TryAdd(package_.Name, package_)
+                }
+            }
+            SemanticModel.RecordAllTypeClauses(
+                globalScope,
+                (token SyntaxToken, named TypeSymbol) -> GetBucket(token.SyntaxTree).TypeClauseTokens.Add(
+                    (token, named)
+                )
+            )
+            let partialStructs = List[StructSymbol]()
+            for declaredStruct in program.Structs {
+                if declaredStruct.Declaration is {} structDeclaration {
+                    GetBucket(structDeclaration.Identifier.SyntaxTree).StructsByIdentifier.Add(
+                        (structDeclaration.Identifier, declaredStruct)
+                    )
+                    if !structDeclaration.PartialPartLocations.IsDefaultOrEmpty {
+                        partialStructs.Add(declaredStruct)
+                    }
+                    if !declaredStruct.StaticInitializerStatements.IsDefaultOrEmpty {
+                        GetBucket(structDeclaration.Identifier.SyntaxTree).StaticInitializerStructs.Add(declaredStruct)
+                    }
+                }
+            }
+            let partialInterfaces = List[InterfaceSymbol]()
+            for declaredInterface in program.Interfaces {
+                if declaredInterface.Declaration is {} interfaceDeclaration {
+                    GetBucket(interfaceDeclaration.Identifier.SyntaxTree).StructsByIdentifier.Add(
+                        (interfaceDeclaration.Identifier, declaredInterface)
+                    )
+                    if !interfaceDeclaration.PartialPartLocations.IsDefaultOrEmpty {
+                        partialInterfaces.Add(declaredInterface)
+                    }
+                }
+            }
+            let unanchoredFunctions = List[(Function FunctionSymbol, Body BoundBlockStatement)]()
+            for (function, body) in program.Functions {
+                if function.Declaration is {} declaration {
+                    GetBucket(declaration.SyntaxTree).Functions.Add((function, body))
+                } else {
+                    unanchoredFunctions.Add((function, body))
+                }
+            }
+            let built = CompilationTreePartition(
+                generation,
+                globalScope,
+                packagesByName,
+                trees,
+                unanchoredFunctions,
+                partialStructs,
+                partialInterfaces
+            )
+            ProgramPartitions.AddOrUpdate(program, built)
+            return built
+        }
+
         private func BuildIndex_Locked(
             compilation Compilation,
             tree SyntaxTree,
@@ -812,56 +972,46 @@ partial class SemanticModel {
             staticQualifierTypes Dictionary[SyntaxNode, TypeSymbol?]
         ) SemanticModel
             .Index {
+            let partition = GetOrBuildPartition_Locked(compilation, program, globalScope)
+            let hasBucket = partition.Trees.TryGetValue(tree, out var bucket)
             let typeClauseTokens = Dictionary[SyntaxToken, TypeSymbol](ReferenceEqualityComparer.Instance)
             let failedCalls = Dictionary[SyntaxNode, BoundErrorExpression](ReferenceEqualityComparer.Instance)
-            for symbol in EnumerateDeclaredSymbols(program, globalScope) {
-                RecordDeclarations(symbol, tree, declaredBySyntax)
-            }
-            for import_ in globalScope.Imports {
-                if import_.Declaration is {} importDeclaration && object.ReferenceEquals(
-                    importDeclaration.SyntaxTree,
-                    tree
-                ) {
-                    declaredBySyntax.TryAdd(importDeclaration, import_)
+            if hasBucket {
+                for (syntax, symbol) in bucket.DeclaredBySyntax {
+                    declaredBySyntax.TryAdd(syntax, symbol)
                 }
             }
             let treePackageName = Binder.PackageNameOfTree(
                 tree,
                 compilation.Submission?.DefaultPackageName ?? "Default"
             )
-            for package_ in globalScope.Packages {
-                if package_.Declaration != nil && string.Equals(
-                    package_.Name,
-                    treePackageName,
-                    StringComparison.Ordinal
-                ) {
-                    for packageDeclaration in tree.Root.Members.OfType[PackageSyntax]() {
-                        declaredBySyntax.TryAdd(packageDeclaration, package_)
-                    }
-                    break
+            if partition.PackagesByName.TryGetValue(treePackageName, out var package_) {
+                for packageDeclaration in tree.Root.Members.OfType[PackageSyntax]() {
+                    declaredBySyntax.TryAdd(packageDeclaration, package_)
                 }
             }
-            SemanticModel.RecordTypeClauses(globalScope, tree, typeClauseTokens)
+            if hasBucket {
+                for (token, named) in bucket.TypeClauseTokens {
+                    typeClauseTokens[token] = named
+                }
+            }
             // A shared class's declaration node is a copy the binder made when it moved the members
             // into the shared block; the identifier token is the same object in both.
             let structsByIdentifier = Dictionary[SyntaxToken, Symbol](ReferenceEqualityComparer.Instance)
             // The binder merges the parts of a nested partial type in place, so the tree no longer lists
             // them. Each part is found by the start of its identifier instead (#5340).
             let typesByPartStart = Dictionary[int32, Symbol]()
-            for declaredStruct in program.Structs {
-                if declaredStruct.Declaration is {} structDeclaration && object.ReferenceEquals(
-                    structDeclaration.Identifier.SyntaxTree,
-                    tree
-                ) {
-                    structsByIdentifier.TryAdd(structDeclaration.Identifier, declaredStruct)
+            if hasBucket {
+                for (token, symbol) in bucket.StructsByIdentifier {
+                    structsByIdentifier.TryAdd(token, symbol)
                 }
-                if declaredStruct.Declaration is {} mergedStruct {
-                    RecordPartStarts(mergedStruct.PartialPartLocations, tree, declaredStruct, typesByPartStart)
-                }
-                // Every part of a partial type resolves to the merged type: the merged declaration
-                // lists the identifier location of each part.
-                if declaredStruct.Declaration is {PartialPartLocations: {IsDefaultOrEmpty: false} partLocations} {
-                    for part in tree.Root.Members.OfType[StructDeclarationSyntax]() {
+            }
+            if partition.PartialStructs.Count > 0 {
+                let structParts = tree.Root.Members.OfType[StructDeclarationSyntax]().ToList()
+                for declaredStruct in partition.PartialStructs {
+                    let partLocations = declaredStruct.Declaration!!.PartialPartLocations
+                    RecordPartStarts(partLocations, tree, declaredStruct, typesByPartStart)
+                    for part in structParts {
                         if part.Identifier is {} partIdentifier && !partIdentifier.IsMissing {
                             for location in partLocations {
                                 if SourcePathIdentity.AreSame(location.FileName, tree.Text?.FileName) &&
@@ -874,20 +1024,14 @@ partial class SemanticModel {
                 }
             }
             // The same for an interface: the merged declaration of a partial interface lists its parts.
-            for declaredInterface in program.Interfaces {
-                if declaredInterface.Declaration is {} interfaceDeclaration && object.ReferenceEquals(
-                    interfaceDeclaration.Identifier.SyntaxTree,
-                    tree
-                ) {
-                    structsByIdentifier.TryAdd(interfaceDeclaration.Identifier, declaredInterface)
-                }
-                if declaredInterface.Declaration is {} mergedInterface {
-                    RecordPartStarts(mergedInterface.PartialPartLocations, tree, declaredInterface, typesByPartStart)
-                }
-                if declaredInterface.Declaration is {} merged && !merged.PartialPartLocations.IsDefaultOrEmpty {
-                    for part in tree.Root.Members.OfType[InterfaceDeclarationSyntax]() {
+            if partition.PartialInterfaces.Count > 0 {
+                let interfaceParts = tree.Root.Members.OfType[InterfaceDeclarationSyntax]().ToList()
+                for declaredInterface in partition.PartialInterfaces {
+                    let partLocations = declaredInterface.Declaration.PartialPartLocations
+                    RecordPartStarts(partLocations, tree, declaredInterface, typesByPartStart)
+                    for part in interfaceParts {
                         if part.Identifier is {} partIdentifier && !partIdentifier.IsMissing {
-                            for location in merged.PartialPartLocations {
+                            for location in partLocations {
                                 if SourcePathIdentity.AreSame(location.FileName, tree.Text?.FileName) &&
                                     location.Span.Start == partIdentifier.Span.Start {
                                     structsByIdentifier.TryAdd(partIdentifier, declaredInterface)
@@ -906,20 +1050,18 @@ partial class SemanticModel {
                 staticQualifierTypes,
                 failedCalls
             )
-            for (function, body) in program.Functions {
-                if function.Declaration is {} declaration && !object.ReferenceEquals(declaration.SyntaxTree, tree) {
-                    continue
+            if hasBucket {
+                for (_, body) in bucket.Functions {
+                    walker.Visit(body)
                 }
+            }
+            for (_, body) in partition.UnanchoredFunctions {
                 walker.Visit(body)
             }
             walker.Visit(program.Statement)
             // The `shared { init { ... } }` bodies are not in the function table (#5340).
-            for declaredStruct in program.Structs {
-                if declaredStruct.Declaration is {} initDeclaration && object.ReferenceEquals(
-                    initDeclaration.Identifier.SyntaxTree,
-                    tree
-                ) &&
-                    !declaredStruct.StaticInitializerStatements.IsDefaultOrEmpty {
+            if hasBucket {
+                for declaredStruct in bucket.StaticInitializerStructs {
                     for statement in declaredStruct.StaticInitializerStatements {
                         walker.Visit(statement)
                     }

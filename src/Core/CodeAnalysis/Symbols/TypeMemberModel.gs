@@ -149,6 +149,15 @@ shared class TypeMemberModel {
         }
         if type is StructSymbol structSymbol {
             var builder ImmutableArray[FunctionSymbol].Builder? = nil
+            if !query.IncludeInherited || structSymbol.BaseClass == nil {
+                if query.IncludeInstance {
+                    AddMethodsDeduped(&builder, structSymbol.GetMethods(name), name)
+                }
+                if query.IncludeStatic {
+                    AddMethodsDeduped(&builder, structSymbol.GetStaticMethods(name), name)
+                }
+                return builder?.ToImmutable() ?? ImmutableArray[FunctionSymbol].Empty
+            }
             for c in GetHierarchy(structSymbol) {
                 if query.IncludeInstance {
                     AddMethodsDeduped(&builder, c.GetMethods(name), name)
@@ -156,13 +165,10 @@ shared class TypeMemberModel {
                 if query.IncludeStatic {
                     AddMethodsDeduped(
                         &builder,
-                        c.StaticMethods,
+                        c.GetStaticMethods(name),
                         name,
                         skipPrivate: !object.ReferenceEquals(c, structSymbol)
                     )
-                }
-                if !query.IncludeInherited {
-                    break
                 }
             }
             return builder?.ToImmutable() ?? ImmutableArray[FunctionSymbol].Empty

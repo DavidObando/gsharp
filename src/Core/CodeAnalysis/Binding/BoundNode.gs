@@ -63,8 +63,7 @@ abstract class BoundNode {
             if childNodes.IsDefault {
                 let collector = NodeCollector(this)
                 collector.Visit(this)
-                // The builder is not reused, so its contents move without a copy.
-                ImmutableInterlocked.InterlockedInitialize(&childNodes, collector.Nodes.DrainToImmutable())
+                ImmutableInterlocked.InterlockedInitialize(&childNodes, collector.ToImmutable())
             }
             return childNodes
         }
@@ -168,14 +167,22 @@ abstract class BoundNode {
     /// operation-tree overrides described on (cref:ChildNodes).
     private class NodeCollector : BoundSemanticTreeWalker {
         private let root BoundNode
+        private var first BoundNode?
+        private var nodes ImmutableArray[BoundNode].Builder?
 
         init(root BoundNode) {
-            Nodes = ImmutableArray.CreateBuilder[BoundNode]()
             this.root = root
         }
 
-        prop Nodes ImmutableArray[BoundNode].Builder {
-            get;
+        internal func ToImmutable() ImmutableArray[BoundNode] {
+            if nodes is {} builder {
+                return builder.DrainToImmutable()
+            }
+            return if first is {} single {
+                ImmutableArray.Create(single)
+            } else {
+                ImmutableArray[BoundNode].Empty
+            }
         }
 
         override func VisitStatement(node BoundStatement?) {
@@ -227,7 +234,17 @@ abstract class BoundNode {
             if object.ReferenceEquals(node, root) {
                 return true
             }
-            Nodes.Add(node)
+            if first is not{} existing {
+                first = node
+            } else {
+                var builder = nodes
+                if builder == nil {
+                    builder = ImmutableArray.CreateBuilder[BoundNode](2)
+                    builder.Add(existing)
+                    nodes = builder
+                }
+                builder.Add(node)
+            }
             return false
         }
     }

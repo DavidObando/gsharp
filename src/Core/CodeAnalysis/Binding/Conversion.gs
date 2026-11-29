@@ -5716,6 +5716,75 @@ class Conversion {
             if type == nil {
                 return false
             }
+            var current = type
+            for var depth = 0; depth < 8; depth++ {
+                switch current {
+                    case PlatformTypeSymbol {
+                        return true
+                    }
+                    case n is NullableTypeSymbol {
+                        current = n.UnderlyingType
+                        if current == nil {
+                            return false
+                        }
+                        continue
+                    }
+                    case s is SliceTypeSymbol {
+                        current = s.ElementType
+                        continue
+                    }
+                    case a is ArrayTypeSymbol {
+                        current = a.ElementType
+                        continue
+                    }
+                    case r is RectangularArrayTypeSymbol {
+                        current = r.ElementType
+                        continue
+                    }
+                    case p is PinnedTypeSymbol {
+                        current = p.UnderlyingType
+                        continue
+                    }
+                    case seq is SequenceTypeSymbol {
+                        current = seq.ElementType
+                        continue
+                    }
+                    case aseq is AsyncSequenceTypeSymbol {
+                        current = aseq.ElementType
+                        continue
+                    }
+                    case ch is ChannelTypeSymbol {
+                        current = ch.ElementType
+                        continue
+                    }
+                    case br is ByRefTypeSymbol {
+                        current = br.PointeeType
+                        continue
+                    }
+                    case ptr is PointerTypeSymbol {
+                        current = ptr.PointeeType
+                        continue
+                    }
+                    case it is ImportedTypeSymbol when !it.TypeArguments.IsDefaultOrEmpty {
+                        if it.TypeArguments.Length == 1 {
+                            current = it.TypeArguments[0]
+                            continue
+                        }
+                        break
+                    }
+                    case NullabilityAnnotatedTypeSymbol or
+                        MapTypeSymbol or
+                        FunctionTypeSymbol or
+                        FunctionPointerTypeSymbol or
+                        TupleTypeSymbol {
+                        break
+                    }
+                    default {
+                        return false
+                    }
+                }
+                break
+            }
             // Iterative with cycle detection, not recursion with a depth cap.
             //
             // The cap was the bug: answering `false` at depth 17 means "no
@@ -5731,7 +5800,7 @@ class Conversion {
             // exactly, with no arbitrary limit and no wrong answers below it.
             let pending = Stack[TypeSymbol]()
             let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-            pending.Push(type)
+            pending.Push(current)
             while pending.Count > 0 {
                 let current = pending.Pop()
                 if !visited.Add(current) {

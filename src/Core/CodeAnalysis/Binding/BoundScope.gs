@@ -25,10 +25,15 @@ partial class BoundScope {
     private var imports ImmutableArray[ImportSymbol].Builder?
     private var cachedImportIndex VisibleImportIndex?
     private var typeAliases ImmutableDictionary[string, TypeSymbol]?
-    private var aliasCandidates ImmutableDictionary[string, ImmutableDictionary[string, TypeSymbol]] =
-    ImmutableDictionary[string, ImmutableDictionary[string, TypeSymbol]].Empty
-    private var aliasCandidatesByArity ImmutableDictionary[string, ImmutableDictionary[string, TypeSymbol]] =
-    ImmutableDictionary[string, ImmutableDictionary[string, TypeSymbol]].Empty
+    private var aliasCandidates ImmutableDictionary[string, ImmutableArray[KeyValuePair[string, TypeSymbol]]] =
+    ImmutableDictionary[string, ImmutableArray[KeyValuePair[string, TypeSymbol]]].Empty
+    private var aliasCandidatesByArity ImmutableDictionary[string, ImmutableArray[KeyValuePair[string, TypeSymbol]]] =
+    ImmutableDictionary[string, ImmutableArray[KeyValuePair[string, TypeSymbol]]].Empty
+    private var aliasCandidatesByLeafName ImmutableDictionary[
+        string,
+        ImmutableArray[KeyValuePair[string, TypeSymbol]]
+    ] =
+    ImmutableDictionary[string, ImmutableArray[KeyValuePair[string, TypeSymbol]]].Empty
     private var nestedAliasCandidates ImmutableDictionary[
         (Owner TypeSymbol, Name string),
         ImmutableDictionary[string, TypeSymbol]
@@ -1058,49 +1063,73 @@ partial class BoundScope {
         if string.IsNullOrEmpty(qualifiedName) {
             return false
         }
+        let leafName = qualifiedName.Substring(qualifiedName.LastIndexOf('.') + 1)
         var match TypeSymbol? = nil
         var matchArity = -1
-        let seen = HashSet[TypeSymbol]()
-        for pair in EnumerateTypeAliasesInChain() {
-            var candidate TypeSymbol
-            var arity int32
-            if TryGetAliasDeclaringPackageInChain(pair.Key, out var aliasPackage) {
-                candidate = pair.Value
-                arity = GetTypeAliasArity(candidate)
-                let aliasName = pair.Key.Substring(pair.Key.IndexOf('#') + 1)
-                if !string.Equals(
-                    aliasPackage + "." + aliasName,
-                    MangleArity(qualifiedName, arity),
-                    StringComparison.Ordinal
-                ) {
-                    continue
-                }
-            } else {
-                candidate = TypeDefinition(pair.Value)
-                arity = GetTypeAliasArity(candidate)
-                if !seen.Add(candidate) || IsDeclaredInImplicitPackage(candidate) {
-                    continue
-                }
-                let package_ = TypePackageName(candidate)
-                if string.IsNullOrEmpty(package_) || !string.Equals(
-                    package_ + "." + QualifiedTypeName(candidate),
-                    qualifiedName,
-                    StringComparison.Ordinal
-                ) {
-                    continue
+        var seen HashSet[TypeSymbol]? = nil
+        var seenKeys HashSet[string]? = nil
+        var scope_ BoundScope? = this
+        while scope_ != nil {
+            if scope_.aliasCandidatesByLeafName.TryGetValue(leafName, out var bucket) {
+                for var i = 0; i < bucket.Length; i++ {
+                    let pair = bucket[i]
+                    CompilationMeasurements.Count("alias.qualified-candidate-visits")
+                    if seenKeys != nil && !seenKeys.Add(pair.Key) {
+                        continue
+                    }
+                    if !TryGetTypeAliasInChain(pair.Key, out var visible) || !object.ReferenceEquals(
+                        visible,
+                        pair.Value
+                    ) {
+                        continue
+                    }
+                    if seenKeys == nil && scope_.Parent != nil {
+                        seenKeys = HashSet[string](StringComparer.Ordinal)
+                        seenKeys.Add(pair.Key)
+                    }
+                    var candidate TypeSymbol
+                    var arity int32
+                    if TryGetAliasDeclaringPackageInChain(pair.Key, out var aliasPackage) {
+                        candidate = pair.Value
+                        arity = GetTypeAliasArity(candidate)
+                        let aliasName = pair.Key.Substring(pair.Key.IndexOf('#') + 1)
+                        if !string.Equals(
+                            aliasPackage + "." + aliasName,
+                            MangleArity(qualifiedName, arity),
+                            StringComparison.Ordinal
+                        ) {
+                            continue
+                        }
+                    } else {
+                        candidate = TypeDefinition(pair.Value)
+                        arity = GetTypeAliasArity(candidate)
+                        seen ??= HashSet[TypeSymbol]()
+                        if !seen.Add(candidate) || IsDeclaredInImplicitPackage(candidate) {
+                            continue
+                        }
+                        let package_ = TypePackageName(candidate)
+                        if string.IsNullOrEmpty(package_) || !string.Equals(
+                            package_ + "." + QualifiedTypeName(candidate),
+                            qualifiedName,
+                            StringComparison.Ordinal
+                        ) {
+                            continue
+                        }
+                    }
+                    if (preferredArity >= 0 && arity != preferredArity) ||
+                        (preferredArity < 0 && matchArity == 0 && arity != 0) {
+                        continue
+                    }
+                    if match == nil || (preferredArity < 0 && arity == 0 && matchArity != 0) {
+                        match = candidate
+                        matchArity = arity
+                        ambiguous = false
+                    } else if !object.ReferenceEquals(match, candidate) {
+                        ambiguous = true
+                    }
                 }
             }
-            if (preferredArity >= 0 && arity != preferredArity) ||
-                (preferredArity < 0 && matchArity == 0 && arity != 0) {
-                continue
-            }
-            if match == nil || (preferredArity < 0 && arity == 0 && matchArity != 0) {
-                match = candidate
-                matchArity = arity
-                ambiguous = false
-            } else if !object.ReferenceEquals(match, candidate) {
-                ambiguous = true
-            }
+            scope_ = scope_.Parent
         }
         type = if ambiguous {
             nil
@@ -1191,39 +1220,63 @@ partial class BoundScope {
         if TryLookupSourceTypeAliasTarget(import_, requestedArity, out type) {
             return true
         }
+        let leafName = import_.Target.Substring(import_.Target.LastIndexOf('.') + 1)
         var match TypeSymbol? = nil
-        let seen = HashSet[TypeSymbol]()
-        for pair in EnumerateTypeAliasesInChain() {
-            if TryGetAliasDeclaringPackageInChain(pair.Key, out _) {
-                continue
+        var seen HashSet[TypeSymbol]? = nil
+        var seenKeys HashSet[string]? = nil
+        var scope_ BoundScope? = this
+        while scope_ != nil {
+            if scope_.aliasCandidatesByLeafName.TryGetValue(leafName, out var bucket) {
+                for var i = 0; i < bucket.Length; i++ {
+                    let pair = bucket[i]
+                    CompilationMeasurements.Count("alias.qualified-candidate-visits")
+                    if seenKeys != nil && !seenKeys.Add(pair.Key) {
+                        continue
+                    }
+                    if !TryGetTypeAliasInChain(pair.Key, out var visible) || !object.ReferenceEquals(
+                        visible,
+                        pair.Value
+                    ) {
+                        continue
+                    }
+                    if seenKeys == nil && scope_.Parent != nil {
+                        seenKeys = HashSet[string](StringComparer.Ordinal)
+                        seenKeys.Add(pair.Key)
+                    }
+                    if TryGetAliasDeclaringPackageInChain(pair.Key, out _) {
+                        continue
+                    }
+                    let candidate = TypeDefinition(pair.Value)
+                    seen ??= HashSet[TypeSymbol]()
+                    if !seen.Add(candidate) {
+                        continue
+                    }
+                    let arity = GetTypeAliasArity(candidate)
+                    if (preferredArity > 0 && arity != preferredArity) || (preferredArity <= 0 && arity != 0) {
+                        continue
+                    }
+                    let package_ = TypePackageName(candidate)
+                    let qualifiedName = QualifiedTypeName(candidate)
+                    let fullName = if string.IsNullOrEmpty(package_) || string.Equals(
+                        package_,
+                        "Default",
+                        StringComparison.Ordinal
+                    ) ||
+                        IsDeclaredInImplicitPackage(candidate) {
+                        qualifiedName
+                    } else {
+                        package_ + "." + qualifiedName
+                    }
+                    if !string.Equals(fullName, import_.Target, StringComparison.Ordinal) {
+                        continue
+                    }
+                    if match != nil && !object.ReferenceEquals(match, candidate) {
+                        return false
+                    }
+                    match = candidate
+                }
             }
-            let candidate = TypeDefinition(pair.Value)
-            if !seen.Add(candidate) {
-                continue
-            }
-            let arity = GetTypeAliasArity(candidate)
-            if (preferredArity > 0 && arity != preferredArity) || (preferredArity <= 0 && arity != 0) {
-                continue
-            }
-            let package_ = TypePackageName(candidate)
-            let qualifiedName = QualifiedTypeName(candidate)
-            let fullName = if string.IsNullOrEmpty(package_) || string.Equals(
-                package_,
-                "Default",
-                StringComparison.Ordinal
-            ) ||
-                IsDeclaredInImplicitPackage(candidate) {
-                qualifiedName
-            } else {
-                package_ + "." + qualifiedName
-            }
-            if !string.Equals(fullName, import_.Target, StringComparison.Ordinal) {
-                continue
-            }
-            if match != nil && !object.ReferenceEquals(match, candidate) {
-                return false
-            }
-            match = candidate
+            scope_ = scope_.Parent
         }
         if match != nil {
             type = match
@@ -2365,6 +2418,24 @@ partial class BoundScope {
         IndexTypeAlias(key, target)
     }
 
+    private func UpsertAliasBucket(
+        index ImmutableDictionary[string, ImmutableArray[KeyValuePair[string, TypeSymbol]]],
+        bucketKey string,
+        key string,
+        target TypeSymbol
+    ) ImmutableDictionary[string, ImmutableArray[KeyValuePair[string, TypeSymbol]]] {
+        let entry = KeyValuePair[string, TypeSymbol](key, target)
+        if !index.TryGetValue(bucketKey, out var existing) || existing.IsDefaultOrEmpty {
+            return index.SetItem(bucketKey, ImmutableArray.Create(entry))
+        }
+        for var i = 0; i < existing.Length; i++ {
+            if string.Equals(existing[i].Key, key, StringComparison.Ordinal) {
+                return index.SetItem(bucketKey, existing.SetItem(i, entry))
+            }
+        }
+        return index.SetItem(bucketKey, existing.Add(entry))
+    }
+
     private func IndexTypeAlias(key string, target TypeSymbol) {
         let separator = key.IndexOf('#')
         let nameWithArity = key.Substring(separator + 1)
@@ -2374,28 +2445,24 @@ partial class BoundScope {
         } else {
             nameWithArity.Substring(0, aritySeparator)
         }
-        let byName = if aliasCandidates.TryGetValue(name, out var names) {
-            names
-        } else {
-            ImmutableDictionary[string, TypeSymbol].Empty
+        aliasCandidates = UpsertAliasBucket(aliasCandidates, name, key, target)
+        aliasCandidatesByArity = UpsertAliasBucket(aliasCandidatesByArity, nameWithArity, key, target)
+        let leafName = name.Substring(name.LastIndexOf('.') + 1)
+        aliasCandidatesByLeafName = UpsertAliasBucket(aliasCandidatesByLeafName, leafName, key, target)
+        let candidateQualified = QualifiedTypeName(TypeDefinition(target))
+        let candidateLeaf = candidateQualified.Substring(candidateQualified.LastIndexOf('.') + 1)
+        if !string.IsNullOrEmpty(candidateLeaf) && !string.Equals(candidateLeaf, leafName, StringComparison.Ordinal) {
+            aliasCandidatesByLeafName = UpsertAliasBucket(aliasCandidatesByLeafName, candidateLeaf, key, target)
         }
-        aliasCandidates = aliasCandidates.SetItem(name, byName.SetItem(key, target))
-        let byArity = if aliasCandidatesByArity.TryGetValue(nameWithArity, out var arities) {
-            arities
-        } else {
-            ImmutableDictionary[string, TypeSymbol].Empty
-        }
-        aliasCandidatesByArity = aliasCandidatesByArity.SetItem(nameWithArity, byArity.SetItem(key, target))
         if !TryGetAliasDeclaringPackageInChain(key, out _) && TypeContainingType(target) is {} owner {
-            let nestedName = name.Substring(name.LastIndexOf('.') + 1)
-            let nestedKey = (TypeDefinition(owner), nestedName)
+            let nestedKey = (TypeDefinition(owner), leafName)
             let nested = if nestedAliasCandidates.TryGetValue(nestedKey, out var existing) {
                 existing
             } else {
                 ImmutableDictionary[string, TypeSymbol].Empty
             }
             nestedAliasCandidates = nestedAliasCandidates.SetItem(nestedKey, nested.SetItem(key, target))
-            nestedAliasCandidateNames = nestedAliasCandidateNames.Add(nestedName)
+            nestedAliasCandidateNames = nestedAliasCandidateNames.Add(leafName)
         }
     }
 
@@ -2477,10 +2544,16 @@ partial class BoundScope {
                 scope_.aliasCandidates
             }
             if index.TryGetValue(name, out var bucket) {
-                seen ??= HashSet[string](StringComparer.Ordinal)
-                for pair in bucket {
+                for var i = 0; i < bucket.Length; i++ {
+                    let pair = bucket[i]
                     CompilationMeasurements.Count("alias.candidate-visits")
-                    if seen.Add(pair.Key) {
+                    if seen == nil {
+                        if scope_.Parent != nil {
+                            seen = HashSet[string](StringComparer.Ordinal)
+                            seen.Add(pair.Key)
+                        }
+                        yield pair
+                    } else if seen.Add(pair.Key) {
                         yield pair
                     }
                 }
@@ -2574,24 +2647,6 @@ partial class BoundScope {
             scope_ = scope_.Parent
         }
         return false
-    }
-
-    /// Enumerates every (key, value) pair visible from this scope, nearest
-    /// scope first, yielding each key only once (the nearest-scope value wins,
-    /// matching (cref:TryGetTypeAliasInChain)).
-    private func EnumerateTypeAliasesInChain() sequence[KeyValuePair[string, TypeSymbol]] {
-        let seen = HashSet[string]()
-        var scope_ BoundScope? = this
-        while scope_ != nil {
-            if scope_.typeAliases != nil {
-                for pair in scope_.typeAliases!! {
-                    if seen.Add(pair.Key) {
-                        yield pair
-                    }
-                }
-            }
-            scope_ = scope_.Parent
-        }
     }
 
     /// Issue #2455 (per-file-scoped since #2456's follow-up hardening):

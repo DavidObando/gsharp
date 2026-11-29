@@ -173,10 +173,16 @@ shared class GsgenProgram {
         discovery GeneratorDiscovery,
         metadataRefs IReadOnlyList[MetadataReference]
     ) GeneratorHostResult {
+        var granted = parsed.MaxWorkers
+        if int32.TryParse(Environment.GetEnvironmentVariable("GSHARP_WORKER_GRANT"), out var requestGrant) &&
+            requestGrant > 0 {
+            granted = Math.Min(granted, requestGrant)
+        }
+        let workBudget = CompilationWorkBudget(granted, parsed.WorkerMemoryBudgetMiB)
         var syntaxTrees[]GsSyntaxTree
         {
             using let sourceLoading = CompilationMeasurements.BeginPhase("generator.source_loading")
-            syntaxTrees = parsed.GsFiles.Select(GsSyntaxTree.Load).ToArray()
+            syntaxTrees = GeneratorHostRunner.LoadSyntaxTrees(parsed.GsFiles, workBudget)
             CompilationMeasurements.Count("generator.source_files", syntaxTrees.Length)
         }
         // (a) the G# reference resolver the Compilation binds imports against.
