@@ -427,7 +427,8 @@ class Issue4756TupleOverrideContractTests {
             let entry = assemblies[2].GetType("Consumer", throwOnError: true)!!.GetMethod("Run")!!
             try {
                 Assert.Equal("covariant:base-dispatch;nonnull-result", entry.Invoke(nil, nil))
-            } catch (ex TargetInvocationException) when ex.InnerException is TypeLoadException {
+            } catch (ex TargetInvocationException) when ex.InnerException is TypeLoadException loadEx {
+                Assert.Contains("Method 'Read' in type 'Covariant4795.Rows'", loadEx.Message, StringComparison.Ordinal)
                 let csControl = fixture.CompileCSharp(
                     "using System;\nusing System.Threading.Tasks;\nusing Covariant4795;\n" +
                         "public class CsRows : Contract { public override RowsTask Read() => new RowsTask(); }\n" +
@@ -438,7 +439,8 @@ class Issue4756TupleOverrideContractTests {
                 let controlAssemblies = EmittedFixture.LoadTogether(native, csControl)
                 let controlEntry = controlAssemblies[1].GetType("CsConsumer", throwOnError: true)!!.GetMethod("Run")!!
                 let controlEx = Assert.Throws[TargetInvocationException](() -> controlEntry.Invoke(nil, nil))
-                Assert.IsType[TypeLoadException](controlEx.InnerException)
+                let controlLoad = Assert.IsType[TypeLoadException](controlEx.InnerException)
+                Assert.Contains("Method 'Read' in type 'CsRows'", controlLoad.Message, StringComparison.Ordinal)
             }
             return
         }

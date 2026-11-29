@@ -136,7 +136,8 @@ internal shared class MethodInfoHelpers {
             return false
         }
         let baseType = MemberLookup.GetClrMethodReturnTypeSymbol(externalOwner, externalMethod)
-        return !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(baseType, function.Type)
+        return !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(baseType, function.Type) &&
+            Conversion.IsImplicitReferenceVariantSlot(function.Type, baseType)
     }
 
     func IsCovariantPropertyGetter(property PropertySymbol) bool {
