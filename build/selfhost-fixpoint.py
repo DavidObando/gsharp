@@ -57,7 +57,10 @@ def _build_compiler(repo: Path, config: str, compiler_dll: Path | None = None) -
             "dotnet", "build", str(proj),
             "--configuration", config, "--no-restore", "--no-dependencies",
             f"-p:GsharpCompilerFullPath={compiler_dll}",
-            "-p:NoWarn=GS0536",
+            # GS0536: stage-1/2 may detect redundant !! that the pinned N-1 SDK did not.
+            # GS9303: InternalAnalyzers was built in stage 1 against the pinned N-1 SDK's
+            # GSharp.Core AssemblyVersion, which differs after a minor version bump in version.json.
+            "-p:NoWarn=GS0536%3BGS9303",
         ]
         _run(cmd, cwd=repo)
 

@@ -266,15 +266,15 @@ jobs:
       - name: Build cs2gs (Release)
         run: dotnet build tools/cs2gs/Cs2Gs.Cli/Cs2Gs.Cli.gsproj --configuration Release --no-restore -graph
 
-      - name: Check out the C# corpus (cs2gs/csharp-0.4, pinned)
-        run: |
-          ./build/checkout-csharp-corpus.sh "$SELFMIG_SOURCE_ROOT"
-          dotnet restore "$SELFMIG_SOURCE_ROOT/GSharp.sln" --locked-mode
-
       - name: Setup .NET 10 SDK (for pinned C# corpus global.json)
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
+
+      - name: Check out the C# corpus (cs2gs/csharp-0.4, pinned)
+        run: |
+          ./build/checkout-csharp-corpus.sh "$SELFMIG_SOURCE_ROOT"
+          dotnet restore "$SELFMIG_SOURCE_ROOT/GSharp.sln" --locked-mode
 
       - name: Cache the built C# corpus prerequisites
         id: corpus-cache
