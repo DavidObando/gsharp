@@ -454,6 +454,12 @@ partial class CSharpToGSharpTranslator {
             if type == nil {
                 return type
             }
+            if creation is BaseObjectCreationExpressionSyntax && this.TryProjectErasedGenericType(
+                this.ResolveValueSink(creation),
+                this.context.GetTypeInfo(creation).Type
+            ) != nil {
+                return type
+            }
             let positions = this.EffectiveCreationPositions(creation, createdType).Nullable
             return if positions.Count == 0 {
                 type
@@ -706,7 +712,9 @@ partial class CSharpToGSharpTranslator {
                 sinkType
             }
             if resolvedSinkType != nil {
-                CollectAnnotatedPositions(resolvedSinkType, "", effectiveSinkPositions)
+                let effectiveSinkType ITypeSymbol = this.TryProjectErasedGenericType(sink, resolvedSinkType) ??
+                    resolvedSinkType
+                CollectAnnotatedPositions(effectiveSinkType, "", effectiveSinkPositions)
             }
             if sink != nil && resolvedSinkType != nil {
                 this.CollectTupleStoragePositions(
@@ -857,7 +865,8 @@ partial class CSharpToGSharpTranslator {
                 for argument in operation.Arguments {
                     if argument.Parameter is {} parameter &&
                         MentionsTypeParameter(parameter.OriginalDefinition.Type) &&
-                        argument.Value.Type is {} argType {
+                        argument.Value.Type is {} argType &&
+                        this.TryProjectErasedGenericType(parameter, argType) == nil {
                         let annotated = ObliviousPositionSet()
                         CollectAnnotatedPositions(argType, "", annotated.Nullable)
                         if !annotated.IsEmpty {
@@ -2164,7 +2173,12 @@ partial class CSharpToGSharpTranslator {
                     positions.UnionWith(inferred)
                 }
                 if this.IsFrozenObliviousImportMember(symbol) {
-                    CollectPlatformPositions(StorageType(UnreducedDefinition(symbol)), "", positions.Platform)
+                    CollectPlatformPositions(
+                        StorageType(UnreducedDefinition(symbol)),
+                        "",
+                        positions.Platform,
+                        allowOpenTypeParameter: !this.IsObliviousCompilation()
+                    )
                 }
                 if !model.GetNullableContext(value!!.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) {
                     if StorageType(UnreducedDefinition(symbol)) is {} declaredResultType {
@@ -2427,6 +2441,12 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 var argumentPositions = this.ConvertedObliviousPositionsOf(argumentValue, model, flow)
+                if !spelled && argumentPositions != nil && argumentValue != nil {
+                    using let _ = this.context.UseSemanticModelFor(argumentValue.SyntaxTree)
+                    if this.ReadsPlatformTypedImport(argumentValue) && this.ValueFeedsTypeInference(argumentValue) {
+                        argumentPositions = WithoutTopLevel(argumentPositions)
+                    }
+                }
                 if (argumentParameter.RefKind != RefKind.None || ContainsArrayType(parameterType)) &&
                     ObliviousNullabilityAnalyzer.TryResolveTupleContainerSource(
                     argumentValue,
@@ -4668,28 +4688,37 @@ partial class CSharpToGSharpTranslator {
             }
 
             // Records each nested position that gsc reads as `T!` in the declared type of
-            // a frozen oblivious member (ADR-0186 §2). An oblivious reference position is
-            // platform. So is a type-parameter argument of a constructed type. An array
-            // element that is a type parameter takes the type argument of the call, so
-            // `Array.Empty[T]()` reads as `[]T`. A stated position keeps its own contract.
-            // A type parameter's own positions come from the call (ObliviousPositionsOf).
-            private func CollectPlatformPositions(declared ITypeSymbol?, prefix string, positions HashSet[string]) {
+            // a frozen oblivious member (ADR-0186 §2). An oblivious concrete reference
+            // position is platform. An open type parameter position takes the type argument
+            // of the call (NullableFlagsBuilder.MergeDeclarationNullability), so its
+            // positions come from the call (ObliviousPositionsOf). A stated position keeps
+            // its own contract.
+            private func CollectPlatformPositions(
+                declared ITypeSymbol?,
+                prefix string,
+                positions HashSet[string],
+                allowOpenTypeParameter bool = true
+            ) {
                 let arguments = PositionArguments(declared)
                 if arguments == nil {
                     return
                 }
                 for var i = 0; i < arguments.Count; i++ {
                     let position = JoinPosition(prefix, IndexPosition(i))
-                    if IsPlatformPosition(arguments[i], inArrayElement: declared is IArrayTypeSymbol) {
+                    if IsPlatformPosition(
+                        arguments[i],
+                        inArrayElement: declared is IArrayTypeSymbol,
+                        allowOpenTypeParameter: allowOpenTypeParameter
+                    ) {
                         positions.Add(position)
                     }
-                    CollectPlatformPositions(arguments[i], position, positions)
+                    CollectPlatformPositions(arguments[i], position, positions, allowOpenTypeParameter)
                 }
             }
 
-            private func IsPlatformPosition(type ITypeSymbol, inArrayElement bool) bool {
+            private func IsPlatformPosition(type ITypeSymbol, inArrayElement bool, allowOpenTypeParameter bool) bool {
                 if type is ITypeParameterSymbol {
-                    return !inArrayElement
+                    return !inArrayElement && allowOpenTypeParameter
                 }
                 return type.IsReferenceType && type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None
             }

@@ -11853,6 +11853,11 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if declaration.Type.IsVar {
+                if this.StoresObliviousContainerElements(local) {
+                    isNonNull = !this.InferredLocalDeclarationIsNullable(local) ||
+                        (Unparenthesize(initializer) is CastExpressionSyntax && !this.IsLocalReassigned(local))
+                    return true
+                }
                 if this.ShouldPromoteToNullableReference(local) ||
                     (
                     IsAnnotatedNullableReference(local.Type) && this.IsUsedAsNullable(
@@ -23609,6 +23614,11 @@ partial class CSharpToGSharpTranslator {
                 } arm &&
                     arm.Expression == current {
                     current = switchExpression
+                    isBranchArm = true
+                } else if current!!.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax coalesce &&
+                    coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
+                    coalesce.Right == current {
+                    current = coalesce
                     isBranchArm = true
                 } else {
                     break
