@@ -283,10 +283,11 @@ internal partial class OverloadResolver {
             // (TryBindClrConstructorCall) resolved and consumed the explicit
             // `[...]` type-argument list itself (via `Type.MakeGenericType`)
             // before building this aggregate, so seeing one here is expected
-            // and must not be treated as an arity mismatch.
+            // and must not be treated as an arity mismatch. Name the type as written, so an alias of a
+            // closed generic type (`type A = G[int32]`) is not called `G` (#6203).
             Diagnostics.ReportWrongTypeArgumentCount(
                 unexpectedTypeArguments.Location,
-                classType.Name,
+                syntax.Identifier.ValueText,
                 Scope.GetSameNamedGenericTypeArity(
                     classType,
                     syntax.Identifier.ValueText,
@@ -1659,11 +1660,12 @@ internal partial class OverloadResolver {
         constructed = classType
         if !classType.IsGenericDefinition {
             // A type-argument list on a non-generic class is a usage error. A same-named generic class
-            // gets GS0148 with its arity (#6203).
+            // gets GS0148 with its arity. The report names the type as written, as an alias can name a
+            // closed generic type (#6203).
             if syntax.TypeArgumentList is {} unexpectedTypeArguments {
                 Diagnostics.ReportWrongTypeArgumentCount(
                     unexpectedTypeArguments.Location,
-                    classType.Name,
+                    syntax.Identifier.ValueText,
                     Scope.GetSameNamedGenericTypeArity(
                         classType,
                         syntax.Identifier.ValueText,

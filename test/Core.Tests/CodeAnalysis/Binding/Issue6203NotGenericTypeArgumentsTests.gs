@@ -37,12 +37,8 @@ open class Issue6203NotGenericTypeArgumentsTests {
     @InlineData("let h = Host.Solo[int32]()", "[int32]", "Solo") // a top-level generic `Solo[T]` is not a sibling
     @InlineData("let k = Host.Kind[int32](x)", "[int32]", "Kind") // a nested enum conversion
     @InlineData("let o = Owner.Leaf[int32, int32]()", "[int32, int32]", "Leaf") // `Owner[T].Leaf[U]` has another owner
-    @InlineData("let o = OpAlias[int32, int32]()", "[int32, int32]", "Op") // the alias does not denote `Op[T]`
-    @InlineData(
-        "let c = ClosedAlias[int32, int32]()",
-        "[int32, int32]",
-        "GBox"
-    ) // a closed `GBox[int32]` is not generic
+    @InlineData("let o = OpAlias[int32, int32]()", "[int32, int32]", "OpAlias") // the alias does not denote `Op[T]`
+    @InlineData("let c = ClosedAlias[int32, int32]()", "[int32, int32]", "ClosedAlias") // a closed `GBox[int32]`
     func TypeArgumentsOnANonGenericCalleeOrType_ReportGS0643(statement string, span string, name string) {
         AssertSingleError(
             statement,
@@ -82,6 +78,12 @@ open class Issue6203NotGenericTypeArgumentsTests {
     ) // the lowest arity of `Tri[X, Y]` and `Tri[X, Y, Z]`
     @InlineData("let h = Host.Twin[int32, int32]()", "[int32, int32]", "Twin", int32(1))
     @InlineData("let b = Big[int32]()", "[int32]", "Big", int32(17)) // no limit on the number of type parameters
+    @InlineData(
+        "let i = ItemAlias[int32, int32]()",
+        "[int32, int32]",
+        "ItemAlias",
+        int32(1)
+    ) // reaches `Shelf.ItemAlias[T]`
     @InlineData("let t = Task[int32, int32](nil)", "[int32, int32]", "Task", int32(1)) // `Task` and `Task<TResult>`
     @InlineData("let t = System.Threading.Tasks.Task[int32, int32](nil)", "[int32, int32]", "Task", int32(1))
     func ANonGenericTypeWithAGenericNamesake_ReportsGS0148WithTheGenericArity(
@@ -98,25 +100,24 @@ open class Issue6203NotGenericTypeArgumentsTests {
     @InlineData("")
     func AnAliasOfANonGenericTypeOfAnotherPackage_ReportsGS0643(imports string) {
         // In package R, `Op` with type arguments reaches only the alias of `Q.Op`, not `Q.Op[T]`.
-        let library = SyntaxTree.Parse(
-            SourceText.From("package Q\n\nclass Op {\n    init() {}\n}\n\nclass Op[T] {\n    init() {}\n}\n", "q.gs")
+        AssertCrossPackageError(
+            "package Q\n\nclass Op {\n    init() {}\n}\n\nclass Op[T] {\n    init() {}\n}\n",
+            imports + "type Op = Q.Op\n",
+            "let o = Op[int32, int32]()",
+            "Op"
         )
-        let statement = "let o = Op[int32, int32]()"
-        let source = "package R\n\n" + imports + "type Op = Q.Op\n\nfunc F() {\n    " + statement + "\n}\n"
-        let tree = SyntaxTree.Parse(SourceText.From(source, "r.gs"))
-        let error = Assert.Single(
-            Compilation([]SyntaxTree{library, tree}).GetDiagnostics().Where(
-                (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error
-            )
+    }
+
+    @Fact
+    func AnAliasOfANestedTypeOfAnotherPackage_ReportsGS0643() {
+        // In package R, `ItemAlias` with type arguments reaches only the alias of `Shelf.Item`, not the
+        // nested `Shelf.ItemAlias[T]` of package Q.
+        AssertCrossPackageError(
+            "package Q\n\nclass Shelf {\n    class Item {\n        init() {}\n    }\n    class ItemAlias[T] {\n        init() {}\n    }\n}\n",
+            "import Q\n\ntype ItemAlias = Shelf.Item\n",
+            "let i = ItemAlias[int32, int32]()",
+            "ItemAlias"
         )
-        Assert.Equal("GS0643", error.Id)
-        Assert.Equal("r.gs", error.Location.FileName)
-        Assert.Equal(
-            source.IndexOf(statement, StringComparison.Ordinal) + statement.IndexOf("[", StringComparison.Ordinal),
-            error.Location.Span.Start
-        )
-        Assert.Equal("[int32, int32]", source.Substring(error.Location.Span.Start, error.Location.Span.Length))
-        Assert.Equal("'Op' is not generic and cannot be used with type arguments.", error.Message)
     }
 
     @Theory
@@ -133,6 +134,23 @@ open class Issue6203NotGenericTypeArgumentsTests {
             return "Generic function '" + name + "' requires " + expectedCount.ToString() +
                 " type arguments but was given " +
                 givenCount.ToString() + "."
+        }
+
+        private func AssertCrossPackageError(library string, declarations string, statement string, name string) {
+            let source = "package R\n\n" + declarations + "\nfunc F() {\n    " + statement + "\n}\n"
+            let tree = SyntaxTree.Parse(SourceText.From(source, "r.gs"))
+            let error = Assert.Single(
+                Compilation([]SyntaxTree{SyntaxTree.Parse(SourceText.From(library, "q.gs")), tree}).GetDiagnostics()
+                    .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            )
+            Assert.Equal("GS0643", error.Id)
+            Assert.Equal("r.gs", error.Location.FileName)
+            Assert.Equal(
+                source.IndexOf(statement, StringComparison.Ordinal) + statement.IndexOf("[", StringComparison.Ordinal),
+                error.Location.Span.Start
+            )
+            Assert.Equal("[int32, int32]", source.Substring(error.Location.Span.Start, error.Location.Span.Length))
+            Assert.Equal("'" + name + "' is not generic and cannot be used with type arguments.", error.Message)
         }
 
         private func AssertSingleError(statement string, id string, span string, message string) {
@@ -205,6 +223,17 @@ class Op[T] {
 type OpAlias = Op
 
 type ClosedAlias = GBox[int32]
+
+class Shelf {
+    class Item {
+        init() {}
+    }
+    class ItemAlias[T] {
+        init() {}
+    }
+}
+
+type ItemAlias = Shelf.Item
 
 class Big {
     init() {}

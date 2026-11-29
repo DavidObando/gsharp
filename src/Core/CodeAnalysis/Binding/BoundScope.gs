@@ -1657,7 +1657,9 @@ partial class BoundScope {
     internal func GetSameNamedGenericTypeArity(type TypeSymbol, writtenName string, excludedArity int32) int32 {
         let definition = TypeDefinition(type)
         let container = ContainingTypeDefinition(definition)
-        if container == nil {
+        // A written name that is not the name of the type is an alias, and an alias is a top-level name,
+        // also when its target is a nested type (`type ItemAlias = Shelf.Item`).
+        if container == nil || !string.Equals(definition.Name, writtenName, StringComparison.Ordinal) {
             // A top-level name can be an alias (`type Op = Q.Op`) that does not denote `Q.Op[T]`. Ask the
             // lookup that binds the name, so a generic type counts only when the written name reaches it.
             // Try the arities of the same-named generic declarations, lowest first. A source declaration
