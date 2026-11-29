@@ -36,6 +36,7 @@ open class Issue6203NotGenericTypeArgumentsTests {
     @InlineData("let h = Host.Inner[int32]()", "[int32]", "Inner") // a nested class
     @InlineData("let h = Host.Solo[int32]()", "[int32]", "Solo") // a top-level generic `Solo[T]` is not a sibling
     @InlineData("let k = Host.Kind[int32](x)", "[int32]", "Kind") // a nested enum conversion
+    @InlineData("let o = Owner.Leaf[int32, int32]()", "[int32, int32]", "Leaf") // `Owner[T].Leaf[U]` has another owner
     func TypeArgumentsOnANonGenericCalleeOrType_ReportGS0643(statement string, span string, name string) {
         AssertSingleError(
             statement,
@@ -206,6 +207,18 @@ class Host {
 
 class Solo[T] {
     init() {}
+}
+
+class Owner {
+    class Leaf {
+        init() {}
+    }
+}
+
+class Owner[T] {
+    class Leaf[U] {
+        init() {}
+    }
 }
 `
     }

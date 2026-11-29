@@ -1647,9 +1647,9 @@ partial class BoundScope {
         return false
     }
 
-    /// Gets the lowest arity of a generic source type that has the name, the containing types and
-    /// the package of [`type`](paramref) (#6203). A construction of a non-generic type with type
-    /// arguments reports GS0148 against that generic type, as C# reports CS0305.
+    /// Gets the lowest arity of a generic source type that has the name, the containing type and the
+    /// package of [`type`](paramref) (#6203). A construction of a non-generic type with type arguments
+    /// reports GS0148 against that generic type, as C# reports CS0305.
     /// @param type The non-generic type that the construction resolved to.
     /// @param writtenName The type name that the construction uses. An alias name gives 0, because the
     /// alias does not refer to the generic type.
@@ -1660,7 +1660,9 @@ partial class BoundScope {
         if !string.Equals(definition.Name, writtenName, StringComparison.Ordinal) {
             return 0
         }
-        let qualifiedName = QualifiedTypeName(definition)
+        // Compare the containing type by identity, not by name: `Host.Inner` and `Host[T].Inner[U]`
+        // have the same dotted name but different containing types.
+        let container = ContainingTypeDefinition(definition)
         let packageName = TypePackageName(definition)
         var best = 0
         var scope_ BoundScope? = this
@@ -1669,12 +1671,13 @@ partial class BoundScope {
                 for var i = 0; i < bucket.Length; i++ {
                     let candidate = TypeDefinition(bucket[i].Value)
                     let arity = GetTypeAliasArity(candidate)
-                    if arity > 0 && arity != excludedArity && (best == 0 || arity < best) && string.Equals(
-                        QualifiedTypeName(candidate),
-                        qualifiedName,
-                        StringComparison.Ordinal
-                    ) &&
-                        string.Equals(TypePackageName(candidate), packageName, StringComparison.Ordinal) {
+                    if arity == 0 || arity == excludedArity || (best != 0 && arity >= best) {
+                        continue
+                    }
+                    let sameName = string.Equals(candidate.Name, definition.Name, StringComparison.Ordinal)
+                    let sameOwner = object.ReferenceEquals(ContainingTypeDefinition(candidate), container)
+                    let samePackage = string.Equals(TypePackageName(candidate), packageName, StringComparison.Ordinal)
+                    if sameName && sameOwner && samePackage {
                         best = arity
                     }
                 }
@@ -3487,6 +3490,17 @@ partial class BoundScope {
                 }
             }
             return score
+        }
+
+        /// Gets the definition of the containing type of [`type`](paramref), or `null` for a
+        /// top-level type (#6203).
+        /// @param type The type.
+        /// @returns The definition of the containing type, or `null`.
+        private func ContainingTypeDefinition(type TypeSymbol) TypeSymbol? {
+            if TypeContainingType(type) is {} container {
+                return TypeDefinition(container)
+            }
+            return nil
         }
 
         /// Issue #1080: returns the enclosing type of a (possibly nested) user type
