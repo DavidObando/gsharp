@@ -8821,6 +8821,7 @@ internal class MemberLookup {
                 candidates.AddRange(upper)
             }
             var best TypeSymbol? = nil
+            var bestIsUpper = false
             for var candidateIndex = 0; candidateIndex < candidates.Count; candidateIndex++ {
                 let candidate = candidates[candidateIndex]
                 let isUpperCandidate = candidateIndex >= lowerCount
@@ -8829,6 +8830,7 @@ internal class MemberLookup {
                 }
                 if best is not{} currentBest {
                     best = candidate
+                    bestIsUpper = isUpperCandidate
                     continue
                 }
                 let strippedBest = StripReferenceNullableAnnotations(currentBest)
@@ -8841,7 +8843,9 @@ internal class MemberLookup {
                     )
                 ) &&
                     DeclarationBinder.TypeSignaturesEquivalent(strippedBest, strippedCandidate) {
-                    best = strippedBest
+                    if bestIsUpper {
+                        best = strippedBest
+                    }
                     continue
                 }
                 if DeclarationBinder.TypeSignaturesEquivalent(currentBest, candidate) {
@@ -8886,6 +8890,7 @@ internal class MemberLookup {
                     }
                     if candidateSatisfies && !bestSatisfies {
                         best = candidate
+                        bestIsUpper = isUpperCandidate
                         continue
                     }
                 }
@@ -8893,6 +8898,7 @@ internal class MemberLookup {
                 let bestToCandidate = CanPromoteSymbolicInferenceBound(currentBest, candidate)
                 if bestToCandidate && !candidateToBest {
                     best = candidate
+                    bestIsUpper = isUpperCandidate
                 } else if candidateToBest && !bestToCandidate {
                     // `best` already absorbs `candidate`; keep it.
 
