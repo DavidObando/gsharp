@@ -177,7 +177,7 @@ internal partial class OverloadResolver {
 
     /// Filters [`candidates`](paramref) by an explicit type-argument list (#6186, #6202).
     /// Reports GS0148 against the generic candidates when no candidate matches the type-argument
-    /// count.
+    /// count, or GS0643 when no candidate is generic (#6203).
     private func TrySelectCandidatesByExplicitTypeArguments(
         candidates ImmutableArray[FunctionSymbol],
         typeArgumentList TypeArgumentListSyntax,

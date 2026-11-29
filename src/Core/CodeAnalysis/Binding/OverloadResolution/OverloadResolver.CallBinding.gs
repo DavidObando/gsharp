@@ -3441,8 +3441,8 @@ internal partial class OverloadResolver {
         return false
     }
 
-    /// Reports a type-argument list on a call to a function that declares no type parameters
-    /// (#6186, C# CS0308). The binder binds each type argument first, so an undefined type name
+    /// Reports GS0643 for a type-argument list on a call to a function that declares no type parameters
+    /// (#6186, #6203, C# CS0308). The binder binds each type argument first, so an undefined type name
     /// gets its own diagnostic.
     /// @param typeArgumentList The type-argument list of the call.
     /// @param name The function name.
@@ -3457,7 +3457,7 @@ internal partial class OverloadResolver {
                 let _ = bindTypeClause(argument)
             }
         }
-        Diagnostics.ReportWrongTypeArgumentCount(typeArgumentList.Location, name, 0, typeArgumentList.Arguments.Count)
+        Diagnostics.ReportTypeArgumentsOnNonGeneric(typeArgumentList.Location, name)
     }
 
     private func TryConstructConversionTarget(syntax CallExpressionSyntax, type TypeSymbol) TypeSymbol? {

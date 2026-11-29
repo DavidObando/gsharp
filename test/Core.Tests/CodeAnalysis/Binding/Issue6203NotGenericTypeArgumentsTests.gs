@@ -1,0 +1,212 @@
+// <copyright file="Issue6203NotGenericTypeArgumentsTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Binding
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Linq
+import Xunit
+
+/// Issue #6203: type arguments on a function, method or type that is not generic report GS0643
+/// (C# CS0308), not GS0148 with an expected count of 0. GS0148 stays for a generic function,
+/// method or type that gets the wrong number of type arguments. A non-generic type that has a
+/// same-named generic type gets GS0148 with the arity of the generic type (C# CS0305). A type
+/// clause keeps GS0149.
+open class Issue6203NotGenericTypeArgumentsTests {
+    @Theory
+    @InlineData("let k = Use[int32](x)", "[int32]", "Use") // a function
+    @InlineData("let k = Use[int32, string](x)", "[int32, string]", "Use")
+    @InlineData("let k = c.M[int32](x)", "[int32]", "M") // an instance method
+    @InlineData("let k = C.S[int32](x)", "[int32]", "S") // a static method
+    @InlineData("let k = c.Ext[int32](x)", "[int32]", "Ext") // an extension function
+    @InlineData("let k = f[int32](x)", "[int32]", "f") // a function value
+    @InlineData("Console.WriteLine[int32](x)", "[int32]", "WriteLine") // an imported static method
+    @InlineData("let s = \"a\".Trim[int32]()", "[int32]", "Trim") // an imported instance method
+    @InlineData("let p = Plain[int32]()", "[int32]", "Plain") // a class with an init
+    @InlineData("let p = Prim[int32](x)", "[int32]", "Prim") // a class with a primary constructor
+    @InlineData("let p = Pt[int32]{X: x}", "[int32]", "Pt") // a struct literal
+    @InlineData("let sb = StringBuilder[int32]()", "[int32]", "StringBuilder") // an imported class
+    @InlineData("let sb = System.Text.StringBuilder[int32]()", "[int32]", "StringBuilder")
+    @InlineData("let ce = System.Text.StringBuilder.ChunkEnumerator[int32]()", "[int32]", "ChunkEnumerator")
+    @InlineData("let h = Host.Inner[int32]()", "[int32]", "Inner") // a nested class
+    @InlineData("let h = Host.Solo[int32]()", "[int32]", "Solo") // a top-level generic `Solo[T]` is not a sibling
+    @InlineData("let k = Host.Kind[int32](x)", "[int32]", "Kind") // a nested enum conversion
+    func TypeArgumentsOnANonGenericCalleeOrType_ReportGS0643(statement string, span string, name string) {
+        AssertSingleError(
+            statement,
+            "GS0643",
+            span,
+            "'" + name + "' is not generic and cannot be used with type arguments."
+        )
+    }
+
+    @Theory
+    @InlineData("let k = Gen[int32, int32](x)", "[int32, int32]", "Gen", int32(1)) // too many
+    @InlineData("let k = Gen2[int32](x, x)", "[int32]", "Gen2", int32(2)) // too few
+    @InlineData("let k = c.G[int32, int32](x)", "[int32, int32]", "G", int32(1))
+    @InlineData("let k = c.G2[int32](x, x)", "[int32]", "G2", int32(2))
+    @InlineData("let b = GBox[int32, int32]()", "[int32, int32]", "GBox", int32(1))
+    @InlineData("let b = GPair[int32]()", "[int32]", "GPair", int32(2))
+    @InlineData("let g = GPt[int32, int32]{X: x}", "[int32, int32]", "GPt", int32(1))
+    @InlineData("let ys = List[int32, string]()", "[int32, string]", "List", int32(1))
+    @InlineData("let d = Dictionary[int32]()", "[int32]", "Dictionary", int32(2))
+    func WrongTypeArgumentCountOnAGenericCalleeOrType_ReportsGS0148(
+        statement string,
+        span string,
+        name string,
+        expectedCount int32
+    ) {
+        AssertSingleError(statement, "GS0148", span, WrongCountMessage(name, expectedCount, span))
+    }
+
+    @Theory
+    @InlineData("let o = Op[int32, int32]()", "[int32, int32]", "Op", int32(1)) // `Op` and `Op[T]`
+    @InlineData("let o = OpPt[int32, int32]{X: x}", "[int32, int32]", "OpPt", int32(1))
+    @InlineData(
+        "let o = Tri[int32]()",
+        "[int32]",
+        "Tri",
+        int32(2)
+    ) // the lowest arity of `Tri[X, Y]` and `Tri[X, Y, Z]`
+    @InlineData("let h = Host.Twin[int32, int32]()", "[int32, int32]", "Twin", int32(1))
+    @InlineData("let t = Task[int32, int32](nil)", "[int32, int32]", "Task", int32(1)) // `Task` and `Task<TResult>`
+    @InlineData("let t = System.Threading.Tasks.Task[int32, int32](nil)", "[int32, int32]", "Task", int32(1))
+    func ANonGenericTypeWithAGenericNamesake_ReportsGS0148WithTheGenericArity(
+        statement string,
+        span string,
+        name string,
+        expectedCount int32
+    ) {
+        AssertSingleError(statement, "GS0148", span, WrongCountMessage(name, expectedCount, span))
+    }
+
+    @Theory
+    @InlineData("var p Plain[int32]? = nil", "Plain")
+    @InlineData("let t = typeof(Plain[int32])", "Plain")
+    @InlineData("var s StringBuilder[int32]? = nil", "StringBuilder")
+    func TypeClausesOnANonGenericType_KeepGS0149(statement string, span string) {
+        AssertSingleError(statement, "GS0149", span, "Type '" + span + "' is not generic.")
+    }
+
+    shared {
+        private func WrongCountMessage(name string, expectedCount int32, span string) string {
+            let givenCount = span.Split(',').Length
+            return "Generic function '" + name + "' requires " + expectedCount.ToString() +
+                " type arguments but was given " +
+                givenCount.ToString() + "."
+        }
+
+        private func AssertSingleError(statement string, id string, span string, message string) {
+            let source = Declarations + "\nfunc F(c C, f (int32) -> int32) {\n    let x = 1\n    " + statement + "\n}\n"
+            let tree = SyntaxTree.Parse(SourceText.From(source, "issue6203.gs"))
+            let error = Assert.Single(
+                Compilation(tree).GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            )
+            Assert.Equal(id, error.Id)
+            Assert.Equal(
+                source.IndexOf(statement, StringComparison.Ordinal) + statement.IndexOf(span, StringComparison.Ordinal),
+                error.Location.Span.Start
+            )
+            Assert.Equal(span, source.Substring(error.Location.Span.Start, error.Location.Span.Length))
+            Assert.Equal(message, error.Message)
+        }
+
+        private let Declarations string = `package P
+
+import System
+import System.Collections.Generic
+import System.Text
+import System.Threading.Tasks
+
+func Use(x int32) int32 -> x
+func Gen[T](x T) T -> x
+func Gen2[A, B](a A, b B) A -> a
+
+class C {
+    func M(x int32) int32 -> x
+    func G[T](x T) T -> x
+    func G2[A, B](a A, b B) A -> a
+    shared {
+        func S(x int32) int32 -> x
+    }
+}
+
+func (c C) Ext(x int32) int32 -> x
+
+class Plain {
+    init() {}
+}
+
+class Prim(x int32) {}
+
+struct Pt {
+    var X int32
+}
+
+struct GPt[T] {
+    var X T
+}
+
+class GBox[T] {
+    init() {}
+}
+
+class GPair[A, B] {
+    init() {}
+}
+
+class Op {
+    init() {}
+}
+
+class Op[T] {
+    init() {}
+}
+
+struct OpPt {
+    var X int32
+}
+
+struct OpPt[T] {
+    var X T
+}
+
+class Tri {
+    init() {}
+}
+
+class Tri[X, Y] {
+    init() {}
+}
+
+class Tri[X, Y, Z] {
+    init() {}
+}
+
+class Host {
+    enum Kind { First }
+    class Inner {
+        init() {}
+    }
+    class Solo {
+        init() {}
+    }
+    class Twin {
+        init() {}
+    }
+    class Twin[T] {
+        init() {}
+    }
+}
+
+class Solo[T] {
+    init() {}
+}
+`
+    }
+}

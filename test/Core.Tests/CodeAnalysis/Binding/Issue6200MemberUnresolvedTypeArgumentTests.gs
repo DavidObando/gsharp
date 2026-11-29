@@ -17,21 +17,21 @@ import Xunit
 /// when the member exists, and keeps the call's receiver and arguments in SemanticModel.
 open class Issue6200MemberUnresolvedTypeArgumentTests {
     @Theory
-    @InlineData("let a = c.M[Nope](x)", "GS0113 Nope|GS0148 [Nope]")
+    @InlineData("let a = c.M[Nope](x)", "GS0113 Nope|GS0643 [Nope]")
     @InlineData("let a = c.G[Nope](x)", "GS0113 Nope")
     @InlineData("let a = c.G[Nope, int32](x)", "GS0113 Nope|GS0148 [Nope, int32]")
-    @InlineData("let a = n.Invoke[Nope](x)", "GS0113 Nope|GS0148 [Nope]")
+    @InlineData("let a = n.Invoke[Nope](x)", "GS0113 Nope|GS0643 [Nope]")
     @InlineData("let a = c.Mixed[Nope](x)", "GS0113 Nope")
     @InlineData("let a = c.Mixed[Nope, int32](x)", "GS0113 Nope|GS0148 [Nope, int32]")
-    @InlineData("let a = c.Fn[Nope](x)", "GS0113 Nope|GS0148 [Nope]")
-    @InlineData("Console.WriteLine[Nope](x)", "GS0113 Nope|GS0148 [Nope]")
-    @InlineData("let a = \"a\".Trim[Nope]()", "GS0113 Nope|GS0148 [Nope]")
+    @InlineData("let a = c.Fn[Nope](x)", "GS0113 Nope|GS0643 [Nope]")
+    @InlineData("Console.WriteLine[Nope](x)", "GS0113 Nope|GS0643 [Nope]")
+    @InlineData("let a = \"a\".Trim[Nope]()", "GS0113 Nope|GS0643 [Nope]")
     @InlineData("let a = xs.ToList[Nope]()", "GS0113 Nope")
     @InlineData("let a = c.ToList[Nope]()", "GS0113 Nope|GS0159 ToList[Nope]()")
     @InlineData("let a = seq.ToList[Nope]()", "GS0113 Nope")
     @InlineData("let a = List[Nope](x)", "GS0113 Nope")
-    @InlineData("let a = StringBuilder[Nope](x)", "GS0113 Nope|GS0148 [Nope]")
-    @InlineData("let a = System.Text.StringBuilder.ChunkEnumerator[Nope]()", "GS0113 Nope|GS0148 [Nope]")
+    @InlineData("let a = StringBuilder[Nope](x)", "GS0113 Nope|GS0643 [Nope]")
+    @InlineData("let a = System.Text.StringBuilder.ChunkEnumerator[Nope]()", "GS0113 Nope|GS0643 [Nope]")
     @InlineData("let a = c.Missing[Nope](x)", "GS0113 Nope|GS0159 Missing[Nope](x)")
     func MemberCallWithUnresolvedTypeArgument_ReportsExpectedDiagnosticsAndKeepsArguments(
         statement string,
@@ -74,7 +74,7 @@ open class Issue6200MemberUnresolvedTypeArgumentTests {
             .Select((d Diagnostic) -> d.Id)
             .ToArray()
         Assert.Contains("GS0113", errorIds)
-        Assert.Contains("GS0148", errorIds)
+        Assert.Contains("GS0643", errorIds)
         Assert.DoesNotContain("GS0159", errorIds)
         let fBody = tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().Last()
         let captured = Assert.Single(
@@ -119,7 +119,7 @@ func F(impl Impl) {
     }
 
     @Fact
-    func ImportedDelegatePropertyHidingInheritedMethod_UnresolvedTypeArgument_KeepsGS0113AndGS0148() {
+    func ImportedDelegatePropertyHidingInheritedMethod_UnresolvedTypeArgument_KeepsGS0113AndGS0643() {
         using let fixture = GSharp.Core.Tests.CSharpFixture(`namespace PropHidesMethod6200;
 using System;
 public class Base {
@@ -140,7 +140,7 @@ func F(d Derived) {
         let tree = SyntaxTree.Parse(SourceText.From(source, "issue6200_prop_hides_method.gs"))
         let compilation = Compilation(resolver, tree)
         let model = compilation.GetSemanticModel(tree)
-        Assert.Equal([]string{"GS0113 Nope", "GS0148 [Nope]"}, Errors(source, compilation))
+        Assert.Equal([]string{"GS0113 Nope", "GS0643 [Nope]"}, Errors(source, compilation))
         let fBody = tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().Last()
         let arg = Assert.Single(
             fBody

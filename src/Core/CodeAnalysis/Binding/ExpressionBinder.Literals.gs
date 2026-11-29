@@ -2475,10 +2475,15 @@ internal partial class ExpressionBinder {
                 )
             }
         } else if syntax.TypeArgumentList != nil && initialStructSymbol.ClrType is not{IsConstructedGenericType: true} {
+            // A same-named generic type gets GS0148 with its arity (#6203).
             Diagnostics.ReportWrongTypeArgumentCount(
                 syntax.TypeArgumentList!!.Location,
                 typeName,
-                0,
+                $scope.GetSameNamedGenericTypeArity(
+                    initialStructSymbol,
+                    typeName,
+                    syntax.TypeArgumentList!!.Arguments.Count
+                ),
                 syntax.TypeArgumentList!!.Arguments.Count
             )
             return BoundErrorExpression(nil)

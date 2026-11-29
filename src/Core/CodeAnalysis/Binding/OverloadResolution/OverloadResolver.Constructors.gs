@@ -287,7 +287,11 @@ internal partial class OverloadResolver {
             Diagnostics.ReportWrongTypeArgumentCount(
                 unexpectedTypeArguments.Location,
                 classType.Name,
-                0,
+                Scope.GetSameNamedGenericTypeArity(
+                    classType,
+                    syntax.Identifier.ValueText,
+                    unexpectedTypeArguments.Arguments.Count
+                ),
                 unexpectedTypeArguments.Arguments.Count
             )
             return BoundErrorExpression(syntax)
@@ -1654,12 +1658,17 @@ internal partial class OverloadResolver {
     ) bool {
         constructed = classType
         if !classType.IsGenericDefinition {
-            // A type-argument list on a non-generic class is a usage error.
+            // A type-argument list on a non-generic class is a usage error. A same-named generic class
+            // gets GS0148 with its arity (#6203).
             if syntax.TypeArgumentList is {} unexpectedTypeArguments {
                 Diagnostics.ReportWrongTypeArgumentCount(
                     unexpectedTypeArguments.Location,
                     classType.Name,
-                    0,
+                    Scope.GetSameNamedGenericTypeArity(
+                        classType,
+                        syntax.Identifier.ValueText,
+                        unexpectedTypeArguments.Arguments.Count
+                    ),
                     unexpectedTypeArguments.Arguments.Count
                 )
                 return false

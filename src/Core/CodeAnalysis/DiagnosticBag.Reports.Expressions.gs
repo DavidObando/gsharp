@@ -379,16 +379,30 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     )
 
     /// Reports a generic call whose explicit type-argument list has the wrong arity (Phase 4.1 / ADR-0020).
+    /// An expected count of 0 tells that the callee or the type is not generic. For that count, this
+    /// reports (cref:ReportTypeArgumentsOnNonGeneric) instead of GS0148 (#6203).
     /// @param location The text location of the type-argument list.
     /// @param name The callee name.
     /// @param expectedCount The expected number of type arguments.
     /// @param actualCount The actual number of type arguments.
-    func ReportWrongTypeArgumentCount(
-        location TextLocation,
-        name string,
-        expectedCount int32,
-        actualCount int32
-    ) -> ReportCallResolution(location, DiagnosticDescriptors.WrongTypeArgumentCount, name, expectedCount, actualCount)
+    func ReportWrongTypeArgumentCount(location TextLocation, name string, expectedCount int32, actualCount int32) {
+        if expectedCount == 0 {
+            ReportTypeArgumentsOnNonGeneric(location, name)
+            return
+        }
+        ReportCallResolution(location, DiagnosticDescriptors.WrongTypeArgumentCount, name, expectedCount, actualCount)
+    }
+
+    /// Reports a type-argument list on a function, method or type that declares no type parameters
+    /// (#6203, C# CS0308). A later declaration can add a generic overload or member, so the report
+    /// uses the call-resolution premise (ADR-0225).
+    /// @param location The text location of the type-argument list.
+    /// @param name The name of the function, method or type.
+    internal func ReportTypeArgumentsOnNonGeneric(location TextLocation, name string) -> ReportCallResolution(
+        location,
+        DiagnosticDescriptors.TypeArgumentsOnNonGeneric,
+        name
+    )
 
     /// Reports a type-clause type-argument list applied to a non-generic type (Phase 4.3c / ADR-0020).
     /// @param location The text location of the offending identifier.

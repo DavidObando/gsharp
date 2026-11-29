@@ -1654,10 +1654,8 @@ internal partial class ExpressionBinder {
     }
 
     private func TryFindImportedClassExpectedArity(name string, excludedArity int32, out expectedArity int32) bool {
-        if $scope.TryLookupImportedClass(name, declaration: nil, out _, out _) {
-            expectedArity = 0
-            return true
-        }
+        // A generic class of the same name gives its arity before the non-generic class gives 0
+        // (#6203), so GS0148 names the generic class, as C# CS0305 does.
         for var arity = 1; arity <= 16; arity++ {
             if arity != excludedArity && $scope.TryLookupImportedGenericClass(name, arity, out _, out _) {
                 expectedArity = arity
@@ -1665,7 +1663,7 @@ internal partial class ExpressionBinder {
             }
         }
         expectedArity = 0
-        return false
+        return $scope.TryLookupImportedClass(name, declaration: nil, out _, out _)
     }
 
     private func BindCallArgumentsForErrorRecovery(
@@ -3062,18 +3060,8 @@ internal partial class ExpressionBinder {
                 return true
             }
         }
-        if $scope.References!!.TryResolveNestedType(containingType, nestedName, out var plainNested) &&
-            plainNested != nil {
-            let ownArity = if plainNested.IsGenericTypeDefinition {
-                plainNested.GetGenericArguments().Length - outerArity
-            } else {
-                0
-            }
-            if ownArity >= 0 {
-                expectedArity = ownArity
-                return true
-            }
-        }
+        // A generic nested type of the same name gives its arity before the non-generic nested type
+        // gives 0 (#6203), so GS0148 names the generic type, as C# CS0305 does.
         for var arity = 1; arity <= 16; arity++ {
             if arity != explicitArity && $scope.References!!.TryResolveNestedType(
                 containingType,
@@ -3086,6 +3074,18 @@ internal partial class ExpressionBinder {
                     expectedArity = ownArity
                     return true
                 }
+            }
+        }
+        if $scope.References!!.TryResolveNestedType(containingType, nestedName, out var plainNested) &&
+            plainNested != nil {
+            let ownArity = if plainNested.IsGenericTypeDefinition {
+                plainNested.GetGenericArguments().Length - outerArity
+            } else {
+                0
+            }
+            if ownArity >= 0 {
+                expectedArity = ownArity
+                return true
             }
         }
         expectedArity = 0
