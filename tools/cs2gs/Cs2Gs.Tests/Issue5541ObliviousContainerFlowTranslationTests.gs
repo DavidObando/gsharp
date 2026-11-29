@@ -1454,16 +1454,23 @@ public static class Use
         string[] kept = Keep<string[]>(new string[] { "a" });
         lines = kept;
         IReadOnlyList<string?> view = MakeView<string>("b");
-        object? boxed = lines;
+        object? boxed = p.Length == 0 ? null : lines;
         var maybeLines = (string?[]?)boxed;
         int len = maybeLines == null ? 0 : (maybeLines[0] ?? "").Length;
         return len + view.Count;
+    }
+
+    public static int RunNull(string p)
+    {
+        object? boxed = null;
+        var maybeLines = (string?[]?)boxed;
+        return maybeLines == null ? 1 : (maybeLines[0] ?? "").Length;
     }
 }`, []string{
                 "Keep[[]string?]([]string?{\"a\"})",
                 "MakeView[string](\"b\")",
                 "let maybeLines []?string? ="
-            }, []string{"Run", "3"})
+            }, []string{"Run", "2", "RunNull", "1"})
     }
 
     /// Issue #5567: a coalesce whose right operand is a platform-typed element

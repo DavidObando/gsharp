@@ -875,17 +875,13 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            if MentionsTypeParameter(definition.ReturnType, targetTypeParam) && !operation.Arguments.Any(
-                (arg IArgumentOperation) -> arg.Parameter is {RefKind: not RefKind.None} rp &&
-                    MentionsTypeParameter(rp.OriginalDefinition.Type, targetTypeParam)
-            ) &&
-                this.SinkNullablePositions(invocation, operation.TargetMethod.ReturnType) is {
-                Count: > 0
-            } sinkPositions {
-                let carried = ObliviousPositionSet()
-                carried.Nullable.UnionWith(sinkPositions)
-                Unify(definition.ReturnType, operation.TargetMethod.ReturnType, carried, bindings)
-            }
+            this.UnifyReturnSinkTypeArguments(
+                invocation,
+                operation,
+                this.context.SemanticModel,
+                this.ObliviousContainerFlowState(),
+                bindings
+            )
             if !bindings.TryGetValue(targetTypeParam, out var bound) {
                 return type
             }
@@ -903,6 +899,46 @@ partial class CSharpToGSharpTranslator {
                 MakeNullable(promoted)
             } else {
                 promoted
+            }
+        }
+
+        private func UnifyReturnSinkTypeArguments(
+            invocation InvocationExpressionSyntax,
+            operation IInvocationOperation,
+            model SemanticModel,
+            flow ObliviousContainerFlow,
+            bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet]
+        ) {
+            let definition = operation.TargetMethod.OriginalDefinition
+            if !MentionsTypeParameter(definition.ReturnType) {
+                return
+            }
+            let sinkPositions = this.SinkNullablePositions(invocation, operation.TargetMethod.ReturnType, model, flow)
+            if sinkPositions.Count == 0 {
+                return
+            }
+            let carried = ObliviousPositionSet()
+            carried.Nullable.UnionWith(sinkPositions)
+            let sinkBindings = TypeParameterMap()
+            Unify(definition.ReturnType, operation.TargetMethod.ReturnType, carried, sinkBindings)
+            for entry in sinkBindings {
+                let tp = entry.Key
+                if operation.Arguments.Any(
+                    (arg IArgumentOperation) -> arg.Parameter is {RefKind: not RefKind.None} rp &&
+                        MentionsTypeParameter(rp.OriginalDefinition.Type, tp)
+                ) {
+                    continue
+                }
+                if !bindings.TryGetValue(tp, out var target) {
+                    target = ObliviousPositionSet()
+                    bindings[tp] = target
+                }
+                for position in entry.Value.Nullable {
+                    if position == "" && NullableTypeArgumentViolatesTranslatedConstraints(tp) {
+                        continue
+                    }
+                    target.Nullable.Add(position)
+                }
             }
         }
 
@@ -1865,6 +1901,10 @@ partial class CSharpToGSharpTranslator {
             if call is InvocationExpressionSyntax invocation && activeModel.GetSymbolInfo(invocation)
                 .Symbol is IMethodSymbol method {
                 bindings = this.ObliviousMemberTypeArguments(invocation, method, activeModel, activeFlow)
+                if activeModel.GetOperation(invocation) is IInvocationOperation operation &&
+                    operation.TargetMethod.IsGenericMethod {
+                    this.UnifyReturnSinkTypeArguments(invocation, operation, activeModel, activeFlow, bindings)
+                }
             } else if call is ImplicitElementAccessSyntax &&
                 MemberReceiver(call) is BaseObjectCreationExpressionSyntax initialized &&
                 this.ReceiverBoundMember(call, activeModel) is {} initializedMember && activeModel.GetTypeInfo(

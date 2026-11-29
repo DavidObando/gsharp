@@ -1836,9 +1836,15 @@ partial class CSharpToGSharpTranslator {
         private func ManagedReferenceArrayWidenedExpressionMayBeNull(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
         ) bool {
+            if this.IsGSharpFlowNarrowedLocal(expression) {
+                return false
+            }
             let effectiveType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(expression)
+            let declaredType ITypeSymbol? = this.GetDeclaredValueType(expression) ??
+                this.context.GetTypeInfo(expression).Type
             return effectiveType != nil &&
                 effectiveType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                declaredType?.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
                 this.IsReferenceLikeOrManagedReference(effectiveType)
         }
 
@@ -3074,7 +3080,9 @@ partial class CSharpToGSharpTranslator {
                 this.IsGSharpNullableAnalyzerExpression(recv) ||
                 (
                 !this.IsActivePatternBinding(recv) && !this.ExpressionTreeForbidsReceiverAssertion(recv) &&
-                    !this.IsGSharpFlowNarrowedFieldOrPropertyInSameCondition(recv) &&
+                    !this.IsGSharpFlowNarrowedLocal(recv) && !this.IsGSharpFlowNarrowedFieldOrPropertyInSameCondition(
+                    recv
+                ) &&
                     (
                     composedReceiverMayBeNull || this.ReceiverNeedsNullForgiveness(recv, isDereferenceReceiver: true) ||
                         this.ReceiverIsNullableReferenceFieldOrProperty(recv) || this.NullableReferenceValueMayBeNull(

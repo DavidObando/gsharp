@@ -2662,10 +2662,15 @@ internal partial class ExpressionBinder {
                 }
             )
             var targetFunctionType FunctionTypeSymbol? = nil
-            let hasTargetFunctionType = if parameterTypeOverride != nil {
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(parameterTypeOverride, out targetFunctionType)
-            } else {
+            let hasTargetFunctionType = if parameterTargetSymbol != nil {
                 // Issue #5543: a function literal is a plain value, so an `in` slot targets its pointee.
+                let lambdaTargetSymbol = if parameterTargetSymbol is ByRefTypeSymbol byRefTarget {
+                    byRefTarget.PointeeType
+                } else {
+                    parameterTargetSymbol
+                }
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(lambdaTargetSymbol, out targetFunctionType)
+            } else {
                 paramIndex < parameters.Length && MemberLookup.TryGetLambdaTargetFunctionType(
                     ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex]),
                     out targetFunctionType
