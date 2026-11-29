@@ -1091,6 +1091,7 @@ partial class CSharpToGSharpTranslator {
             otherParts IReadOnlyList[TypeDeclarationSyntax]?
         ) GMember? {
             let kind TypeDeclarationKind? = kindValue
+            this.ReportUnsupportedCrossProjectInheritedImplementations(symbol, node)
             // Issue #2228: set below when a record's body auto-property data is
             // successfully lifted to synthetic primary-constructor parameters;
             // reused after the downgrade decision as the type's `ConstructorLift`

@@ -4698,6 +4698,39 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
+
+            private func IsInheritedContractReportingPart(type INamedTypeSymbol, node TypeDeclarationSyntax) bool {
+                if type.DeclaringSyntaxReferences.Length <= 1 {
+                    return true
+                }
+                var chosen SyntaxNode? = nil
+                for reference in type.DeclaringSyntaxReferences {
+                    let syntax = reference.GetSyntax()
+                    if syntax is TypeDeclarationSyntax{BaseList: not nil} {
+                        chosen = syntax
+                        break
+                    }
+                }
+                chosen ??= type.DeclaringSyntaxReferences[0].GetSyntax()
+                return chosen.SyntaxTree == node.SyntaxTree && chosen.Span == node.Span
+            }
+        }
+
+        private class EnvelopeImplContractKeyComparer : IEqualityComparer[(Impl ISymbol, Contract ISymbol)] {
+            shared {
+                let Instance EnvelopeImplContractKeyComparer = EnvelopeImplContractKeyComparer()
+            }
+
+            func Equals(x(Impl ISymbol, Contract ISymbol), y(Impl ISymbol, Contract ISymbol)) bool ->
+            SymbolEqualityComparer.Default.Equals(x.Impl, y.Impl) && SymbolEqualityComparer.Default.Equals(
+                x.Contract,
+                y.Contract
+            )
+
+            func GetHashCode(obj(Impl ISymbol, Contract ISymbol)) int32 -> HashCode.Combine(
+                SymbolEqualityComparer.Default.GetHashCode(obj.Impl),
+                SymbolEqualityComparer.Default.GetHashCode(obj.Contract)
+            )
         }
 
         private class EnvelopeQueryKeyComparer : IEqualityComparer[(Symbol ISymbol, ArrayElement bool)] {
@@ -4815,6 +4848,107 @@ partial class CSharpToGSharpTranslator {
             if !this.ConsumerMemberRequiresNullableEnvelope(symbol, returnExpressions, emittedType) {
                 return
             }
+            this.ReportBlockingCrossProjectReturnContract(node, symbol, blockingContracts, isProperty)
+        }
+
+        // Issue #5964: catch cross-project interface contracts satisfied by an
+        // inherited base-class member (e.g. `class Value : Parent, Library.I {}`)
+        // where `Value` has no member declaration of its own and `Parent` does
+        // not itself implement `Library.I`.
+        private func ReportUnsupportedCrossProjectInheritedImplementations(
+            type INamedTypeSymbol?,
+            node TypeDeclarationSyntax
+        ) {
+            if type == nil ||
+                (type.TypeKind != TypeKind.Class && type.TypeKind != TypeKind.Struct) ||
+                type.AllInterfaces.IsDefaultOrEmpty ||
+                !IsInheritedContractReportingPart(type, node) {
+                return
+            }
+            let blockingByImpl = Dictionary[ISymbol, List[(Contract ISymbol, ProducerName string)]](
+                SymbolEqualityComparer.Default
+            )
+            let seenPairs = HashSet[(Impl ISymbol, Contract ISymbol)](EnvelopeImplContractKeyComparer.Instance)
+            let baseInterfaces = type.BaseType?.AllInterfaces ?? ImmutableArray[INamedTypeSymbol].Empty
+            for iface in type.AllInterfaces {
+                if baseInterfaces.Contains(iface, SymbolEqualityComparer.Default) {
+                    continue
+                }
+                for member in iface.GetMembers() {
+                    if member is not IMethodSymbol{MethodKind: MethodKind.Ordinary} && member is not IPropertySymbol {
+                        continue
+                    }
+                    let impl ISymbol? = type.FindImplementationForInterfaceMember(member)
+                    if impl == nil || SymbolEqualityComparer.Default.Equals(impl.ContainingType, type) {
+                        continue
+                    }
+                    if impl is IMethodSymbol{IsAsync: true} {
+                        continue
+                    }
+                    let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(impl)
+                    let originalDeclaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(impl.OriginalDefinition)
+                    if !IsTaskReferenceEnvelope(declaredType) || !IsTaskReferenceEnvelope(originalDeclaredType) {
+                        continue
+                    }
+                    if !ObliviousNullabilityAnalyzer.TryGetSourceMember(
+                        this.context.Compilation,
+                        member.OriginalDefinition,
+                        out var owner,
+                        out var source
+                    ) ||
+                        object.ReferenceEquals(owner, this.context.Compilation) ||
+                        source == nil ||
+                        !this.CrossProjectSourceContractBlocksNullableEnvelope(owner!!, source) {
+                        continue
+                    }
+                    let implKey = impl.OriginalDefinition
+                    if !seenPairs.Add((Impl: implKey, Contract: source)) {
+                        continue
+                    }
+                    if !blockingByImpl.TryGetValue(implKey, out var list) {
+                        list = List[(Contract ISymbol, ProducerName string)]()
+                        blockingByImpl.Add(implKey, list)
+                    }
+                    let producerName = owner!!.AssemblyName ?? source.ContainingAssembly?.Name ?? "referenced project"
+                    list.Add((source, producerName))
+                }
+            }
+            if blockingByImpl.Count == 0 {
+                return
+            }
+            for entry in blockingByImpl.OrderBy(
+                (pair KeyValuePair[ISymbol, List[(Contract ISymbol, ProducerName string)]]) -> FormatContractSymbolName(
+                    pair.Key
+                ),
+                StringComparer.Ordinal
+            ) {
+                let impl = entry.Key
+                let state = EnvelopeQueryState()
+                let requiresNullable = switch impl {
+                    case implMethod is IMethodSymbol: CarriesDirectMaybeNullContract(implMethod) ||
+                        this.MethodSymbolReturnsNullableEnvelope(implMethod, state)
+                    case implProperty is IPropertySymbol: CarriesDirectMaybeNullContract(implProperty) ||
+                        ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(implProperty) ||
+                        this.PropertyOrIndexerReturnsNullableEnvelope(implProperty, state)
+                    default: false
+                }
+                if requiresNullable {
+                    this.ReportBlockingCrossProjectReturnContract(
+                        node,
+                        impl,
+                        entry.Value,
+                        isProperty: impl is IPropertySymbol
+                    )
+                }
+            }
+        }
+
+        private func ReportBlockingCrossProjectReturnContract(
+            node SyntaxNode,
+            symbol ISymbol,
+            blockingContracts List[(Contract ISymbol, ProducerName string)],
+            isProperty bool
+        ) {
             let ordered = blockingContracts
                 .OrderBy((entry(Contract ISymbol, ProducerName string)) -> entry.ProducerName, StringComparer.Ordinal)
                 .ThenBy(
@@ -5113,6 +5247,15 @@ partial class CSharpToGSharpTranslator {
                         awaitOperation,
                         model,
                         respectNullGuards: true
+                    ) ||
+                        (
+                        awaitOperation.Operation.Syntax is ExpressionSyntax awaitedSyntax &&
+                            ObliviousNullabilityAnalyzer.AwaitedExpressionResultIsNullable(
+                            model.Compilation as CSharpCompilation ?? this.context.Compilation,
+                            awaitedSyntax,
+                            model,
+                            this.context.SiblingCompilations
+                        )
                     )
                 }
             }
@@ -5121,12 +5264,28 @@ partial class CSharpToGSharpTranslator {
             }
             switch operation {
                 case invocation is IInvocationOperation {
+                    // Synchronous awaiter `.GetAwaiter().GetResult()` projects the
+                    // inner Task result rather than external `GetResult` metadata (#5964).
+                    if invocation.Syntax is ExpressionSyntax invocationSyntax &&
+                        ObliviousNullabilityAnalyzer.TryGetSynchronousAwaiterTarget(
+                        invocationSyntax,
+                        model,
+                        out var awaitedTask
+                    ) &&
+                        awaitedTask != nil {
+                        return ObliviousNullabilityAnalyzer.AwaitedExpressionResultIsNullable(
+                            model.Compilation as CSharpCompilation ?? this.context.Compilation,
+                            awaitedTask,
+                            model,
+                            this.context.SiblingCompilations
+                        )
+                    }
                     // NotNullIfNotNull proves non-null return from a non-null argument,
                     // never the converse; fall through to the method contract when the
                     // argument may be null (#5964).
-                    if invocation.Syntax is ExpressionSyntax invocationSyntax &&
+                    if invocation.Syntax is ExpressionSyntax postconditionSyntax &&
                         ConditionalNotNullPostcondition.TryGetForwardedArgument(
-                        invocationSyntax,
+                        postconditionSyntax,
                         (node ExpressionSyntax) -> model.GetSymbolInfo(node).Symbol,
                         out var forwardedArgument
                     ) &&
@@ -5517,6 +5676,43 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                         return this.MemberReceivesNullableAssignmentInContainingType(field, innerState)
+                    }
+                    if canonical is IParameterSymbol parameterSymbol {
+                        let effectiveDefault = EffectiveDefaultParameter(parameterSymbol)
+                        var checkedDefaultSyntax = false
+                        for reference in effectiveDefault.DeclaringSyntaxReferences {
+                            let syntax = reference.GetSyntax()
+                            let paramOwner = this.context.SourceCompilation(effectiveDefault.ContainingSymbol)
+                            if paramOwner != nil && paramOwner.ContainsSyntaxTree(syntax.SyntaxTree) &&
+                                syntax is ParameterSyntax{Default: {} defaultClause} {
+                                checkedDefaultSyntax = true
+                                using let paramModelScope = this.context.UseSemanticModelFor(
+                                    syntax.SyntaxTree,
+                                    paramOwner
+                                )
+                                if this.ExpressionEnvelopeMayBeNull(
+                                    defaultClause.Value,
+                                    this.context.SemanticModel,
+                                    innerState
+                                ) {
+                                    return true
+                                }
+                            }
+                        }
+                        if !checkedDefaultSyntax &&
+                            effectiveDefault.HasExplicitDefaultValue &&
+                            effectiveDefault.ExplicitDefaultValue == nil &&
+                            (
+                            effectiveDefault.Type.IsReferenceType ||
+                                IsNullableValueType(effectiveDefault.Type) ||
+                                (
+                                effectiveDefault.Type is ITypeParameterSymbol typeParam &&
+                                    !typeParam.HasValueTypeConstraint &&
+                                    !typeParam.HasUnmanagedTypeConstraint
+                            )
+                        ) {
+                            return true
+                        }
                     }
                     let scope_ = this.GetNullabilityScope(canonical)
                     if scope_ == nil {

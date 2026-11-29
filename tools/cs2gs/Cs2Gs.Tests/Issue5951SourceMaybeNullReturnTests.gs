@@ -2286,6 +2286,166 @@ public sealed class PresentArrayRefNullableElementImpl : ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_HandlesInheritedImplementationsAwaiterResultsAndParameterDefaults() {
+        let librarySource = `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface ITaskInt { Task<int> Read(); }
+    public interface INullableTaskInt { [return: MaybeNull] Task<int> Read(); }
+    public interface ITaskProp { Task<int> Current { get; } }
+    public interface ITaskWithArg { Task<int> Read(Task<int> task); }
+}`
+        let libraryTree = CSharpSyntaxTree.ParseText(librarySource, path: "Library.cs")
+        let library = CSharpCompilation.Create(
+            "Library",
+            []SyntaxTree{libraryTree},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        using let image = MemoryStream()
+        let emit = library.Emit(image)
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
+        let libraryRef = MetadataReference.CreateFromImage(image.ToArray())
+
+        let TranslateConsumer = (consumerSource string) -> {
+            let consumer = CSharpProjectLoader.LoadInMemory(
+                [](string, Source string){("Consumer.cs", consumerSource)},
+                CSharpProjectLoader.RuntimeReferences().Append(libraryRef).ToArray(),
+                assemblyName: "Consumer",
+                outputKind: OutputKind.DynamicallyLinkedLibrary
+            )
+            Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
+            let document = Assert.Single(consumer.Documents)
+            let compilations = []CSharpCompilation{library, consumer.Compilation}
+            let context = TranslationContext(
+                consumer.Compilation,
+                document.SemanticModel,
+                document.FilePath,
+                compilations,
+                compilations
+            )
+            CSharpToGSharpTranslator().TranslateDocument(document, context)
+            return context
+                .Diagnostics
+                .Where(
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+        }
+
+        // Positive cases: inherited interface implementation (method + property, plus no duplicate
+        // on subclass of already-implementing base), synchronous awaiter GetAwaiter().GetResult()
+        // and ConfigureAwait(false), and parameter default null forwarding.
+        let positiveSource = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class NullableParent { public Task<int> Read() => null; }
+public sealed class InheritedMethodImpl : NullableParent, ITaskInt { }
+public class NullablePropParent { public Task<int> Current => null; }
+public sealed class InheritedPropImpl : NullablePropParent, ITaskProp { }
+public class DirectBase : ITaskInt { public Task<int> Read() => null; }
+public sealed class SubclassOfDirectBase : DirectBase { }
+public sealed class SyncAwaiterNullImpl : ITaskInt
+{
+    static async Task<Task<int>> Missing()
+    {
+        await Task.Yield();
+        return null;
+    }
+    public Task<int> Read() => Missing().GetAwaiter().GetResult();
+}
+public sealed class SyncAwaiterConfigureAwaitNullImpl : ITaskInt
+{
+    static async Task<Task<int>> Missing()
+    {
+        await Task.Yield();
+        return null;
+    }
+    public Task<int> Read() => Missing().ConfigureAwait(false).GetAwaiter().GetResult();
+}
+public sealed class ParameterDefaultNullImpl : ITaskWithArg
+{
+    public Task<int> Read(Task<int> task = null) => task;
+}
+`
+        let positive = TranslateConsumer(positiveSource)
+        Assert.NotEmpty(positive)
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("NullableParent.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("NullablePropParent.Current"))
+        let directBaseDiag = Assert.Single(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("DirectBase.Read")
+        )
+        Assert.Equal("MethodDeclaration", directBaseDiag.ConstructKind)
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("SyncAwaiterNullImpl.Read"))
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("SyncAwaiterConfigureAwaitNullImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("ParameterDefaultNullImpl.Read"))
+        Assert.Equal(6, positive.Count)
+        Assert.All(
+            positive,
+            (d TranslationDiagnostic) -> {
+                Assert.True(d.IsUnsupported)
+                Assert.Equal(CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId, d.DiagnosticId)
+                Assert.NotNull(d.Location)
+                Assert.Equal("Consumer.cs", d.Location!!.GetLineSpan().Path)
+            }
+        )
+
+        // Clean controls: non-null inherited method, nullable producer with inherited null method,
+        // non-null synchronous awaiter result, guarded/coalesced parameter default, non-default parameter.
+        let cleanSource = `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public class NonNullParent { public Task<int> Read() => Task.FromResult(1); }
+public sealed class CleanInheritedImpl : NonNullParent, ITaskInt { }
+public class NullableOwnerParent { [return: MaybeNull] public Task<int> Read() => null; }
+public sealed class NullableProducerInheritedImpl : NullableOwnerParent, INullableTaskInt { }
+public sealed class SyncAwaiterNonNullImpl : ITaskInt
+{
+    static async Task<Task<int>> Present()
+    {
+        await Task.Yield();
+        return Task.FromResult(1);
+    }
+    public Task<int> Read() => Present().GetAwaiter().GetResult();
+}
+public sealed class ParameterDefaultCoalescedImpl : ITaskWithArg
+{
+    public Task<int> Read(Task<int> task = null) => task ?? Task.FromResult(1);
+}
+public sealed class ParameterDefaultGuardedImpl : ITaskWithArg
+{
+    public Task<int> Read(Task<int> task = null)
+    {
+        if (task != null)
+        {
+            return task;
+        }
+        return Task.FromResult(1);
+    }
+}
+public sealed class ParameterNoDefaultImpl : ITaskWithArg
+{
+    public Task<int> Read(Task<int> task) => task;
+}
+`
+        Assert.Empty(TranslateConsumer(cleanSource))
+    }
+
+    @Fact
     async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
         let compiler = LiteralConstructionRuntimeParity.FindCompiler()
         let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))
@@ -2820,6 +2980,198 @@ class P
                 LiteralConstructionRuntimeParity.RunDotnet(
                     []string{postconditionConsumerDll},
                     File.ReadAllText(postconditionConsumerGs)
+                )
+            )
+
+            // 4. Real-driver checks for inherited implementation, synchronous awaiter projected
+            // null result, and parameter default null forwarding (all translate=failed, compile=skipped)
+            // plus their non-null clean runtime-parity counterparts against unchanged producer.
+            let BuildWithCustomLibAndConsumer = (name string, libSource string, consumerSource string) -> {
+                let corpusRoot = Path.Combine(root, name)
+                let libDir = Path.Combine(corpusRoot, "src", "Library")
+                let consumerDir = Path.Combine(corpusRoot, "src", "Consumer")
+                Directory.CreateDirectory(libDir)
+                Directory.CreateDirectory(consumerDir)
+                File.WriteAllText(Path.Combine(corpusRoot, "Directory.Build.props"), "<Project></Project>")
+                File.Copy(Path.Combine(unannotated.LibDir, "Library.csproj"), Path.Combine(libDir, "Library.csproj"))
+                File.WriteAllText(Path.Combine(libDir, "Library.cs"), libSource)
+                let consumerCsproj = Path.Combine(consumerDir, "Consumer.csproj")
+                File.Copy(unannotated.ConsumerCsproj, consumerCsproj)
+                File.WriteAllText(Path.Combine(consumerDir, "Consumer.cs"), consumerSource)
+                let buildInfo = ProcessStartInfo("dotnet"){
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }
+                buildInfo.ArgumentList.Add("build")
+                buildInfo.ArgumentList.Add(consumerCsproj)
+                buildInfo.ArgumentList.Add("--nologo")
+                buildInfo.ArgumentList.Add("--verbosity:quiet")
+                using let buildProc = Process.Start(buildInfo) ??
+                    throw InvalidOperationException("Could not start dotnet build.")
+                let buildOut = buildProc.StandardOutput.ReadToEnd() + buildProc.StandardError.ReadToEnd()
+                buildProc.WaitForExit()
+                Assert.True(buildProc.ExitCode == 0, "Fixture C# build failed:\n" + buildOut)
+                return (CorpusRoot: corpusRoot, ConsumerDir: consumerDir)
+            }
+            let AssertDriverFailsAtTranslate = async (
+                fixtureName string,
+                libSource string,
+                consumerSource string,
+                expectedMember string
+            ) -> {
+                let fixture = BuildWithCustomLibAndConsumer(fixtureName, libSource, consumerSource)
+                let outDir = Path.Combine(root, "out-" + fixtureName)
+                let run = await RunDriver(fixture.CorpusRoot, outDir, "compile")
+                Assert.NotEqual(0, run.ExitCode)
+                let app = Assert.Single(
+                    run.RunResult.Apps,
+                    (a AppResult) -> a.AppId.EndsWith("/Consumer", StringComparison.Ordinal)
+                )
+                Assert.False(app.Succeeded)
+                Assert.Equal(
+                    []string{"translate=failed", "compile=skipped"},
+                    app.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status).ToArray()
+                )
+                let diags = Directory
+                    .GetFiles(
+                    Path.Combine(run.RunDir, MigrationPipeline.SanitizeAppId(app.AppId)),
+                    "translate-*.json",
+                    SearchOption.TopDirectoryOnly
+                )
+                    .Select(
+                    (p string) -> JsonSerializer.Deserialize[TriageArtifact](
+                        File.ReadAllText(p),
+                        TriageSerialization.Options
+                    )
+                )
+                    .Where(
+                    (a TriageArtifact) -> a
+                        .Diagnostic
+                        ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                )
+                    .ToList()
+                let diag = Assert.Single(diags)
+                Assert.Contains(expectedMember, diag.Diagnostic!!.Message, StringComparison.Ordinal)
+            }
+
+            let extendedLib = `
+#nullable disable
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface I { Task<int> Read(); }
+    public interface IWithArg { Task<int> Read(Task<int> task); }
+}
+`
+            await AssertDriverFailsAtTranslate("inherited-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Parent { public Task<int> Read() => null; }
+class Value : Parent, I { }
+class P { static void Main() { _ = new Value(); } }
+`, "Parent.Read")
+            await AssertDriverFailsAtTranslate("sync-awaiter-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : I
+{
+    static async Task<Task<int>> Missing() { await Task.Yield(); return null; }
+    public Task<int> Read() => Missing().GetAwaiter().GetResult();
+}
+class P { static void Main() { _ = new Value(); } }
+`, "Value.Read")
+            await AssertDriverFailsAtTranslate("param-default-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : IWithArg
+{
+    public Task<int> Read(Task<int> task = null) => task;
+}
+class P { static void Main() { _ = new Value(); } }
+`, "Value.Read")
+
+            let round6Clean = BuildWithCustomLibAndConsumer("round6-clean", extendedLib, `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+class NonNullParent { public Task<int> Read() => Task.FromResult(7); }
+class InheritedClean : NonNullParent, I { }
+class AwaiterClean : I
+{
+    static async Task<Task<int>> Present() { await Task.Yield(); return Task.FromResult(8); }
+    public Task<int> Read() => Present().GetAwaiter().GetResult();
+}
+class ParamDefaultClean : IWithArg
+{
+    public Task<int> Read(Task<int> task = null) => task ?? Task.FromResult(9);
+}
+class P
+{
+    static void Main()
+    {
+        I inherited = new InheritedClean();
+        I awaited = new AwaiterClean();
+        ParamDefaultClean withArg = new ParamDefaultClean();
+        Console.WriteLine(inherited.Read().Result);
+        Console.WriteLine(awaited.Read().Result);
+        Console.WriteLine(withArg.Read().Result);
+    }
+}
+`)
+            let round6NativeStdout = LiteralConstructionRuntimeParity.RunDotnet(
+                []string{Path.Combine(round6Clean.ConsumerDir, "bin", "Debug", "net10.0", "Consumer.dll")}
+            )
+            Assert.Equal(
+                Encoding.UTF8.GetBytes(string.Join(Environment.NewLine, []string{"7", "8", "9"}) + Environment.NewLine),
+                round6NativeStdout
+            )
+            let round6Out = Path.Combine(root, "out-round6-clean")
+            let round6Run = await RunDriver(round6Clean.CorpusRoot, round6Out, "translate")
+            Assert.Equal(0, round6Run.ExitCode)
+            Assert.True(round6Run.RunResult.Succeeded)
+            let round6LibGs = Directory.GetFiles(round6Run.RunDir, "Library.gs", SearchOption.AllDirectories).Single()
+            let round6ConsumerGs = Directory.GetFiles(round6Run.RunDir, "Consumer.gs", SearchOption.AllDirectories)
+                .Single()
+            let round6GscDir = Path.Combine(root, "gsc-round6")
+            Directory.CreateDirectory(round6GscDir)
+            let round6LibDll = Path.Combine(round6GscDir, "Library.dll")
+            let round6ConsumerDll = Path.Combine(round6GscDir, "Consumer.dll")
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    compiler,
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Library",
+                    "/out:" + round6LibDll,
+                    round6LibGs
+                },
+                File.ReadAllText(round6LibGs)
+            )
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    compiler,
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Consumer",
+                    "/reference:" + round6LibDll,
+                    "/out:" + round6ConsumerDll,
+                    round6ConsumerGs
+                },
+                File.ReadAllText(round6ConsumerGs)
+            )
+            let round6Verified = IlVerifyRunner().Verify(round6ConsumerDll)
+            Assert.True(round6Verified.Status == IlVerifyStatus.Passed, round6Verified.Output)
+            Assert.Empty(round6Verified.Errors)
+            Assert.Equal(
+                round6NativeStdout,
+                LiteralConstructionRuntimeParity.RunDotnet(
+                    []string{round6ConsumerDll},
+                    File.ReadAllText(round6ConsumerGs)
                 )
             )
 
