@@ -38,6 +38,11 @@ open class Issue6203NotGenericTypeArgumentsTests {
     @InlineData("let k = Host.Kind[int32](x)", "[int32]", "Kind") // a nested enum conversion
     @InlineData("let o = Owner.Leaf[int32, int32]()", "[int32, int32]", "Leaf") // `Owner[T].Leaf[U]` has another owner
     @InlineData("let o = OpAlias[int32, int32]()", "[int32, int32]", "Op") // the alias does not denote `Op[T]`
+    @InlineData(
+        "let c = ClosedAlias[int32, int32]()",
+        "[int32, int32]",
+        "GBox"
+    ) // a closed `GBox[int32]` is not generic
     func TypeArgumentsOnANonGenericCalleeOrType_ReportGS0643(statement string, span string, name string) {
         AssertSingleError(
             statement,
@@ -76,6 +81,7 @@ open class Issue6203NotGenericTypeArgumentsTests {
         int32(2)
     ) // the lowest arity of `Tri[X, Y]` and `Tri[X, Y, Z]`
     @InlineData("let h = Host.Twin[int32, int32]()", "[int32, int32]", "Twin", int32(1))
+    @InlineData("let b = Big[int32]()", "[int32]", "Big", int32(17)) // no limit on the number of type parameters
     @InlineData("let t = Task[int32, int32](nil)", "[int32, int32]", "Task", int32(1)) // `Task` and `Task<TResult>`
     @InlineData("let t = System.Threading.Tasks.Task[int32, int32](nil)", "[int32, int32]", "Task", int32(1))
     func ANonGenericTypeWithAGenericNamesake_ReportsGS0148WithTheGenericArity(
@@ -197,6 +203,16 @@ class Op[T] {
 }
 
 type OpAlias = Op
+
+type ClosedAlias = GBox[int32]
+
+class Big {
+    init() {}
+}
+
+class Big[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17] {
+    init() {}
+}
 
 struct OpPt {
     var X int32

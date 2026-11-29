@@ -1660,10 +1660,24 @@ partial class BoundScope {
         if container == nil {
             // A top-level name can be an alias (`type Op = Q.Op`) that does not denote `Q.Op[T]`. Ask the
             // lookup that binds the name, so a generic type counts only when the written name reaches it.
-            for var arity = 1; arity <= 16; arity++ {
-                if arity != excludedArity &&
-                    TryLookupTypeAlias(writtenName, arity, out var resolved) &&
-                    GetTypeAliasArity(TypeDefinition(resolved)) == arity {
+            // Try the arities of the same-named generic declarations, lowest first. A source declaration
+            // has no limit on its number of type parameters.
+            let arities = SortedSet[int32]()
+            var aliasScope BoundScope? = this
+            while aliasScope != nil {
+                if aliasScope.aliasCandidatesByLeafName.TryGetValue(writtenName, out var aliasBucket) {
+                    for var i = 0; i < aliasBucket.Length; i++ {
+                        let candidateArity = GetTypeAliasArity(aliasBucket[i].Value)
+                        if candidateArity > 0 && candidateArity != excludedArity {
+                            arities.Add(candidateArity)
+                        }
+                    }
+                }
+                aliasScope = aliasScope.Parent
+            }
+            // A closed generic target (`type A = G[int32]`) has arity 0, so it does not count as generic.
+            for arity in arities {
+                if TryLookupTypeAlias(writtenName, arity, out var resolved) && GetTypeAliasArity(resolved) == arity {
                     return arity
                 }
             }
