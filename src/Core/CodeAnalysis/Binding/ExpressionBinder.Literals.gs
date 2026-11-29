@@ -4903,7 +4903,7 @@ internal partial class ExpressionBinder {
             if declaringPackage == nil {
                 return false
             }
-            let prefix = string.Join(".", names, 0, headIndex)
+            let prefix = string.Join(".", names.Take(headIndex))
             return string.Equals(prefix, declaringPackage, StringComparison.Ordinal) || declaringPackage.EndsWith(
                 "." + prefix,
                 StringComparison.Ordinal

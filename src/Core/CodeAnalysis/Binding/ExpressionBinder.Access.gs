@@ -924,7 +924,7 @@ internal partial class ExpressionBinder {
         if !string.IsNullOrEmpty(namespacePrefix) {
             let prefixSegments = namespacePrefix.Split('.')
             for var outerLen = prefixSegments.Length; outerLen >= 1; outerLen-- {
-                let outerName = string.Join(".", prefixSegments, 0, outerLen)
+                let outerName = string.Join(".", prefixSegments.Take(outerLen))
                 var outerType Type? = nil
                 if !$scope.TryResolveType(outerName, out outerType) {
                     for import_ in $scope.GetDeclaredImports() {
@@ -998,7 +998,7 @@ internal partial class ExpressionBinder {
         // segments + terminal name are nested types. Start from the longest
         // outer prefix (most specific) first.
         for var outerLen = prefixSegments.Length; outerLen >= 1; outerLen-- {
-            let outerName = string.Join(".", prefixSegments, 0, outerLen)
+            let outerName = string.Join(".", prefixSegments.Take(outerLen))
             var outerType Type? = nil
             // Try resolving the outer name directly.
             if !$scope.TryResolveType(outerName, out outerType) {

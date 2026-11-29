@@ -106,7 +106,15 @@ class MapTypeSymbol : TypeSymbol {
                     return false
                 }
                 case annotated is NullabilityAnnotatedTypeSymbol {
-                    return TryGetMapShape(annotated.BaseType, out keyType, out valueType)
+                    if !TryGetMapShape(annotated.BaseType, out keyType, out valueType) {
+                        return false
+                    }
+                    let positions = annotated.GetElementPositions()
+                    if positions.Length == 2 {
+                        keyType = positions[0]
+                        valueType = positions[1]
+                    }
+                    return true
                 }
                 case map_ is MapTypeSymbol {
                     keyType = map_.KeyType

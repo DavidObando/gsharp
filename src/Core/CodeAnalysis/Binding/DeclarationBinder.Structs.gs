@@ -495,7 +495,7 @@ internal partial class DeclarationBinder {
             }
             var current TypeSymbol? = nil
             for var index = 0; index < segments.Length; index++ {
-                let name = string.Join(".", segments, 0, index + 1)
+                let name = string.Join(".", segments.Take(index + 1))
                 let arity = if index == 0 {
                     headArity
                 } else {

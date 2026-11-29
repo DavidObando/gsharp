@@ -796,7 +796,7 @@ internal shared class StructuralProjectionPlanner {
         }
         // Guard test #835: reference identity is forbidden for CLR types that
         // may have come from a MetadataLoadContext.
-        if sourceClr.IsSameAs(targetClr) && Conversion.HaveIdenticalTypeArgumentContracts(source, target) {
+        if sourceClr.IsSameAs(targetClr) {
             return false
         }
         if HasErasedTypeArgument(source) || HasErasedTypeArgument(target) {

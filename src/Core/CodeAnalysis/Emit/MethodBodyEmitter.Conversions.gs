@@ -1501,8 +1501,10 @@ internal partial class MethodBodyEmitter {
             from.ReferenceNullability == ReferenceNullabilityKind.Platform &&
                 to.ReferenceNullability == ReferenceNullabilityKind.NotNull
         ) &&
-            Conversion.IsReferenceLikeTarget(from) == Conversion.IsReferenceLikeTarget(to) &&
-            NullableLifting.IsAnyValueTypeNullable(from as NullableTypeSymbol) ==
+            ReflectionMetadataEmitter.IsValueTypeSymbol(from.StripToBareShape()) ==
+        ReflectionMetadataEmitter.IsValueTypeSymbol(to.StripToBareShape()) && NullableLifting.IsAnyValueTypeNullable(
+            from as NullableTypeSymbol
+        ) ==
         NullableLifting.IsAnyValueTypeNullable(to as NullableTypeSymbol) && Conversion.TryRelatePlatformContainer(
             from,
             to,

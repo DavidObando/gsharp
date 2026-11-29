@@ -3979,7 +3979,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 !named.IsDefinition &&
                 remapped is INamedTypeSymbol mappedNamed &&
                 named.Arity != 0 {
-                let arguments = [named.TypeArguments.Length]ITypeSymbol?
+                let arguments = [named.TypeArguments.Length]ITypeSymbol
                 for var index = 0; index < arguments.Length; index++ {
                     let mappedArgument ITypeSymbol? = RemapToCompilation(
                         targetCompilation,
@@ -4117,7 +4117,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if remapped is IMethodSymbol remappedMethod &&
             symbol is IMethodSymbol method &&
             !SymbolEqualityComparer.Default.Equals(method, method.ConstructedFrom) {
-            let arguments = [method.TypeArguments.Length]ITypeSymbol?
+            let arguments = [method.TypeArguments.Length]ITypeSymbol
             for var index = 0; index < arguments.Length; index++ {
                 let argument = method.TypeArguments[index]
                 let mappedArgument ITypeSymbol? = RemapToCompilation(targetCompilation, argument) as ITypeSymbol
@@ -8986,32 +8986,53 @@ internal shared class ObliviousNullabilityAnalyzer {
         if initializer != nil && value is BaseObjectCreationExpressionSyntax creation && model.GetTypeInfo(creation)
             .Type is INamedTypeSymbol createdType {
             let CollectWrite = func (contractType ITypeSymbol, element ExpressionSyntax) {
-                if !TryGetGenericReceiverTuplePath(createdType, contractType, out _, out var path) {
+                if TryGetGenericReceiverTuplePath(createdType, contractType, out _, out var path) {
+                    let encodedPath = EncodeTuplePath(path)
+                    for slot in targetSlots {
+                        let relativePath = if prefix.Length == 0 {
+                            slot.Path
+                        } else {
+                            slot.Path.Substring(prefix.Length + 1)
+                        }
+                        if !TryProjectTupleSlot(createdType, targetType, relativePath, out var projected) ||
+                            projected != encodedPath {
+                            continue
+                        }
+                        CollectTupleValueFlow(
+                            target,
+                            slot.Tuple,
+                            element,
+                            model,
+                            slot.Path,
+                            tupleTainted,
+                            tupleEdges,
+                            tupleScalarEdges,
+                            isCallBoundary: isCallBoundary,
+                            tupleContractEdges: tupleContractEdges
+                        )
+                    }
                     return
                 }
-                let encodedPath = EncodeTuplePath(path)
-                for slot in targetSlots {
-                    let relativePath = if prefix.Length == 0 {
-                        slot.Path
-                    } else {
-                        slot.Path.Substring(prefix.Length + 1)
+                if contractType is ITypeParameterSymbol typeParameter {
+                    let definition = createdType.OriginalDefinition
+                    let paramIndex = definition.TypeParameters.IndexOf(typeParameter)
+                    if paramIndex >= 0 && paramIndex < createdType.TypeArguments.Length {
+                        let slotType = createdType.TypeArguments[paramIndex]
+                        if NestedTupleSlots(slotType).Count > 0 {
+                            CollectDeclarationTupleFlow(
+                                target,
+                                slotType,
+                                element,
+                                model,
+                                tupleTainted,
+                                tupleEdges,
+                                tupleScalarEdges,
+                                AppendTuplePath(prefix, paramIndex),
+                                isCallBoundary,
+                                tupleContractEdges
+                            )
+                        }
                     }
-                    if !TryProjectTupleSlot(createdType, targetType, relativePath, out var projected) ||
-                        projected != encodedPath {
-                        continue
-                    }
-                    CollectTupleValueFlow(
-                        target,
-                        slot.Tuple,
-                        element,
-                        model,
-                        slot.Path,
-                        tupleTainted,
-                        tupleEdges,
-                        tupleScalarEdges,
-                        isCallBoundary: isCallBoundary,
-                        tupleContractEdges: tupleContractEdges
-                    )
                 }
             }
             for element in initializer.Expressions {

@@ -814,7 +814,7 @@ internal shared class ClrOverloadResolution {
         // only ever considered as a fallback so that a normal-form candidate
         // always beats an expanded-form one (C# §7.5.3.2 better-function-member
         // rule).
-        if !HasCandidateWithoutRefKindMismatch(applicable) {
+        if !HasCandidateWithoutDelegateRefKindMismatch(applicable) {
             for rawCandidate in candidateList {
                 if object.ReferenceEquals(rawCandidate, nil) {
                     continue
@@ -852,18 +852,32 @@ internal shared class ClrOverloadResolution {
         if applicable.Count == 0 {
             return Result[T].NoneApplicable()
         }
-        if HasCandidateWithoutRefKindMismatch(applicable) {
+        if HasCandidateWithoutDelegateRefKindMismatch(applicable) {
             let refKindMatched = List[
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
             ](applicable.Count)
             for candidate in applicable {
-                if !HasRefKindMismatch(candidate.Conversions) {
+                if !HasDelegateRefKindMismatch(candidate.Conversions) {
                     refKindMatched.Add(candidate)
                 }
             }
             if refKindMatched.Count > 0 && refKindMatched.Count < applicable.Count {
                 applicable.Clear()
                 applicable.AddRange(refKindMatched)
+            }
+        }
+        if HasCandidateWithoutContainerNullabilityMismatch(applicable) {
+            let containerMatched = List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ](applicable.Count)
+            for candidate in applicable {
+                if !HasContainerNullabilityMismatch(candidate.Conversions) {
+                    containerMatched.Add(candidate)
+                }
+            }
+            if containerMatched.Count > 0 && containerMatched.Count < applicable.Count {
+                applicable.Clear()
+                applicable.AddRange(containerMatched)
             }
         }
         if applicable.Count == 1 {
@@ -873,23 +887,44 @@ internal shared class ClrOverloadResolution {
         return RankApplicable(applicable, argTypes, argumentNames, trailingParameterCountToIgnore)
     }
 
-    private func HasRefKindMismatch(conversions[]ImplicitConversionKind) bool {
+    private func HasDelegateRefKindMismatch(conversions[]ImplicitConversionKind) bool {
         for conversion in conversions {
-            if conversion == ImplicitConversionKind.DelegateRefKindMismatch ||
-                conversion == ImplicitConversionKind.ContainerNullabilityMismatch {
+            if conversion == ImplicitConversionKind.DelegateRefKindMismatch {
                 return true
             }
         }
         return false
     }
 
-    private func HasCandidateWithoutRefKindMismatch[T MethodBase](
+    private func HasCandidateWithoutDelegateRefKindMismatch[T MethodBase](
         candidates List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ]
     ) bool {
         for candidate in candidates {
-            if !HasRefKindMismatch(candidate.Conversions) {
+            if !HasDelegateRefKindMismatch(candidate.Conversions) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func HasContainerNullabilityMismatch(conversions[]ImplicitConversionKind) bool {
+        for conversion in conversions {
+            if conversion == ImplicitConversionKind.ContainerNullabilityMismatch {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func HasCandidateWithoutContainerNullabilityMismatch[T MethodBase](
+        candidates List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ]
+    ) bool {
+        for candidate in candidates {
+            if !HasContainerNullabilityMismatch(candidate.Conversions) {
                 return true
             }
         }

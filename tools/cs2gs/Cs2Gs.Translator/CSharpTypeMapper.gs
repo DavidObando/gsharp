@@ -2889,6 +2889,20 @@ class CSharpTypeMapper {
         }
     }
 
+    internal func GetMergedAnonymousPropertyTypes(
+        anonymousType INamedTypeSymbol?,
+        context TranslationContext,
+        location Location?
+    )(Properties IReadOnlyList[IPropertySymbol], PropertyTypes IReadOnlyList[GTypeReference]) {
+        if anonymousType == nil {
+            return (Array.Empty[IPropertySymbol](), Array.Empty[GTypeReference]())
+        }
+        let properties = anonymousType.GetMembers().OfType[IPropertySymbol]().ToList()
+        let mapped = properties.Select((property IPropertySymbol) -> this.Map(property.Type, context, location)!!)
+            .ToList()
+        return (properties, this.MergeAnonymousShapeContracts(properties, mapped, context))
+    }
+
     private func MergeAnonymousShapeContracts(
         properties IReadOnlyList[IPropertySymbol],
         mappedPropertyTypes IReadOnlyList[GTypeReference]?,

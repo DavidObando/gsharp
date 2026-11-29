@@ -641,7 +641,7 @@ internal partial class ExpressionBinder {
                 }
                 if common == nil {
                     common = JoinTupleArmsWithNilElements(significant)
-                } else if common is TupleTypeSymbol commonTuple && !commonTuple.HasNames {
+                } else if common is TupleTypeSymbol commonTuple {
                     common = MergeUnconflictingTupleElementNames(commonTuple, significant)
                 }
             }
@@ -689,8 +689,8 @@ internal partial class ExpressionBinder {
             if !anyNamedArm {
                 return common
             }
-            let names = ImmutableArray.CreateBuilder[string?](common.Arity)
-            var anyKept = false
+            let names = [common.Arity]string?
+            let counts = Dictionary[string, int32](StringComparer.Ordinal)
             for var i = 0; i < common.Arity; i++ {
                 var agreed string? = nil
                 var conflict = false
@@ -706,16 +706,30 @@ internal partial class ExpressionBinder {
                         break
                     }
                 }
-                let slotName string? = if conflict {
-                    nil
+                if !conflict && agreed != nil {
+                    names[i] = agreed
+                    counts[agreed] = if counts.TryGetValue(agreed, out var existing) {
+                        existing + 1
+                    } else {
+                        1
+                    }
+                }
+            }
+            let builder = ImmutableArray.CreateBuilder[string?](common.Arity)
+            var anyKept = false
+            for var i = 0; i < common.Arity; i++ {
+                let slotName string? = if names[i] is {} chosen && counts[chosen] == 1 {
+                    chosen
                 } else {
-                    agreed
+                    nil
                 }
                 anyKept |= slotName != nil
-                names.Add(slotName)
+                builder.Add(slotName)
             }
             return if anyKept {
-                TupleTypeSymbol.Get(common.ElementTypes, names.MoveToImmutable())
+                TupleTypeSymbol.Get(common.ElementTypes, builder.MoveToImmutable())
+            } else if common.HasNames {
+                TupleTypeSymbol.Get(common.ElementTypes)
             } else {
                 common
             }

@@ -5155,7 +5155,7 @@ partial class Binder {
                 let segmentName = if i == 0 {
                     headIdentifier.ValueText
                 } else {
-                    string.Join(".", segmentTexts, 0, i + 1)
+                    string.Join(".", segmentTexts.Take(i + 1))
                 }
                 let segmentLocation = if i == 0 {
                     headIdentifier.Location
@@ -13694,6 +13694,32 @@ partial class Binder {
                 if (current is ImportedTypeSymbol or NullabilityAnnotatedTypeSymbol) {
                     currentAgrees = MemberLookup.TryMapUniqueConstructedTypeArgumentsThroughHierarchy(
                         current,
+                        openDefinition,
+                        out currentProjection,
+                        out currentFound
+                    )
+                } else if (current is SliceTypeSymbol or ArrayTypeSymbol) &&
+                    IsArrayCompatibleOpenInterface(openDefinition) {
+                    let element = if current is SliceTypeSymbol slice {
+                        slice.ElementType
+                    } else {
+                        (cast[ArrayTypeSymbol](current)).ElementType
+                    }
+                    currentProjection = ImmutableArray.Create(element)
+                    currentFound = true
+                } else if current is SequenceTypeSymbol seq && openDefinition.IsSameAs(typeof(IEnumerable[_])) {
+                    currentProjection = ImmutableArray.Create(seq.ElementType)
+                    currentFound = true
+                } else if current is AsyncSequenceTypeSymbol aseq && openDefinition.IsSameAs(
+                    typeof(IAsyncEnumerable[_])
+                ) {
+                    currentProjection = ImmutableArray.Create(aseq.ElementType)
+                    currentFound = true
+                } else if current is MapTypeSymbol && MemberLookup.GetProjectionReceiverImportedType(
+                    current
+                ) is {} mapProjection {
+                    currentAgrees = MemberLookup.TryMapUniqueConstructedTypeArgumentsThroughHierarchy(
+                        mapProjection,
                         openDefinition,
                         out currentProjection,
                         out currentFound

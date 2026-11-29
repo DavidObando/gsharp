@@ -58,7 +58,7 @@ public static class Probe
 }
 `)
         Assert.DoesNotContain("n!!", rendered, StringComparison.Ordinal)
-        Assert.Contains("eqMethod.Invoke(nil, []object{m1, n})", rendered, StringComparison.Ordinal)
+        Assert.Contains("eqMethod.Invoke(nil, []object?{m1, n})", rendered, StringComparison.Ordinal)
         AssertRoundTripParses(rendered)
     }
 

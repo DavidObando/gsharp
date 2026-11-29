@@ -1191,7 +1191,7 @@ public static class Use
         string[] kept = new string[] { "c" };
         string[] fixedElem = new string[] { "d" };
         if (flag) { return Node.Holes(p); }
-        if (p.Length == 0) { return KeepElement(fixedElem); }
+        if (p.Length == 0) { return new string[] { KeepElement(fixedElem)[0] }; }
         return Keep(kept);
     }
 

@@ -568,6 +568,9 @@ partial class CSharpToGSharpTranslator {
                     .Select((t ITypeSymbol) -> this.typeMapper.Map(t, this.context, invocation.GetLocation())!!)
                     .ToList()
             }
+            if typeArguments == nil || typeArguments.Count == 0 {
+                typeArguments = this.PromoteInferredGenericCallTypeArguments(invocation)
+            }
             return InvocationExpression(target, arguments, typeArguments)
         }
 
@@ -4642,12 +4645,20 @@ partial class CSharpToGSharpTranslator {
                     ){IsNullable = namedDelegateRef.IsNullable}
                 }
             }
-            let effectiveCastTargetType GTypeReference? = if cast.Type is NullableTypeSyntax &&
+            var effectiveCastTargetType GTypeReference? = if cast.Type is NullableTypeSyntax &&
                 !targetType!!.IsNullable &&
                 CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(targetSymbol) {
                 MakeNullable(targetType)
             } else {
                 targetType
+            }
+            if targetSymbol != nil && effectiveCastTargetType != nil {
+                effectiveCastTargetType = this.PromoteCastTargetType(
+                    cast,
+                    sourceSymbol,
+                    targetSymbol,
+                    effectiveCastTargetType
+                )
             }
             if StripParentheses(cast.Expression).IsKind(
                 Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression
@@ -4691,6 +4702,17 @@ partial class CSharpToGSharpTranslator {
             if targetSymbol?.SpecialType == SpecialType.System_Object &&
                 sourceSymbol != nil &&
                 sourceSymbol.IsReferenceType == true {
+                if !effectiveCastTargetType!!.IsNullable && this.IsObliviousCompilation() &&
+                    (
+                    IsAnnotatedNullableReference(sourceSymbol) ||
+                        ObliviousNullabilityAnalyzer.IsSemanticallyNullableInitializer(
+                        cast.Expression,
+                        this.context.SemanticModel
+                    )
+                ) &&
+                    this.CastFlowsIntoNullableObjectSink(cast) {
+                    effectiveCastTargetType = MakeNullable(effectiveCastTargetType)
+                }
                 return ConversionExpression(effectiveCastTargetType, operand)
             }
             // Issue #3843: a C# reference cast over a NULLABLE operand stays

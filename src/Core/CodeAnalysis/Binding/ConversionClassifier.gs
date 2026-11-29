@@ -719,7 +719,10 @@ internal class ConversionClassifier {
             target
         ) is {} targetTuple &&
             literal.TupleType.Arity == targetTuple.Arity &&
-            Conversion.Classify(literal.TupleType, targetTuple).IsIdentity {
+            (
+            Conversion.Classify(literal.TupleType, targetTuple).IsImplicit ||
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(literal.TupleType, targetTuple)
+        ) {
             var rewritten ImmutableArray[BoundExpression].Builder? = nil
             var consumedCaptures = false
             for var index = 0; index < literal.Elements.Length; index++ {
@@ -2534,7 +2537,18 @@ internal class ConversionClassifier {
                     // Invoke signature, the same way it already does for a
                     // user-defined generic function's method-group argument.
                     let isMethodGroupTarget = (argument is BoundMethodGroupExpression or BoundClrMethodGroupExpression)
-                    let parameterConversion = Conversion.Classify(argument.Type, targetType)
+                    var effectiveTargetType = targetType
+                    var parameterConversion = Conversion.Classify(argument.Type, effectiveTargetType)
+                    if !parameterConversion.Exists && !object.ReferenceEquals(
+                        rejectionTargetType,
+                        effectiveTargetType
+                    ) {
+                        let projectedConversion = Conversion.Classify(argument.Type, rejectionTargetType)
+                        if projectedConversion.Exists {
+                            effectiveTargetType = rejectionTargetType
+                            parameterConversion = projectedConversion
+                        }
+                    }
                     let rejectionSourceIndex = i - receiverArgCount
                     let rejectionLocation = if !parameterArgumentLocations.IsDefault &&
                         paramIndex < parameterArgumentLocations.Length &&
@@ -2561,13 +2575,17 @@ internal class ConversionClassifier {
                         rebound = BindContextualOpenLiteral(location, argument, targetType)
                     } else if isRuntimeDelegateReturnMismatch {
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: false)
-                    } else if argument.Type != targetType &&
+                    } else if argument.Type != effectiveTargetType &&
                         parameterConversion.IsExplicit &&
-                        TryApplyUserDefinedImplicitArgumentConversion(argument, targetType, out var implicitArg) {
+                        TryApplyUserDefinedImplicitArgumentConversion(
+                        argument,
+                        effectiveTargetType,
+                        out var implicitArg
+                    ) {
                         rebound = implicitArg
-                    } else if argument.Type != targetType &&
+                    } else if argument.Type != effectiveTargetType &&
                         (parameterConversion.Exists || isExpressionTreeLiteralTarget || isMethodGroupTarget) &&
-                        !IsNaturalStructuralDelegateTarget(argument.Type, targetType) &&
+                        !IsNaturalStructuralDelegateTarget(argument.Type, effectiveTargetType) &&
                         (
                         NeedsBindClrParameterConversion(argument.Type, parameterType, substituted) ||
                             parameterConversion.RequiresPlatformNilCheck
@@ -2610,11 +2628,16 @@ internal class ConversionClassifier {
                         // `ContainsMetadataRecoveredArray` line), so this
                         // cannot fire on an interop slot.
                         let allowExplicitArgument = !parameterConversion.IsStructuralProjection &&
-                            !(targetType is ArrayTypeSymbol) &&
+                            !(effectiveTargetType is ArrayTypeSymbol) &&
                             !requiresRuntimeContract
-                        rebound = BindConversion(location, argument, targetType, allowExplicit: allowExplicitArgument)
-                    } else if argument.Type != targetType &&
-                        TryApplyUserDefinedImplicitArgumentConversion(argument, targetType, out var udcArg) {
+                        rebound = BindConversion(
+                            location,
+                            argument,
+                            effectiveTargetType,
+                            allowExplicit: allowExplicitArgument
+                        )
+                    } else if argument.Type != effectiveTargetType &&
+                        TryApplyUserDefinedImplicitArgumentConversion(argument, effectiveTargetType, out var udcArg) {
                         // Issue #1459: the resolved parameter type is reachable
                         // only through a user-defined / BCL `op_Implicit` (e.g.
                         // `[]uint8 -> System.ReadOnlySpan[uint8]`,

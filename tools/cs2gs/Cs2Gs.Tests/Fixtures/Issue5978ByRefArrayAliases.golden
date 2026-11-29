@@ -6,17 +6,17 @@ shared class P {
     private var replacement []?string? = []string?{nil}
     private func MakeArray[T](value T) []T -> []T{value}
 
-    private func Consume(values []string) {
+    private func Consume(values []string?) {
     }
 
     func Main() {
-        let consumedRow = []string?{"ok"}
-        Consume(cast[[]string](consumedRow))
+        let consumedRow []string? = []string?{"ok"}
+        Consume(consumedRow)
         var row []string? = []string?{"ok"}
         let alias = row
         let rows = [][]string?{consumedRow, alias, []string?{Volatile.Read(&cache)}}
         row = []string?{"next"}
-        row = cast[[]string?](MakeArray("final"))
+        row = MakeArray[string?]("final")
         let snapshots = [][]string?{row, alias}
         row = Volatile.Read(&replacement)!!
         Console.Write(

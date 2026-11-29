@@ -2686,6 +2686,7 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public interface IProbe<in T,in U> {}
     public interface IBounds<T,U> {}
+#nullable enable
     public struct Bounds : IBounds<System.IO.Stream[][],System.IO.Stream> {}
     public struct Probe : IProbe<object[][],object> {
         public int V; public Probe(int v) { V = v; }
@@ -2693,6 +2694,7 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
     public struct SelfProbe : IProbe<object[][],object>, IBounds<System.IO.Stream[][],System.IO.Stream> {
         public int V; public SelfProbe(int v) { V = v; }
     }
+#nullable restore
     public static class Extensions {
         public static Probe GetValueOrDefault<T,U>(this IProbe<T,U> value, IBounds<T,U> fallback)
             where T : System.Collections.Generic.IEnumerable<U[]>

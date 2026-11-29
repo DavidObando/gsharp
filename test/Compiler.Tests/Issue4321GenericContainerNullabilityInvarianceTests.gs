@@ -90,6 +90,7 @@ func Main() {
     let downcastEnum IEnumerable[string] = cast[IEnumerable[string]](objEnum)
     let optList List[string?]? = ys
     let nonNullOptList List[string?] = cast[List[string?]](optList)
+    let keyed = xs.ToDictionary((s string) -> s, StringComparer.Ordinal)
     Console.Write(covEnum.Count().ToString() + "|")
     Console.Write(covRo.Count.ToString() + "|")
     Console.Write(covObj.Count().ToString() + "|")
@@ -102,7 +103,8 @@ func Main() {
     Console.Write(joined + "|")
     Console.Write(obList.Count.ToString() + "|")
     Console.Write(downcastEnum.Count().ToString() + "|")
-    Console.Write(nonNullOptList.Count.ToString())
+    Console.Write(nonNullOptList.Count.ToString() + "|")
+    Console.Write(keyed.Count.ToString())
 }`
         let dll = fixture.Compile(
             source,
@@ -111,7 +113,66 @@ func Main() {
             []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path)).ToArray()
         )
         IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
-        Assert.Equal(Encoding.UTF8.GetBytes("2|2|2|2|1|1|0|0|1|d,e|2|2|2"), fixture.RunBytes(dll))
+        Assert.Equal(Encoding.UTF8.GetBytes("2|2|2|2|1|1|0|0|1|d,e|2|2|2|2"), fixture.RunBytes(dll))
+    }
+
+    @Fact
+    func SwitchTupleNameMerge_DropsCrossPositionDuplicateNames() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        let refArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
+        const validSource = `import System
+func Pick(k int32) {
+    let v = switch k {
+        case 0: (x: 1, 2)
+        case 1: (3, x: 4)
+        default: (5, 6)
+    }
+    Console.Write("${v.Item1},${v.Item2}")
+}
+Pick(0)
+Console.Write("|")
+Pick(1)
+Console.Write("|")
+Pick(2)
+`
+        let dll = fixture.Compile(validSource, "TupleMergeOk4321", executable: true, refArgs)
+        IlVerifier.Verify(dll, runtimeReferences)
+        Assert.Equal(Encoding.UTF8.GetBytes("1,2|3,4|5,6"), fixture.RunBytes(dll))
+
+        const rejectedSource = `func Pick(k int32) {
+    let v = switch k {
+        case 0: (x: 1, 2)
+        case 1: (3, x: 4)
+        default: (5, 6)
+    }
+    let bad = v.x
+}
+`
+        let (code, output) = fixture.TryCompile(rejectedSource, "TupleMergeReject4321", executable: false, refArgs)
+        Assert.NotEqual(0, code)
+        Assert.Contains("GS0158", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("widen", "func Widen[T](pair (int32, T)) System.ValueTuple[int64, T] -> pair", "pair")
+    @InlineData("platform-check", "func Narrow[T](v T) System.ValueTuple[string, T] -> Ob.ObPair(v)", "Ob.ObPair(v)")
+    func UnsupportedTupleToImportedValueTupleShortcuts_AreRejected(name string, decl string, expectedSnippet string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        let contract = fixture.CompileCSharp(ContractSource, "Contract4321")
+        let source = "import System\nimport Contract4321\n" + decl + "\n"
+        let (code, output) = fixture.TryCompile(
+            source,
+            "TupleShortcut4321_" + name,
+            executable: false,
+            []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path)).ToArray()
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0155:", output, StringComparison.Ordinal)
+        Assert.Contains(expectedSnippet, output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
     }
 
     shared {
@@ -127,17 +188,24 @@ namespace Contract4321
         public Box(T value) { Value = value; }
     }
 
+    public class Mixed<T> : List<string?>
+    {
+    }
+
     public static class Sinks
     {
         public static void TakeList(List<string> xs) { }
         public static void TakeNullableList(List<string?> xs) { }
         public static void TakeEnum(IEnumerable<string> xs) { }
+        public static IEnumerable<string?> NullableSeq() => new List<string?> { null };
     }
 
 #nullable disable
     public static class Ob
     {
         public static List<string> Strings() => new List<string> { "x", null };
+        public static Mixed<object> Mixed() => new Mixed<object> { null };
+        public static (string, T) ObPair<T>(T value) => (null, value);
     }
 }`
 
@@ -193,7 +261,10 @@ func Probe(
     pbN NativePrivBox[string?],
     nested List[List[string]],
     enumList IEnumerable[List[string]],
-    tupleList List[(string, int32)]
+    enumArr IEnumerable[[]string],
+    enumRect IEnumerable[[,]string],
+    tupleList List[(string, int32)],
+    pairIntStr (int32, string)
 ) {
 ` + body + "\n}\n"
 
@@ -284,6 +355,42 @@ func Probe(
                 "    let bad List[(string?, int32)] = tupleList",
                 "GS0155",
                 "tupleList"
+            }
+            yield []object{
+                "checked-downcast-nullable-enum-to-nonnull-list",
+                "    let bad = cast[List[string]](Sinks.NullableSeq())",
+                "GS0155",
+                "Sinks.NullableSeq()"
+            }
+            yield []object{
+                "checked-downcast-nullable-enum-to-nonnull-ilist",
+                "    let bad = cast[IList[string]](Sinks.NullableSeq())",
+                "GS0155",
+                "Sinks.NullableSeq()"
+            }
+            yield []object{
+                "platform-arg-preserves-declared-hierarchy-nullability",
+                "    let bad IEnumerable[string] = Ob.Mixed()",
+                "GS0155",
+                "Ob.Mixed()"
+            }
+            yield []object{
+                "covariant-over-invariant-array-mismatch",
+                "    let bad IEnumerable[[]string?] = enumArr",
+                "GS0155",
+                "enumArr"
+            }
+            yield []object{
+                "covariant-over-invariant-rect-array-mismatch",
+                "    let bad IEnumerable[[,]string?] = enumRect",
+                "GS0155",
+                "enumRect"
+            }
+            yield []object{
+                "string-join-slice-range-does-not-fall-back-to-params-object",
+                "    let bad = string.Join(\".\", sl, 0, 1)",
+                "GS0154",
+                "sl"
             }
         }
     }

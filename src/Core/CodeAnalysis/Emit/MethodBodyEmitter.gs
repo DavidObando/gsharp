@@ -856,24 +856,17 @@ internal partial class MethodBodyEmitter {
         }
 
         private func IsInterfaceTargetType(type TypeSymbol?) bool {
-            var type = type
-            if type is NullableTypeSymbol nullable {
-                type = nullable.UnderlyingType
-            }
-            return Conversion.IsInterfaceLikeType(type)
+            return Conversion.IsInterfaceLikeType(type?.StripToBareShape())
         }
 
         private func IsInterfaceSourceType(type TypeSymbol?) bool -> IsInterfaceTargetType(type)
 
         private func IsExplicitUnboxingSourceType(type TypeSymbol) bool {
-            var type = type
-            if type is NullableTypeSymbol nullable {
-                type = nullable.UnderlyingType
-            }
-            return type?.ClrType.IsSameAs(typeof(object)) == true || type?.ClrType.IsSameAs(
+            let bare = type.StripToBareShape()
+            return bare?.ClrType.IsSameAs(typeof(object)) == true || bare?.ClrType.IsSameAs(
                 typeof(ValueType)
             ) == true ||
-                type?.ClrType.IsSameAs(typeof(Enum)) == true || IsInterfaceSourceType(type)
+                bare?.ClrType.IsSameAs(typeof(Enum)) == true || IsInterfaceSourceType(bare)
         }
 
         private func IsUnsignedClrType(t Type) bool -> t.IsSameAs(typeof(uint8)) || t.IsSameAs(typeof(uint16)) ||

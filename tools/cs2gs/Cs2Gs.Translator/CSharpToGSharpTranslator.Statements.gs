@@ -326,16 +326,19 @@ partial class CSharpToGSharpTranslator {
                     this.StoresObliviousContainerElements(containerLocal) {
                     // Issue #5537: an inferred local that is also assigned an imported
                     // oblivious container states the nullable positions of its storage.
-                    let storedType ITypeSymbol = this.context.GetTypeInfo(declarator.Initializer!!.Value).Type ??
-                        containerLocal.Type.WithNullableAnnotation(
-                        Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-                    )
+                    let storedType ITypeSymbol = (
+                        this.context.GetTypeInfo(declarator.Initializer!!.Value).Type ?? containerLocal.Type
+                    ).WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated)
                     type = this.PromoteObliviousContainerStorage(
                         this.typeMapper.MapExplicitType(storedType, this.context, declaration!!.Type.GetLocation()),
                         containerLocal
                     )
                     // The outer nullability keeps the existing inferred-local decision.
-                    if this.InferredLocalDeclarationIsNullable(containerLocal) {
+                    if this.InferredLocalDeclarationIsNullable(containerLocal) &&
+                        !(
+                        Unparenthesize(declarator.Initializer!!.Value) is CastExpressionSyntax &&
+                            !this.IsLocalReassigned(containerLocal)
+                    ) {
                         type = MakeNullable(type)
                     }
                 } else if initializer != nil && this.context.GetDeclaredSymbol(
@@ -6988,15 +6991,17 @@ partial class CSharpToGSharpTranslator {
             // Mirrors CoerceSwitchArmValue's reference rule for switch
             // arms; each arm is coerced independently.
             if resultType?.IsReferenceType == true && resultType.TypeKind != TypeKind.Error {
+                let effectiveResultType = this.GetManagedReferenceArrayProjectedExpressionType(conditional) ??
+                    resultType
                 if trueType?.IsReferenceType == true &&
                     trueType.TypeKind != TypeKind.Error &&
                     !SymbolEqualityComparer.Default.Equals(trueType, resultType) {
-                    whenTrue = this.CoerceReferenceValueTo(conditional.WhenTrue, whenTrue, resultType)
+                    whenTrue = this.CoerceReferenceValueTo(conditional.WhenTrue, whenTrue, effectiveResultType)
                 }
                 if falseType?.IsReferenceType == true &&
                     falseType.TypeKind != TypeKind.Error &&
                     !SymbolEqualityComparer.Default.Equals(falseType, resultType) {
-                    whenFalse = this.CoerceReferenceValueTo(conditional.WhenFalse, whenFalse, resultType)
+                    whenFalse = this.CoerceReferenceValueTo(conditional.WhenFalse, whenFalse, effectiveResultType)
                 }
             }
             // A `null` arm (`cond ? value : null`) carries no type of its own, so
@@ -7009,9 +7014,16 @@ partial class CSharpToGSharpTranslator {
             // one. Restricted to reference-type results (a `Nullable<V>` value
             // result is handled by C#'s own lifting / numeric paths above).
             if CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(resultType) {
-                let nullableResult GTypeReference? = MakeNullable(
-                    this.typeMapper.Map(resultType, this.context, conditional.GetLocation())
+                var mappedResult GTypeReference? = this.typeMapper.Map(
+                    resultType,
+                    this.context,
+                    conditional.GetLocation()
                 )
+                let sinkPositions = this.SinkNullablePositions(conditional, resultType)
+                if sinkPositions.Count > 0 {
+                    mappedResult = PromoteNestedPositions(mappedResult, resultType, sinkPositions, "")
+                }
+                let nullableResult GTypeReference? = MakeNullable(mappedResult)
                 if !(whenTrue is DefaultValueExpression) && IsNullLiteral(conditional.WhenTrue) {
                     whenTrue = DefaultValueExpression(nullableResult)
                 }

@@ -718,7 +718,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     private func ReportMissingMember(
         location TextLocation,
         descriptor DiagnosticDescriptor,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let pushed = PushPremiseIf(MissingMembersCanFollow, PrefixPremise.RestOfType)
         Report(location, descriptor, descriptor.Severity, messageArguments)
@@ -755,7 +755,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         kind PrefixLookupKind,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let stack List[PrefixPremise]? = premises
         let premise PrefixPremise? = if stack == nil || stack.Count == 0 {
@@ -855,7 +855,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     private func ReportCallResolution(
         location TextLocation,
         descriptor DiagnosticDescriptor,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let stack List[PrefixPremise]? = premises
         let premise PrefixPremise? = if (stack == nil || stack.Count == 0) && PrefixBindingContext.Current != nil {
@@ -882,7 +882,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         descriptor DiagnosticDescriptor,
         fromType TypeSymbol,
         toType TypeSymbol,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let stack List[PrefixPremise]? = premises
         let pushed = (stack == nil || stack.Count == 0) &&

@@ -1127,17 +1127,14 @@ class Conversion {
                 (from is TupleTypeSymbol || to is TupleTypeSymbol) &&
                 !(from is TupleTypeSymbol && to is TupleTypeSymbol) &&
                 IsTupleTypeArgumentPair(annotatedFrom, annotatedTo) {
-                let fromElements = annotatedFrom.GetElementPositions()
-                let toElements = annotatedTo.GetElementPositions()
-                if fromElements.Length != toElements.Length {
-                    return Conversion.None
+                return if IsRepresentationPreservingTupleWidening(
+                    annotatedFrom.GetElementPositions(),
+                    annotatedTo.GetElementPositions()
+                ) {
+                    Conversion.Implicit
+                } else {
+                    Conversion.None
                 }
-                for var i = 0; i < fromElements.Length; i++ {
-                    if !Classify(fromElements[i], toElements[i]).IsImplicit {
-                        return Conversion.None
-                    }
-                }
-                return Conversion.Implicit
             }
             // ADR-0172: element names are metadata over the positional shape —
             // two tuples whose shapes agree (recursively ignoring names) denote
@@ -1430,7 +1427,7 @@ class Conversion {
                             Conversion.Implicit
                         }
                     }
-                    if allowExplicitReference && HasCheckedReferenceConversion(from, toNullable.UnderlyingType) {
+                    if allowExplicitReference && HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
                         return Conversion.Explicit
                     }
                 }
@@ -2262,7 +2259,7 @@ class Conversion {
                 nullableReferenceSource.UnderlyingType,
                 to
             ) &&
-                HasCheckedReferenceConversion(nullableReferenceSource, to) {
+                HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
                 return Conversion.Explicit
             }
             if from is NullableTypeSymbol fromNullableUpcastSrc &&
@@ -2341,7 +2338,7 @@ class Conversion {
                 ClrTypeUtilities.IsAssignableByName(to.ClrType, from.ClrType) {
                 return Conversion.Implicit
             }
-            if allowExplicitReference && HasCheckedReferenceConversion(from, to) {
+            if allowExplicitReference && HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
                 return Conversion.Explicit
             }
             if allowStructuralProjection && StructuralProjectionPlanner.CanProject(from, to) {
@@ -3114,7 +3111,7 @@ class Conversion {
             // is a class or interface (not a value type, pointer, or by-ref). User
             // value structs carry a null ClrType during binding and fall through.
             if type?.ClrType is {} clrBacking {
-                return !clrBacking.IsValueType && !clrBacking.IsPointer && !clrBacking.IsByRef
+                return !clrBacking.IsValueTypeSafe() && !clrBacking.IsPointer && !clrBacking.IsByRef
             }
             return false
         }
@@ -3169,12 +3166,12 @@ class Conversion {
             if from == nil || to == nil || !IsReferenceLikeTarget(from) || !IsReferenceLikeTarget(to) {
                 return false
             }
+            let contractFrom = UnwrapPlatformAndNullable(rawFrom)
+            let contractTo = UnwrapPlatformAndNullable(rawTo)
             if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(from, to) {
                 if !removesReferenceNullability {
                     return false
                 }
-                let contractFrom = UnwrapPlatformAndNullable(rawFrom)
-                let contractTo = UnwrapPlatformAndNullable(rawTo)
                 return contractFrom != nil &&
                     contractTo != nil &&
                     HaveIdenticalTypeArgumentContracts(contractFrom, contractTo)
@@ -3185,45 +3182,34 @@ class Conversion {
             if IsCovariantArrayUpcast(from, to) {
                 return true
             }
+            // Issue #3843: the UPCAST direction of the same checked reference
+            // conversion, reached only when the source is reference-nullable and
+            // the target is not — `cast[Node](blockOrNil)`, the G# rendering of
+            // C# `(Node)node.Body`. Preserve inner nullability contracts on the
+            // probe so nullable-container upcasts cannot narrow inner arguments.
+            if removesReferenceNullability &&
+                IsNominalReferenceShape(from) &&
+                IsNominalReferenceShape(to) &&
+                contractFrom != nil &&
+                contractTo != nil &&
+                ClassifyCore(
+                contractFrom,
+                contractTo,
+                allowStructuralProjection: false,
+                allowExplicitReference: false
+            ).IsImplicit {
+                return true
+            }
+            // Issue #4321: reject downcasts and interface cross-casts whose target
+            // projects onto the source through a runtime-equivalent generic view
+            // with different inner nullability (`IEnumerable[string?]` -> `List[string]`).
+            if HasIncompatibleCheckedDowncastView(contractFrom, contractTo) {
+                return false
+            }
             // A checked downcast exists whenever the target widens back to the
             // source. Disable this same explicit-reference fallback during the
             // reverse probe so unrelated reference pairs cannot recurse forever.
             if ClassifyCore(to, from, allowStructuralProjection: false, allowExplicitReference: false).IsImplicit {
-                return true
-            }
-            // Issue #3843: the UPCAST direction of the same checked reference
-            // conversion, reached only when the source is reference-nullable and
-            // the target is not — `cast[Node](blockOrNil)`, the G# rendering of
-            // C# `(Node)node.Body`. The reverse probe above only admits the
-            // DOWNCAST direction (`Base? -> Derived`), and the identity case is
-            // already answered by `removesReferenceNullability` above, so a plain
-            // widening that also drops the `?` had no checked-conversion
-            // classification at all and reported GS0155. The runtime story is the
-            // same one ADR-0167 already guarantees for the other two directions:
-            // the value is a managed reference, `castclass`/no-op preserves nil,
-            // and a non-nil value of an incompatible runtime type still throws
-            // `InvalidCastException` — for a widening target the incompatible case
-            // is simply unreachable.
-            //
-            // BOTH SIDES MUST BE NOMINAL. This restriction is load-bearing, not
-            // decorative: "is `from -> to` implicit?" on its own also admits
-            // conversions that are not REFERENCE conversions at all — above all
-            // the issue #2850 structural-function -> named-delegate
-            // MATERIALISATION, which emits `newobj`, not `castclass`. Without the
-            // guard, `Do(Cancel(), nullableStructuralFunction)` — an IMPLICIT
-            // argument conversion with no cast written anywhere — stopped
-            // reporting GS0155 ("no conversion") and reported GS0156 ("an
-            // explicit conversion exists, are you missing a cast?"), because
-            // `Conversion.Classify(...).Exists` decides between those two
-            // regardless of whether the context permits an explicit conversion.
-            // Note this predicate is a TYPE-PAIR question consulted from implicit
-            // paths too, so "only reachable behind a written cast" is not a
-            // property the caller can supply — the shape restriction has to live
-            // here.
-            if removesReferenceNullability &&
-                IsNominalReferenceShape(from) &&
-                IsNominalReferenceShape(to) &&
-                ClassifyCore(from, to, allowStructuralProjection: false, allowExplicitReference: false).IsImplicit {
                 return true
             }
             if !(RequiresSymbolicTypeArgumentIdentity(from) || RequiresSymbolicTypeArgumentIdentity(to)) &&
@@ -3249,6 +3235,77 @@ class Conversion {
                 return !IsSealedReferenceType(from)
             }
             return false
+        }
+
+        private func HasIncompatibleCheckedDowncastView(contractFrom TypeSymbol?, contractTo TypeSymbol?) bool {
+            if contractFrom == nil || contractTo == nil {
+                return false
+            }
+            let views = List[ImmutableArray[TypeSymbol]]()
+            let _ = TryProjectTypeArgumentsToSupertype(
+                contractTo,
+                contractFrom,
+                out _,
+                out var sourceArguments,
+                includeAllPositions: true,
+                acceptProjection: (projected ImmutableArray[TypeSymbol]) -> {
+                    views.Add(projected)
+                    return false
+                }
+            )
+            if views.Count == 0 {
+                return false
+            }
+            for projected in views {
+                if projected.Length != sourceArguments.Length {
+                    continue
+                }
+                var viewCompatible = true
+                for var i = 0; i < projected.Length; i++ {
+                    if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(projected[i], sourceArguments[i]) &&
+                        !HaveIdenticalTypeArgumentContracts(projected[i], sourceArguments[i]) {
+                        viewCompatible = false
+                        break
+                    }
+                }
+                if viewCompatible {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func IsRepresentationPreservingTupleWidening(
+            fromElements ImmutableArray[TypeSymbol],
+            toElements ImmutableArray[TypeSymbol]
+        ) bool {
+            if fromElements.Length != toElements.Length {
+                return false
+            }
+            for var i = 0; i < fromElements.Length; i++ {
+                let fromElement = fromElements[i]
+                let toElement = toElements[i]
+                if object.ReferenceEquals(fromElement, toElement) {
+                    continue
+                }
+                if TupleTypeSymbol.TryGetTupleShape(fromElement, out var nestedFrom) &&
+                    TupleTypeSymbol.TryGetTupleShape(toElement, out var nestedTo) {
+                    if !IsRepresentationPreservingTupleWidening(nestedFrom, nestedTo) {
+                        return false
+                    }
+                    continue
+                }
+                if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fromElement, toElement) {
+                    return false
+                }
+                let elementConversion = Classify(fromElement, toElement)
+                if !elementConversion.IsImplicit ||
+                    elementConversion.RequiresPlatformNilCheck ||
+                    elementConversion.IsStructuralProjection {
+                    return false
+                }
+            }
+            return true
         }
 
         /// Issue #3685: reports whether a one-dimensional array/slice pair forms a
@@ -5239,9 +5296,7 @@ class Conversion {
                 return false
             }
             // Preserve nullability stated on imported base and interface type arguments.
-            if includeAllPositions &&
-                !AnyContainsPlatformType(positions) &&
-                MemberLookup.GetProjectionReceiverImportedType(from) is {} importedReceiver &&
+            if includeAllPositions && MemberLookup.GetProjectionReceiverImportedType(from) is {} importedReceiver &&
                 importedReceiver.ClrType is {} receiverClr {
                 for candidate in SupertypesOf(receiverClr).Prepend(receiverClr) {
                     if !candidate.IsGenericType || !ClrTypeUtilities.AreSame(
@@ -5632,6 +5687,17 @@ class Conversion {
                 toArguments = ImmutableArray.Create(toChannelElement)
                 return true
             }
+            if (from.StripToBareShape() is TupleTypeSymbol || to.StripToBareShape() is TupleTypeSymbol) &&
+                IsTupleTypeArgumentPair(from, to) {
+                let tupleFrom = from.GetElementPositions()
+                let tupleTo = to.GetElementPositions()
+                if tupleFrom.Length == 0 || tupleFrom.Length != tupleTo.Length {
+                    return false
+                }
+                fromArguments = tupleFrom
+                toArguments = tupleTo
+                return true
+            }
             if from is InterfaceSymbol fromInterface && to is InterfaceSymbol toInterface && object.ReferenceEquals(
                 fromInterface.Definition ?? fromInterface,
                 toInterface.Definition ?? toInterface
@@ -5707,17 +5773,43 @@ class Conversion {
             }
             let bareSource = source.StripToBareShape()
             let bareTarget = target.StripToBareShape()
-            if OneDimensionalArrayElement(bareSource) != nil &&
+            let isMatching1DArray = OneDimensionalArrayElement(bareSource) != nil &&
                 OneDimensionalArrayElement(bareTarget) != nil &&
-                !IsRejectedFixedArrayShapeMismatch(bareSource, bareTarget) {
+                !IsRejectedFixedArrayShapeMismatch(bareSource, bareTarget)
+            let isMatchingRectArray = bareSource is RectangularArrayTypeSymbol srcRect &&
+                bareTarget is RectangularArrayTypeSymbol dstRect &&
+                srcRect.Rank == dstRect.Rank
+            if isMatching1DArray || isMatchingRectArray {
                 let sourcePositions = source.GetElementPositions()
                 let targetPositions = target.GetElementPositions()
-                return sourcePositions.Length == 1 &&
-                    targetPositions.Length == 1 &&
+                let sourceElem = if sourcePositions.Length == 1 {
+                    sourcePositions[0]
+                } else if isMatching1DArray {
+                    OneDimensionalArrayElement(bareSource)
+                } else {
+                    default(TypeSymbol?)
+                }
+                let targetElem = if targetPositions.Length == 1 {
+                    targetPositions[0]
+                } else if isMatching1DArray {
+                    OneDimensionalArrayElement(bareTarget)
+                } else {
+                    default(TypeSymbol?)
+                }
+                if sourceElem == nil || targetElem == nil {
+                    return false
+                }
+                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceElem, targetElem) {
+                    let relation = RelatePlatformArguments(sourceElem, targetElem)
+                    return relation is PlatformArgumentRelation.Same or PlatformArgumentRelation.Widening
+                }
+                let elementNullabilityCompatible = sourceElem.ReferenceNullability == targetElem.ReferenceNullability ||
                     (
-                    HaveIdenticalTypeArgumentContracts(sourcePositions[0], targetPositions[0]) ||
-                        IsVarianceArgumentCompatible(sourcePositions[0], targetPositions[0], allowPlatformNilCheck)
+                    sourceElem.ReferenceNullability == ReferenceNullabilityKind.Platform &&
+                        targetElem.ReferenceNullability == ReferenceNullabilityKind.Nullable
                 )
+                return elementNullabilityCompatible &&
+                    IsVarianceArgumentCompatible(sourceElem, targetElem, allowPlatformNilCheck)
             }
             // Classification already related nested arguments; only the nominal proof is added for this pair.
             let conversion = Classify(source, target)
@@ -6826,18 +6918,9 @@ class Conversion {
                 out var toElements
             ) {
                 identical = AreCrossContextIdenticalTupleElements(fromElements, toElements)
-                if !identical && fromElements.Length == toElements.Length {
-                    var allImplicit = true
-                    for var i = 0; i < fromElements.Length; i++ {
-                        if !Classify(fromElements[i], toElements[i]).IsImplicit {
-                            allImplicit = false
-                            break
-                        }
-                    }
-                    if allImplicit {
-                        conversion = Conversion.Implicit
-                        return true
-                    }
+                if !identical && IsRepresentationPreservingTupleWidening(fromElements, toElements) {
+                    conversion = Conversion.Implicit
+                    return true
                 }
             } else {
                 return false
