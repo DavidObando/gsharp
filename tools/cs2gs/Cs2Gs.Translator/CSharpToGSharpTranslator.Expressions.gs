@@ -11841,7 +11841,7 @@ partial class CSharpToGSharpTranslator {
 
         private func InferredContainerCastIsExplicitlyNonNull(
             local ILocalSymbol,
-            initializer ExpressionSyntax
+            initializer Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
         ) bool -> Unparenthesize(initializer) is CastExpressionSyntax castExpr &&
             castExpr.Type is not NullableTypeSyntax &&
             !IsNullOrSuppressedNull(castExpr.Expression) &&
