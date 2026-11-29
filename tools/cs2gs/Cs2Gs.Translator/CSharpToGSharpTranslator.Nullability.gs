@@ -4662,6 +4662,13 @@ partial class CSharpToGSharpTranslator {
                     yield implementation
                 }
             }
+
+            private func IsInferredVarLocal(symbol ISymbol) bool -> symbol is ILocalSymbol &&
+                symbol.DeclaringSyntaxReferences.Any(
+                (reference SyntaxReference) -> reference.GetSyntax() is VariableDeclaratorSyntax{
+                    Parent: VariableDeclarationSyntax{Type: {IsVar: true}}
+                }
+            )
         }
 
         // Issue #5964: diagnose a downstream task-envelope return that requires
@@ -4768,7 +4775,13 @@ partial class CSharpToGSharpTranslator {
                     "'${FormatContractSymbolName(entry.Contract)}' in '${entry.ProducerName}'"
                 )
             )
-            let remedy = if isProperty {
+            let hasAsyncProducer = ordered.Any(
+                (entry(Contract ISymbol, ProducerName string)) -> entry.Contract is IMethodSymbol{IsAsync: true}
+            )
+            let remedy = if hasAsyncProducer {
+                "An async producer method lowers to a non-nullable synthesized Task envelope. " +
+                    "Return a non-null Task in the consumer, or replace the async producer signature with a non-async nullable Task contract."
+            } else if isProperty {
                 "Annotate the owning producer declaration(s) with a nullable property type."
             } else {
                 "Annotate the owning producer declaration(s) with [return: MaybeNull] or a nullable return type."
@@ -4828,34 +4841,54 @@ partial class CSharpToGSharpTranslator {
 
         private func CrossProjectSourceContractBlocksNullableEnvelope(owner CSharpCompilation, source ISymbol) bool {
             let sourceType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(source)
-            if sourceType == nil || !IsTaskReferenceEnvelope(sourceType) {
-                return false
-            }
-            if sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+            return IsTaskReferenceEnvelope(sourceType) && !this.ProducerMemberEmitsNullableReference(owner, source)
+        }
+
+        // Answers whether `owner` actually emits `source`'s top-level reference
+        // type as nullable (`T?`), keeping eligibility and nullability distinct
+        // and accounting for `async func` lowering of Task envelopes (#5964).
+        private func ProducerMemberEmitsNullableReference(owner CSharpCompilation, source ISymbol) bool {
+            let sourceType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(source)
+            if sourceType == nil || !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(sourceType) {
                 return false
             }
             if source is IMethodSymbol sourceMethod {
+                if sourceMethod.IsAsync && IsTaskReferenceEnvelope(sourceType) {
+                    return false
+                }
+                if sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return true
+                }
                 if ObliviousNullabilityAnalyzer.ReturnContractIsNullable(owner, sourceMethod) {
-                    return false
+                    return true
                 }
-                if !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(sourceMethod) &&
+                return !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(sourceMethod) &&
                     sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
-                    ObliviousNullabilityAnalyzer.IsTainted(owner, sourceMethod) {
-                    return false
-                }
-                return true
+                    ObliviousNullabilityAnalyzer.IsTainted(owner, sourceMethod)
             }
             if source is IPropertySymbol sourceProperty {
+                if sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return true
+                }
                 if ObliviousNullabilityAnalyzer.ValueContractIsPromoted(owner, sourceProperty) ||
                     ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(sourceProperty) ||
                     this.DeclaringCompilationPromotes(owner, sourceProperty) {
-                    return false
+                    return true
                 }
-                if sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
-                    ObliviousNullabilityAnalyzer.IsTainted(owner, sourceProperty) {
-                    return false
+                return sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                    ObliviousNullabilityAnalyzer.IsTainted(owner, sourceProperty)
+            }
+            if source is IFieldSymbol sourceField {
+                if sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return true
                 }
-                return true
+                if ObliviousNullabilityAnalyzer.ValueContractIsPromoted(owner, sourceField) ||
+                    ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(sourceField) ||
+                    this.DeclaringCompilationPromotes(owner, sourceField) {
+                    return true
+                }
+                return sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                    ObliviousNullabilityAnalyzer.IsTainted(owner, sourceField)
             }
             return false
         }
@@ -4875,11 +4908,16 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             let model = this.context.SemanticModel
-            let visited = HashSet[ISymbol](SymbolEqualityComparer.Default){symbol.OriginalDefinition}
+            let activeSymbols = HashSet[ISymbol](SymbolEqualityComparer.Default){symbol.OriginalDefinition}
             for expression in returnExpressions {
-                if this.ExpressionEnvelopeMayBeNull(expression, model, visited) {
+                if this.ExpressionEnvelopeMayBeNull(expression, model, activeSymbols) {
                     return true
                 }
+            }
+            if symbol is IPropertySymbol rootProperty &&
+                rootProperty.SetMethod != nil &&
+                this.MemberReceivesNullableAssignmentInContainingType(rootProperty.OriginalDefinition, activeSymbols) {
+                return true
             }
             return false
         }
@@ -5003,236 +5041,295 @@ partial class CSharpToGSharpTranslator {
             if operation.Syntax is ExpressionSyntax syntax && this.IsProvenNonNullLeafRead(syntax, model) {
                 return false
             }
-            if ObliviousNullabilityAnalyzer.IsDirectlyNullable(operation, model, respectNullGuards: true) {
-                return true
-            }
-            return switch operation {
-                case invocation is IInvocationOperation: this.MethodSymbolReturnsNullableEnvelope(
-                    invocation.TargetMethod,
-                    visitedSymbols
-                )
-                case propertyReference is IPropertyReferenceOperation: this.PropertyOrIndexerReturnsNullableEnvelope(
-                    propertyReference.Property,
-                    visitedSymbols
-                )
-                case fieldReference is IFieldReferenceOperation: this.StorageSymbolReceivesNullableEnvelope(
-                    fieldReference.Field,
-                    visitedSymbols
-                )
-                case localReference is ILocalReferenceOperation: this.StorageSymbolReceivesNullableEnvelope(
-                    localReference.Local,
-                    visitedSymbols
-                )
-                case parameterReference is IParameterReferenceOperation: this.StorageSymbolReceivesNullableEnvelope(
-                    parameterReference.Parameter,
-                    visitedSymbols
-                )
-                default: false
+            switch operation {
+                case invocation is IInvocationOperation {
+                    return this.MethodSymbolReturnsNullableEnvelope(invocation.TargetMethod, visitedSymbols)
+                }
+                case propertyReference is IPropertyReferenceOperation {
+                    return this.PropertyOrIndexerReturnsNullableEnvelope(propertyReference.Property, visitedSymbols)
+                }
+                case fieldReference is IFieldReferenceOperation {
+                    return this.StorageSymbolReceivesNullableEnvelope(fieldReference.Field, visitedSymbols)
+                }
+                case localReference is ILocalReferenceOperation {
+                    return this.StorageSymbolReceivesNullableEnvelope(localReference.Local, visitedSymbols)
+                }
+                case parameterReference is IParameterReferenceOperation {
+                    return this.StorageSymbolReceivesNullableEnvelope(parameterReference.Parameter, visitedSymbols)
+                }
+                default {
+                    return ObliviousNullabilityAnalyzer.IsDirectlyNullable(operation, model, respectNullGuards: true)
+                }
             }
         }
 
         private func IsProvenNonNullLeafRead(expression ExpressionSyntax, model SemanticModel) bool {
-            if model.GetTypeInfo(expression).Nullability.FlowState == Microsoft.CodeAnalysis.NullableFlowState.NotNull {
-                return true
-            }
             if ObliviousNullabilityAnalyzer.IsNullGuardDominatedRead(expression, model) {
                 return true
             }
             return model.SyntaxTree == this.context.SemanticModel.SyntaxTree &&
                 (this.state.CurrentBodyScope == nil || this.state.CurrentBodyScope?.SyntaxTree == model.SyntaxTree) &&
-                this.IsGSharpFlowNarrowedLocal(expression, requireRoslynFlowNotNull: false)
+                this.IsGSharpFlowNarrowedLocal(
+                expression,
+                requireRoslynFlowNotNull: false,
+                requireRuntimeNonNullProof: true
+            )
         }
 
-        private func MethodSymbolReturnsNullableEnvelope(method IMethodSymbol, visitedSymbols HashSet[ISymbol]?) bool {
-            if method.IsAsync {
-                return false
-            }
-            if method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                ObliviousNullabilityAnalyzer.ReturnContractIsNullable(this.context.Compilation, method) {
-                return true
-            }
-            if !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(method) && this.ShouldPromoteToNullableReference(
-                method
-            ) {
-                return true
-            }
-            if !ObliviousNullabilityAnalyzer.TryGetSourceMember(
+        private func MethodSymbolReturnsNullableEnvelope(method IMethodSymbol, activeSymbols HashSet[ISymbol]?) bool {
+            if ObliviousNullabilityAnalyzer.TryGetSourceMember(
                 this.context.Compilation,
                 method.OriginalDefinition,
                 out var owner,
                 out var source
-            ) ||
-                !object.ReferenceEquals(owner, this.context.Compilation) ||
-                source is not IMethodSymbol sourceMethod ||
-                sourceMethod.IsAsync {
-                return false
-            }
-            let visited = visitedSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
-            if !visited.Add(sourceMethod) {
-                return false
-            }
-            for part in EnumerateMethodParts(sourceMethod) {
-                for reference in part.DeclaringSyntaxReferences {
-                    let syntax = reference.GetSyntax()
-                    using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, part)
-                    if modelScope == nil {
-                        continue
+            ) &&
+                source is IMethodSymbol sourceMethod {
+                if !object.ReferenceEquals(owner, this.context.Compilation) {
+                    if sourceMethod.ReturnType is ITypeParameterSymbol &&
+                        method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                        return true
                     }
-                    let owningModel = this.context.SemanticModel
-                    let returned IEnumerable[ExpressionSyntax]? = switch syntax {
-                        case decl is MethodDeclarationSyntax when !IsIteratorBody(decl, owner!!):
-                        EnumerateOwnReturnExpressions(decl.ExpressionBody?.Expression, decl.Body)
-                        case localDecl is LocalFunctionStatementSyntax: EnumerateOwnReturnExpressions(
-                            localDecl.ExpressionBody?.Expression,
-                            localDecl.Body
-                        )
-                        case convDecl is ConversionOperatorDeclarationSyntax: EnumerateOwnReturnExpressions(
-                            convDecl.ExpressionBody?.Expression,
-                            convDecl.Body
-                        )
-                        case opDecl is OperatorDeclarationSyntax: EnumerateOwnReturnExpressions(
-                            opDecl.ExpressionBody?.Expression,
-                            opDecl.Body
-                        )
-                        default: default(IEnumerable[ExpressionSyntax]?)
-                    }
-                    if returned == nil {
-                        continue
-                    }
-                    for expr in returned {
-                        if this.ExpressionEnvelopeMayBeNull(expr, owningModel, visited) {
-                            return true
+                    return this.ProducerMemberEmitsNullableReference(owner!!, sourceMethod)
+                }
+                if sourceMethod.IsAsync && IsTaskReferenceEnvelope(sourceMethod.ReturnType) {
+                    return false
+                }
+                if method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                    ObliviousNullabilityAnalyzer.ReturnContractIsNullable(this.context.Compilation, method) {
+                    return true
+                }
+                if !sourceMethod.IsAsync && !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(sourceMethod) &&
+                    this.ShouldPromoteToNullableReference(sourceMethod) {
+                    return true
+                }
+                if sourceMethod.IsAsync {
+                    return false
+                }
+                let active = activeSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
+                if !active.Add(sourceMethod) {
+                    return false
+                }
+                try {
+                    for part in EnumerateMethodParts(sourceMethod) {
+                        for reference in part.DeclaringSyntaxReferences {
+                            let syntax = reference.GetSyntax()
+                            using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, part)
+                            if modelScope == nil {
+                                continue
+                            }
+                            let owningModel = this.context.SemanticModel
+                            let returned IEnumerable[ExpressionSyntax]? = switch syntax {
+                                case decl is MethodDeclarationSyntax when !IsIteratorBody(decl, owner!!):
+                                EnumerateOwnReturnExpressions(decl.ExpressionBody?.Expression, decl.Body)
+                                case localDecl is LocalFunctionStatementSyntax: EnumerateOwnReturnExpressions(
+                                    localDecl.ExpressionBody?.Expression,
+                                    localDecl.Body
+                                )
+                                case convDecl is ConversionOperatorDeclarationSyntax: EnumerateOwnReturnExpressions(
+                                    convDecl.ExpressionBody?.Expression,
+                                    convDecl.Body
+                                )
+                                case opDecl is OperatorDeclarationSyntax: EnumerateOwnReturnExpressions(
+                                    opDecl.ExpressionBody?.Expression,
+                                    opDecl.Body
+                                )
+                                default: default(IEnumerable[ExpressionSyntax]?)
+                            }
+                            if returned == nil {
+                                continue
+                            }
+                            for expr in returned {
+                                if this.ExpressionEnvelopeMayBeNull(expr, owningModel, active) {
+                                    return true
+                                }
+                            }
                         }
                     }
+                    return false
+                } finally {
+                    active.Remove(sourceMethod)
                 }
             }
-            return false
+            if method.IsAsync && IsTaskReferenceEnvelope(method.ReturnType) {
+                return false
+            }
+            return method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                ObliviousNullabilityAnalyzer.ReturnContractIsNullable(this.context.Compilation, method) ||
+                ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(method, this.context.Compilation)
         }
 
         private func PropertyOrIndexerReturnsNullableEnvelope(
             property IPropertySymbol,
-            visitedSymbols HashSet[ISymbol]?
+            activeSymbols HashSet[ISymbol]?
         ) bool {
             let canonical = property.OriginalDefinition
-            if canonical.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                CarriesDirectMaybeNullContract(canonical) ||
-                ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, canonical) ||
-                ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(canonical) {
-                return true
-            }
-            if !ObliviousNullabilityAnalyzer.TryGetSourceMember(
+            if ObliviousNullabilityAnalyzer.TryGetSourceMember(
                 this.context.Compilation,
                 canonical,
                 out var owner,
                 out var source
-            ) ||
-                source is not IPropertySymbol sourceProperty {
-                return false
-            }
-            if !object.ReferenceEquals(owner, this.context.Compilation) {
-                return !this.CrossProjectSourceContractBlocksNullableEnvelope(owner!!, sourceProperty)
-            }
-            let visited = visitedSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
-            if !visited.Add(sourceProperty) {
-                return false
-            }
-            for part in EnumeratePropertyParts(sourceProperty) {
-                for reference in part.DeclaringSyntaxReferences {
-                    let syntax = reference.GetSyntax()
-                    using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, part)
-                    if modelScope == nil {
-                        continue
-                    }
-                    let owningModel = this.context.SemanticModel
-                    let returned IEnumerable[ExpressionSyntax]? = switch syntax {
-                        case propDecl is PropertyDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
-                            propDecl.ExpressionBody?.Expression,
-                            propDecl.AccessorList,
-                            propDecl.Initializer
-                        )
-                        case indexerDecl is IndexerDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
-                            indexerDecl.ExpressionBody?.Expression,
-                            indexerDecl.AccessorList,
-                            nil
-                        )
-                        default: default(IEnumerable[ExpressionSyntax]?)
-                    }
-                    if returned == nil {
-                        continue
-                    }
-                    for expr in returned {
-                        if this.ExpressionEnvelopeMayBeNull(expr, owningModel, visited) {
-                            return true
-                        }
-                    }
-                }
-            }
-            return sourceProperty.SetMethod != nil && this.MemberReceivesNullableAssignmentInContainingType(
-                sourceProperty,
-                visited
-            )
-        }
-
-        private func StorageSymbolReceivesNullableEnvelope(storage ISymbol, visitedSymbols HashSet[ISymbol]?) bool {
-            let canonical = storage.OriginalDefinition
-            let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(canonical)
-            if declaredType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, canonical) ||
-                ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(canonical) {
-                return true
-            }
-            let visited = visitedSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
-            if !visited.Add(canonical) {
-                return false
-            }
-            if canonical is IFieldSymbol field {
-                for reference in field.DeclaringSyntaxReferences {
-                    let syntax = reference.GetSyntax()
-                    using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, field)
-                    if modelScope != nil &&
-                        syntax is VariableDeclaratorSyntax{Initializer: {} initializer} &&
-                        this.ExpressionEnvelopeMayBeNull(initializer.Value, this.context.SemanticModel, visited) {
+            ) &&
+                source is IPropertySymbol sourceProperty {
+                if !object.ReferenceEquals(owner, this.context.Compilation) {
+                    if sourceProperty.Type is ITypeParameterSymbol &&
+                        property.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
                         return true
                     }
+                    return this.ProducerMemberEmitsNullableReference(owner!!, sourceProperty)
                 }
-                return this.MemberReceivesNullableAssignmentInContainingType(field, visited)
+                if property.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                    canonical.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                    CarriesDirectMaybeNullContract(canonical) ||
+                    ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, canonical) ||
+                    ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(canonical) {
+                    return true
+                }
+                let active = activeSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
+                if !active.Add(sourceProperty) {
+                    return false
+                }
+                try {
+                    for part in EnumeratePropertyParts(sourceProperty) {
+                        for reference in part.DeclaringSyntaxReferences {
+                            let syntax = reference.GetSyntax()
+                            using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, part)
+                            if modelScope == nil {
+                                continue
+                            }
+                            let owningModel = this.context.SemanticModel
+                            let returned IEnumerable[ExpressionSyntax]? = switch syntax {
+                                case propDecl is PropertyDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
+                                    propDecl.ExpressionBody?.Expression,
+                                    propDecl.AccessorList,
+                                    propDecl.Initializer
+                                )
+                                case indexerDecl is IndexerDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
+                                    indexerDecl.ExpressionBody?.Expression,
+                                    indexerDecl.AccessorList,
+                                    nil
+                                )
+                                default: default(IEnumerable[ExpressionSyntax]?)
+                            }
+                            if returned == nil {
+                                continue
+                            }
+                            for expr in returned {
+                                if this.ExpressionEnvelopeMayBeNull(expr, owningModel, active) {
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                    return sourceProperty.SetMethod != nil && this.MemberReceivesNullableAssignmentInContainingType(
+                        sourceProperty,
+                        active
+                    )
+                } finally {
+                    active.Remove(sourceProperty)
+                }
             }
-            let scope_ = this.GetNullabilityScope(canonical)
-            if scope_ == nil {
+            return property.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(property, this.context.Compilation)
+        }
+
+        private func StorageSymbolReceivesNullableEnvelope(storage ISymbol, activeSymbols HashSet[ISymbol]?) bool {
+            let canonical = storage.OriginalDefinition
+            if canonical is IFieldSymbol && ObliviousNullabilityAnalyzer.TryGetSourceMember(
+                this.context.Compilation,
+                canonical,
+                out var owner,
+                out var source
+            ) &&
+                !object.ReferenceEquals(owner, this.context.Compilation) {
+                if source != nil && ObliviousNullabilityAnalyzer.SymbolDeclaredType(source) is ITypeParameterSymbol &&
+                    ObliviousNullabilityAnalyzer.SymbolDeclaredType(storage)
+                    ?.NullableAnnotation == Microsoft
+                    .CodeAnalysis
+                    .NullableAnnotation
+                    .Annotated {
+                    return true
+                }
+                return source != nil && this.ProducerMemberEmitsNullableReference(owner!!, source)
+            }
+            let constructedType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(storage)
+            let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(canonical)
+            let inferredVarLocal = IsInferredVarLocal(canonical)
+            if (
+                !inferredVarLocal &&
+                    (
+                    constructedType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                        declaredType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                )
+            ) ||
+                ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, canonical) ||
+                ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(canonical) ||
+                ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(storage, this.context.Compilation) {
+                return true
+            }
+            let active = activeSymbols ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
+            if !active.Add(canonical) {
                 return false
             }
-            using let scopeModel = this.context.UseSemanticModelForSymbol(scope_.SyntaxTree, canonical)
-            if scopeModel == nil {
-                return false
-            }
-            let owningModel = this.context.SemanticModel
-            for candidate in scope_.DescendantNodes() {
-                switch candidate {
-                    case declarator is VariableDeclaratorSyntax when declarator.Initializer != nil &&
-                        SymbolEqualityComparer.Default.Equals(
-                        owningModel.GetDeclaredSymbol(declarator)?.OriginalDefinition,
-                        canonical
-                    ) {
-                        if this.ExpressionEnvelopeMayBeNull(declarator.Initializer!!.Value, owningModel, visited) {
+            try {
+                if canonical is IFieldSymbol field {
+                    for reference in field.DeclaringSyntaxReferences {
+                        let syntax = reference.GetSyntax()
+                        using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, field)
+                        if modelScope != nil &&
+                            syntax is VariableDeclaratorSyntax{Initializer: {} initializer} &&
+                            this.ExpressionEnvelopeMayBeNull(initializer.Value, this.context.SemanticModel, active) {
                             return true
                         }
                     }
-                    case assignment is AssignmentExpressionSyntax when(
-                        assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
-                            SyntaxKind.CoalesceAssignmentExpression
-                        )
-                    ) &&
-                        SymbolEqualityComparer.Default.Equals(
-                        owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition,
-                        canonical
-                    ) {
-                        if this.ExpressionEnvelopeMayBeNull(assignment.Right, owningModel, visited) {
-                            return true
+                    return this.MemberReceivesNullableAssignmentInContainingType(field, active)
+                }
+                let scope_ = this.GetNullabilityScope(canonical)
+                if scope_ == nil {
+                    return false
+                }
+                let scopeOwner = this.context.SourceCompilation(canonical) ??
+                    (
+                    if canonical.ContainingSymbol != nil {
+                        this.context.SourceCompilation(canonical.ContainingSymbol)
+                    } else {
+                        default(CSharpCompilation?)
+                    }
+                )
+                if scopeOwner == nil || !scopeOwner.ContainsSyntaxTree(scope_.SyntaxTree) {
+                    return false
+                }
+                using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
+                let owningModel = this.context.SemanticModel
+                for candidate in scope_.DescendantNodes() {
+                    switch candidate {
+                        case declarator is VariableDeclaratorSyntax when declarator.Initializer != nil &&
+                            SymbolEqualityComparer.Default.Equals(
+                            owningModel.GetDeclaredSymbol(declarator)?.OriginalDefinition,
+                            canonical
+                        ) {
+                            if this.ExpressionEnvelopeMayBeNull(declarator.Initializer!!.Value, owningModel, active) {
+                                return true
+                            }
+                        }
+                        case assignment is AssignmentExpressionSyntax when(
+                            assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
+                                SyntaxKind.CoalesceAssignmentExpression
+                            )
+                        ) &&
+                            SymbolEqualityComparer.Default.Equals(
+                            owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition,
+                            canonical
+                        ) {
+                            if this.ExpressionEnvelopeMayBeNull(assignment.Right, owningModel, active) {
+                                return true
+                            }
                         }
                     }
                 }
+                return false
+            } finally {
+                active.Remove(canonical)
             }
-            return false
         }
 
         private func MemberReceivesNullableAssignmentInContainingType(member ISymbol, visited HashSet[ISymbol]) bool {

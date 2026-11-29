@@ -1684,6 +1684,256 @@ public sealed class PayloadNullPropertyImpl : ITaskPayloadProp
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_HandlesAsyncBaseRootWritesAllowNullForwardingRepeatedPathsAndNonTaskProducers() {
+        let librarySource = `
+#nullable enable
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface ITaskInt { Task<int> Read(); }
+    public interface ITaskProp { Task<int> Current { get; set; } }
+    public class AsyncAnnotatedBase
+    {
+        public virtual async Task<int>? Read()
+        {
+            await Task.Yield();
+            return 1;
+        }
+    }
+    public static class NonTaskHolder
+    {
+        public static object Value => Task.FromResult(1);
+        public static object Field = Task.FromResult(1);
+        public static object? NullableValue => null;
+    }
+    public sealed class GenericHolder<T>
+    {
+        public T Value { get; }
+        public GenericHolder(T value) { Value = value; }
+    }
+}`
+        let TranslateMultiFile = (consumerFiles[](Path string, Source string)) -> {
+            let libraryTree = CSharpSyntaxTree.ParseText(librarySource, path: "Library.cs")
+            let library = CSharpCompilation.Create(
+                "Library",
+                []SyntaxTree{libraryTree},
+                CSharpProjectLoader.RuntimeReferences(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            using let image = MemoryStream()
+            let emit = library.Emit(image)
+            Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
+            let consumer = CSharpProjectLoader.LoadInMemory(
+                consumerFiles,
+                CSharpProjectLoader
+                    .RuntimeReferences()
+                    .Append(MetadataReference.CreateFromImage(image.ToArray()))
+                    .ToArray(),
+                assemblyName: "Consumer",
+                outputKind: OutputKind.DynamicallyLinkedLibrary
+            )
+            Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
+            let compilations = []CSharpCompilation{library, consumer.Compilation}
+            let reported = List[TranslationDiagnostic]()
+            for document in consumer.Documents {
+                let context = TranslationContext(
+                    consumer.Compilation,
+                    document.SemanticModel,
+                    document.FilePath,
+                    compilations,
+                    compilations
+                )
+                CSharpToGSharpTranslator().TranslateDocument(document, context)
+                reported.AddRange(
+                    context.Diagnostics.Where(
+                        (
+                            d TranslationDiagnostic
+                        ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    )
+                )
+            }
+            return reported
+        }
+
+        let positiveFiles = [](Path string, Source string){("RootPropPart2.cs", `
+#nullable disable
+public partial class RootPropertyLaterNullImpl
+{
+    public void Clear() { Current = null; }
+}
+`), ("Consumer.cs", `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public sealed class SyncOverrideOfAnnotatedAsyncBase : AsyncAnnotatedBase
+{
+    public override Task<int> Read() => null;
+}
+public partial class RootPropertyLaterNullImpl : ITaskProp
+{
+    public Task<int> Current { get; set; } = Task.FromResult(1);
+}
+public sealed class RepeatedHelperCoalesceImpl : ITaskInt
+{
+    static Task<int> Empty() => null;
+    public Task<int> Read() => Empty() ?? Empty();
+}
+public sealed class RepeatedPropertyCoalesceImpl : ITaskInt
+{
+    static Task<int> Backing => null;
+    public Task<int> Read() => Backing ?? Backing;
+}
+public sealed class RepeatedStorageCoalesceAssignImpl : ITaskInt
+{
+    Task<int> _slot = null;
+    public Task<int> Read() => _slot ??= _slot;
+}
+public sealed class NullableNonTaskCastImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)NonTaskHolder.NullableValue;
+}
+#nullable enable
+public sealed class AllowNullHolder
+{
+    [AllowNull]
+    public Task<int> Backing { get; set; } = Task.FromResult(1);
+}
+public sealed class ForwardAllowNullPropertyImpl : ITaskInt
+{
+    readonly AllowNullHolder _holder = new();
+    public Task<int> Read() => _holder.Backing;
+}
+public sealed class ForwardAllowNullLocalImpl : ITaskInt
+{
+    readonly AllowNullHolder _holder = new();
+    public Task<int> Read()
+    {
+        var b = _holder.Backing;
+        return b;
+    }
+}
+public sealed class NullableGenericSlotImpl : ITaskInt
+{
+    readonly GenericHolder<Task<int>?> _holder = new(null);
+    public Task<int> Read() => _holder.Value;
+}
+`)}
+        let positive = TranslateMultiFile(positiveFiles)
+        Assert.NotEmpty(positive)
+        let asyncBaseDiag = Assert.Single(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("SyncOverrideOfAnnotatedAsyncBase.Read")
+        )
+        Assert.Contains("async producer method", asyncBaseDiag.Message!!, StringComparison.Ordinal)
+        Assert.DoesNotContain("[return: MaybeNull]", asyncBaseDiag.Message!!, StringComparison.Ordinal)
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("RootPropertyLaterNullImpl.Current")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("RepeatedHelperCoalesceImpl.Read"))
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("RepeatedPropertyCoalesceImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("RepeatedStorageCoalesceAssignImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("NullableNonTaskCastImpl.Read"))
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ForwardAllowNullPropertyImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("ForwardAllowNullLocalImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("NullableGenericSlotImpl.Read"))
+        Assert.Equal(9, positive.Count)
+        Assert.All(
+            positive,
+            (d TranslationDiagnostic) -> {
+                Assert.True(d.IsUnsupported)
+                Assert.Equal(CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId, d.DiagnosticId)
+                Assert.NotNull(d.Location)
+                Assert.Equal("Consumer.cs", d.Location!!.GetLineSpan().Path)
+            }
+        )
+
+        let cleanFiles = [](Path string, Source string){("CleanConsumer.cs", `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public sealed class AsyncOverrideOfAnnotatedAsyncBase : AsyncAnnotatedBase
+{
+    public override async Task<int> Read()
+    {
+        await Task.Yield();
+        return 2;
+    }
+}
+public sealed class RootPropertyNonNullWriteImpl : ITaskProp
+{
+    public Task<int> Current { get; set; } = Task.FromResult(1);
+    public void Update() { Current = Task.FromResult(2); }
+}
+public sealed class RepeatedHelperNonNullFallbackImpl : ITaskInt
+{
+    static Task<int> Empty() => null;
+    public Task<int> Read() => Empty() ?? Task.FromResult(1);
+}
+public sealed class CyclicHelperImpl : ITaskInt
+{
+    static Task<int> A() => B();
+    static Task<int> B() => A();
+    public Task<int> Read() => A();
+}
+public sealed class NonNullObjectPropertyCastImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)NonTaskHolder.Value;
+}
+public sealed class NonNullObjectFieldCastImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)NonTaskHolder.Field;
+}
+public sealed class NonNullGenericSlotImpl : ITaskInt
+{
+    readonly GenericHolder<Task<int>> _holder = new GenericHolder<Task<int>>(Task.FromResult(1));
+    public Task<int> Read() => _holder.Value;
+}
+#nullable enable
+public sealed class CleanAllowNullHolder
+{
+    [AllowNull]
+    public Task<int> Backing { get; set; } = Task.FromResult(1);
+}
+public sealed class GuardedAllowNullLocalImpl : ITaskInt
+{
+    readonly CleanAllowNullHolder _holder = new();
+    public Task<int> Read()
+    {
+        var b = _holder.Backing;
+        if (b != null)
+        {
+            return b;
+        }
+        return Task.FromResult(1);
+    }
+}
+public sealed class EnabledVarNonNullLocalImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var task = Task.FromResult(1);
+        return task;
+    }
+}
+`)}
+        Assert.Empty(TranslateMultiFile(cleanFiles))
+    }
+
+    @Fact
     async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
         let compiler = LiteralConstructionRuntimeParity.FindCompiler()
         let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))
@@ -2032,6 +2282,50 @@ class P { static void Main() { _ = new Value(); } }
                 .ToList()
             let assignNilDiag = Assert.Single(assignNilArtifacts)
             Assert.Contains("Value.Read", assignNilDiag.Diagnostic!!.Message, StringComparison.Ordinal)
+
+            let repeatedHelper = BuildCustomConsumerFixture("repeated-helper", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : Base, I
+{
+    static Task<int> Empty() => null;
+    public override Task<int> Read() => Empty() ?? Empty();
+}
+class P { static void Main() { _ = new Value(); } }
+`)
+            let repeatedHelperOut = Path.Combine(root, "out-repeated-helper")
+            let repeatedHelperRun = await RunDriver(repeatedHelper.CorpusRoot, repeatedHelperOut, "compile")
+            Assert.NotEqual(0, repeatedHelperRun.ExitCode)
+            let repeatedHelperConsumer = Assert.Single(
+                repeatedHelperRun.RunResult.Apps,
+                (a AppResult) -> a.AppId.EndsWith("/Consumer", StringComparison.Ordinal)
+            )
+            Assert.False(repeatedHelperConsumer.Succeeded)
+            Assert.Equal(
+                []string{"translate=failed", "compile=skipped"},
+                repeatedHelperConsumer.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status).ToArray()
+            )
+            let repeatedHelperArtifacts = Directory
+                .GetFiles(
+                Path.Combine(repeatedHelperRun.RunDir, MigrationPipeline.SanitizeAppId(repeatedHelperConsumer.AppId)),
+                "translate-*.json",
+                SearchOption.TopDirectoryOnly
+            )
+                .Select(
+                (p string) -> JsonSerializer.Deserialize[TriageArtifact](
+                    File.ReadAllText(p),
+                    TriageSerialization.Options
+                )
+            )
+                .Where(
+                (a TriageArtifact) -> a
+                    .Diagnostic
+                    ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+            let repeatedHelperDiag = Assert.Single(repeatedHelperArtifacts)
+            Assert.Contains("Value.Read", repeatedHelperDiag.Diagnostic!!.Message, StringComparison.Ordinal)
 
             let cleanControl = BuildCustomConsumerFixture("clean-control", `
 #nullable enable
