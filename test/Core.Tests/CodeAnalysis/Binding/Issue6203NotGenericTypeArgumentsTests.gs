@@ -37,6 +37,7 @@ open class Issue6203NotGenericTypeArgumentsTests {
     @InlineData("let h = Host.Solo[int32]()", "[int32]", "Solo") // a top-level generic `Solo[T]` is not a sibling
     @InlineData("let k = Host.Kind[int32](x)", "[int32]", "Kind") // a nested enum conversion
     @InlineData("let o = Owner.Leaf[int32, int32]()", "[int32, int32]", "Leaf") // `Owner[T].Leaf[U]` has another owner
+    @InlineData("let o = OpAlias[int32, int32]()", "[int32, int32]", "Op") // the alias does not denote `Op[T]`
     func TypeArgumentsOnANonGenericCalleeOrType_ReportGS0643(statement string, span string, name string) {
         AssertSingleError(
             statement,
@@ -84,6 +85,32 @@ open class Issue6203NotGenericTypeArgumentsTests {
         expectedCount int32
     ) {
         AssertSingleError(statement, "GS0148", span, WrongCountMessage(name, expectedCount, span))
+    }
+
+    @Theory
+    @InlineData("import Q\n\n")
+    @InlineData("")
+    func AnAliasOfANonGenericTypeOfAnotherPackage_ReportsGS0643(imports string) {
+        // In package R, `Op` with type arguments reaches only the alias of `Q.Op`, not `Q.Op[T]`.
+        let library = SyntaxTree.Parse(
+            SourceText.From("package Q\n\nclass Op {\n    init() {}\n}\n\nclass Op[T] {\n    init() {}\n}\n", "q.gs")
+        )
+        let statement = "let o = Op[int32, int32]()"
+        let source = "package R\n\n" + imports + "type Op = Q.Op\n\nfunc F() {\n    " + statement + "\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "r.gs"))
+        let error = Assert.Single(
+            Compilation([]SyntaxTree{library, tree}).GetDiagnostics().Where(
+                (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error
+            )
+        )
+        Assert.Equal("GS0643", error.Id)
+        Assert.Equal("r.gs", error.Location.FileName)
+        Assert.Equal(
+            source.IndexOf(statement, StringComparison.Ordinal) + statement.IndexOf("[", StringComparison.Ordinal),
+            error.Location.Span.Start
+        )
+        Assert.Equal("[int32, int32]", source.Substring(error.Location.Span.Start, error.Location.Span.Length))
+        Assert.Equal("'Op' is not generic and cannot be used with type arguments.", error.Message)
     }
 
     @Theory
@@ -168,6 +195,8 @@ class Op {
 class Op[T] {
     init() {}
 }
+
+type OpAlias = Op
 
 struct OpPt {
     var X int32

@@ -1647,34 +1647,42 @@ partial class BoundScope {
         return false
     }
 
-    /// Gets the lowest arity of a generic source type that has the name, the containing type and the
-    /// package of [`type`](paramref) (#6203). A construction of a non-generic type with type arguments
-    /// reports GS0148 against that generic type, as C# reports CS0305.
+    /// Gets the lowest arity of a generic source type that the name of a construction can also denote
+    /// (#6203). A construction of a non-generic type with type arguments reports GS0148 against that
+    /// generic type, as C# reports CS0305.
     /// @param type The non-generic type that the construction resolved to.
-    /// @param writtenName The type name that the construction uses. An alias name gives 0, because the
-    /// alias does not refer to the generic type.
+    /// @param writtenName The type name that the construction uses.
     /// @param excludedArity The number of type arguments that the construction gives.
-    /// @returns The arity, or 0 when no such generic type is visible.
+    /// @returns The arity, or 0 when the name denotes no generic type.
     internal func GetSameNamedGenericTypeArity(type TypeSymbol, writtenName string, excludedArity int32) int32 {
         let definition = TypeDefinition(type)
-        if !string.Equals(definition.Name, writtenName, StringComparison.Ordinal) {
+        let container = ContainingTypeDefinition(definition)
+        if container == nil {
+            // A top-level name can be an alias (`type Op = Q.Op`) that does not denote `Q.Op[T]`. Ask the
+            // lookup that binds the name, so a generic type counts only when the written name reaches it.
+            for var arity = 1; arity <= 16; arity++ {
+                if arity != excludedArity &&
+                    TryLookupTypeAlias(writtenName, arity, out var resolved) &&
+                    GetTypeAliasArity(TypeDefinition(resolved)) == arity {
+                    return arity
+                }
+            }
             return 0
         }
-        // Compare the containing type by identity, not by name: `Host.Inner` and `Host[T].Inner[U]`
-        // have the same dotted name but different containing types.
-        let container = ContainingTypeDefinition(definition)
+        // A nested type is reached through its containing type. Compare the containing type by identity,
+        // not by name: `Host.Inner` and `Host[T].Inner[U]` have the same dotted name.
         let packageName = TypePackageName(definition)
         var best = 0
         var scope_ BoundScope? = this
         while scope_ != nil {
-            if scope_.aliasCandidatesByLeafName.TryGetValue(definition.Name, out var bucket) {
+            if scope_.aliasCandidatesByLeafName.TryGetValue(writtenName, out var bucket) {
                 for var i = 0; i < bucket.Length; i++ {
                     let candidate = TypeDefinition(bucket[i].Value)
                     let arity = GetTypeAliasArity(candidate)
                     if arity == 0 || arity == excludedArity || (best != 0 && arity >= best) {
                         continue
                     }
-                    let sameName = string.Equals(candidate.Name, definition.Name, StringComparison.Ordinal)
+                    let sameName = string.Equals(candidate.Name, writtenName, StringComparison.Ordinal)
                     let sameOwner = object.ReferenceEquals(ContainingTypeDefinition(candidate), container)
                     let samePackage = string.Equals(TypePackageName(candidate), packageName, StringComparison.Ordinal)
                     if sameName && sameOwner && samePackage {
