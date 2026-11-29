@@ -4686,7 +4686,8 @@ partial class CSharpToGSharpTranslator {
                                 case literal is ILiteralOperation: literal.ConstantValue.HasValue &&
                                     literal.ConstantValue.Value == nil
                                 case defaultValue is IDefaultValueOperation: defaultValue.Type == nil ||
-                                    defaultValue.Type?.IsReferenceType == true
+                                    defaultValue.Type?.IsReferenceType == true ||
+                                    IsNullableValueType(defaultValue.Type)
                                 case conditional is IConditionalOperation: IsDefinitelyNullOperation(
                                     conditional.WhenTrue
                                 ) &&
@@ -5021,6 +5022,15 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
                 if conversion.OperatorMethod is {} operatorMethod {
+                    if operatorMethod.Parameters.Length == 1 &&
+                        !IsNullableValueType(operatorMethod.Parameters[0].Type) &&
+                        IsNullableValueType(conversion.Operand.Type) &&
+                        (
+                        ObliviousNullabilityAnalyzer.IsDirectlyNullable(conversion, model, respectNullGuards: true) ||
+                            this.OperationEnvelopeMayBeNull(conversion.Operand, model, state)
+                    ) {
+                        return true
+                    }
                     return this.MethodSymbolReturnsNullableEnvelope(operatorMethod, state)
                 }
                 if IsSuppressedNullableSyntax(conversion.Syntax) {
@@ -5066,7 +5076,14 @@ partial class CSharpToGSharpTranslator {
                     return literal.ConstantValue.HasValue && literal.ConstantValue.Value == nil
                 }
                 case defaultValue is IDefaultValueOperation {
-                    return defaultValue.Type == nil || defaultValue.Type?.IsReferenceType == true
+                    return defaultValue.Type == nil ||
+                        defaultValue.Type?.IsReferenceType == true ||
+                        IsNullableValueType(defaultValue.Type) ||
+                        (
+                        defaultValue.Type is ITypeParameterSymbol typeParam &&
+                            !typeParam.HasValueTypeConstraint &&
+                            !typeParam.HasUnmanagedTypeConstraint
+                    )
                 }
                 case IConditionalAccessOperation {
                     return true
@@ -5084,14 +5101,18 @@ partial class CSharpToGSharpTranslator {
             }
             switch operation {
                 case invocation is IInvocationOperation {
+                    // NotNullIfNotNull proves non-null return from a non-null argument,
+                    // never the converse; fall through to the method contract when the
+                    // argument may be null (#5964).
                     if invocation.Syntax is ExpressionSyntax invocationSyntax &&
                         ConditionalNotNullPostcondition.TryGetForwardedArgument(
                         invocationSyntax,
                         (node ExpressionSyntax) -> model.GetSymbolInfo(node).Symbol,
                         out var forwardedArgument
                     ) &&
-                        forwardedArgument != nil {
-                        return this.ExpressionEnvelopeMayBeNull(forwardedArgument, model, state)
+                        forwardedArgument != nil &&
+                        !this.ExpressionEnvelopeMayBeNull(forwardedArgument, model, state) {
+                        return false
                     }
                     return this.MethodSymbolReturnsNullableEnvelope(invocation.TargetMethod, state)
                 }
@@ -5107,9 +5128,118 @@ partial class CSharpToGSharpTranslator {
                 case parameterReference is IParameterReferenceOperation {
                     return this.StorageSymbolReceivesNullableEnvelope(parameterReference.Parameter, state)
                 }
+                case arrayElement is IArrayElementReferenceOperation {
+                    if arrayElement.Syntax is ExpressionSyntax elementSyntax && this.IsNullableArrayElementAccess(
+                        elementSyntax
+                    ) {
+                        return true
+                    }
+                    if ObliviousNullabilityAnalyzer.IsDirectlyNullable(arrayElement, model, respectNullGuards: true) {
+                        return true
+                    }
+                    return this.ArrayReferenceHasNullableElement(arrayElement.ArrayReference, model, state)
+                }
                 default {
                     return ObliviousNullabilityAnalyzer.IsDirectlyNullable(operation, model, respectNullGuards: true)
                 }
+            }
+        }
+
+        private func ArrayReferenceHasNullableElement(
+            arrayReference IOperation?,
+            model SemanticModel,
+            state EnvelopeQueryState?,
+            activeArrays HashSet[ISymbol]? = nil
+        ) bool {
+            var current = arrayReference
+            while current is IConversionOperation conversion &&
+                conversion.OperatorMethod == nil &&
+                !conversion.IsTryCast {
+                current = conversion.Operand
+            }
+            if current is IArrayCreationOperation creation && creation.Initializer != nil {
+                for element in creation.Initializer!!.ElementValues {
+                    if this.OperationEnvelopeMayBeNull(element, model, state) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if current is ICollectionExpressionOperation collection {
+                for element in collection.Elements {
+                    if this.OperationEnvelopeMayBeNull(element, model, state) {
+                        return true
+                    }
+                }
+                return false
+            }
+            let arraySymbol ISymbol? = switch current {
+                case localRef is ILocalReferenceOperation: localRef.Local.OriginalDefinition
+                case fieldRef is IFieldReferenceOperation: fieldRef.Field.OriginalDefinition
+                default: default(ISymbol?)
+            }
+            if arraySymbol == nil {
+                return false
+            }
+            let active = activeArrays ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
+            if !active.Add(arraySymbol) {
+                return false
+            }
+            try {
+                let scope_ = this.GetNullabilityScope(arraySymbol)
+                if scope_ == nil {
+                    return false
+                }
+                let scopeOwner = this.context.SourceCompilation(arraySymbol) ??
+                    (
+                    if arraySymbol.ContainingSymbol != nil {
+                        this.context.SourceCompilation(arraySymbol.ContainingSymbol)
+                    } else {
+                        default(CSharpCompilation?)
+                    }
+                )
+                if scopeOwner == nil || !scopeOwner.ContainsSyntaxTree(scope_.SyntaxTree) {
+                    return false
+                }
+                using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
+                let owningModel = this.context.SemanticModel
+                for candidate in scope_.DescendantNodes() {
+                    switch candidate {
+                        case declarator is VariableDeclaratorSyntax when declarator.Initializer != nil &&
+                            SymbolEqualityComparer.Default.Equals(
+                            owningModel.GetDeclaredSymbol(declarator)?.OriginalDefinition,
+                            arraySymbol
+                        ) {
+                            if this.ArrayReferenceHasNullableElement(
+                                owningModel.GetOperation(declarator.Initializer!!.Value),
+                                owningModel,
+                                state,
+                                active
+                            ) {
+                                return true
+                            }
+                        }
+                        case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                            SyntaxKind.SimpleAssignmentExpression
+                        ) &&
+                            SymbolEqualityComparer.Default.Equals(
+                            owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition,
+                            arraySymbol
+                        ) {
+                            if this.ArrayReferenceHasNullableElement(
+                                owningModel.GetOperation(assignment.Right),
+                                owningModel,
+                                state,
+                                active
+                            ) {
+                                return true
+                            }
+                        }
+                    }
+                }
+                return false
+            } finally {
+                active.Remove(arraySymbol)
             }
         }
 

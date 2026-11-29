@@ -2028,6 +2028,38 @@ public sealed class CycleWithNullableExitImpl : ITaskInt
     static Task<int> C(bool b) => b ? B(false) : null;
     public Task<int> Read() => A(true) ?? B(true);
 }
+public struct Token
+{
+    public static explicit operator Task<int>(Token value) => Task.FromResult(1);
+}
+public struct StructNullableBox
+{
+    public static implicit operator Task<int>?(StructNullableBox value) => null;
+}
+public sealed class LiftedStructMissingNullImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(Token?)null;
+}
+public sealed class CoalesceStructPresentConversionImpl : ITaskInt
+{
+    public Task<int> Read() => (StructNullableBox?)new StructNullableBox() ?? Task.FromResult(1);
+}
+public sealed class BoxedNullableDefaultImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)default(int?);
+}
+public sealed class BoxedGenericDefaultImpl<T> : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)default(T);
+}
+public sealed class WidenedArrayElementNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { null };
+        return tasks[0];
+    }
+}
 `
         let positive = TranslateConsumer(positiveSource).Diagnostics
         Assert.NotEmpty(positive)
@@ -2045,7 +2077,15 @@ public sealed class CycleWithNullableExitImpl : ITaskInt
             (d TranslationDiagnostic) -> d.Message!!.Contains("PostconditionNullableConversionArgImpl.Read")
         )
         Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CycleWithNullableExitImpl.Read"))
-        Assert.Equal(5, positive.Count)
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("LiftedStructMissingNullImpl.Read"))
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("CoalesceStructPresentConversionImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedNullableDefaultImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedGenericDefaultImpl<T>.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("WidenedArrayElementNullImpl.Read"))
+        Assert.Equal(10, positive.Count)
         Assert.All(
             positive,
             (d TranslationDiagnostic) -> {
@@ -2075,6 +2115,8 @@ public static class PostconditionHelpers
 {
     [return: NotNullIfNotNull(nameof(t))]
     public static Task<int>? Identity(Task<int>? t) => t;
+    [return: NotNullIfNotNull(nameof(t))]
+    public static Task<int> Create(Task<int>? t) => Task.FromResult(1);
 }
 public sealed class CoalesceKnownNullLeftImpl : ITaskInt
 {
@@ -2088,9 +2130,38 @@ public sealed class PostconditionNonNullArgImpl : ITaskInt
 {
     public Task<int> Read() => PostconditionHelpers.Identity(Task.FromResult(1));
 }
+public sealed class PostconditionNonNullReturnWithNullArgImpl : ITaskInt
+{
+    public Task<int> Read() => PostconditionHelpers.Create(null);
+}
 public sealed class PostconditionCombinedCoalesceImpl : ITaskInt
 {
     public Task<int> Read() => PostconditionHelpers.Identity(null) ?? PostconditionHelpers.Identity(Task.FromResult(1));
+}
+public struct CleanToken
+{
+    public static explicit operator Task<int>(CleanToken value) => Task.FromResult(1);
+}
+public struct CleanStructNullableBox
+{
+    public static implicit operator Task<int>?(CleanStructNullableBox value) => null;
+}
+public sealed class CoalesceStructDefaultNullLeftImpl : ITaskInt
+{
+    public Task<int> Read() => default(CleanStructNullableBox?) ?? Task.FromResult(1);
+}
+public sealed class LiftedStructPresentImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(CleanToken?)new CleanToken();
+}
+#nullable disable
+public sealed class NonNullArrayElementImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        return tasks[0];
+    }
 }
 `
         Assert.Empty(TranslateConsumer(cleanSource).Diagnostics)
@@ -2584,10 +2655,16 @@ public static class Helpers
 {
     [return: NotNullIfNotNull(nameof(t))]
     public static Task<int>? Identity(Task<int>? t) => t;
+    [return: NotNullIfNotNull(nameof(t))]
+    public static Task<int> Create(Task<int>? t) => Task.FromResult(5);
 }
 public sealed class PostconditionValue : Base, I
 {
     public override Task<int> Read() => Helpers.Identity(Task.FromResult(4));
+}
+public sealed class RedundantPostconditionValue : Base, I
+{
+    public override Task<int> Read() => Helpers.Create(null);
 }
 class P
 {
@@ -2595,8 +2672,10 @@ class P
     {
         I iface = new PostconditionValue();
         Base parent = new PostconditionValue();
+        I redundant = new RedundantPostconditionValue();
         Console.WriteLine(iface.Read().Result);
         Console.WriteLine(parent.Read().Result);
+        Console.WriteLine(redundant.Read().Result);
     }
 }
 `)
@@ -2604,7 +2683,7 @@ class P
                 []string{Path.Combine(postconditionClean.ConsumerDir, "bin", "Debug", "net10.0", "Consumer.dll")}
             )
             Assert.Equal(
-                Encoding.UTF8.GetBytes(string.Join(Environment.NewLine, []string{"4", "4"}) + Environment.NewLine),
+                Encoding.UTF8.GetBytes(string.Join(Environment.NewLine, []string{"4", "4", "5"}) + Environment.NewLine),
                 postconditionNativeStdout
             )
             let postconditionOut = Path.Combine(root, "out-postcondition-clean")
