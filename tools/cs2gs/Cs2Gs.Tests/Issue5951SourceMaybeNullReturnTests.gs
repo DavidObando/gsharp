@@ -2296,7 +2296,24 @@ namespace Library
     public interface ITaskInt { Task<int> Read(); }
     public interface INullableTaskInt { [return: MaybeNull] Task<int> Read(); }
     public interface ITaskProp { Task<int> Current { get; } }
+#nullable enable
+    public interface INullableTaskProp { Task<int>? Current { get; } }
+#nullable disable
     public interface ITaskWithArg { Task<int> Read(Task<int> task); }
+    public static class NullableValueHolder
+    {
+        public static int? NullProp => null;
+        public static int? NullField = null;
+        public static int? NullMethod() => null;
+        public static int NonNullProp => 1;
+        public static int NonNullField = 1;
+        public static int NonNullMethod() => 1;
+    }
+    public sealed class ValueGenericHolder<T>
+    {
+        public T Value { get; }
+        public ValueGenericHolder(T value) { Value = value; }
+    }
 }`
         let libraryTree = CSharpSyntaxTree.ParseText(librarySource, path: "Library.cs")
         let library = CSharpCompilation.Create(
@@ -2378,6 +2395,44 @@ public sealed class ParameterDefaultNullImpl : ITaskWithArg
 public class ReimplMethodBase : ITaskInt { public Task<int> Read() => Task.FromResult(1); }
 public class ReimplMethodMid : ReimplMethodBase { public new Task<int> Read() => null; }
 public sealed class ReimplMethodValue : ReimplMethodMid, ITaskInt { }
+public class ExplicitImplBase : ITaskInt
+{
+    Task<int> ITaskInt.Read() => Task.FromResult(1);
+}
+public class ExplicitImplMid : ExplicitImplBase
+{
+    public Task<int> Read() => null;
+}
+public sealed class ExplicitReimplValue : ExplicitImplMid, ITaskInt { }
+public sealed class BoxedProducerNullablePropImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)NullableValueHolder.NullProp;
+}
+public sealed class BoxedProducerNullableFieldImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)NullableValueHolder.NullField;
+}
+public sealed class BoxedProducerNullableMethodImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)NullableValueHolder.NullMethod();
+}
+public sealed class BoxedProducerGenericNullableValueImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)new ValueGenericHolder<int?>(null).Value;
+}
+public sealed class BoxedNewNullableStructImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)new int?();
+}
+public sealed class BoxedNullableLocalAssignedNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        int? value = 1;
+        value = null;
+        return (Task<int>)(object)value;
+    }
+}
 `
         let positive = TranslateConsumer(positiveSource)
         Assert.NotEmpty(positive)
@@ -2399,7 +2454,33 @@ public sealed class ReimplMethodValue : ReimplMethodMid, ITaskInt { }
             (d TranslationDiagnostic) -> d.Message!!.Contains("ReimplMethodMid.Read")
         )
         Assert.Equal("ClassDeclaration", reimplMethodDiag.ConstructKind)
-        Assert.Equal(7, positive.Count)
+        let explicitReimplDiag = Assert.Single(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ExplicitImplMid.Read")
+        )
+        Assert.Equal("ClassDeclaration", explicitReimplDiag.ConstructKind)
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedProducerNullablePropImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedProducerNullableFieldImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedProducerNullableMethodImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedProducerGenericNullableValueImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedNewNullableStructImpl.Read"))
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedNullableLocalAssignedNullImpl.Read")
+        )
+        Assert.Equal(14, positive.Count)
         Assert.All(
             positive,
             (d TranslationDiagnostic) -> {
@@ -2409,6 +2490,85 @@ public sealed class ReimplMethodValue : ReimplMethodMid, ITaskInt { }
                 Assert.Equal("Consumer.cs", d.Location!!.GetLineSpan().Path)
             }
         )
+
+        // Positional record properties (class, struct, default-null, and explicit body without duplicate).
+        let recordPositiveSource = `
+#nullable enable
+using System.Threading.Tasks;
+using Library;
+public record PositionalRecordValue(Task<int>? Current) : ITaskProp;
+public record struct PositionalRecordStructValue(Task<int>? Current) : ITaskProp;
+public record ExplicitBodyRecordValue(Task<int>? Current) : ITaskProp
+{
+    public Task<int>? Current { get; init; } = Current;
+}
+#nullable disable
+public record PositionalRecordDefaultNull(Task<int> Current = null) : ITaskProp;
+`
+        let recordPositive = TranslateConsumer(recordPositiveSource)
+        Assert.Contains(
+            recordPositive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("PositionalRecordValue.Current")
+        )
+        Assert.Contains(
+            recordPositive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("PositionalRecordStructValue.Current")
+        )
+        let explicitBodyRecordDiag = Assert.Single(
+            recordPositive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ExplicitBodyRecordValue.Current")
+        )
+        Assert.Equal("PropertyDeclaration", explicitBodyRecordDiag.ConstructKind)
+        Assert.Contains(
+            recordPositive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("PositionalRecordDefaultNull.Current")
+        )
+        Assert.Equal(4, recordPositive.Count)
+
+        // 2-file partial class where parts[0] has no base list and parts[1] inherits the cross-project interface:
+        // must report exactly once in BOTH merged-part mode (preservePartialParts: false) and preserve-parts mode (true).
+        let TranslateTwoFilePartial = (preservePartialParts bool) -> {
+            let consumer = CSharpProjectLoader.LoadInMemory([](string, Source string){("A.cs", `
+#nullable disable
+public partial class PartialInheritedValue { }
+`), ("B.cs", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class PartialNullableParent { public Task<int> Read() => null; }
+public partial class PartialInheritedValue : PartialNullableParent, ITaskInt { }
+`)}, CSharpProjectLoader
+                    .RuntimeReferences()
+                    .Append(libraryRef)
+                    .ToArray(), assemblyName: "Consumer", outputKind: OutputKind.DynamicallyLinkedLibrary)
+            Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
+            let compilations = []CSharpCompilation{library, consumer.Compilation}
+            let translator = CSharpToGSharpTranslator(preservePartialParts: preservePartialParts)
+            let diags = List[TranslationDiagnostic]()
+            for doc in consumer.Documents {
+                let context = TranslationContext(
+                    consumer.Compilation,
+                    doc.SemanticModel,
+                    doc.FilePath,
+                    compilations,
+                    compilations
+                )
+                translator.TranslateDocument(doc, context)
+                diags.AddRange(
+                    context.Diagnostics.Where(
+                        (d TranslationDiagnostic) ->
+                        d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+                    )
+                )
+            }
+            return diags
+        }
+        let mergedPartialDiag = Assert.Single(TranslateTwoFilePartial(false))
+        Assert.Contains("PartialNullableParent.Read", mergedPartialDiag.Message)
+        Assert.Equal("A.cs", mergedPartialDiag.Location!!.GetLineSpan().Path)
+        let preservedPartialDiag = Assert.Single(TranslateTwoFilePartial(true))
+        Assert.Contains("PartialNullableParent.Read", preservedPartialDiag.Message)
+        Assert.Equal("B.cs", preservedPartialDiag.Location!!.GetLineSpan().Path)
 
         // Equivalent property re-implementation binding change (separate compilation so
         // taint propagation across ITaskProp is isolated to this hierarchy).
@@ -2481,6 +2641,79 @@ public class CleanReimplPropNullMid : CleanReimplPropBase { public new Task<int>
 public sealed class UnchangedPropBindingWithoutReimpl : CleanReimplPropNullMid { }
 public class CleanReimplPropNonNullMid : CleanReimplPropBase { public new Task<int> Current => Task.FromResult(2); }
 public sealed class NonNullChangedPropReimpl : CleanReimplPropNonNullMid, ITaskProp { }
+public class CleanExplicitBase : ITaskInt
+{
+    Task<int> ITaskInt.Read() => Task.FromResult(1);
+    public Task<int> Read() => null;
+}
+public sealed class CleanSameClassExplicitReimpl : CleanExplicitBase, ITaskInt { }
+public class CleanExplicitMidBase : ITaskInt
+{
+    Task<int> ITaskInt.Read() => Task.FromResult(1);
+}
+public class CleanExplicitMid : CleanExplicitMidBase
+{
+    public Task<int> Read() => null;
+}
+public sealed class CleanExplicitUnchanged : CleanExplicitMid { }
+public record CleanPositionalRecord(Task<int> Current) : ITaskProp;
+public record NullableProducerPositionalRecord(Task<int>? Current) : INullableTaskProp;
+public sealed class BoxedNonNullPropClean : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)NullableValueHolder.NonNullProp;
+}
+public sealed class BoxedNonNullFieldClean : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)NullableValueHolder.NonNullField;
+}
+public sealed class BoxedNonNullMethodClean : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)NullableValueHolder.NonNullMethod();
+}
+public sealed class BoxedGenericNonNullValueClean : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)new ValueGenericHolder<int>(1).Value;
+}
+public sealed class BoxedPresentNullableLiteralClean : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)(int?)1;
+}
+public sealed class BoxedPresentNewNullableClean : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)new int?(1);
+}
+public sealed class BoxedCoalescedNullableClean : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)(NullableValueHolder.NullProp ?? 1);
+}
+public sealed class BoxedNullableValuePropClean : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)NullableValueHolder.NullProp.Value;
+}
+public sealed class BoxedUnboxedIntCastClean : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)(int)NullableValueHolder.NullProp;
+}
+public sealed class BoxedGuardedNullableLocalClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        int? maybe = NullableValueHolder.NullProp;
+        if (maybe != null)
+        {
+            return (Task<int>)(object)maybe;
+        }
+        return Task.FromResult(1);
+    }
+}
+public sealed class BoxedInitializedPresentLocalClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        int? present = 1;
+        return (Task<int>)(object)present;
+    }
+}
 `
         Assert.Empty(TranslateConsumer(cleanSource))
     }
@@ -3026,7 +3259,13 @@ class P
             // 4. Real-driver checks for inherited implementation, synchronous awaiter projected
             // null result, and parameter default null forwarding (all translate=failed, compile=skipped)
             // plus their non-null clean runtime-parity counterparts against unchanged producer.
-            let BuildWithCustomLibAndConsumer = (name string, libSource string, consumerSource string) -> {
+            let BuildWithCustomLibAndConsumer = (
+                name string,
+                libSource string,
+                consumerSource string,
+                extraName string? = nil,
+                extraSource string? = nil
+            ) -> {
                 let corpusRoot = Path.Combine(root, name)
                 let libDir = Path.Combine(corpusRoot, "src", "Library")
                 let consumerDir = Path.Combine(corpusRoot, "src", "Consumer")
@@ -3038,6 +3277,9 @@ class P
                 let consumerCsproj = Path.Combine(consumerDir, "Consumer.csproj")
                 File.Copy(unannotated.ConsumerCsproj, consumerCsproj)
                 File.WriteAllText(Path.Combine(consumerDir, "Consumer.cs"), consumerSource)
+                if extraName != nil && extraSource != nil {
+                    File.WriteAllText(Path.Combine(consumerDir, extraName), extraSource)
+                }
                 let buildInfo = ProcessStartInfo("dotnet"){
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
@@ -3058,9 +3300,17 @@ class P
                 fixtureName string,
                 libSource string,
                 consumerSource string,
-                expectedMember string
+                expectedMember string,
+                extraName string? = nil,
+                extraSource string? = nil
             ) -> {
-                let fixture = BuildWithCustomLibAndConsumer(fixtureName, libSource, consumerSource)
+                let fixture = BuildWithCustomLibAndConsumer(
+                    fixtureName,
+                    libSource,
+                    consumerSource,
+                    extraName,
+                    extraSource
+                )
                 let outDir = Path.Combine(root, "out-" + fixtureName)
                 let run = await RunDriver(fixture.CorpusRoot, outDir, "compile")
                 Assert.NotEqual(0, run.ExitCode)
@@ -3097,11 +3347,21 @@ class P
 
             let extendedLib = `
 #nullable disable
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 namespace Library
 {
     public interface I { Task<int> Read(); }
     public interface IWithArg { Task<int> Read(Task<int> task); }
+    public interface IProp { Task<int> Current { get; } }
+    public interface INullableProp { [MaybeNull] Task<int> Current { get; } }
+    public static class Holder
+    {
+        public static int? Value => null;
+        public static int? Field = null;
+        public static int? Get() => null;
+        public static int NonNull => 1;
+    }
 }
 `
             await AssertDriverFailsAtTranslate("inherited-null", extendedLib, `
@@ -3142,6 +3402,51 @@ class ReimplMid : ReimplBase { public new Task<int> Read() => null; }
 class Value : ReimplMid, I { }
 class P { static void Main() { _ = new Value(); } }
 `, "ReimplMid.Read")
+            await AssertDriverFailsAtTranslate("explicit-base-reimpl-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class ExplicitBase : I
+{
+    Task<int> I.Read() => Task.FromResult(1);
+}
+class ExplicitMid : ExplicitBase
+{
+    public Task<int> Read() => null;
+}
+class Value : ExplicitMid, I { }
+class P { static void Main() { _ = new Value(); } }
+`, "ExplicitMid.Read")
+            await AssertDriverFailsAtTranslate("positional-record-null", extendedLib, `
+#nullable enable
+using System.Threading.Tasks;
+using Library;
+record Value(Task<int>? Current) : IProp;
+class P { static void Main() { _ = new Value(null); } }
+`, "Value.Current")
+            await AssertDriverFailsAtTranslate("boxed-nullable-value-prop-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : I
+{
+    public Task<int> Read() => (Task<int>)(object)Holder.Value;
+}
+class P { static void Main() { _ = new Value(); } }
+`, "Value.Read")
+
+            // 2-file partial consumer through real cs2gs migrate driver (Consumer.cs has no base list; Z.cs adds : Parent, I).
+            await AssertDriverFailsAtTranslate("partial-merged-inherited-null", extendedLib, `
+#nullable disable
+partial class Value { }
+class P { static void Main() { _ = new Value(); } }
+`, "Parent.Read", "Z.cs", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Parent { public Task<int> Read() => null; }
+partial class Value : Parent, I { }
+`)
 
             let round6Clean = BuildWithCustomLibAndConsumer("round6-clean", extendedLib, `
 #nullable disable
@@ -3165,6 +3470,25 @@ class ReimplMidUnboundNull : ReimplBaseClean { [return: MaybeNull] public new Ta
 class UnchangedBindingClean : ReimplMidUnboundNull { }
 class ReimplMidNonNull : ReimplBaseClean { public new Task<int> Read() => Task.FromResult(11); }
 class ChangedNonNullReimplClean : ReimplMidNonNull, I { }
+record CleanRecord(Task<int> Current) : IProp;
+class CleanExplicitBase : I
+{
+    Task<int> I.Read() => Task.FromResult(13);
+    [return: MaybeNull] public Task<int> Read() => null;
+}
+class CleanExplicitUnchanged : CleanExplicitBase { }
+class GuardedNullableValueClean : I
+{
+    public Task<int> Read()
+    {
+        int? v = Holder.Value;
+        if (v != null)
+        {
+            return (Task<int>)(object)v;
+        }
+        return Task.FromResult(Holder.NonNull + 13);
+    }
+}
 class P
 {
     static void Main()
@@ -3175,12 +3499,20 @@ class P
         UnchangedBindingClean unchangedDirect = new UnchangedBindingClean();
         I unchanged = unchangedDirect;
         ChangedNonNullReimplClean reimplNonNull = new ChangedNonNullReimplClean();
+        IProp rec = new CleanRecord(Task.FromResult(12));
+        CleanExplicitUnchanged explicitDirect = new CleanExplicitUnchanged();
+        I explicitIface = explicitDirect;
+        I guardedBox = new GuardedNullableValueClean();
         Console.WriteLine(inherited.Read().Result);
         Console.WriteLine(awaited.Read().Result);
         Console.WriteLine(withArg.Read().Result);
         Console.WriteLine(unchanged.Read().Result);
         Console.WriteLine(unchangedDirect.Read() == null);
         Console.WriteLine(reimplNonNull.Read().Result);
+        Console.WriteLine(rec.Current.Result);
+        Console.WriteLine(explicitIface.Read().Result);
+        Console.WriteLine(explicitDirect.Read() == null);
+        Console.WriteLine(guardedBox.Read().Result);
     }
 }
 `)
@@ -3189,7 +3521,11 @@ class P
             )
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
-                    string.Join(Environment.NewLine, []string{"7", "8", "9", "10", "True", "11"}) + Environment.NewLine
+                    string.Join(
+                        Environment.NewLine,
+                        []string{"7", "8", "9", "10", "True", "11", "12", "13", "True", "14"}
+                    ) +
+                        Environment.NewLine
                 ),
                 round6NativeStdout
             )

@@ -4714,6 +4714,13 @@ partial class CSharpToGSharpTranslator {
                 chosen ??= type.DeclaringSyntaxReferences[0].GetSyntax()
                 return chosen.SyntaxTree == node.SyntaxTree && chosen.Span == node.Span
             }
+
+            private func IsSynthesizedParameterBackedProperty(symbol ISymbol) bool ->
+            symbol is IPropertySymbol property &&
+                !property.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                property.DeclaringSyntaxReferences.All(
+                (reference SyntaxReference) -> reference.GetSyntax() is ParameterSyntax
+            )
         }
 
         private class EnvelopeImplContractKeyComparer : IEqualityComparer[(Impl ISymbol, Contract ISymbol)] {
@@ -4852,9 +4859,10 @@ partial class CSharpToGSharpTranslator {
         }
 
         // Issue #5964: catch cross-project interface contracts satisfied by an
-        // inherited base-class member (e.g. `class Value : Parent, Library.I {}`)
-        // where `Value` has no member declaration of its own and `Parent` does
-        // not itself implement `Library.I`.
+        // inherited base-class member (e.g. `class Value : Parent, Library.I {}`),
+        // a re-implemented interface whose binding changed from the base type, or
+        // a synthesized primary-constructor record property (`record Value(Task<int>? Current) : Library.I`)
+        // that has only a `ParameterSyntax` and no `PropertyDeclarationSyntax`.
         private func ReportUnsupportedCrossProjectInheritedImplementations(
             type INamedTypeSymbol?,
             node TypeDeclarationSyntax
@@ -4862,7 +4870,7 @@ partial class CSharpToGSharpTranslator {
             if type == nil ||
                 (type.TypeKind != TypeKind.Class && type.TypeKind != TypeKind.Struct) ||
                 type.AllInterfaces.IsDefaultOrEmpty ||
-                !IsInheritedContractReportingPart(type, node) {
+                (this.preservePartialParts && !IsInheritedContractReportingPart(type, node)) {
                 return
             }
             let blockingByImpl = Dictionary[ISymbol, List[(Contract ISymbol, ProducerName string)]](
@@ -4875,7 +4883,16 @@ partial class CSharpToGSharpTranslator {
                         continue
                     }
                     let impl ISymbol? = type.FindImplementationForInterfaceMember(member)
-                    if impl == nil || SymbolEqualityComparer.Default.Equals(impl.ContainingType, type) {
+                    let isParameterBackedOwnProperty = impl != nil && SymbolEqualityComparer.Default.Equals(
+                        impl.ContainingType,
+                        type
+                    ) &&
+                        IsSynthesizedParameterBackedProperty(impl)
+                    if impl == nil ||
+                        (
+                        SymbolEqualityComparer.Default.Equals(impl.ContainingType, type) &&
+                            !isParameterBackedOwnProperty
+                    ) {
                         continue
                     }
                     let baseImpl ISymbol? = type.BaseType?.FindImplementationForInterfaceMember(member)
@@ -5033,15 +5050,22 @@ partial class CSharpToGSharpTranslator {
 
         private func CrossProjectSourceContractBlocksNullableEnvelope(owner CSharpCompilation, source ISymbol) bool {
             let sourceType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(source)
-            return IsTaskReferenceEnvelope(sourceType) && !this.ProducerMemberEmitsNullableReference(owner, source)
+            return IsTaskReferenceEnvelope(sourceType) && !this.ProducerMemberEmitsNullableContract(owner, source)
         }
 
-        // Answers whether `owner` actually emits `source`'s top-level reference
-        // type as nullable (`T?`), keeping eligibility and nullability distinct
-        // and accounting for `async func` lowering of Task envelopes (#5964).
-        private func ProducerMemberEmitsNullableReference(owner CSharpCompilation, source ISymbol) bool {
+        // Answers whether `owner` actually emits `source`'s top-level type as
+        // nullable (`T?` reference or `Nullable<T>` value), keeping Task
+        // eligibility distinct from emitted nullability and accounting for
+        // `async func` lowering of Task envelopes (#5964).
+        private func ProducerMemberEmitsNullableContract(owner CSharpCompilation, source ISymbol) bool {
             let sourceType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(source)
-            if sourceType == nil || !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(sourceType) {
+            if sourceType == nil {
+                return false
+            }
+            if IsNullableValueType(sourceType) {
+                return true
+            }
+            if !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(sourceType) {
                 return false
             }
             if source is IMethodSymbol sourceMethod {
@@ -5193,6 +5217,9 @@ partial class CSharpToGSharpTranslator {
                 if IsSuppressedNullableSyntax(conversion.Syntax) {
                     return false
                 }
+                if conversion.Type?.IsValueType == true && !IsNullableValueType(conversion.Type) {
+                    return false
+                }
                 return this.OperationEnvelopeMayBeNull(conversion.Operand, model, state)
             }
             if IsSuppressedNullableSyntax(operation.Syntax) {
@@ -5241,6 +5268,9 @@ partial class CSharpToGSharpTranslator {
                             !typeParam.HasValueTypeConstraint &&
                             !typeParam.HasUnmanagedTypeConstraint
                     )
+                }
+                case creation is IObjectCreationOperation {
+                    return IsNullableValueType(creation.Type) && creation.Arguments.Length == 0
                 }
                 case IConditionalAccessOperation {
                     return true
@@ -5483,11 +5513,14 @@ partial class CSharpToGSharpTranslator {
             ) &&
                 source is IMethodSymbol sourceMethod {
                 if !object.ReferenceEquals(owner, this.context.Compilation) {
-                    if sourceMethod.ReturnType is ITypeParameterSymbol &&
-                        method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    if IsNullableValueType(method.ReturnType) ||
+                        (
+                        sourceMethod.ReturnType is ITypeParameterSymbol &&
+                            method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                    ) {
                         return true
                     }
-                    return this.ProducerMemberEmitsNullableReference(owner!!, sourceMethod)
+                    return this.ProducerMemberEmitsNullableContract(owner!!, sourceMethod)
                 }
                 if sourceMethod.IsAsync && IsTaskReferenceEnvelope(sourceMethod.ReturnType) {
                     return false
@@ -5549,7 +5582,8 @@ partial class CSharpToGSharpTranslator {
             if method.IsAsync && IsTaskReferenceEnvelope(method.ReturnType) {
                 return false
             }
-            return method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+            return IsNullableValueType(method.ReturnType) ||
+                method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
                 ObliviousNullabilityAnalyzer.ReturnContractIsNullable(this.context.Compilation, method) ||
                 ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(method, this.context.Compilation)
         }
@@ -5567,11 +5601,14 @@ partial class CSharpToGSharpTranslator {
             ) &&
                 source is IPropertySymbol sourceProperty {
                 if !object.ReferenceEquals(owner, this.context.Compilation) {
-                    if sourceProperty.Type is ITypeParameterSymbol &&
-                        property.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    if IsNullableValueType(property.Type) ||
+                        (
+                        sourceProperty.Type is ITypeParameterSymbol &&
+                            property.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                    ) {
                         return true
                     }
-                    return this.ProducerMemberEmitsNullableReference(owner!!, sourceProperty)
+                    return this.ProducerMemberEmitsNullableContract(owner!!, sourceProperty)
                 }
                 if property.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
                     canonical.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
@@ -5603,6 +5640,9 @@ partial class CSharpToGSharpTranslator {
                                         indexerDecl.AccessorList,
                                         nil
                                     )
+                                    case paramDecl is ParameterSyntax when paramDecl.Default != nil: []ExpressionSyntax{
+                                        paramDecl.Default!!.Value
+                                    }
                                     default: default(IEnumerable[ExpressionSyntax]?)
                                 }
                                 if returned == nil {
@@ -5622,7 +5662,8 @@ partial class CSharpToGSharpTranslator {
                     }
                 )
             }
-            return property.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+            return IsNullableValueType(property.Type) ||
+                property.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
                 ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(property, this.context.Compilation)
         }
 
@@ -5635,25 +5676,33 @@ partial class CSharpToGSharpTranslator {
                 out var source
             ) &&
                 !object.ReferenceEquals(owner, this.context.Compilation) {
-                if source != nil && ObliviousNullabilityAnalyzer.SymbolDeclaredType(source) is ITypeParameterSymbol &&
-                    ObliviousNullabilityAnalyzer.SymbolDeclaredType(storage)
-                    ?.NullableAnnotation == Microsoft
-                    .CodeAnalysis
-                    .NullableAnnotation
-                    .Annotated {
+                let storageType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(storage)
+                if IsNullableValueType(storageType) ||
+                    (
+                    source != nil && ObliviousNullabilityAnalyzer.SymbolDeclaredType(source) is ITypeParameterSymbol &&
+                        storageType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                ) {
                     return true
                 }
-                return source != nil && this.ProducerMemberEmitsNullableReference(owner!!, source)
+                return source != nil && this.ProducerMemberEmitsNullableContract(owner!!, source)
             }
             let constructedType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(storage)
             let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(canonical)
-            let inferredVarLocal = IsInferredVarLocal(canonical)
+            let inspectOwnLocalWrites = canonical is ILocalSymbol &&
+                (IsInferredVarLocal(canonical) || IsNullableValueType(constructedType))
             if (
-                !inferredVarLocal &&
+                !inspectOwnLocalWrites &&
                     (
                     constructedType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
                         declaredType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
                 )
+            ) ||
+                (
+                (
+                    canonical is IParameterSymbol ||
+                        (canonical is IFieldSymbol && canonical.DeclaringSyntaxReferences.IsDefaultOrEmpty)
+                ) &&
+                    IsNullableValueType(constructedType)
             ) ||
                 ObliviousNullabilityAnalyzer.ValueContractIsPromoted(this.context.Compilation, canonical) ||
                 ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(canonical) ||

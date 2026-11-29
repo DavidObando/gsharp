@@ -188,9 +188,11 @@ partial class CSharpToGSharpTranslator {
                             accessor.ExpressionBody == nil &&
                             accessor.AttributeLists.Count == 0
                     ) == true {
+                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         break
                     }
                     if propertySymbol != nil && lift.PropertiesAsPrimaryParameters.Contains(propertySymbol) {
+                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         break
                     }
                     // Issue #2281: a non-constant-initializer auto-property lifted
@@ -203,6 +205,11 @@ partial class CSharpToGSharpTranslator {
                             propertySymbol.Type,
                             this.context,
                             property.Identifier.GetLocation()
+                        )
+                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(
+                            propertySymbol,
+                            property,
+                            bodyFieldType
                         )
                         yield (
                             FieldDeclaration(
@@ -222,6 +229,7 @@ partial class CSharpToGSharpTranslator {
                         out var staticBackingField,
                         out var staticProperty
                     ) {
+                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         yield (staticBackingField!!, true)
                         yield (staticProperty!!, true)
                         break
