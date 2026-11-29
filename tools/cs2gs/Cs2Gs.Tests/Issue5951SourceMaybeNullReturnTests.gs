@@ -2375,6 +2375,9 @@ public sealed class ParameterDefaultNullImpl : ITaskWithArg
 {
     public Task<int> Read(Task<int> task = null) => task;
 }
+public class ReimplMethodBase : ITaskInt { public Task<int> Read() => Task.FromResult(1); }
+public class ReimplMethodMid : ReimplMethodBase { public new Task<int> Read() => null; }
+public sealed class ReimplMethodValue : ReimplMethodMid, ITaskInt { }
 `
         let positive = TranslateConsumer(positiveSource)
         Assert.NotEmpty(positive)
@@ -2391,7 +2394,12 @@ public sealed class ParameterDefaultNullImpl : ITaskWithArg
             (d TranslationDiagnostic) -> d.Message!!.Contains("SyncAwaiterConfigureAwaitNullImpl.Read")
         )
         Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("ParameterDefaultNullImpl.Read"))
-        Assert.Equal(6, positive.Count)
+        let reimplMethodDiag = Assert.Single(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ReimplMethodMid.Read")
+        )
+        Assert.Equal("ClassDeclaration", reimplMethodDiag.ConstructKind)
+        Assert.Equal(7, positive.Count)
         Assert.All(
             positive,
             (d TranslationDiagnostic) -> {
@@ -2401,6 +2409,28 @@ public sealed class ParameterDefaultNullImpl : ITaskWithArg
                 Assert.Equal("Consumer.cs", d.Location!!.GetLineSpan().Path)
             }
         )
+
+        // Equivalent property re-implementation binding change (separate compilation so
+        // taint propagation across ITaskProp is isolated to this hierarchy).
+        let reimplPropSource = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class ReimplPropBase : ITaskProp { public Task<int> Current => Task.FromResult(1); }
+public class ReimplPropMid : ReimplPropBase { public new Task<int> Current => null; }
+public sealed class ReimplPropValue : ReimplPropMid, ITaskProp { }
+`
+        let reimplPropDiags = TranslateConsumer(reimplPropSource)
+        let reimplPropDiag = Assert.Single(
+            reimplPropDiags,
+            (d TranslationDiagnostic) -> d.ConstructKind == "ClassDeclaration" && d.Message!!.Contains(
+                "ReimplPropMid.Current"
+            )
+        )
+        Assert.True(reimplPropDiag.IsUnsupported)
+        Assert.Equal(CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId, reimplPropDiag.DiagnosticId)
+        Assert.NotNull(reimplPropDiag.Location)
+        Assert.Equal("Consumer.cs", reimplPropDiag.Location!!.GetLineSpan().Path)
 
         // Clean controls: non-null inherited method, nullable producer with inherited null method,
         // non-null synchronous awaiter result, guarded/coalesced parameter default, non-default parameter.
@@ -2441,6 +2471,16 @@ public sealed class ParameterNoDefaultImpl : ITaskWithArg
 {
     public Task<int> Read(Task<int> task) => task;
 }
+public class CleanReimplBase : ITaskInt { public Task<int> Read() => Task.FromResult(1); }
+public class CleanReimplNullMid : CleanReimplBase { public new Task<int> Read() => null; }
+public sealed class UnchangedBindingWithoutReimpl : CleanReimplNullMid { }
+public class CleanReimplNonNullMid : CleanReimplBase { public new Task<int> Read() => Task.FromResult(2); }
+public sealed class NonNullChangedReimpl : CleanReimplNonNullMid, ITaskInt { }
+public class CleanReimplPropBase : ITaskProp { public Task<int> Current => Task.FromResult(1); }
+public class CleanReimplPropNullMid : CleanReimplPropBase { public new Task<int> Current => null; }
+public sealed class UnchangedPropBindingWithoutReimpl : CleanReimplPropNullMid { }
+public class CleanReimplPropNonNullMid : CleanReimplPropBase { public new Task<int> Current => Task.FromResult(2); }
+public sealed class NonNullChangedPropReimpl : CleanReimplPropNonNullMid, ITaskProp { }
 `
         Assert.Empty(TranslateConsumer(cleanSource))
     }
@@ -3093,10 +3133,20 @@ class Value : IWithArg
 }
 class P { static void Main() { _ = new Value(); } }
 `, "Value.Read")
+            await AssertDriverFailsAtTranslate("reimpl-changed-binding-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class ReimplBase : I { public Task<int> Read() => Task.FromResult(1); }
+class ReimplMid : ReimplBase { public new Task<int> Read() => null; }
+class Value : ReimplMid, I { }
+class P { static void Main() { _ = new Value(); } }
+`, "ReimplMid.Read")
 
             let round6Clean = BuildWithCustomLibAndConsumer("round6-clean", extendedLib, `
 #nullable disable
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using Library;
 class NonNullParent { public Task<int> Read() => Task.FromResult(7); }
@@ -3110,6 +3160,11 @@ class ParamDefaultClean : IWithArg
 {
     public Task<int> Read(Task<int> task = null) => task ?? Task.FromResult(9);
 }
+class ReimplBaseClean : I { public Task<int> Read() => Task.FromResult(10); }
+class ReimplMidUnboundNull : ReimplBaseClean { [return: MaybeNull] public new Task<int> Read() => null; }
+class UnchangedBindingClean : ReimplMidUnboundNull { }
+class ReimplMidNonNull : ReimplBaseClean { public new Task<int> Read() => Task.FromResult(11); }
+class ChangedNonNullReimplClean : ReimplMidNonNull, I { }
 class P
 {
     static void Main()
@@ -3117,9 +3172,15 @@ class P
         I inherited = new InheritedClean();
         I awaited = new AwaiterClean();
         ParamDefaultClean withArg = new ParamDefaultClean();
+        UnchangedBindingClean unchangedDirect = new UnchangedBindingClean();
+        I unchanged = unchangedDirect;
+        ChangedNonNullReimplClean reimplNonNull = new ChangedNonNullReimplClean();
         Console.WriteLine(inherited.Read().Result);
         Console.WriteLine(awaited.Read().Result);
         Console.WriteLine(withArg.Read().Result);
+        Console.WriteLine(unchanged.Read().Result);
+        Console.WriteLine(unchangedDirect.Read() == null);
+        Console.WriteLine(reimplNonNull.Read().Result);
     }
 }
 `)
@@ -3127,7 +3188,9 @@ class P
                 []string{Path.Combine(round6Clean.ConsumerDir, "bin", "Debug", "net10.0", "Consumer.dll")}
             )
             Assert.Equal(
-                Encoding.UTF8.GetBytes(string.Join(Environment.NewLine, []string{"7", "8", "9"}) + Environment.NewLine),
+                Encoding.UTF8.GetBytes(
+                    string.Join(Environment.NewLine, []string{"7", "8", "9", "10", "True", "11"}) + Environment.NewLine
+                ),
                 round6NativeStdout
             )
             let round6Out = Path.Combine(root, "out-round6-clean")

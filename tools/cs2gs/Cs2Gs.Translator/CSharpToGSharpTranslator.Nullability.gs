@@ -4869,17 +4869,20 @@ partial class CSharpToGSharpTranslator {
                 SymbolEqualityComparer.Default
             )
             let seenPairs = HashSet[(Impl ISymbol, Contract ISymbol)](EnvelopeImplContractKeyComparer.Instance)
-            let baseInterfaces = type.BaseType?.AllInterfaces ?? ImmutableArray[INamedTypeSymbol].Empty
             for iface in type.AllInterfaces {
-                if baseInterfaces.Contains(iface, SymbolEqualityComparer.Default) {
-                    continue
-                }
                 for member in iface.GetMembers() {
                     if member is not IMethodSymbol{MethodKind: MethodKind.Ordinary} && member is not IPropertySymbol {
                         continue
                     }
                     let impl ISymbol? = type.FindImplementationForInterfaceMember(member)
                     if impl == nil || SymbolEqualityComparer.Default.Equals(impl.ContainingType, type) {
+                        continue
+                    }
+                    let baseImpl ISymbol? = type.BaseType?.FindImplementationForInterfaceMember(member)
+                    if baseImpl != nil && SymbolEqualityComparer.Default.Equals(
+                        baseImpl.OriginalDefinition,
+                        impl.OriginalDefinition
+                    ) {
                         continue
                     }
                     if impl is IMethodSymbol{IsAsync: true} {
