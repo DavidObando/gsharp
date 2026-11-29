@@ -2202,6 +2202,87 @@ public sealed class NonNullArrayElementImpl : ITaskInt
             nullableTailDag.Scans > 0 && nullableTailDag.Scans <= 36,
             "Expected linear DAG scans with nullable branch, got ${nullableTailDag.Scans}."
         )
+
+        // 4. Shared array-alias DAG scaling (17 aliases with init + reassignment: 2^17-1 = 131,071
+        // exponential walks vs linear ~17 scans), opposite nullable-content/non-null outcomes,
+        // array cycle with nullable exit, and present-array-ref with nullable element control.
+        let BuildArrayAliasDag = (depth int32, nullableContent bool) -> {
+            let sb = StringBuilder()
+            sb.AppendLine("#nullable disable")
+            sb.AppendLine("using System.Threading.Tasks;")
+            sb.AppendLine("using Library;")
+            sb.AppendLine("public sealed class ArrayAliasDag : ITaskInt")
+            sb.AppendLine("{")
+            sb.AppendLine("    public Task<int> Read()")
+            sb.AppendLine("    {")
+            sb.AppendLine(
+                if nullableContent {
+                    "        var a0 = new Task<int>[] { null };"
+                } else {
+                    "        var a0 = new Task<int>[] { Task.FromResult(1) };"
+                }
+            )
+            for var i = 1; i <= depth; i++ {
+                sb.AppendLine("        var a$i = a${i - 1};")
+                sb.AppendLine("        a$i = a${i - 1};")
+            }
+            sb.AppendLine("        return a$depth[0];")
+            sb.AppendLine("    }")
+            sb.AppendLine("}")
+            return sb.ToString()
+        }
+        let nonNullArrayDag = TranslateConsumer(BuildArrayAliasDag(16, false))
+        Assert.Empty(nonNullArrayDag.Diagnostics)
+        Assert.True(
+            nonNullArrayDag.Scans > 0 && nonNullArrayDag.Scans <= 34,
+            "Expected linear array-alias DAG scans, got ${nonNullArrayDag.Scans}."
+        )
+        let nullableArrayDag = TranslateConsumer(BuildArrayAliasDag(16, true))
+        let arrayDagDiag = Assert.Single(nullableArrayDag.Diagnostics)
+        Assert.Contains("ArrayAliasDag.Read", arrayDagDiag.Message!!, StringComparison.Ordinal)
+        Assert.True(
+            nullableArrayDag.Scans > 0 && nullableArrayDag.Scans <= 34,
+            "Expected linear nullable array-alias DAG scans, got ${nullableArrayDag.Scans}."
+        )
+
+        let arrayCycleAndDomainSource = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ArrayCycleWithNullableExitImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var a = new Task<int>[] { Task.FromResult(1) };
+        var b = a;
+        a = b;
+        b = new Task<int>[] { null };
+        return b[0] ?? a[0];
+    }
+}
+public sealed class PresentArrayRefNullableElementImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { null };
+        if (tasks != null)
+        {
+            return tasks[0];
+        }
+        return Task.FromResult(1);
+    }
+}
+`
+        let arrayCycleDiags = TranslateConsumer(arrayCycleAndDomainSource).Diagnostics
+        Assert.Contains(
+            arrayCycleDiags,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ArrayCycleWithNullableExitImpl.Read")
+        )
+        Assert.Contains(
+            arrayCycleDiags,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("PresentArrayRefNullableElementImpl.Read")
+        )
+        Assert.Equal(2, arrayCycleDiags.Count)
     }
 
     @Fact

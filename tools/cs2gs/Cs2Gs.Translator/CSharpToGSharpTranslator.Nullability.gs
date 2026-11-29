@@ -4700,9 +4700,29 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        private class EnvelopeQueryKeyComparer : IEqualityComparer[(Symbol ISymbol, ArrayElement bool)] {
+            shared {
+                let Instance EnvelopeQueryKeyComparer = EnvelopeQueryKeyComparer()
+            }
+
+            func Equals(x(Symbol ISymbol, ArrayElement bool), y(Symbol ISymbol, ArrayElement bool)) bool ->
+            x.ArrayElement == y.ArrayElement && SymbolEqualityComparer.Default.Equals(x.Symbol, y.Symbol)
+
+            func GetHashCode(obj(Symbol ISymbol, ArrayElement bool)) int32 -> HashCode.Combine(
+                SymbolEqualityComparer.Default.GetHashCode(obj.Symbol),
+                obj.ArrayElement
+            )
+        }
+
         private class EnvelopeQueryState {
-            let ActiveDepth Dictionary[ISymbol, int32] = Dictionary[ISymbol, int32](SymbolEqualityComparer.Default)
-            let Completed Dictionary[ISymbol, bool] = Dictionary[ISymbol, bool](SymbolEqualityComparer.Default)
+            let ActiveDepth Dictionary[(Symbol ISymbol, ArrayElement bool), int32] = Dictionary[
+                (Symbol ISymbol, ArrayElement bool),
+                int32
+            ](EnvelopeQueryKeyComparer.Instance)
+            let Completed Dictionary[(Symbol ISymbol, ArrayElement bool), bool] = Dictionary[
+                (Symbol ISymbol, ArrayElement bool),
+                bool
+            ](EnvelopeQueryKeyComparer.Instance)
             var CutoffDepth int32 = int32.MaxValue
         }
 
@@ -4944,7 +4964,7 @@ partial class CSharpToGSharpTranslator {
             }
             let model = this.context.SemanticModel
             let state = EnvelopeQueryState()
-            state.ActiveDepth.Add(symbol.OriginalDefinition, 0)
+            state.ActiveDepth.Add((Symbol: symbol.OriginalDefinition, ArrayElement: false), 0)
             for expression in returnExpressions {
                 if this.ExpressionEnvelopeMayBeNull(expression, model, state) {
                     return true
@@ -5148,8 +5168,7 @@ partial class CSharpToGSharpTranslator {
         private func ArrayReferenceHasNullableElement(
             arrayReference IOperation?,
             model SemanticModel,
-            state EnvelopeQueryState?,
-            activeArrays HashSet[ISymbol]? = nil
+            state EnvelopeQueryState?
         ) bool {
             var current = arrayReference
             while current is IConversionOperation conversion &&
@@ -5181,66 +5200,63 @@ partial class CSharpToGSharpTranslator {
             if arraySymbol == nil {
                 return false
             }
-            let active = activeArrays ?? HashSet[ISymbol](SymbolEqualityComparer.Default)
-            if !active.Add(arraySymbol) {
-                return false
-            }
-            try {
-                let scope_ = this.GetNullabilityScope(arraySymbol)
-                if scope_ == nil {
-                    return false
-                }
-                let scopeOwner = this.context.SourceCompilation(arraySymbol) ??
-                    (
-                    if arraySymbol.ContainingSymbol != nil {
-                        this.context.SourceCompilation(arraySymbol.ContainingSymbol)
-                    } else {
-                        default(CSharpCompilation?)
+            return this.EvaluateIntrinsicEnvelopeSymbol(
+                arraySymbol,
+                state,
+                (innerState EnvelopeQueryState) -> {
+                    let scope_ = this.GetNullabilityScope(arraySymbol)
+                    if scope_ == nil {
+                        return false
                     }
-                )
-                if scopeOwner == nil || !scopeOwner.ContainsSyntaxTree(scope_.SyntaxTree) {
-                    return false
-                }
-                using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
-                let owningModel = this.context.SemanticModel
-                for candidate in scope_.DescendantNodes() {
-                    switch candidate {
-                        case declarator is VariableDeclaratorSyntax when declarator.Initializer != nil &&
-                            SymbolEqualityComparer.Default.Equals(
-                            owningModel.GetDeclaredSymbol(declarator)?.OriginalDefinition,
-                            arraySymbol
-                        ) {
-                            if this.ArrayReferenceHasNullableElement(
-                                owningModel.GetOperation(declarator.Initializer!!.Value),
-                                owningModel,
-                                state,
-                                active
-                            ) {
-                                return true
-                            }
+                    let scopeOwner = this.context.SourceCompilation(arraySymbol) ??
+                        (
+                        if arraySymbol.ContainingSymbol != nil {
+                            this.context.SourceCompilation(arraySymbol.ContainingSymbol)
+                        } else {
+                            default(CSharpCompilation?)
                         }
-                        case assignment is AssignmentExpressionSyntax when assignment.IsKind(
-                            SyntaxKind.SimpleAssignmentExpression
-                        ) &&
-                            SymbolEqualityComparer.Default.Equals(
-                            owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition,
-                            arraySymbol
-                        ) {
-                            if this.ArrayReferenceHasNullableElement(
-                                owningModel.GetOperation(assignment.Right),
-                                owningModel,
-                                state,
-                                active
+                    )
+                    if scopeOwner == nil || !scopeOwner.ContainsSyntaxTree(scope_.SyntaxTree) {
+                        return false
+                    }
+                    using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
+                    let owningModel = this.context.SemanticModel
+                    for candidate in scope_.DescendantNodes() {
+                        switch candidate {
+                            case declarator is VariableDeclaratorSyntax when declarator.Initializer != nil &&
+                                SymbolEqualityComparer.Default.Equals(
+                                owningModel.GetDeclaredSymbol(declarator)?.OriginalDefinition,
+                                arraySymbol
                             ) {
-                                return true
+                                if this.ArrayReferenceHasNullableElement(
+                                    owningModel.GetOperation(declarator.Initializer!!.Value),
+                                    owningModel,
+                                    innerState
+                                ) {
+                                    return true
+                                }
+                            }
+                            case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                                SyntaxKind.SimpleAssignmentExpression
+                            ) &&
+                                SymbolEqualityComparer.Default.Equals(
+                                owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition,
+                                arraySymbol
+                            ) {
+                                if this.ArrayReferenceHasNullableElement(
+                                    owningModel.GetOperation(assignment.Right),
+                                    owningModel,
+                                    innerState
+                                ) {
+                                    return true
+                                }
                             }
                         }
                     }
-                }
-                return false
-            } finally {
-                active.Remove(arraySymbol)
-            }
+                    return false
+                },
+                arrayElement: true
+            )
         }
 
         private func IsProvenNonNullLeafRead(expression ExpressionSyntax, model SemanticModel) bool {
@@ -5259,13 +5275,15 @@ partial class CSharpToGSharpTranslator {
         private func EvaluateIntrinsicEnvelopeSymbol(
             symbol ISymbol,
             queryState EnvelopeQueryState?,
-            evaluate((EnvelopeQueryState) -> bool)
+            evaluate((EnvelopeQueryState) -> bool),
+            arrayElement bool = false
         ) bool {
             let state = queryState ?? EnvelopeQueryState()
-            if state.Completed.TryGetValue(symbol, out var cached) {
+            let key = (Symbol: symbol, ArrayElement: arrayElement)
+            if state.Completed.TryGetValue(key, out var cached) {
                 return cached
             }
-            if state.ActiveDepth.TryGetValue(symbol, out var hitDepth) {
+            if state.ActiveDepth.TryGetValue(key, out var hitDepth) {
                 if hitDepth < state.CutoffDepth {
                     state.CutoffDepth = hitDepth
                 }
@@ -5275,12 +5293,12 @@ partial class CSharpToGSharpTranslator {
             let myDepth = state.ActiveDepth.Count
             let savedCutoff = state.CutoffDepth
             state.CutoffDepth = int32.MaxValue
-            state.ActiveDepth.Add(symbol, myDepth)
+            state.ActiveDepth.Add(key, myDepth)
             var result = false
             try {
                 result = evaluate(state)
             } finally {
-                state.ActiveDepth.Remove(symbol)
+                state.ActiveDepth.Remove(key)
                 let subtreeCutoff = state.CutoffDepth
                 state.CutoffDepth = if subtreeCutoff < myDepth {
                     Math.Min(savedCutoff, subtreeCutoff)
@@ -5288,7 +5306,7 @@ partial class CSharpToGSharpTranslator {
                     savedCutoff
                 }
                 if result || subtreeCutoff >= myDepth {
-                    state.Completed[symbol] = result
+                    state.Completed[key] = result
                 }
             }
             return result
