@@ -1434,6 +1434,38 @@ public static class Use
             }, []string{"Run", "3"})
     }
 
+    /// PR #6265 round-3 review (Copilot 2 & 3): explicit generic call return-sink
+    /// inference respects `where T : class` (keeps `Make[string]` while still allowing
+    /// nested `Keep[[]string?]`), and an unreassigned `var` local initialized by an
+    /// explicit nullable cast `(string?[]?)obj` preserves its outer `?`.
+    @Fact
+    func Explicit_Constrained_TypeArg_And_NullableCast_InferredContainerLocal_PreserveContracts() {
+        this.Check("ReviewRound3Contracts", `using System.Collections.Generic;
+using ObLib;
+
+public static class Use
+{
+    static T Keep<T>(T value) where T : class => value;
+    static IReadOnlyList<T> MakeView<T>(T value) where T : class => new T[] { value };
+
+    public static int Run(string p)
+    {
+        string[] lines = Node.Holes(p);
+        string[] kept = Keep<string[]>(new string[] { "a" });
+        lines = kept;
+        IReadOnlyList<string?> view = MakeView<string>("b");
+        object? boxed = lines;
+        var maybeLines = (string?[]?)boxed;
+        int len = maybeLines == null ? 0 : (maybeLines[0] ?? "").Length;
+        return len + view.Count;
+    }
+}`, []string{
+                "Keep[[]string?]([]string?{\"a\"})",
+                "MakeView[string](\"b\")",
+                "let maybeLines []?string? ="
+            }, []string{"Run", "3"})
+    }
+
     /// Issue #5567: a coalesce whose right operand is a platform-typed element
     /// read (`Node.Holes(p)[1] ?? Node.Lines(p)[0]`, nested jagged or generic
     /// collection indexer reads) is already typed non-null by `gsc`, so cs2gs

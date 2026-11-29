@@ -762,6 +762,8 @@ class Conversion {
                 if (annotatedFrom is NullabilityAnnotatedTypeSymbol || annotatedTo is NullabilityAnnotatedTypeSymbol) &&
                     annotatedFrom != nil &&
                     annotatedTo != nil &&
+                    !IsDelegateConformanceBoundary(annotatedFrom) &&
+                    !IsDelegateConformanceBoundary(annotatedTo) &&
                     !HaveIdenticalTypeArgumentContracts(annotatedFrom, annotatedTo) {
                     if TupleTypeSymbol.TryGetTupleShape(annotatedFrom, out var sameFromTuple) &&
                         TupleTypeSymbol.TryGetTupleShape(annotatedTo, out var sameToTuple) {
@@ -3258,7 +3260,10 @@ class Conversion {
         internal func HasIncompatibleCheckedReferenceContract(contractFrom TypeSymbol?, contractTo TypeSymbol?) bool {
             let from = UnwrapPlatformAndNullable(contractFrom)
             let to = UnwrapPlatformAndNullable(contractTo)
-            if from == nil || to == nil {
+            if from == nil || to == nil || IsDelegateConformanceBoundary(from) || IsDelegateConformanceBoundary(to) {
+                return false
+            }
+            if ClassifyCore(from, to, allowStructuralProjection: false, allowExplicitReference: false).IsImplicit {
                 return false
             }
             if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(from, to) {
@@ -3513,17 +3518,35 @@ class Conversion {
             if rawSourceElement == nil || rawTargetElement == nil {
                 return false
             }
-            if (rawSourceElement is NullableTypeSymbol || rawSourceElement is PlatformTypeSymbol) &&
-                !(rawTargetElement is NullableTypeSymbol) {
+            let sourceIsNullable = rawSourceElement is NullableTypeSymbol
+            let sourceIsPlatform = rawSourceElement is PlatformTypeSymbol
+            let targetIsNullable = rawTargetElement is NullableTypeSymbol
+            let targetIsPlatform = rawTargetElement is PlatformTypeSymbol
+            if sourceIsPlatform {
+                if !targetIsNullable {
+                    return false
+                }
+            } else if targetIsPlatform {
+                return false
+            } else if sourceIsNullable != targetIsNullable {
                 return false
             }
-            let sourceElement TypeSymbol? = UnwrapReferenceNullable(rawSourceElement)
-            let targetElement TypeSymbol? = UnwrapReferenceNullable(rawTargetElement)
+            let sourceElement TypeSymbol? = UnwrapPlatformAndNullable(rawSourceElement)
+            let targetElement TypeSymbol? = UnwrapPlatformAndNullable(rawTargetElement)
             if sourceElement == nil ||
                 targetElement == nil ||
                 !IsReferenceLikeTarget(sourceElement) ||
                 !IsReferenceLikeTarget(targetElement) ||
                 AreTypeArgumentsEquivalent(sourceElement, targetElement) {
+                return false
+            }
+            // A mutable array alias `cast[[]B](xs)` supports both reads (`A -> B`) and
+            // CLR `stelem.ref` writes (`B -> cast[A]`): reject nested inner-nullability
+            // widening or narrowing in either direction (e.g., `[]List[string]` ->
+            // `cast[[]IEnumerable[string?]]`), which would allow storing `List[string?]{nil}`
+            // into `[]List[string]` without triggering ArrayTypeMismatchException.
+            if HasIncompatibleCheckedUpcastView(sourceElement, targetElement) ||
+                HasIncompatibleCheckedDowncastView(targetElement, sourceElement) {
                 return false
             }
             // The relationship must be a genuine CLR REFERENCE widening, not merely

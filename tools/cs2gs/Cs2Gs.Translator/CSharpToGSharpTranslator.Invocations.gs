@@ -14189,18 +14189,17 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
 
-            private func NullableTypeArgumentViolatesTranslatedConstraints(parameter ITypeParameterSymbol) bool -> (
-                parameter.HasNotNullConstraint && !IsDictionaryKeyTypeParameter(parameter)
-            ) ||
-                (
-                parameter.HasReferenceTypeConstraint && CSharpTypeMapper.TypeParameterForbidsNullableReferenceArgument(
-                    parameter
-                )
-            ) ||
+            private func NullableTypeArgumentViolatesTranslatedConstraints(
+                parameter ITypeParameterSymbol,
+                owner INamedTypeSymbol? = nil
+            ) bool -> (parameter.HasNotNullConstraint && !IsDictionaryKeyTypeParameter(parameter)) ||
                 parameter.HasValueTypeConstraint ||
                 parameter.HasUnmanagedTypeConstraint ||
                 parameter.HasConstructorConstraint ||
-                !parameter.ConstraintTypes.IsEmpty
+                (
+                !IsDictionaryKeyTypeParameter(parameter) &&
+                    CSharpTypeMapper.TypeParameterForbidsNullableReferenceArgument(parameter, owner)
+            )
 
             private func IsDictionaryKeyTypeParameter(
                 parameter ITypeParameterSymbol

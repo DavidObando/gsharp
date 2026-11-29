@@ -11839,6 +11839,14 @@ partial class CSharpToGSharpTranslator {
                 (symbol == nil || !this.IsTranslatorWidenedDeclaration(symbol))
         }
 
+        private func InferredContainerCastIsExplicitlyNonNull(
+            local ILocalSymbol,
+            initializer ExpressionSyntax
+        ) bool -> Unparenthesize(initializer) is CastExpressionSyntax castExpr &&
+            castExpr.Type is not NullableTypeSyntax &&
+            !IsNullOrSuppressedNull(castExpr.Expression) &&
+            !this.IsLocalReassigned(local)
+
         private func TryGetInferredLocalStaticNonNull(local ILocalSymbol, out isNonNull bool) bool {
             isNonNull = false
             if !(
@@ -11855,7 +11863,7 @@ partial class CSharpToGSharpTranslator {
             if declaration.Type.IsVar {
                 if this.StoresObliviousContainerElements(local) {
                     isNonNull = !this.InferredLocalDeclarationIsNullable(local) ||
-                        (Unparenthesize(initializer) is CastExpressionSyntax && !this.IsLocalReassigned(local))
+                        this.InferredContainerCastIsExplicitlyNonNull(local, initializer)
                     return true
                 }
                 if this.ShouldPromoteToNullableReference(local) ||

@@ -226,10 +226,20 @@ func Main() {
     let genericHit = CastGenericAs[BaseControl, DerivedControl](b)
     let outObj IOutControl[object] = OutStringControl()
     let outStr = cast[IOutControl[string]](outObj)
+    let covSrc IEnumerable[string] = xs
+    let asCovSame = covSrc as IEnumerable[string?]
+    let cmpNullable IComparer[string?] = StringComparer.Ordinal
+    let asContraSame = cmpNullable as IComparer[string]
+    let arrStr = []string{"ok"}
+    let arrObj = cast[[]object](arrStr)
+    let arrStrN = []string?{nil}
+    let arrObjN = cast[[]object?](arrStrN)
+    let arrList = []List[string]{xs}
+    let arrEnum = cast[[]IEnumerable[string]](arrList)
     let kept = KeepNested(7)
     let keptLong = KeepLong(9)
     Console.WriteLine(
-        "${downList[0]}:${downEnum.GetEnumerator().MoveNext()}:${downNullableEnum.GetEnumerator().MoveNext()}:${asSame != nil}:${asUp != nil}:${asDown != nil}:${asNullableEnum != nil}:${fromObject != nil}:${asNull == nil}:${asDerived != nil}:${genericHit != nil}:${outStr != nil}:${kept.Item1.Item1 == nil}:${kept.Item1.Item2}:${kept.Item3}:${keptLong.Item1.Item8 == nil}:${keptLong.Item2}"
+        "${downList[0]}:${downEnum.GetEnumerator().MoveNext()}:${downNullableEnum.GetEnumerator().MoveNext()}:${asSame != nil}:${asUp != nil}:${asDown != nil}:${asNullableEnum != nil}:${fromObject != nil}:${asNull == nil}:${asDerived != nil}:${genericHit != nil}:${outStr != nil}:${object.ReferenceEquals(asCovSame, covSrc)}:${object.ReferenceEquals(asContraSame, cmpNullable)}:${object.ReferenceEquals(arrObj, arrStr)}:${object.ReferenceEquals(arrObjN, arrStrN)}:${object.ReferenceEquals(arrEnum, arrList)}:${kept.Item1.Item1 == nil}:${kept.Item1.Item2}:${kept.Item3}:${keptLong.Item1.Item8 == nil}:${keptLong.Item2}"
     )
 }
 `
@@ -242,7 +252,8 @@ func Main() {
         IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
         Assert.Equal(
             Encoding.UTF8.GetBytes(
-                "hi:True:True:True:True:True:True:True:True:True:True:True:True:1:7:True:9" + Environment.NewLine
+                "hi:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:1:7:True:9" +
+                    Environment.NewLine
             ),
             fixture.RunBytes(dll)
         )
@@ -499,6 +510,24 @@ func Probe(
                 "slN"
             }
             yield []object{
+                "checked-upcast-nonnull-slice-to-nullable-object-slice",
+                "    let bad = cast[[]object?](sl)",
+                "GS0155",
+                "sl"
+            }
+            yield []object{
+                "checked-upcast-array-of-list-to-array-of-nullable-enum",
+                "    let listArr = []List[string]{ xs }\n    let bad = cast[[]IEnumerable[string?]](listArr)",
+                "GS0155",
+                "listArr"
+            }
+            yield []object{
+                "checked-upcast-array-of-list-to-array-of-nullable-object-enum",
+                "    let listArr = []List[string]{ xs }\n    let bad = cast[[]IEnumerable[object?]](listArr)",
+                "GS0155",
+                "listArr"
+            }
+            yield []object{
                 "checked-upcast-nullable-list-to-nonnull-enum",
                 "    let bad = cast[IEnumerable[string]](ys)",
                 "GS0155",
@@ -522,6 +551,18 @@ func Probe(
                 "    let bad = Sinks.NullableSeq() as List[string]",
                 "GS0637",
                 "Sinks.NullableSeq() as List[string]"
+            }
+            yield []object{
+                "as-nullable-enum-to-nonnull-enum",
+                "    let bad = Sinks.NullableSeq() as IEnumerable[string]",
+                "GS0637",
+                "Sinks.NullableSeq() as IEnumerable[string]"
+            }
+            yield []object{
+                "as-nonnull-comparer-to-nullable-comparer",
+                "    let bad = cmp as IComparer[string?]",
+                "GS0637",
+                "cmp as IComparer[string?]"
             }
             yield []object{
                 "as-nullable-object-enum-to-nonnull-list",

@@ -1801,7 +1801,7 @@ public class Probe {
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
         Assert.Empty(context.Diagnostics)
-        Assert.Contains("cast[IProducer[[][]?managed[int32]?]](Wrap(source))", text, StringComparison.Ordinal)
+        Assert.Contains("cast[IProducer[[][]managed[int32]?]](Wrap(source))", text, StringComparison.Ordinal)
         let result = EmittedOracle.Evaluate(
             text + "\nProbe.Run(true)",
             []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}

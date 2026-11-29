@@ -339,10 +339,7 @@ partial class CSharpToGSharpTranslator {
                     )
                     // The outer nullability keeps the existing inferred-local decision.
                     if this.InferredLocalDeclarationIsNullable(containerLocal) &&
-                        !(
-                        Unparenthesize(declarator.Initializer!!.Value) is CastExpressionSyntax &&
-                            !this.IsLocalReassigned(containerLocal)
-                    ) {
+                        !this.InferredContainerCastIsExplicitlyNonNull(containerLocal, declarator.Initializer!!.Value) {
                         type = MakeNullable(type)
                     }
                 } else if initializer != nil && this.context.GetDeclaredSymbol(

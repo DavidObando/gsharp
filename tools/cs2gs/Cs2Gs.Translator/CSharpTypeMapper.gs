@@ -3416,7 +3416,13 @@ class CSharpTypeMapper {
                 return WithNullable(mapped, true)
             }
             if type is IArrayTypeSymbol nested {
-                return if ContainsManagedReferenceStorage(
+                return if nested
+                    .ElementType
+                    .NullableAnnotation != Microsoft
+                    .CodeAnalysis
+                    .NullableAnnotation
+                    .Annotated &&
+                    ContainsManagedReferenceStorage(
                     nested.ElementType,
                     context.Compilation,
                     HashSet[ITypeSymbol](SymbolEqualityComparer.Default)

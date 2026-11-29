@@ -897,6 +897,7 @@ partial class CSharpToGSharpTranslator {
             }
             let promoted = PromoteNestedPositions(type, typeArgument, nested, "")
             return if bound.Nullable.Contains("") &&
+                !NullableTypeArgumentViolatesTranslatedConstraints(targetTypeParam) &&
                 IsNonNullReferencePosition(typeArgument, includeOblivious: true) &&
                 !promoted!!.IsNullable {
                 MakeNullable(promoted)
@@ -4952,17 +4953,45 @@ partial class CSharpToGSharpTranslator {
                     let arguments = List[GTypeReference](named.TypeArguments.Count)
                     var changed = !object.ReferenceEquals(containingType, named.ContainingType)
                     let typeParameters = namedSymbol.OriginalDefinition.TypeParameters
+                    let canPromote = [named.TypeArguments.Count]bool
                     for var i = 0; i < named.TypeArguments.Count; i++ {
-                        let allowsNullable = !(
+                        let positionKey = prefix + IndexPosition(offset + i)
+                        canPromote[i] = positions.Contains(positionKey) &&
+                            !(
                             i < typeParameters.Length &&
-                                NullableTypeArgumentViolatesTranslatedConstraints(typeParameters[i])
+                                NullableTypeArgumentViolatesTranslatedConstraints(typeParameters[i], namedSymbol)
                         )
+                    }
+                    // Evaluate dependent type-parameter constraints against the substituted candidate vector:
+                    // if `TOperation : TBase`, `TOperation` may only promote when `TBase` is also nullable.
+                    var refined = true
+                    while refined {
+                        refined = false
+                        for var i = 0; i < named.TypeArguments.Count && i < typeParameters.Length; i++ {
+                            if !canPromote[i] {
+                                continue
+                            }
+                            for constraintType in typeParameters[i].ConstraintTypes {
+                                if constraintType is ITypeParameterSymbol boundTp &&
+                                    boundTp.Ordinal >= 0 &&
+                                    boundTp.Ordinal < named.TypeArguments.Count &&
+                                    SymbolEqualityComparer.Default.Equals(typeParameters[boundTp.Ordinal], boundTp) &&
+                                    !canPromote[boundTp.Ordinal] &&
+                                    !named.TypeArguments[boundTp.Ordinal].IsNullable {
+                                    canPromote[i] = false
+                                    refined = true
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    for var i = 0; i < named.TypeArguments.Count; i++ {
                         let argument = PromoteNestedPosition(
                             named.TypeArguments[i],
                             namedSymbol.TypeArguments[i],
                             positions,
                             prefix + IndexPosition(offset + i),
-                            allowNullable: allowsNullable
+                            allowNullable: canPromote[i]
                         )
                         changed |= !object.ReferenceEquals(argument, named.TypeArguments[i])
                         arguments.Add(argument)
