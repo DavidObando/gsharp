@@ -1677,8 +1677,12 @@ partial class BoundScope {
             scope_ = scope_.Parent
         }
         // A closed generic target (`type A = G[int32]`) has arity 0, so it does not count as generic.
+        // An ambiguous name (`Op[T]` in two imported packages) still denotes a generic type.
         for arity in arities {
             if lookupByArity(arity) is {} resolved && GetTypeAliasArity(resolved) == arity {
+                return arity
+            }
+            if !TryLookupTypeAlias(writtenName, arity, out _, out var ambiguous) && ambiguous {
                 return arity
             }
         }

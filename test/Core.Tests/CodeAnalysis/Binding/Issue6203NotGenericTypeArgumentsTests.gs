@@ -39,6 +39,12 @@ open class Issue6203NotGenericTypeArgumentsTests {
     @InlineData("let o = Owner.Leaf[int32, int32]()", "[int32, int32]", "Leaf") // `Owner[T].Leaf[U]` has another owner
     @InlineData("let o = OpAlias[int32, int32]()", "[int32, int32]", "OpAlias") // the alias does not denote `Op[T]`
     @InlineData("let c = ClosedAlias[int32, int32]()", "[int32, int32]", "ClosedAlias") // a closed `GBox[int32]`
+    // #6283: the instance method `Hidden` hides the extension `Hidden[T]`. GS0148 follows when extensions join
+    // the candidate set.
+    @InlineData("let k = c.Hidden[int32](x)", "[int32]", "Hidden")
+    // #6289: the nested `DerivedRack.Slot` hides the inherited `BaseRack.Slot[T]`, because nested-type lookup
+    // does not filter by arity.
+    @InlineData("let s = DerivedRack.Slot[int32]()", "[int32]", "Slot")
     func TypeArgumentsOnANonGenericCalleeOrType_ReportGS0643(statement string, span string, name string) {
         AssertSingleError(
             statement,
@@ -85,6 +91,12 @@ open class Issue6203NotGenericTypeArgumentsTests {
         int32(1)
     ) // reaches `Shelf.ItemAlias[T]`
     @InlineData("let t = Task[int32, int32](nil)", "[int32, int32]", "Task", int32(1)) // `Task` and `Task<TResult>`
+    // A source generic type with the name of a non-generic imported class (`System.Range`, `System.Random`,
+    // `System.Version`, `System.Index`).
+    @InlineData("let r = Range[int32, int32, int32]()", "[int32, int32, int32]", "Range", int32(1))
+    @InlineData("let r = Random[int32]()", "[int32]", "Random", int32(2))
+    @InlineData("let v = Version[int32, int32]()", "[int32, int32]", "Version", int32(1))
+    @InlineData("let i = Index[int32, int32](x)", "[int32, int32]", "Index", int32(1)) // a primary constructor
     @InlineData("let t = System.Threading.Tasks.Task[int32, int32](nil)", "[int32, int32]", "Task", int32(1))
     func ANonGenericTypeWithAGenericNamesake_ReportsGS0148WithTheGenericArity(
         statement string,
@@ -101,7 +113,7 @@ open class Issue6203NotGenericTypeArgumentsTests {
     func AnAliasOfANonGenericTypeOfAnotherPackage_ReportsGS0643(imports string) {
         // In package R, `Op` with type arguments reaches only the alias of `Q.Op`, not `Q.Op[T]`.
         AssertCrossPackageError(
-            "package Q\n\nclass Op {\n    init() {}\n}\n\nclass Op[T] {\n    init() {}\n}\n",
+            []string{"package Q\n\nclass Op {\n    init() {}\n}\n\nclass Op[T] {\n    init() {}\n}\n"},
             imports + "type Op = Q.Op\n",
             "let o = Op[int32, int32]()",
             "GS0643",
@@ -116,7 +128,7 @@ open class Issue6203NotGenericTypeArgumentsTests {
         // In package R, the alias with type arguments reaches only the alias of `Shelf.Item`, not the
         // nested `Shelf.ItemAlias[T]` or `Shelf.Item[T]` of package Q.
         AssertCrossPackageError(
-            ShelfLibrary,
+            []string{ShelfLibrary},
             "import Q\n\ntype " + alias + " = Shelf.Item\n",
             "let i = " + alias + "[int32, int32]()",
             "GS0643",
@@ -128,11 +140,45 @@ open class Issue6203NotGenericTypeArgumentsTests {
     func ANestedTypeOfAnotherPackageAfterItsContainer_ReportsGS0148WithTheGenericArity() {
         // `Shelf.Item` with type arguments reaches the nested `Shelf.Item[T]`, also next to an alias.
         AssertCrossPackageError(
-            ShelfLibrary,
+            []string{ShelfLibrary},
             "import Q\n\ntype Item = Shelf.Item\n",
             "let i = Shelf.Item[int32, int32]()",
             "GS0148",
             "Generic function 'Item' requires 1 type arguments but was given 2."
+        )
+    }
+
+    @Fact
+    func ASourceGenericTypeNamedLikeAnImportedClass_ReportsGS0148WithItsArity() {
+        // `import System.Text` brings the non-generic `StringBuilder`; the name still denotes the source
+        // `StringBuilder[A, B]`.
+        let statement = "let b = StringBuilder[int32]()"
+        AssertSingleErrorIn(
+            "package P\n\nimport System.Text\n\nclass StringBuilder[A, B] {\n    init() {}\n}\n\nfunc F() {\n    " +
+                statement +
+                "\n}\n",
+            statement,
+            "GS0148",
+            "[int32]",
+            "Generic function 'StringBuilder' requires 2 type arguments but was given 1."
+        )
+    }
+
+    @Theory
+    @InlineData("let o = Op[int32, int32]()", "Op")
+    @InlineData("let o = OpPt[int32, int32]{X: 1}", "OpPt")
+    func AGenericNameThatIsAmbiguousAcrossImports_ReportsGS0148WithTheGenericArity(statement string, name string) {
+        // `Q1` and `Q2` both declare `Op[T]` and `OpPt[T]`, so the name is ambiguous at arity 1, but it still
+        // denotes a generic type.
+        AssertCrossPackageError(
+            []string{
+                "package Q1\n\nclass Op {\n    init() {}\n}\n\nclass Op[T] {\n    init() {}\n}\n\nstruct OpPt {\n    var X int32\n}\n\nstruct OpPt[T] {\n    var X T\n}\n",
+                "package Q2\n\nclass Op[T] {\n    init() {}\n}\n\nstruct OpPt[T] {\n    var X T\n}\n"
+            },
+            "import Q1\nimport Q2\n",
+            statement,
+            "GS0148",
+            "Generic function '" + name + "' requires 1 type arguments but was given 2."
         )
     }
 
@@ -168,7 +214,7 @@ class Shelf {
 `
 
         private func AssertCrossPackageError(
-            library string,
+            libraries[]string,
             declarations string,
             statement string,
             id string,
@@ -177,8 +223,13 @@ class Shelf {
             let source = "package R\n\n" + declarations + "\nfunc F() {\n    " + statement + "\n}\n"
             let tree = SyntaxTree.Parse(SourceText.From(source, "r.gs"))
             let error = Assert.Single(
-                Compilation([]SyntaxTree{SyntaxTree.Parse(SourceText.From(library, "q.gs")), tree}).GetDiagnostics()
-                    .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                Compilation(
+                    libraries
+                        .Select((library string, i int32) -> SyntaxTree.Parse(SourceText.From(library, "q${i}.gs")))
+                        .Append(tree)
+                        .ToArray()
+                )
+                    .GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             )
             Assert.Equal(id, error.Id)
             Assert.Equal("r.gs", error.Location.FileName)
@@ -190,8 +241,15 @@ class Shelf {
             Assert.Equal(message, error.Message)
         }
 
-        private func AssertSingleError(statement string, id string, span string, message string) {
-            let source = Declarations + "\nfunc F(c C, f (int32) -> int32) {\n    let x = 1\n    " + statement + "\n}\n"
+        private func AssertSingleError(statement string, id string, span string, message string) -> AssertSingleErrorIn(
+            Declarations + "\nfunc F(c C, f (int32) -> int32) {\n    let x = 1\n    " + statement + "\n}\n",
+            statement,
+            id,
+            span,
+            message
+        )
+
+        private func AssertSingleErrorIn(source string, statement string, id string, span string, message string) {
             let tree = SyntaxTree.Parse(SourceText.From(source, "issue6203.gs"))
             let error = Assert.Single(
                 Compilation(tree).GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
@@ -218,6 +276,7 @@ func Gen2[A, B](a A, b B) A -> a
 
 class C {
     func M(x int32) int32 -> x
+    func Hidden(x int32) int32 -> x
     func G[T](x T) T -> x
     func G2[A, B](a A, b B) A -> a
     shared {
@@ -226,6 +285,37 @@ class C {
 }
 
 func (c C) Ext(x int32) int32 -> x
+func (c C) Hidden[T](x T) T -> x
+
+open class BaseRack {
+    class Slot[T] {
+        init() {}
+    }
+}
+
+class DerivedRack : BaseRack {
+    class Slot {
+        init() {}
+    }
+}
+
+class Range[T] {
+    init() {}
+}
+
+class Range[A, B] {
+    init() {}
+}
+
+class Random[A, B] {
+    init() {}
+}
+
+class Version[T] {
+    init() {}
+}
+
+class Index[T](x int32) {}
 
 class Plain {
     init() {}

@@ -1164,10 +1164,22 @@ internal partial class ExpressionBinder {
                         let _ = bindTypeClause(arg)
                     }
                     BindCallArgumentsForErrorRecovery(syntax.Arguments)
+                    // A source generic type can have the name of a non-generic imported class
+                    // (`class Range[T]` and `System.Range`). The name then denotes a generic type, so
+                    // report its arity, not GS0643 (#6203).
+                    let reportedArity = if expectedArity == 0 {
+                        $scope.GetGenericArityOfName(
+                            name,
+                            typeArgumentList.Arguments.Count,
+                            (arity int32) -> LookupSourceTypeByArity(name, arity)
+                        )
+                    } else {
+                        expectedArity
+                    }
                     Diagnostics.ReportWrongTypeArgumentCount(
                         typeArgumentList.Location,
                         name,
-                        expectedArity,
+                        reportedArity,
                         typeArgumentList.Arguments.Count
                     )
                     result = BoundErrorExpression(syntax)
