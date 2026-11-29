@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="gsharp-trail-") as temporary:
             assert archive.read("Trail/" + name) == (root / "samples/Trail" / name).read_bytes().replace(b"\r\n", b"\n")
         archive.extractall(workspace)
     (workspace / "global.json").write_text(json.dumps({
-        "sdk": {"version": "10.0.100", "rollForward": "latestFeature", "allowPrerelease": False}
+        "sdk": {"version": "10.0.100", "rollForward": "latestMajor", "allowPrerelease": False}
     }))
     env = os.environ | {"DOTNET_CLI_HOME": str(workspace / "home"), "DOTNET_NOLOGO": "1",
                         "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}

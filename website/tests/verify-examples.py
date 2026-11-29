@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="gsharp-website-") as temporary:
     project = workspace / "app"
     hive = workspace / "templates"
     (workspace / "global.json").write_text(json.dumps({
-        "sdk": {"version": "10.0.100", "rollForward": "latestFeature", "allowPrerelease": False}
+        "sdk": {"version": "10.0.100", "rollForward": "latestMajor", "allowPrerelease": False}
     }))
     env = os.environ | {
         "DOTNET_CLI_HOME": str(workspace / "home"),

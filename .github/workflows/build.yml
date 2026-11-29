@@ -32,6 +32,12 @@ env:
   # 3.11's targets is NBGV_SetCloudBuildVersionVars; the cloud build-number
   # path is already a no-op on GitHub Actions.
   NBGV_SetCloudBuildVersionVars: false
+  # Issue #5765: default CI runs on the .NET 11 SDK (global.json). Keep
+  # DOTNET_ROLL_FORWARD=Major while global.json pins a published Gsharp.NET.Sdk
+  # built without <RollForward>Major</RollForward>, and so net10.0 test hosts
+  # execute on the .NET 11 runtime. Smoke jobs that verify roll-forward or
+  # pure .NET 10 support explicitly clear this variable.
+  DOTNET_ROLL_FORWARD: Major
 
 jobs:
   select:
@@ -306,6 +312,12 @@ jobs:
           path: csharp-source
           fetch-depth: 0
 
+      - name: Setup .NET 10 SDK (for pinned csharp-source global.json)
+        if: contains(matrix.project, 'Cs2Gs.Tests')
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Restore the final C# tree for the cs2gs tests
         if: contains(matrix.project, 'Cs2Gs.Tests')
         run: dotnet restore csharp-source/GSharp.sln --locked-mode
@@ -517,6 +529,12 @@ jobs:
           path: csharp-source
           fetch-depth: 0
 
+      - name: Setup .NET 10 SDK (for pinned csharp-source global.json)
+        if: github.event_name != 'pull_request' || contains(fromJSON(needs.select.outputs.plan).projects, 'Cs2Gs.Tests')
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Cache the built final C# tree for the cs2gs tests
         id: csharp-cache
         if: github.event_name != 'pull_request' || contains(fromJSON(needs.select.outputs.plan).projects, 'Cs2Gs.Tests')
@@ -633,10 +651,10 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Setup .NET 8 (for multitarget tests)
+      - name: Setup .NET 10 (for multitarget tests)
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Restore
         if: github.event_name != 'pull_request'
@@ -652,6 +670,8 @@ jobs:
         run: ./build/install-netcoredbg.sh
 
       - name: Run end-to-end tests
+        env:
+          GSHARP_REQUIRE_ALL_MULTITARGET: '1'
         run: ./build/run-e2e-tests.sh
 
   ilverify:
@@ -1208,6 +1228,55 @@ jobs:
         shell: bash
         env:
           GSHARP_R2R_NUPKG_DIR: nupkgs-smoke
+          # Prove the packed net10.0 compiler and gsgen roll forward on pure .NET 11 without env overrides (#5765).
+          DOTNET_ROLL_FORWARD: ''
+        run: bash e2etests/r2r-compiler-e2e.sh
+
+  dotnet10-smoke:
+    # Issue #5765: prove the packed Gsharp.NET.Sdk and Gsharp.NET.Sdk.Compiler.<rid>
+    # built on .NET 11 CI continue to work on a pure .NET 10-only host (no .NET 11
+    # installed, no DOTNET_ROLL_FORWARD override) for net10.0 builds, R2R and IL
+    # compiler parity, channels runtime, and gsgen source generation.
+    needs: [select, build]
+    if: contains(fromJSON(needs.select.outputs.plan).jobs, 'dotnet10-smoke')
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup .NET 10 SDK only
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Verify host has only .NET 10 installed
+        shell: bash
+        run: |
+          sdks=$(dotnet --list-sdks)
+          runtimes=$(dotnet --list-runtimes)
+          echo "$sdks"
+          echo "$runtimes"
+          echo "$sdks" | grep -q '^10\.' || { echo "FAIL: .NET 10 SDK is not installed" >&2; exit 1; }
+          if echo "$runtimes" | grep -q '^Microsoft\.NETCore\.App 11\.'; then
+            echo "FAIL: .NET 11 runtime must not be installed in dotnet10-smoke" >&2
+            exit 1
+          fi
+
+      - name: Download NuGet packages
+        uses: actions/download-artifact@v8
+        with:
+          name: nuget-packages
+          path: ./nupkgs-smoke
+
+      - name: Verify NuGet packages artifact
+        shell: bash
+        run: bash build/artifact-manifest.sh verify ./nupkgs-smoke --require-r2r-packages
+
+      - name: Run the .NET 10 SDK and compiler smoke
+        shell: bash
+        env:
+          GSHARP_R2R_NUPKG_DIR: nupkgs-smoke
+          DOTNET_ROLL_FORWARD: ''
         run: bash e2etests/r2r-compiler-e2e.sh
 
   ci:
@@ -1218,7 +1287,7 @@ jobs:
       actions: read
     outputs:
       unverified_rids: ${{ steps.check.outputs.unverified_rids }}
-    needs: [select, build, fixpoint, discover-tests, tests, test-partition, harness, format, e2e, ilverify, release-version-refs, cs2gs-corpus, vscode-extension, vsix, visual-studio-extension, desktop-msbuild-sdk-smoke, r2r-compiler-smoke, go2gs, go2gs-windows, go2gs-macos]
+    needs: [select, build, fixpoint, discover-tests, tests, test-partition, harness, format, e2e, ilverify, release-version-refs, cs2gs-corpus, vscode-extension, vsix, visual-studio-extension, desktop-msbuild-sdk-smoke, r2r-compiler-smoke, dotnet10-smoke, go2gs, go2gs-windows, go2gs-macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1343,7 +1412,7 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
 
       # nuget.org trusted publishing (#5535). The key is valid for one hour, so this step runs right before the push.
       # Each job and each re-run requests its own key. The steps after the push do not use the key.
@@ -1388,7 +1457,7 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
 
       # The needs edge orders the jobs; this check orders them again on the feed itself (ADR-0207 result 6).
       - name: Check that the six RID compiler packages are on NuGet

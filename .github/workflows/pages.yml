@@ -30,6 +30,9 @@ concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  DOTNET_ROLL_FORWARD: Major
+
 jobs:
   select:
     runs-on: ubuntu-latest

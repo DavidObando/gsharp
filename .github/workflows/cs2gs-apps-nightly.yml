@@ -83,6 +83,7 @@ on:
 
 env:
   NBGV_SetCloudBuildVersionVars: false
+  DOTNET_ROLL_FORWARD: Major
   SELFMIG_SHARDS: '6'
   # Pinned rather than left to the scripts' ${TMPDIR:-/tmp} default: the
   # migrate job's run directory and corpus checkout are recorded as absolute
@@ -270,6 +271,11 @@ jobs:
           ./build/checkout-csharp-corpus.sh "$SELFMIG_SOURCE_ROOT"
           dotnet restore "$SELFMIG_SOURCE_ROOT/GSharp.sln" --locked-mode
 
+      - name: Setup .NET 10 SDK (for pinned C# corpus global.json)
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Cache the built C# corpus prerequisites
         id: corpus-cache
         uses: actions/cache@v4
@@ -387,6 +393,11 @@ jobs:
       # `cs2gs validate --corpus` reads the C# corpus too.
       - name: Check out the C# corpus (cs2gs/csharp-0.4, pinned)
         run: ./build/checkout-csharp-corpus.sh "$SELFMIG_SOURCE_ROOT"
+
+      - name: Setup .NET 10 SDK (for pinned C# corpus global.json)
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
 
       - name: Download migrated tree
         uses: actions/download-artifact@v5
