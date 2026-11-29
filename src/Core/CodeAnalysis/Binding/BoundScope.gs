@@ -1647,46 +1647,56 @@ partial class BoundScope {
         return false
     }
 
-    /// Gets the lowest arity of a generic source type that the name of a construction can also denote
-    /// (#6203). A construction of a non-generic type with type arguments reports GS0148 against that
-    /// generic type, as C# reports CS0305.
-    /// @param type The non-generic type that the construction resolved to.
-    /// @param writtenName The type name that the construction uses.
+    /// Gets the lowest arity at which a simple name denotes a generic source type (#6203). A
+    /// construction of a non-generic type with type arguments reports GS0148 against that generic
+    /// type, as C# reports CS0305.
+    /// @param writtenName The simple type name that the construction uses.
     /// @param excludedArity The number of type arguments that the construction gives.
+    /// @param lookupByArity The lookup that binds the name at the construction, for an arity. An alias
+    /// (`type Op = Q.Op`, `type Item = Shelf.Item`) can hide a generic type of the same name, so only
+    /// this lookup tells whether the name reaches that type.
     /// @returns The arity, or 0 when the name denotes no generic type.
-    internal func GetSameNamedGenericTypeArity(type TypeSymbol, writtenName string, excludedArity int32) int32 {
-        let definition = TypeDefinition(type)
-        let container = ContainingTypeDefinition(definition)
-        // A written name that is not the name of the type is an alias, and an alias is a top-level name,
-        // also when its target is a nested type (`type ItemAlias = Shelf.Item`).
-        if container == nil || !string.Equals(definition.Name, writtenName, StringComparison.Ordinal) {
-            // A top-level name can be an alias (`type Op = Q.Op`) that does not denote `Q.Op[T]`. Ask the
-            // lookup that binds the name, so a generic type counts only when the written name reaches it.
-            // Try the arities of the same-named generic declarations, lowest first. A source declaration
-            // has no limit on its number of type parameters.
-            let arities = SortedSet[int32]()
-            var aliasScope BoundScope? = this
-            while aliasScope != nil {
-                if aliasScope.aliasCandidatesByLeafName.TryGetValue(writtenName, out var aliasBucket) {
-                    for var i = 0; i < aliasBucket.Length; i++ {
-                        let candidateArity = GetTypeAliasArity(aliasBucket[i].Value)
-                        if candidateArity > 0 && candidateArity != excludedArity {
-                            arities.Add(candidateArity)
-                        }
+    internal func GetGenericArityOfName(
+        writtenName string,
+        excludedArity int32,
+        lookupByArity(int32) -> TypeSymbol?
+    ) int32 {
+        // Try the arities of the same-named generic declarations, lowest first. A source declaration has
+        // no limit on its number of type parameters.
+        let arities = SortedSet[int32]()
+        var scope_ BoundScope? = this
+        while scope_ != nil {
+            if scope_.aliasCandidatesByLeafName.TryGetValue(writtenName, out var bucket) {
+                for var i = 0; i < bucket.Length; i++ {
+                    let arity = GetTypeAliasArity(bucket[i].Value)
+                    if arity > 0 && arity != excludedArity {
+                        arities.Add(arity)
                     }
                 }
-                aliasScope = aliasScope.Parent
             }
-            // A closed generic target (`type A = G[int32]`) has arity 0, so it does not count as generic.
-            for arity in arities {
-                if TryLookupTypeAlias(writtenName, arity, out var resolved) && GetTypeAliasArity(resolved) == arity {
-                    return arity
-                }
-            }
-            return 0
+            scope_ = scope_.Parent
         }
-        // A nested type is reached through its containing type. Compare the containing type by identity,
-        // not by name: `Host.Inner` and `Host[T].Inner[U]` have the same dotted name.
+        // A closed generic target (`type A = G[int32]`) has arity 0, so it does not count as generic.
+        for arity in arities {
+            if lookupByArity(arity) is {} resolved && GetTypeAliasArity(resolved) == arity {
+                return arity
+            }
+        }
+        return 0
+    }
+
+    /// Gets the lowest arity of a generic source type that has the written name, the containing type
+    /// and the package of [`type`](paramref) (#6203). Use it for a name after a receiver
+    /// (`Shelf.Item[...]`, `Q.Op[...]`): the receiver gives the container that the name is looked up in.
+    /// @param type The non-generic type that the construction resolved to.
+    /// @param writtenName The type name after the receiver.
+    /// @param excludedArity The number of type arguments that the construction gives.
+    /// @returns The arity, or 0 when the container has no such generic type.
+    internal func GetSameNamedGenericTypeArity(type TypeSymbol, writtenName string, excludedArity int32) int32 {
+        let definition = TypeDefinition(type)
+        // Compare the containing type by identity, not by name: `Host.Inner` and `Host[T].Inner[U]` have
+        // the same dotted name.
+        let container = ContainingTypeDefinition(definition)
         let packageName = TypePackageName(definition)
         var best = 0
         var scope_ BoundScope? = this
