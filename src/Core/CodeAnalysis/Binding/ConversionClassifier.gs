@@ -4321,7 +4321,15 @@ internal class ConversionClassifier {
             return false
         }
         let activeContext = Diagnostics.TryGetActiveCallDiagnosticContext(location)
-        let effectiveContext = activeContext ??
+        let matchingActiveContext = if activeContext is {} active &&
+            active.CalleeMethod is {} activeMethod &&
+            parameter.Member is MethodBase targetMethod &&
+            AreSameClrMethodTarget(activeMethod, targetMethod) {
+            activeContext
+        } else {
+            default(DiagnosticBag.CallDiagnosticContext?)
+        }
+        let effectiveContext = matchingActiveContext ??
             (
             if parameter.Member is MethodBase clrMethod {
                 DiagnosticBag.CallDiagnosticContext(
@@ -4357,6 +4365,12 @@ internal class ConversionClassifier {
         rebound = BoundErrorExpression(argument.Syntax)
         return true
     }
+
+    private func AreSameClrMethodTarget(left MethodBase, right MethodBase) bool -> object.ReferenceEquals(
+        left,
+        right
+    ) ||
+        (object.ReferenceEquals(left.Module, right.Module) && left.MetadataToken == right.MetadataToken)
 
     // ----- Private helpers (kept here because they are only used by methods in this class) -----
     /// ADR-0186 §4: materialises the coercion check for a

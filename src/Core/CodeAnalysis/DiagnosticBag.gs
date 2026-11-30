@@ -951,6 +951,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             callSpan TextSpan,
             calleeName string?,
             calleeFunction FunctionSymbol? = nil,
+            calleeIdentityFunction FunctionSymbol? = nil,
             calleeMethod MethodBase? = nil,
             calleeProperty PropertySymbol? = nil,
             calleePropertyOwner TypeSymbol? = nil,
@@ -959,12 +960,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             methodCandidates IReadOnlyList[MethodBase]? = nil,
             receiverSpan TextSpan? = nil,
             receiverType TypeSymbol? = nil,
-            clrReceiverType Type? = nil
+            clrReceiverType Type? = nil,
+            symbolicDeclaringType TypeSymbol? = nil,
+            symbolicMethodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
         ) {
             CallText = callText
             CallSpan = callSpan
             CalleeName = calleeName
             CalleeFunction = calleeFunction
+            CalleeIdentityFunction = calleeIdentityFunction
             CalleeMethod = calleeMethod
             CalleeProperty = calleeProperty
             CalleePropertyOwner = calleePropertyOwner
@@ -974,6 +978,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             ReceiverSpan = receiverSpan
             ReceiverType = receiverType
             ClrReceiverType = clrReceiverType
+            SymbolicDeclaringType = symbolicDeclaringType
+            SymbolicMethodTypeArguments = symbolicMethodTypeArguments
         }
 
         internal prop CallText SourceText? {
@@ -989,6 +995,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         }
 
         internal prop CalleeFunction FunctionSymbol? {
+            get;
+        }
+
+        internal prop CalleeIdentityFunction FunctionSymbol? {
             get;
         }
 
@@ -1025,6 +1035,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         }
 
         internal prop ClrReceiverType Type? {
+            get;
+        }
+
+        internal prop SymbolicDeclaringType TypeSymbol? {
+            get;
+        }
+
+        internal prop SymbolicMethodTypeArguments ImmutableArray[TypeSymbol?] {
             get;
         }
     }

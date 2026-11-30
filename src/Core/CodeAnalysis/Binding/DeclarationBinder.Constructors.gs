@@ -383,7 +383,8 @@ internal partial class DeclarationBinder {
                                     callSpan: mismatchLocation.Span,
                                     calleeName: clrBase.Name,
                                     calleeMethod: ctor,
-                                    methodCandidates: ctorCandidates
+                                    methodCandidates: ctorCandidates,
+                                    symbolicDeclaringType: importedBaseType
                                 )
                             )
                             conversions.ReportByRefStorageMismatch(
@@ -673,7 +674,8 @@ internal partial class DeclarationBinder {
                                 callText: argLoc.Text,
                                 callSpan: argLoc.Span,
                                 calleeName: clrBase.Name,
-                                calleeMethod: bestCtor
+                                calleeMethod: bestCtor,
+                                symbolicDeclaringType: importedBaseType
                             )
                         )
                         conversions.ReportByRefStorageMismatch(

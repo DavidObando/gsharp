@@ -5,11 +5,13 @@
 package GSharp.Core.Tests.CodeAnalysis
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.CodeFixes
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Immutable
 import System.Globalization
@@ -374,6 +376,219 @@ func Second(w Widget) {
         let editedText = docChanges.GetChangedText()
         AssertMemberPayload(relocatedMember, editedText, "Missing", "w", "Widget", "T:Demo.Widget")
         let _ = AssertLookupPosition(relocatedVar, editedText, "unknownLocal")
+    }
+
+    @Fact
+    func Gs0154_NestedClrPlatformContainerRejectionInsideOuterCall_KeepsInnerClrCallee() {
+        using let fixture = CSharpFixture(`#nullable disable
+namespace Nested4480 {
+    public static class Ob {
+        public static System.Collections.Generic.List<string> Strings() => new System.Collections.Generic.List<string>();
+    }
+}
+#nullable enable
+namespace Nested4480 {
+    public static class Calls {
+        public static int Required(System.Collections.Generic.List<string> items) => items.Count;
+    }
+}
+`)
+        let source = `package Demo
+
+import Nested4480
+
+class Box(Value int32)
+
+func Apply(action () -> int32) { }
+
+func Test() {
+    let b = Box(Calls.Required(Ob.Strings()))
+    Apply(() -> Calls.Required(Ob.Strings()))
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "test.gs"))
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0154")
+            .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(2, diagnostics.Length)
+        for diagnostic in diagnostics {
+            Assert.Equal("Required", diagnostic.Properties[DiagnosticPropertyKeys.CalleeName])
+            Assert.Equal(
+                "Nested4480.Calls.Required(System.Collections.Generic.List[string])",
+                diagnostic.Properties[DiagnosticPropertyKeys.CalleeDisplay]
+            )
+            Assert.Equal(
+                "M:Nested4480.Calls.Required(System.Collections.Generic.List{System.String})",
+                diagnostic.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+            )
+            Assert.Equal("items", diagnostic.Properties[DiagnosticPropertyKeys.ParameterName])
+            Assert.Equal(
+                "System.Collections.Generic.List[string]",
+                diagnostic.Properties[DiagnosticPropertyKeys.ExpectedType]
+            )
+            Assert.Equal(
+                "System.Collections.Generic.List[string!]!",
+                diagnostic.Properties[DiagnosticPropertyKeys.ActualType]
+            )
+        }
+    }
+
+    @Fact
+    func Gs0154_GenericSourceConstructors_KeepOpenSymbolIdAndSingleCandidateOverload() {
+        let source = `package Demo
+
+class PrimaryBox[T](Value T)
+
+class ExplicitBox[T] {
+    init(value T) { }
+}
+
+func Test() {
+    let p = PrimaryBox[int32]("bad")
+    let e = ExplicitBox[int32]("bad")
+}
+`
+        let (compilation, _) = Compile(source)
+        let diagnostics = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0154")
+            .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(2, diagnostics.Length)
+
+        let primary = diagnostics[0]
+        Assert.Equal("PrimaryBox", primary.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("PrimaryBox[int32].init(int32)", primary.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal("M:Demo.PrimaryBox`1.#ctor(`0)", primary.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        Assert.Equal("PrimaryBox[int32].init(int32)", primary.Properties[DiagnosticPropertyKeys.CandidateOverloads])
+        Assert.Equal("Value", primary.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("int32", primary.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("string", primary.Properties[DiagnosticPropertyKeys.ActualType])
+
+        let explicitCtor = diagnostics[1]
+        Assert.Equal("ExplicitBox", explicitCtor.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("ExplicitBox[int32].init(int32)", explicitCtor.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal("M:Demo.ExplicitBox`1.#ctor(`0)", explicitCtor.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        Assert.Equal(
+            "ExplicitBox[int32].init(int32)",
+            explicitCtor.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        Assert.Equal("value", explicitCtor.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("int32", explicitCtor.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("string", explicitCtor.Properties[DiagnosticPropertyKeys.ActualType])
+    }
+
+    @Fact
+    func Gs0154_ClrGenericWithSourceTypeArgument_FormatsSymbolicOwnerAndParameters() {
+        using let fixture = CSharpFixture(`namespace Storage {
+    public class Holder<T> {
+        public T Value;
+        public Holder(ref T value) { Value = value; }
+        public void Update(ref T value) { Value = value; }
+    }
+}
+`)
+        let source = `package Demo
+
+import Storage
+import System.Collections.Generic
+
+class A { }
+class B { }
+
+func Test(holder Holder[List[A]]) {
+    var bs = List[B]()
+    let h = Holder[List[A]](&bs)
+    holder.Update(&bs)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "test.gs"))
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0154")
+            .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(2, diagnostics.Length)
+
+        let ctorDiag = diagnostics[0]
+        Assert.Equal("Holder", ctorDiag.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal(
+            "Storage.Holder[System.Collections.Generic.List[A]].init(ref System.Collections.Generic.List[A])",
+            ctorDiag.Properties[DiagnosticPropertyKeys.CalleeDisplay]
+        )
+        Assert.Equal(
+            "Storage.Holder[System.Collections.Generic.List[A]].init(ref System.Collections.Generic.List[A])",
+            ctorDiag.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        Assert.Equal("M:Storage.Holder`1.#ctor(`0@)", ctorDiag.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        Assert.Equal("value", ctorDiag.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("System.Collections.Generic.List[A]", ctorDiag.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("System.Collections.Generic.List[B]", ctorDiag.Properties[DiagnosticPropertyKeys.ActualType])
+
+        let methodDiag = diagnostics[1]
+        Assert.Equal("Update", methodDiag.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal(
+            "Storage.Holder[System.Collections.Generic.List[A]].Update(ref System.Collections.Generic.List[A])",
+            methodDiag.Properties[DiagnosticPropertyKeys.CalleeDisplay]
+        )
+        Assert.Equal(
+            "Storage.Holder[System.Collections.Generic.List[A]].Update(ref System.Collections.Generic.List[A])",
+            methodDiag.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        Assert.Equal("M:Storage.Holder`1.Update(`0@)", methodDiag.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        AssertReceiverPayload(
+            methodDiag,
+            tree.Text,
+            "holder",
+            "Storage.Holder[System.Collections.Generic.List[A]]",
+            "T:Storage.Holder`1"
+        )
+    }
+
+    @Fact
+    func Gs0154_UserIndexerReadAndNestedRead_PopulatesIndexerCalleeAndReceiver() {
+        let source = `package Demo
+
+class Indexed {
+    prop this[in key int32] int32 {
+        get {
+            return key
+        }
+    }
+}
+
+func Consume(v int32) { }
+
+func Test(idx Indexed, n int32?) {
+    let x = idx[in n]
+    Consume(idx[in n])
+}
+`
+        let (compilation, tree) = Compile(source)
+        let diagnostics = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0154")
+            .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(2, diagnostics.Length)
+        for diagnostic in diagnostics {
+            Assert.Equal("this[]", diagnostic.Properties[DiagnosticPropertyKeys.CalleeName])
+            Assert.Equal("Indexed.this[in int32]", diagnostic.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+            Assert.Equal(
+                "P:Demo.Indexed.Item(System.Int32@)",
+                diagnostic.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+            )
+            Assert.Equal("key", diagnostic.Properties[DiagnosticPropertyKeys.ParameterName])
+            Assert.Equal("int32", diagnostic.Properties[DiagnosticPropertyKeys.ExpectedType])
+            Assert.Equal("int32?", diagnostic.Properties[DiagnosticPropertyKeys.ActualType])
+            AssertReceiverPayload(diagnostic, tree.Text, "idx", "Indexed", "T:Demo.Indexed")
+        }
     }
 
     @Fact

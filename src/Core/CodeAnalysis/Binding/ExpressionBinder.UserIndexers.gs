@@ -364,16 +364,37 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](indexer.Parameters.Length)
-        for var i = 0; i < indexer.Parameters.Length; i++ {
-            let parameter = indexer.Parameters[i]
-            let parameterType = SubstituteIndexerType(parameter.Type, substitution)
-            arguments.Add(
-                if i < argumentCount {
-                    convert(i, parameterType)
+        {
+            let receiverSpan = DiagnosticPayloads.ResolveReceiverSpan(nil, target.Syntax, nil, targetLocation.Text) ??
+                (
+                if targetLocation.Span.Length > 0 {
+                    targetLocation.Span
                 } else {
-                    BindUserIndexerDefaultArgument(parameter, parameterType)
+                    default(TextSpan?)
                 }
             )
+            using let _ = Diagnostics.PushCallDiagnosticContext(
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: targetLocation.Text,
+                    callSpan: TextSpan(0, targetLocation.Text?.Length ?? 0),
+                    calleeName: "this[]",
+                    calleeProperty: indexer,
+                    calleePropertyOwner: target.Type,
+                    receiverSpan: receiverSpan,
+                    receiverType: target.Type
+                )
+            )
+            for var i = 0; i < indexer.Parameters.Length; i++ {
+                let parameter = indexer.Parameters[i]
+                let parameterType = SubstituteIndexerType(parameter.Type, substitution)
+                arguments.Add(
+                    if i < argumentCount {
+                        convert(i, parameterType)
+                    } else {
+                        BindUserIndexerDefaultArgument(parameter, parameterType)
+                    }
+                )
+            }
         }
         if !CheckUserIndexerAccessibility(indexer, requireGetter: true, requireSetter: false, targetLocation) {
             return BoundErrorExpression(nil)

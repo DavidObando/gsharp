@@ -4119,6 +4119,15 @@ internal partial class ExpressionBinder {
                         methodCandidates.Add(candidate)
                     }
                 }
+                let symbolicMethodArgs = if !explicitMethodTypeArguments.IsDefaultOrEmpty {
+                    let builder = ImmutableArray.CreateBuilder[TypeSymbol?](explicitMethodTypeArguments.Length)
+                    for typeArg in explicitMethodTypeArguments {
+                        builder.Add(typeArg)
+                    }
+                    builder.MoveToImmutable()
+                } else {
+                    inferredMethodTypeArgs
+                }
                 using let _ = Diagnostics.PushCallDiagnosticContext(
                     DiagnosticBag.CallDiagnosticContext(
                         callText: ce.Location.Text,
@@ -4127,7 +4136,9 @@ internal partial class ExpressionBinder {
                         calleeMethod: method,
                         methodCandidates: methodCandidates,
                         receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
-                        receiverType: receiverType
+                        receiverType: receiverType,
+                        symbolicDeclaringType: receiverType,
+                        symbolicMethodTypeArguments: symbolicMethodArgs
                     )
                 )
                 Diagnostics.ReportWrongValueNullableByRefArgument(
@@ -4187,6 +4198,15 @@ internal partial class ExpressionBinder {
                         methodCandidates.Add(candidate)
                     }
                 }
+                let symbolicMethodArgs = if !explicitMethodTypeArguments.IsDefaultOrEmpty {
+                    let builder = ImmutableArray.CreateBuilder[TypeSymbol?](explicitMethodTypeArguments.Length)
+                    for typeArg in explicitMethodTypeArguments {
+                        builder.Add(typeArg)
+                    }
+                    builder.MoveToImmutable()
+                } else {
+                    inferredMethodTypeArgs
+                }
                 using let _ = Diagnostics.PushCallDiagnosticContext(
                     DiagnosticBag.CallDiagnosticContext(
                         callText: ce.Location.Text,
@@ -4195,7 +4215,9 @@ internal partial class ExpressionBinder {
                         calleeMethod: method,
                         methodCandidates: methodCandidates,
                         receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
-                        receiverType: receiverType
+                        receiverType: receiverType,
+                        symbolicDeclaringType: receiverType,
+                        symbolicMethodTypeArguments: symbolicMethodArgs
                     )
                 )
                 conversions.ReportByRefStorageMismatch(

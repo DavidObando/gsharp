@@ -4240,6 +4240,17 @@ internal partial class ExpressionBinder {
                     ) {
                         converted.Add(arguments[i])
                     } else {
+                        let accessor MethodBase? = indexer.GetMethod ?? indexer.SetMethod
+                        using let _ = Diagnostics.PushCallDiagnosticContext(
+                            DiagnosticBag.CallDiagnosticContext(
+                                callText: location.Text,
+                                callSpan: location.Span,
+                                calleeName: "this[]",
+                                calleeMethod: accessor,
+                                receiverType: targetType,
+                                symbolicDeclaringType: targetType
+                            )
+                        )
                         conversions.ReportByRefStorageMismatch(location, parameter.Name, inPointee, storageType)
                         converted.Add(BoundErrorExpression(arguments[i].Syntax))
                     }

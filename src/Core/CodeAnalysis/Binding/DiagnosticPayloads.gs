@@ -206,7 +206,7 @@ internal shared class DiagnosticPayloads {
         }
         if context is {} callCtx {
             if !string.IsNullOrEmpty(callCtx.CalleeName) {
-                builder[DiagnosticPropertyKeys.CalleeName] = callCtx.CalleeName
+                builder[DiagnosticPropertyKeys.CalleeName] = StripGenericArity(callCtx.CalleeName)
             }
             let calleeDisplay = FormatCalleeDisplay(callCtx)
             if !string.IsNullOrEmpty(calleeDisplay) {
@@ -325,7 +325,11 @@ internal shared class DiagnosticPayloads {
             return FormatFunctionSignature(function)
         }
         if context.CalleeMethod is {} method {
-            return FormatMethodBaseSignature(method)
+            return FormatMethodBaseSignature(
+                method,
+                context.SymbolicDeclaringType ?? context.ReceiverType,
+                context.SymbolicMethodTypeArguments
+            )
         }
         if context.CalleeProperty is {} property {
             return FormatIndexerSignature(property, context.CalleePropertyOwner)
@@ -340,26 +344,32 @@ internal shared class DiagnosticPayloads {
     }
 
     private func GetCalleeId(context DiagnosticBag.CallDiagnosticContext) string? {
-        if context.CalleeFunction is {} function {
-            return SymbolDocumentationIdProvider.GetDocumentationId(function)
+        if (context.CalleeIdentityFunction ?? context.CalleeFunction) is {} function {
+            return SymbolDocumentationIdProvider.GetDocumentationId(function: function)
         }
         if context.CalleeMethod is {} method {
             return DocumentationIdProvider.GetDocumentationId(method)
         }
         if context.CalleeProperty is {} property {
-            return SymbolDocumentationIdProvider.GetDocumentationId(cast[Symbol](property), context.CalleePropertyOwner)
+            let ownerForId = switch context.CalleePropertyOwner {
+                case ownerStruct is StructSymbol: cast[TypeSymbol](ownerStruct.Definition ?? ownerStruct)
+                case ownerInterface is InterfaceSymbol: cast[TypeSymbol](ownerInterface.Definition ?? ownerInterface)
+                default: context.CalleePropertyOwner
+            }
+            return SymbolDocumentationIdProvider.GetDocumentationId(cast[Symbol](property), ownerForId)
         }
         if context.CalleeType is StructSymbol primaryStruct && primaryStruct.HasPrimaryConstructor {
+            let definition = primaryStruct.Definition ?? primaryStruct
             let syntheticCtor = FunctionSymbol(
                 ".ctor",
-                primaryStruct.PrimaryConstructorParameters,
+                definition.PrimaryConstructorParameters,
                 TypeSymbol.Void,
                 nil,
                 nil,
                 Accessibility.Public,
-                primaryStruct
+                definition
             )
-            return SymbolDocumentationIdProvider.GetDocumentationId(syntheticCtor)
+            return SymbolDocumentationIdProvider.GetDocumentationId(function: syntheticCtor)
         }
         if context.CalleeType is {} calleeType {
             return GetTypeId(calleeType)
@@ -377,15 +387,13 @@ internal shared class DiagnosticPayloads {
                     list.Add(signature)
                 }
             }
-        }
-        if context.CalleeFunction is {} calleeFn {
-            if list.Count <= 1 {
-                AddSiblingMemberCandidates(calleeFn, seen, list)
-            }
+        } else if context.CalleeFunction is {} calleeFn {
+            AddSiblingMemberCandidates(calleeFn, seen, list)
         }
         if context.MethodCandidates != nil {
+            let declaringType = context.SymbolicDeclaringType ?? context.ReceiverType
             for candidate in context.MethodCandidates {
-                let signature = FormatMethodBaseSignature(candidate)
+                let signature = FormatMethodBaseSignature(candidate, declaringType, context.SymbolicMethodTypeArguments)
                 if seen.Add(signature) {
                     list.Add(signature)
                 }
@@ -562,9 +570,17 @@ internal shared class DiagnosticPayloads {
         return builder.ToString()
     }
 
-    internal func FormatMethodBaseSignature(method MethodBase) string {
+    internal func FormatMethodBaseSignature(
+        method MethodBase,
+        symbolicDeclaringType TypeSymbol? = nil,
+        symbolicMethodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+    ) string {
         let builder = StringBuilder()
-        if method.DeclaringType is {} declaringType {
+        let unwrappedSymbolic = UnwrapSymbolicOwner(symbolicDeclaringType)
+        if unwrappedSymbolic != nil && unwrappedSymbolic != TypeSymbol.Error {
+            let ownerSymbol = MemberLookup.GetClrMemberDeclaringTypeSymbol(unwrappedSymbolic, method)
+            builder.Append(FormatTypeDisplay(ownerSymbol)).Append('.')
+        } else if method.DeclaringType is {} declaringType {
             builder.Append(SymbolDisplay.ToTypeDisplayString(declaringType)).Append('.')
         }
         builder.Append(
@@ -574,15 +590,25 @@ internal shared class DiagnosticPayloads {
                 method.Name
             }
         )
+        var matchingMethodTypeArgs = default(ImmutableArray[TypeSymbol?])
         if method.IsGenericMethod {
             let genericArgs = method.GetGenericArguments()
+            if !symbolicMethodTypeArguments.IsDefault && symbolicMethodTypeArguments.Length == genericArgs.Length {
+                matchingMethodTypeArgs = symbolicMethodTypeArguments
+            }
             if genericArgs.Length > 0 {
                 builder.Append('[')
                 for var i = 0; i < genericArgs.Length; i++ {
                     if i > 0 {
                         builder.Append(", ")
                     }
-                    builder.Append(SymbolDisplay.ToTypeDisplayString(genericArgs[i]))
+                    if !matchingMethodTypeArgs.IsDefault &&
+                        matchingMethodTypeArgs[i] is {} symArg &&
+                        symArg != TypeSymbol.Error {
+                        builder.Append(FormatTypeDisplay(symArg))
+                    } else {
+                        builder.Append(SymbolDisplay.ToTypeDisplayString(genericArgs[i]))
+                    }
                 }
                 builder.Append(']')
             }
@@ -603,11 +629,43 @@ internal shared class DiagnosticPayloads {
                     builder.Append("ref ")
                 }
             }
-            let paramType = ClrNullability.GetParameterTypeSymbol(parameter)
+            var paramType TypeSymbol = if unwrappedSymbolic != nil && unwrappedSymbolic != TypeSymbol.Error {
+                MemberLookup.GetClrMethodParameterTypeSymbol(unwrappedSymbolic, method, i, matchingMethodTypeArgs)
+            } else if !matchingMethodTypeArgs.IsDefaultOrEmpty &&
+                method is MethodInfo genericMethod &&
+                genericMethod.IsGenericMethod {
+                let openMethod = genericMethod.GetGenericMethodDefinition()
+                MemberLookup.GetClrOpenParameterTypeSymbol(
+                    openMethod.GetParameters()[i],
+                    openDefinition: nil,
+                    ImmutableArray[TypeSymbol].Empty,
+                    openMethod,
+                    matchingMethodTypeArgs
+                )
+            } else {
+                ClrNullability.GetParameterTypeSymbol(parameter)
+            }
+            if paramType is ByRefTypeSymbol byRefParam {
+                paramType = byRefParam.PointeeType
+            }
             builder.Append(FormatTypeDisplay(paramType))
         }
         builder.Append(')')
         return builder.ToString()
+    }
+
+    private func UnwrapSymbolicOwner(type TypeSymbol?) TypeSymbol? {
+        if type == nil {
+            return nil
+        }
+        let unwrapped = PlatformTypeSymbol.StripTopLevel(type)
+        if unwrapped is NullabilityAnnotatedTypeSymbol annotated {
+            return UnwrapSymbolicOwner(annotated.BaseType)
+        }
+        if unwrapped is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
+            return UnwrapSymbolicOwner(nullable.UnderlyingType)
+        }
+        return unwrapped
     }
 
     private func FormatIndexerSignature(property PropertySymbol, owner TypeSymbol?) string {
@@ -623,9 +681,16 @@ internal shared class DiagnosticPayloads {
                 }
                 let parameter = property.Parameters[i]
                 AppendRefKindPrefix(builder, parameter.RefKind)
+                let paramType TypeSymbol? = switch owner {
+                    case ownerStruct is StructSymbol: ownerStruct.SubstituteMemberType(parameter.Type)
+                    case ownerInterface is InterfaceSymbol when parameter.Type != nil: ownerInterface.SubstituteMemberType(
+                        parameter.Type
+                    )
+                    default: parameter.Type
+                }
                 builder.Append(
-                    if parameter.Type != nil {
-                        FormatTypeDisplay(parameter.Type)
+                    if paramType != nil {
+                        FormatTypeDisplay(paramType)
                     } else {
                         "?"
                     }
@@ -634,6 +699,15 @@ internal shared class DiagnosticPayloads {
         }
         builder.Append(']')
         return builder.ToString()
+    }
+
+    private func StripGenericArity(name string) string {
+        let backtick = name.IndexOf('`')
+        return if backtick > 0 {
+            name[.. backtick]
+        } else {
+            name
+        }
     }
 
     private func AppendRefKindPrefix(builder StringBuilder, refKind RefKind) {

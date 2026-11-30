@@ -297,14 +297,6 @@ internal partial class OverloadResolver {
         if !openGenericPrimary {
             CallCandidateRecorder.RecordSourcePrimaryConstructor(classType)
         }
-        using let _ = Diagnostics.PushCallDiagnosticContext(
-            DiagnosticBag.CallDiagnosticContext(
-                callText: syntax.Location.Text,
-                callSpan: syntax.Location.Span,
-                calleeName: classType.Name,
-                calleeType: classType
-            )
-        )
         let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].Name
         var boundArguments = ImmutableArray.CreateBuilder[BoundExpression](syntax.Arguments.Count)
         for argument in syntax.Arguments {
@@ -314,6 +306,14 @@ internal partial class OverloadResolver {
             ApplySubExpressionNarrowingEffects(unwrapped, boundArg)
             boundArguments.Add(boundArg)
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: classType.Name,
+                calleeType: classType
+            )
+        )
         // ADR-0101 follow-up / issue #819: a primary constructor may declare a
         // trailing variadic parameter (`name ...T`). When present, the
         // matching auto-field has type `[]T`; at the call site we pack any
@@ -1064,6 +1064,12 @@ internal partial class OverloadResolver {
                     } else {
                         syntax.Identifier.Location
                     }
+                    let failedCtor = if nullSafetyFailure.Candidate is {} failedCandidate &&
+                        constructorByFunction.TryGetValue(failedCandidate, out var matchedCtor) {
+                        matchedCtor
+                    } else {
+                        default(ConstructorSymbol?)
+                    }
                     Diagnostics.ReportWrongArgumentType(
                         argLoc,
                         nullSafetyFailure.ParamName,
@@ -1074,6 +1080,7 @@ internal partial class OverloadResolver {
                             callSpan: syntax.Location.Span,
                             calleeName: classType.Name,
                             calleeFunction: nullSafetyFailure.Candidate,
+                            calleeIdentityFunction: failedCtor?.Function,
                             functionCandidates: ctorCandidateFunctions
                         )
                     )
@@ -1102,6 +1109,7 @@ internal partial class OverloadResolver {
                 callSpan: syntax.Location.Span,
                 calleeName: classType.Name,
                 calleeFunction: CreateConstructedConstructorCandidate(selectedCtor, classType),
+                calleeIdentityFunction: selectedCtor.Function,
                 functionCandidates: ctorOverloadFunctions.MoveToImmutable()
             )
         )
