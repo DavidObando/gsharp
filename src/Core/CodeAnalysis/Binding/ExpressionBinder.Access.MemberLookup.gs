@@ -3916,6 +3916,31 @@ internal partial class ExpressionBinder {
                         (boundIndexOverride is BoundAddressOfExpression || boundIndexOverride.Type is ByRefTypeSymbol) {
                         return boundIndexOverride
                     }
+                    let receiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+                        nil,
+                        receiverCapabilitySource?.Syntax ?? target.Syntax,
+                        nil,
+                        indexSyntax.Location.Text
+                    ) ??
+                        (
+                        if object.ReferenceEquals(diagnosticLocation.Text, indexSyntax.Location.Text) &&
+                            diagnosticLocation.Span.Length > 0 {
+                            diagnosticLocation.Span
+                        } else {
+                            default(TextSpan?)
+                        }
+                    )
+                    using let _ = Diagnostics.PushCallDiagnosticContext(
+                        DiagnosticBag.CallDiagnosticContext(
+                            callText: indexSyntax.Location.Text,
+                            callSpan: indexSyntax.Location.Span,
+                            calleeName: "this[]",
+                            calleeProperty: selectedIndexer,
+                            calleePropertyOwner: target.Type,
+                            receiverSpan: receiverSpan,
+                            receiverType: target.Type
+                        )
+                    )
                     return BindUserIndexerArgument(
                         indexSyntax,
                         writeArguments,

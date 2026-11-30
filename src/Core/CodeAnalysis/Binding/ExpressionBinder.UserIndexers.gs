@@ -708,6 +708,14 @@ internal partial class ExpressionBinder {
         }
         let rawConvertedArguments = ImmutableArray.CreateBuilder[BoundExpression](indexer.Parameters.Length)
         {
+            let writeReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(nil, target.Syntax, nil, location.Text) ??
+                (
+                if location.Span.Length > 0 {
+                    location.Span
+                } else {
+                    default(TextSpan?)
+                }
+            )
             using let _ = Diagnostics.PushCallDiagnosticContext(
                 DiagnosticBag.CallDiagnosticContext(
                     callText: location.Text,
@@ -715,7 +723,7 @@ internal partial class ExpressionBinder {
                     calleeName: "this[]",
                     calleeProperty: indexer,
                     calleePropertyOwner: target.Type,
-                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(nil, target.Syntax, nil, location.Text),
+                    receiverSpan: writeReceiverSpan,
                     receiverType: target.Type
                 )
             )

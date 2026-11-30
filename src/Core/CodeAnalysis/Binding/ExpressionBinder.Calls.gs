@@ -2317,26 +2317,50 @@ internal partial class ExpressionBinder {
         // parameter conversions) so a Func/Action-literal argument to a CLR
         // ctor is void-ized/adapted the same way an instance/static call's
         // argument is, instead of skipping straight to boxing conversions.
-        let ctorConvertedArgs = BuildResolvedClrCallArguments(
-            ctorRawArgs,
-            syntax.Arguments,
-            ctorParameters,
-            ctorMapping,
-            receiver: nil,
-            syntax.Location,
-            syntax,
-            ClrCallDelegateRebindMode.Full,
-            out var ctorHandlerPrelude,
-            out _,
-            parameterTypeOverrides: ctorParameterTypeOverrides,
-            isExpanded: ctorIsExpanded
+        let ctorSymbolicDeclaringType = ResolveSymbolicClrConstructorType(
+            bestCtor.DeclaringType,
+            openGenericDefinition,
+            symbolicTypeArgs
         )
-        let ctorArgs = OverloadResolver.BuildOrderedCallArguments(
-            ctorConvertedArgs,
-            ctorDownstreamMapping,
-            ctorParameters,
-            parameterTypeOverrides: ctorParameterTypeOverrides
-        )
+        let ctorMethodCandidates = List[MethodBase](ctors.Length)
+        for ctorCandidate in ctors {
+            ctorMethodCandidates.Add(ctorCandidate)
+        }
+        var ctorConvertedArgs ImmutableArray[BoundExpression]
+        var ctorHandlerPrelude ImmutableArray[BoundStatement]
+        var ctorArgs ImmutableArray[BoundExpression]
+        {
+            using let _ = Diagnostics.PushCallDiagnosticContext(
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: syntax.Location.Text,
+                    callSpan: syntax.Location.Span,
+                    calleeName: bestCtor.DeclaringType?.Name ?? syntax.Identifier.ValueText,
+                    calleeMethod: bestCtor,
+                    methodCandidates: ctorMethodCandidates,
+                    symbolicDeclaringType: ctorSymbolicDeclaringType
+                )
+            )
+            ctorConvertedArgs = BuildResolvedClrCallArguments(
+                ctorRawArgs,
+                syntax.Arguments,
+                ctorParameters,
+                ctorMapping,
+                receiver: nil,
+                syntax.Location,
+                syntax,
+                ClrCallDelegateRebindMode.Full,
+                out ctorHandlerPrelude,
+                out _,
+                parameterTypeOverrides: ctorParameterTypeOverrides,
+                isExpanded: ctorIsExpanded
+            )
+            ctorArgs = OverloadResolver.BuildOrderedCallArguments(
+                ctorConvertedArgs,
+                ctorDownstreamMapping,
+                ctorParameters,
+                parameterTypeOverrides: ctorParameterTypeOverrides
+            )
+        }
         if !ctorRefKinds.IsDefault {
             overloads.ValidateRefArguments(ctorArgs, ctorRefKinds, clrType.Name, syntax.Location, ctorParameters)
         }

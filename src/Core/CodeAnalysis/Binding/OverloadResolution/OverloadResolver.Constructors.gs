@@ -2877,7 +2877,7 @@ internal partial class OverloadResolver {
                 function.Package,
                 function.Accessibility,
                 constructedType
-            )
+            ){OriginalDefinition = function.OriginalDefinition ?? function}
         }
 
         private func ConstructorAcceptsTypedInlineOutArguments(

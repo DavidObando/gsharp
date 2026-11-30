@@ -139,7 +139,7 @@ internal shared class DiagnosticPayloads {
         builder[DiagnosticPropertyKeys.LookupPosition] = location.Span.Start.ToString(CultureInfo.InvariantCulture)
         if currentFunction != nil && !currentFunction.IsTopLevelEntryPoint {
             let isCtor = IsConstructor(currentFunction)
-            let owner TypeSymbol? = currentFunction.ReceiverType ?? currentFunction.StaticOwnerType
+            let owner TypeSymbol? = GetSourceMethodOwner(currentFunction)
             let scopeKind = if isCtor {
                 "Constructor"
             } else if owner != nil {
@@ -152,7 +152,9 @@ internal shared class DiagnosticPayloads {
             if !string.IsNullOrEmpty(enclosingDisplay) {
                 builder[DiagnosticPropertyKeys.EnclosingScope] = enclosingDisplay
             }
-            if SymbolDocumentationIdProvider.GetDocumentationId(function: currentFunction) is {Length: > 0} docId {
+            if SymbolDocumentationIdProvider.GetDocumentationId(
+                function: currentFunction.OriginalDefinition ?? currentFunction
+            ) is {Length: > 0} docId {
                 builder[DiagnosticPropertyKeys.EnclosingScopeId] = docId
             }
         } else if (boundScope?.TryLookupSymbol("this") as VariableSymbol)?.Type is {} thisType &&
@@ -343,20 +345,43 @@ internal shared class DiagnosticPayloads {
         return nil
     }
 
+    private func GetSourceMethodOwner(function FunctionSymbol) TypeSymbol? -> function.ReceiverType ??
+        function.StaticOwnerType ??
+        function.ContainingType
+
     private func GetCalleeId(context DiagnosticBag.CallDiagnosticContext) string? {
-        if (context.CalleeIdentityFunction ?? context.CalleeFunction) is {} function {
+        if (
+            context.CalleeIdentityFunction ?? context.CalleeFunction?.OriginalDefinition ?? context.CalleeFunction
+        ) is {} function {
             return SymbolDocumentationIdProvider.GetDocumentationId(function: function)
         }
         if context.CalleeMethod is {} method {
-            return DocumentationIdProvider.GetDocumentationId(method)
+            let idMethod MethodBase = if method is MethodInfo{
+                IsGenericMethod: true,
+                IsGenericMethodDefinition: false
+            } constructedMethod {
+                constructedMethod.GetGenericMethodDefinition()
+            } else {
+                method
+            }
+            return DocumentationIdProvider.GetDocumentationId(idMethod)
         }
         if context.CalleeProperty is {} property {
-            let ownerForId = switch context.CalleePropertyOwner {
+            let idProperty = property.OriginalDefinition ?? property
+            let declaringOwner TypeSymbol? = idProperty.ContainingType ??
+                idProperty.GetterSymbol?.ReceiverType ??
+                idProperty.GetterSymbol?.StaticOwnerType ??
+                idProperty.GetterSymbol?.ContainingType ??
+                idProperty.SetterSymbol?.ReceiverType ??
+                idProperty.SetterSymbol?.StaticOwnerType ??
+                idProperty.SetterSymbol?.ContainingType ??
+                context.CalleePropertyOwner
+            let ownerForId = switch declaringOwner {
                 case ownerStruct is StructSymbol: cast[TypeSymbol](ownerStruct.Definition ?? ownerStruct)
                 case ownerInterface is InterfaceSymbol: cast[TypeSymbol](ownerInterface.Definition ?? ownerInterface)
-                default: context.CalleePropertyOwner
+                default: declaringOwner
             }
-            return SymbolDocumentationIdProvider.GetDocumentationId(cast[Symbol](property), ownerForId)
+            return SymbolDocumentationIdProvider.GetDocumentationId(cast[Symbol](idProperty), ownerForId)
         }
         if context.CalleeType is StructSymbol primaryStruct && primaryStruct.HasPrimaryConstructor {
             let definition = primaryStruct.Definition ?? primaryStruct
@@ -390,14 +415,16 @@ internal shared class DiagnosticPayloads {
         } else if context.CalleeFunction is {} calleeFn {
             AddSiblingMemberCandidates(calleeFn, seen, list)
         }
+        let declaringType = context.SymbolicDeclaringType ?? context.ReceiverType
         if context.MethodCandidates != nil {
-            let declaringType = context.SymbolicDeclaringType ?? context.ReceiverType
             for candidate in context.MethodCandidates {
                 let signature = FormatMethodBaseSignature(candidate, declaringType, context.SymbolicMethodTypeArguments)
                 if seen.Add(signature) {
                     list.Add(signature)
                 }
             }
+        } else if context.CalleeMethod is {} calleeMethod {
+            AddSiblingClrMethodCandidates(calleeMethod, declaringType, context.SymbolicMethodTypeArguments, seen, list)
         }
         if list.Count == 0 && !string.IsNullOrEmpty(calleeDisplay) {
             list.Add(calleeDisplay)
@@ -409,9 +436,56 @@ internal shared class DiagnosticPayloads {
         return string.Join("\n", list)
     }
 
+    private func AddSiblingClrMethodCandidates(
+        calleeMethod MethodBase,
+        declaringType TypeSymbol?,
+        symbolicMethodTypeArguments ImmutableArray[TypeSymbol?],
+        seen HashSet[string],
+        list List[string]
+    ) {
+        if calleeMethod.DeclaringType is not{} ownerClr {
+            return
+        }
+        if calleeMethod.IsConstructor {
+            let flags = BindingFlags.Public |
+            (
+                if calleeMethod.IsStatic {
+                    BindingFlags.Static
+                } else {
+                    BindingFlags.Instance
+                }
+            )
+            for ctor in ClrTypeUtilities.SafeGetConstructors(ownerClr, flags) {
+                let sig = FormatMethodBaseSignature(ctor, declaringType, default(ImmutableArray[TypeSymbol?]))
+                if seen.Add(sig) {
+                    list.Add(sig)
+                }
+            }
+            return
+        }
+        let flags = BindingFlags.Public |
+        (
+            if calleeMethod.IsStatic {
+                BindingFlags.Static
+            } else {
+                BindingFlags.Instance
+            }
+        )
+        for candidate in ClrTypeUtilities.SafeGetMethods(ownerClr, flags) {
+            if !string.Equals(candidate.Name, calleeMethod.Name, StringComparison.Ordinal) {
+                continue
+            }
+            let sig = FormatMethodBaseSignature(candidate, declaringType, symbolicMethodTypeArguments)
+            if seen.Add(sig) {
+                list.Add(sig)
+            }
+        }
+    }
+
     private func AddSiblingMemberCandidates(function FunctionSymbol, seen HashSet[string], list List[string]) {
+        let owner = GetSourceMethodOwner(function)
         if IsConstructor(function) {
-            if function.ReceiverType is StructSymbol ctorOwner {
+            if owner is StructSymbol ctorOwner {
                 for ctor in ctorOwner.EffectiveExplicitConstructors {
                     let sig = FormatFunctionSignature(ctor.Function)
                     if seen.Add(sig) {
@@ -421,29 +495,7 @@ internal shared class DiagnosticPayloads {
             }
             return
         }
-        if function.ReceiverType is StructSymbol instanceOwner {
-            for sibling in TypeMemberModel.GetMethods(
-                instanceOwner,
-                function.Name,
-                MemberQuery.Instance(MemberKinds.Method)
-            ) {
-                let sig = FormatFunctionSignature(sibling)
-                if seen.Add(sig) {
-                    list.Add(sig)
-                }
-            }
-        } else if function.ReceiverType is InterfaceSymbol ifaceOwner {
-            for sibling in TypeMemberModel.GetMethods(
-                ifaceOwner,
-                function.Name,
-                MemberQuery.Instance(MemberKinds.Method)
-            ) {
-                let sig = FormatFunctionSignature(sibling)
-                if seen.Add(sig) {
-                    list.Add(sig)
-                }
-            }
-        } else if function.StaticOwnerType is StructSymbol staticOwner {
+        if function.StaticOwnerType is StructSymbol staticOwner {
             for sibling in TypeMemberModel.GetMethods(
                 staticOwner,
                 function.Name,
@@ -454,11 +506,37 @@ internal shared class DiagnosticPayloads {
                     list.Add(sig)
                 }
             }
-        } else if function.StaticOwnerType is InterfaceSymbol staticIfaceOwner {
+            return
+        }
+        if function.StaticOwnerType is InterfaceSymbol staticIfaceOwner {
             for sibling in TypeMemberModel.GetMethods(
                 staticIfaceOwner,
                 function.Name,
                 MemberQuery.Static(MemberKinds.Method)
+            ) {
+                let sig = FormatFunctionSignature(sibling)
+                if seen.Add(sig) {
+                    list.Add(sig)
+                }
+            }
+            return
+        }
+        if owner is StructSymbol instanceOwner {
+            for sibling in TypeMemberModel.GetMethods(
+                instanceOwner,
+                function.Name,
+                MemberQuery.Instance(MemberKinds.Method)
+            ) {
+                let sig = FormatFunctionSignature(sibling)
+                if seen.Add(sig) {
+                    list.Add(sig)
+                }
+            }
+        } else if owner is InterfaceSymbol ifaceOwner {
+            for sibling in TypeMemberModel.GetMethods(
+                ifaceOwner,
+                function.Name,
+                MemberQuery.Instance(MemberKinds.Method)
             ) {
                 let sig = FormatFunctionSignature(sibling)
                 if seen.Add(sig) {
@@ -508,7 +586,7 @@ internal shared class DiagnosticPayloads {
 
     internal func FormatFunctionSignature(function FunctionSymbol) string {
         let builder = StringBuilder()
-        let owner TypeSymbol? = function.ReceiverType ?? function.StaticOwnerType
+        let owner TypeSymbol? = GetSourceMethodOwner(function)
         let isCtor = IsConstructor(function)
         if owner != nil {
             builder.Append(FormatTypeDisplay(owner)).Append('.')

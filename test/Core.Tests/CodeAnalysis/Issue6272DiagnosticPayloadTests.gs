@@ -592,6 +592,158 @@ func Test(idx Indexed, n int32?) {
     }
 
     @Fact
+    func Gs0154_ClrCallsAndGenericClrMethods_PopulateReceiverCandidatesAndOpenMethodId() {
+        using let fixture = CSharpFixture(`#nullable disable
+namespace Nested4480 {
+    public static class Ob {
+        public static System.Collections.Generic.List<string> Strings() => new System.Collections.Generic.List<string>();
+    }
+}
+#nullable enable
+namespace Nested4480 {
+    public static class Calls {
+        public static int Required(System.Collections.Generic.List<string> items) => items.Count;
+        public static int Required(System.Collections.Generic.List<string> items, int extra) => items.Count + extra;
+        public static int RequiredGeneric<T>(System.Collections.Generic.IEnumerable<string> values, T tag) => 0;
+    }
+}
+`)
+        let source = `package Demo
+
+import Nested4480
+
+func Test() {
+    let a = Calls.Required(Ob.Strings())
+    let b = Calls.RequiredGeneric[int32](Ob.Strings(), 0)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "test.gs"))
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0154")
+            .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(2, diagnostics.Length)
+
+        let overloaded = diagnostics[0]
+        Assert.Equal("Required", overloaded.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal(
+            "Nested4480.Calls.Required(System.Collections.Generic.List[string])",
+            overloaded.Properties[DiagnosticPropertyKeys.CalleeDisplay]
+        )
+        Assert.Equal(
+            "M:Nested4480.Calls.Required(System.Collections.Generic.List{System.String})",
+            overloaded.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+        )
+        Assert.Equal(
+            "Nested4480.Calls.Required(System.Collections.Generic.List[string])\nNested4480.Calls.Required(System.Collections.Generic.List[string], int32)",
+            overloaded.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        AssertReceiverPayload(overloaded, tree.Text, "Calls", "Nested4480.Calls", "T:Nested4480.Calls")
+
+        let genericClr = diagnostics[1]
+        Assert.Equal("RequiredGeneric", genericClr.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal(
+            "Nested4480.Calls.RequiredGeneric[int32](System.Collections.Generic.IEnumerable[string], int32)",
+            genericClr.Properties[DiagnosticPropertyKeys.CalleeDisplay]
+        )
+        Assert.Equal(
+            "M:Nested4480.Calls.RequiredGeneric``1(System.Collections.Generic.IEnumerable{System.String},``0)",
+            genericClr.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+        )
+        AssertReceiverPayload(genericClr, tree.Text, "Calls", "Nested4480.Calls", "T:Nested4480.Calls")
+    }
+
+    @Fact
+    func Gs0154_InheritedAndSingleIndexWriteIndexers_PopulateDeclaredIdAndReceiver() {
+        let source = `package Demo
+
+open class BaseIndexed {
+    prop this[in key int32] int32 {
+        get {
+            return key
+        }
+        set { }
+    }
+}
+
+class DerivedIndexed : BaseIndexed { }
+
+func Test(idx BaseIndexed, d DerivedIndexed, n int32?) {
+    let r = d[in n]
+    idx[in n] = 1
+    d[in n] = 2
+}
+`
+        let (compilation, tree) = Compile(source)
+        let diagnostics = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0154")
+            .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(3, diagnostics.Length)
+
+        let inheritedRead = diagnostics[0]
+        Assert.Equal("this[]", inheritedRead.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal(
+            "P:Demo.BaseIndexed.Item(System.Int32@)",
+            inheritedRead.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+        )
+        Assert.Equal("key", inheritedRead.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("int32", inheritedRead.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("int32?", inheritedRead.Properties[DiagnosticPropertyKeys.ActualType])
+        AssertReceiverPayload(inheritedRead, tree.Text, "d", "DerivedIndexed", "T:Demo.DerivedIndexed")
+
+        let directWrite = diagnostics[1]
+        Assert.Equal("this[]", directWrite.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("BaseIndexed.this[in int32]", directWrite.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal(
+            "P:Demo.BaseIndexed.Item(System.Int32@)",
+            directWrite.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+        )
+        AssertReceiverPayload(directWrite, tree.Text, "idx", "BaseIndexed", "T:Demo.BaseIndexed")
+
+        let inheritedWrite = diagnostics[2]
+        Assert.Equal("this[]", inheritedWrite.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal(
+            "P:Demo.BaseIndexed.Item(System.Int32@)",
+            inheritedWrite.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+        )
+        AssertReceiverPayload(inheritedWrite, tree.Text, "d", "DerivedIndexed", "T:Demo.DerivedIndexed")
+    }
+
+    @Fact
+    func Gs0154_GenericInterfaceMethod_PopulatesConstructedDisplayCandidatesAndOpenId() {
+        let source = `package Demo
+
+interface IBox[T] {
+    func Put(x T);
+    func Put(x T, label string);
+}
+
+func Test(b IBox[int32]) {
+    b.Put("bad")
+}
+`
+        let (compilation, tree) = Compile(source)
+        Assert.Empty(tree.Diagnostics)
+        let diagnostic = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Equal("Put", diagnostic.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("IBox[int32].Put(int32)", diagnostic.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal("M:Demo.IBox`1.Put(`0)", diagnostic.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        Assert.Equal(
+            "IBox[int32].Put(int32)\nIBox[int32].Put(int32, string)",
+            diagnostic.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        Assert.Equal("x", diagnostic.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("int32", diagnostic.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("string", diagnostic.Properties[DiagnosticPropertyKeys.ActualType])
+        AssertReceiverPayload(diagnostic, tree.Text, "b", "IBox[int32]", "T:Demo.IBox`1")
+    }
+
+    @Fact
     func OtherDiagnostics_KeepNonNullEmptyPropertiesByDefault() {
         let source = `package Demo
 

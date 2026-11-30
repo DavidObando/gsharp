@@ -1807,30 +1807,58 @@ internal partial class ExpressionBinder {
                 // string argument targeting an IFormattable/FormattableString
                 // parameter of an inherited (base-class) member was never
                 // re-lowered to FormattableStringFactory.Create(...).
-                let inheritedConvertedArgs = BuildResolvedClrCallArguments(
-                    arguments,
-                    ce.Arguments,
-                    inheritedParameters,
-                    inheritedMapping,
-                    receiver,
-                    ce.Location,
-                    ce,
-                    ClrCallDelegateRebindMode.Full,
-                    out var inheritedHandlerPrelude,
-                    out var inheritedUpdatedReceiver,
-                    method: best,
-                    symbolicMethodTypeArgs: inheritedTypeArgSymbolsForCall,
-                    receiverType: symbolicReceiverType,
-                    isExpanded: resolution.IsExpanded
-                )
-                let inheritedArguments = OverloadResolver.BuildOrderedCallArguments(
-                    inheritedConvertedArgs,
-                    inheritedDownstreamMapping,
-                    inheritedParameters,
-                    method: best,
-                    receiverType: symbolicReceiverType,
-                    symbolicMethodTypeArgs: inheritedTypeArgSymbolsForCall
-                )
+                var inheritedConvertedArgs ImmutableArray[BoundExpression]
+                var inheritedHandlerPrelude ImmutableArray[BoundStatement]
+                var inheritedUpdatedReceiver BoundExpression?
+                var inheritedArguments ImmutableArray[BoundExpression]
+                {
+                    let inheritedCandidates = List[MethodBase](candidates.Count)
+                    for candidate in candidates {
+                        inheritedCandidates.Add(candidate)
+                    }
+                    using let _ = Diagnostics.PushCallDiagnosticContext(
+                        DiagnosticBag.CallDiagnosticContext(
+                            callText: ce.Location.Text,
+                            callSpan: ce.Location.Span,
+                            calleeName: methodName,
+                            calleeMethod: best,
+                            methodCandidates: inheritedCandidates,
+                            receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(
+                                ce,
+                                receiver.Syntax,
+                                nil,
+                                ce.Location.Text
+                            ),
+                            receiverType: receiver.Type,
+                            symbolicDeclaringType: symbolicReceiverType,
+                            symbolicMethodTypeArguments: inheritedTypeArgSymbolsForCall
+                        )
+                    )
+                    inheritedConvertedArgs = BuildResolvedClrCallArguments(
+                        arguments,
+                        ce.Arguments,
+                        inheritedParameters,
+                        inheritedMapping,
+                        receiver,
+                        ce.Location,
+                        ce,
+                        ClrCallDelegateRebindMode.Full,
+                        out inheritedHandlerPrelude,
+                        out inheritedUpdatedReceiver,
+                        method: best,
+                        symbolicMethodTypeArgs: inheritedTypeArgSymbolsForCall,
+                        receiverType: symbolicReceiverType,
+                        isExpanded: resolution.IsExpanded
+                    )
+                    inheritedArguments = OverloadResolver.BuildOrderedCallArguments(
+                        inheritedConvertedArgs,
+                        inheritedDownstreamMapping,
+                        inheritedParameters,
+                        method: best,
+                        receiverType: symbolicReceiverType,
+                        symbolicMethodTypeArgs: inheritedTypeArgSymbolsForCall
+                    )
+                }
                 let refKinds = ComputeArgumentRefKinds(inheritedParameters)
                 overloads.ValidateRefArguments(
                     inheritedArguments,
@@ -2427,37 +2455,63 @@ internal partial class ExpressionBinder {
         } else {
             ClrCallDelegateRebindMode.Full
         }
-        bound = BuildResolvedClrCallArguments(
-            bound,
-            ce.Arguments,
-            parameters,
-            resolution.ParameterMapping,
-            receiver,
-            ce.Location,
-            ce,
-            extensionDelegateRebindMode,
-            out var extensionHandlerPrelude,
-            out var extensionUpdatedReceiver,
-            method: best,
-            symbolicMethodTypeArgs: extensionTypeArgSymbolsForCall,
-            receiverType: receiver.Type,
-            receiverArgCount: 1,
-            isExpanded: resolution.IsExpanded
-        )
-        if extensionUpdatedReceiver != nil && extensionUpdatedReceiver != receiver {
-            bound = bound.SetItem(0, extensionUpdatedReceiver)
+        var extensionHandlerPrelude ImmutableArray[BoundStatement]
+        var extensionUpdatedReceiver BoundExpression?
+        {
+            let extensionCandidates = List[MethodBase](candidates.Count)
+            for candidate in candidates {
+                extensionCandidates.Add(candidate)
+            }
+            let extensionDeclaringType TypeSymbol? = if best.DeclaringType != nil {
+                TypeSymbol.FromClrTypeWithoutNullability(best.DeclaringType, NullabilityFreeReason.TypeStructure)
+            } else {
+                default(TypeSymbol?)
+            }
+            using let _ = Diagnostics.PushCallDiagnosticContext(
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: ce.Location.Text,
+                    callSpan: ce.Location.Span,
+                    calleeName: methodName,
+                    calleeMethod: best,
+                    methodCandidates: extensionCandidates,
+                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                    receiverType: receiver.Type,
+                    symbolicDeclaringType: extensionDeclaringType,
+                    symbolicMethodTypeArguments: extensionTypeArgSymbolsForCall
+                )
+            )
+            bound = BuildResolvedClrCallArguments(
+                bound,
+                ce.Arguments,
+                parameters,
+                resolution.ParameterMapping,
+                receiver,
+                ce.Location,
+                ce,
+                extensionDelegateRebindMode,
+                out extensionHandlerPrelude,
+                out extensionUpdatedReceiver,
+                method: best,
+                symbolicMethodTypeArgs: extensionTypeArgSymbolsForCall,
+                receiverType: receiver.Type,
+                receiverArgCount: 1,
+                isExpanded: resolution.IsExpanded
+            )
+            if extensionUpdatedReceiver != nil && extensionUpdatedReceiver != receiver {
+                bound = bound.SetItem(0, extensionUpdatedReceiver)
+            }
+            // Issue #327 / #343: re-order arguments into parameter positions when
+            // named arguments were used; otherwise fall through to the existing
+            // trailing-optional fill.
+            bound = OverloadResolver.BuildOrderedCallArguments(
+                bound,
+                downstreamMapping,
+                parameters,
+                method: best,
+                receiverType: receiver.Type,
+                symbolicMethodTypeArgs: extensionTypeArgSymbolsForCall
+            )
         }
-        // Issue #327 / #343: re-order arguments into parameter positions when
-        // named arguments were used; otherwise fall through to the existing
-        // trailing-optional fill.
-        bound = OverloadResolver.BuildOrderedCallArguments(
-            bound,
-            downstreamMapping,
-            parameters,
-            method: best,
-            receiverType: receiver.Type,
-            symbolicMethodTypeArgs: extensionTypeArgSymbolsForCall
-        )
         let refKinds = ComputeArgumentRefKinds(parameters)
         overloads.ValidateRefArguments(bound, refKinds, methodName, ce.Location, parameters)
         // ADR-0174 D4: an imported `[Suspending]` extension — the batch surface
