@@ -508,7 +508,15 @@ open class GenericDerived[T] : ExternalBase[T] {
             let closedBase = baseAssembly.GetType("Issue2443Base.ExternalBase`1")!!.MakeGenericType(typeof(int32))
             AssertOverrideSlot(derived.GetMethod("Echo")!!, closedBase.GetMethod("Echo")!!)
             AssertOverrideSlot(derived.GetMethod("Identity")!!, closedBase.GetMethod("Identity")!!)
-            AssertVirtualReuseSlot(derived.GetMethod("Covariant")!!)
+            let covariant = derived.GetMethod("Covariant")!!
+            Assert.True(covariant.IsVirtual)
+            Assert.True((covariant.Attributes & MethodAttributes.NewSlot) != 0)
+            Assert.Contains(
+                covariant.GetCustomAttributesData(),
+                (a CustomAttributeData) -> a
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.PreserveBaseOverridesAttribute"
+            )
             AssertOverrideSlot(
                 derived.GetProperty("Value")!!.GetMethod!!,
                 closedBase.GetProperty("Value")!!.GetMethod!!

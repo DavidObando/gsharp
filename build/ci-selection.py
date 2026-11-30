@@ -53,6 +53,7 @@ BUILD_JOBS = {
     "build", "fixpoint", "discover-tests", "tests", "test-partition", "harness", "e2e",
     "ilverify", "release-version-refs", "cs2gs-corpus", "vscode-extension",
     "vsix", "visual-studio-extension", "desktop-msbuild-sdk-smoke", "r2r-compiler-smoke",
+    "dotnet10-smoke",
 }
 EDITOR_JOBS = {"vscode-extension", "vsix", "visual-studio-extension"}
 COMPILER_JOBS = BUILD_JOBS - EDITOR_JOBS
@@ -164,7 +165,7 @@ def select(paths, event, projects=None, go_exists=None):
         if areas.intersection({"sdk", "generators"}):
             suites.update(SUITES[key] for key in (
                 "sdk", "compiler", "interpreter", "extensions", "channels", "cs2gs", "generators"))
-            jobs.update({"build", "e2e", "ilverify", "desktop-msbuild-sdk-smoke", "r2r-compiler-smoke", "cs2gs-corpus"})
+            jobs.update({"build", "e2e", "ilverify", "desktop-msbuild-sdk-smoke", "r2r-compiler-smoke", "dotnet10-smoke", "cs2gs-corpus"})
         if "sdk" in areas:
             # Core and all frontends consume the bundled runtimes.
             suites.update(all_tests)

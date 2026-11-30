@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-TARGET_FRAMEWORKS=( "net8.0" "net10.0" )
+TARGET_FRAMEWORKS=( "net10.0" "net11.0" )
 EXPECTED="Hello, world!"
 
 if [[ "${GSHARP_E2E_SDK_PACKED:-}" != "1" ]]; then
@@ -42,12 +42,17 @@ GSPROJ=samples/HelloWorld/HelloWorld.gsproj
 cp "$GSPROJ" "$GSPROJ.bak"
 trap 'mv "$GSPROJ.bak" "$GSPROJ"' EXIT
 
+RAN=0
 for tfm in "${TARGET_FRAMEWORKS[@]}"; do
     # Skip TFMs without an installed runtime — they can't be executed locally.
-    # TFM "net8.0" maps to a runtime line starting with "Microsoft.NETCore.App 8.".
+    # TFM "net10.0" maps to a runtime line starting with "Microsoft.NETCore.App 10.".
     major="${tfm#net}"
     major="${major%%.*}"
     if ! dotnet --list-runtimes | grep -qE "^Microsoft\.NETCore\.App ${major}\."; then
+        if [[ "${GSHARP_REQUIRE_ALL_MULTITARGET:-}" == "1" ]]; then
+            echo "FAIL [$tfm]: required runtime Microsoft.NETCore.App ${major}.x is not installed"
+            exit 1
+        fi
         echo "==> [$tfm] runtime not installed; skipping"
         continue
     fi
@@ -57,6 +62,13 @@ for tfm in "${TARGET_FRAMEWORKS[@]}"; do
     sed "s|<TargetFramework>net10.0</TargetFramework>|<TargetFramework>$tfm</TargetFramework>|" "$GSPROJ.bak" > "$GSPROJ"
     dotnet build "$GSPROJ" --nologo -v:q
 
+    RUNTIMECONFIG="samples/HelloWorld/bin/Debug/$tfm/HelloWorld.runtimeconfig.json"
+    if ! grep -q "\"version\": \"${major}.0.0\"" "$RUNTIMECONFIG"; then
+        echo "FAIL [$tfm]: $RUNTIMECONFIG does not target ${major}.0.0"
+        cat "$RUNTIMECONFIG"
+        exit 1
+    fi
+
     OUT="samples/HelloWorld/bin/Debug/$tfm/HelloWorld.dll"
     echo "==> [$tfm] dotnet $OUT"
     ACTUAL=$(dotnet "$OUT")
@@ -64,7 +76,13 @@ for tfm in "${TARGET_FRAMEWORKS[@]}"; do
         echo "FAIL [$tfm]: expected '$EXPECTED', got '$ACTUAL'"
         exit 1
     fi
+    RAN=$((RAN + 1))
     echo "    PASS [$tfm]"
 done
 
-echo "PASS: all installed target frameworks produced runnable assemblies."
+if [[ "$RAN" -eq 0 ]]; then
+    echo "FAIL: no target frameworks in (${TARGET_FRAMEWORKS[*]}) had an installed runtime"
+    exit 1
+fi
+
+echo "PASS: all installed target frameworks ($RAN/${#TARGET_FRAMEWORKS[@]}) produced runnable assemblies."

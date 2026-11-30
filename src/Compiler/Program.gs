@@ -1047,7 +1047,7 @@ open class Program {
 
         private func WriteRuntimeConfig(assemblyPath string, targetFramework string?) {
             let tfm = if string.IsNullOrEmpty(targetFramework) {
-                "net10.0"
+                "net${Environment.Version.Major}.${Environment.Version.Minor}"
             } else {
                 targetFramework
             }

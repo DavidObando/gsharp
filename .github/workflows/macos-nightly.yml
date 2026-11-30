@@ -30,6 +30,7 @@ env:
   # See build.yml: parallel MSBuild nodes corrupt $GITHUB_ENV via
   # Nerdbank.GitVersioning's GitBuildVersion* emission.
   NBGV_SetCloudBuildVersionVars: false
+  DOTNET_ROLL_FORWARD: Major
 
 jobs:
   macos:
@@ -46,10 +47,10 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Setup .NET 8 (for multitarget tests)
+      - name: Setup .NET 10 (for multitarget tests)
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Restore
         run: dotnet restore GSharp.slnx --locked-mode
@@ -64,6 +65,9 @@ jobs:
         id: core
         env:
           MSBUILDDISABLENODEREUSE: 1
+          # Issue #5765: this job installs .NET 10 alongside .NET 11 for multitarget e2e.
+          # Run test hosts on .NET 11 so host-selected reference packs match the net11.0 baselines.
+          DOTNET_ROLL_FORWARD: LatestMajor
         run: |
           set +e
           dotnet test test/Core.Tests/Core.Tests.gsproj \
@@ -85,6 +89,7 @@ jobs:
         id: sdk
         env:
           MSBUILDDISABLENODEREUSE: 1
+          DOTNET_ROLL_FORWARD: LatestMajor
         run: |
           set +e
           dotnet test test/Sdk.Tests/Sdk.Tests.gsproj \
@@ -104,6 +109,8 @@ jobs:
 
       - name: Run end-to-end tests (all except debugger)
         id: e2e
+        env:
+          GSHARP_REQUIRE_ALL_MULTITARGET: '1'
         run: |
           set +e
           ./build/run-e2e-tests.sh \

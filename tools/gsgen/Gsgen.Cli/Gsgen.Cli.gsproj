@@ -7,8 +7,10 @@
     <!-- Shipped as gsgen.dll so the Gsharp.NET.Sdk can invoke `dotnet gsgen.dll`
          as a separate process (ADR-0145 §A/§F), matching the gsc convention. -->
     <AssemblyName>gsgen</AssemblyName>
-      <!-- Disable tiered PGO instrumentation in the published payload (#5120). Tiered compilation stays on. -->
+    <!-- Disable tiered PGO instrumentation in the published payload (#5120). Tiered compilation stays on. -->
     <TieredPGO>false</TieredPGO>
+    <!-- Run on .NET 10 and roll forward to .NET 11-only hosts (#5765). -->
+    <RollForward>Major</RollForward>
   </PropertyGroup>
 
   <ItemGroup>

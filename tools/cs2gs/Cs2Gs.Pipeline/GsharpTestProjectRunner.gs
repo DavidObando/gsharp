@@ -270,19 +270,23 @@ open class GsharpTestProjectRunner {
         }
 
         private func CandidatePackageRoots(repoRoot string) sequence[string] {
+            // Issue #5765: when CS2GS_TEST_SOURCE_ROOT points at the read-only
+            // historical C# source tree (e.g. csharp-source with 0.4.x nupkgs),
+            // prefer the current checkout's freshly built SDK packages first so
+            // --via-sdk tests exercise the compiler/SDK under test rather than
+            // the archived C# tree's older packages.
+            if IsConfiguredSourceRoot(repoRoot) {
+                let canonicalRepoRoot string? = CanonicalRootPath.Resolve(Path.GetFullPath(repoRoot))
+                let assemblyRoot string? = FindAssemblyRepoRoot()
+                if !string.IsNullOrEmpty(assemblyRoot) && !string.Equals(
+                    CanonicalRootPath.Resolve(Path.GetFullPath(assemblyRoot)),
+                    canonicalRepoRoot,
+                    StringComparison.Ordinal
+                ) {
+                    yield assemblyRoot
+                }
+            }
             yield repoRoot
-            if !IsConfiguredSourceRoot(repoRoot) {
-                yield break
-            }
-            let canonicalRepoRoot string? = CanonicalRootPath.Resolve(Path.GetFullPath(repoRoot))
-            let assemblyRoot string? = FindAssemblyRepoRoot()
-            if !string.IsNullOrEmpty(assemblyRoot) && !string.Equals(
-                CanonicalRootPath.Resolve(Path.GetFullPath(assemblyRoot)),
-                canonicalRepoRoot,
-                StringComparison.Ordinal
-            ) {
-                yield assemblyRoot
-            }
         }
 
         private func IsConfiguredSourceRoot(repoRoot string?) bool {

@@ -370,12 +370,18 @@ stderr:
 
         private func CompileGsharpLibAndRunCsharpConsumer(gsource string, csource string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_svim_xlang_").FullName
+            let targetFramework = "net${Environment.Version.Major}.0"
             try {
                 // Step 1: emit the G# library.
                 let gSrcPath = Path.Combine(tempDir, "lib.gs")
                 let gDllPath = Path.Combine(tempDir, "Probe.dll")
                 File.WriteAllText(gSrcPath, gsource)
-                let gscArgs = List[string]{"/out:" + gDllPath, "/target:library", "/targetframework:net10.0", gSrcPath}
+                let gscArgs = List[string]{
+                    "/out:" + gDllPath,
+                    "/target:library",
+                    "/targetframework:" + targetFramework,
+                    gSrcPath
+                }
                 using let compileOut = StringWriter()
                 using let compileErr = StringWriter()
                 let prevOut = Console.Out
@@ -402,7 +408,7 @@ stderr:
                 DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(csDir, "Consumer.csproj"), (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>` + "$targetFramework" + `</TargetFramework>
     <Nullable>enable</Nullable>
     <AssemblyName>Consumer</AssemblyName>
     <RootNamespace>Consumer</RootNamespace>
@@ -428,7 +434,7 @@ stderr:
                     "/p:RunAnalyzers=false",
                     "/p:TreatWarningsAsErrors=false"
                 )
-                let consumerDll = Path.Combine(csDir, "bin", "Release", "net10.0", "Consumer.dll")
+                let consumerDll = Path.Combine(csDir, "bin", "Release", targetFramework, "Consumer.dll")
                 Assert.True(File.Exists(consumerDll), "consumer not found at $consumerDll")
                 File.Copy(
                     gDllPath,

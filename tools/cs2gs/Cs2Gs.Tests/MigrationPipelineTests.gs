@@ -325,7 +325,7 @@ open class MigrationPipelineTests {
                 generatedProjectPath,
                 "-c",
                 "Release",
-                "-p:RestoreConfigFile=" + Path.Combine(repoRoot, "nuget.config")
+                "-p:RestoreConfigFile=" + GsharpTestProjectRunner.ResolveRestoreConfigFile(projectDir, repoRoot)
             },
             projectDir,
             TimeSpan.FromMinutes(5)

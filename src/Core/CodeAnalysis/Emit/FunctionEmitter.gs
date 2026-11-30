@@ -1567,7 +1567,8 @@ internal class FunctionEmitter {
                         )
                     } else {
                         (!function.IsOverride && !isDataToStringOverride) ||
-                            MethodInfoHelpers.IsCovariantPropertyGetter(function)
+                            MethodInfoHelpers.IsCovariantPropertyGetter(function) ||
+                            MethodInfoHelpers.IsCovariantMethodOverride(function)
                     } {
                         methodAttrs |= MethodAttributes.NewSlot
                     }

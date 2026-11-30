@@ -428,9 +428,10 @@ class BlockingTool {
         System.Threading.Tasks.Task.WaitAll(stdout, stderr)
         Assert.True(process.ExitCode == 0, stdout.Result + stderr.Result)
         if executable {
+            let major = Environment.Version.Major
             File.WriteAllText(
                 Path.ChangeExtension(tool, ".runtimeconfig.json"),
-                `{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}`
+                "{\"runtimeOptions\":{\"tfm\":\"net${major}.0\",\"framework\":{\"name\":\"Microsoft.NETCore.App\",\"version\":\"${major}.0.0\"}}}"
             )
         }
         return tool
@@ -521,12 +522,13 @@ class BlockingTool {
         let gsgen = Path.Combine(RepoRoot.Path, "out", "bin", configuration, "Gsgen.Cli", "gsgen.dll")
         Assert.True(File.Exists(gsgen), gsgen)
         let runtime = RuntimeEnvironment.GetRuntimeDirectory()
+        let targetFramework = "net${Environment.Version.Major}.0"
         let packRoot = Path.GetFullPath(Path.Combine(runtime, "..", "..", "..", "packs", "Microsoft.NETCore.App.Ref"))
         let pack = Directory
             .GetDirectories(packRoot)
             .OrderByDescending((path string) -> path, StringComparer.Ordinal)
-            .FirstOrDefault((path string) -> Directory.Exists(Path.Combine(path, "ref", "net10.0"))) ??
-            throw InvalidOperationException("The net10.0 targeting pack was not found.")
+            .FirstOrDefault((path string) -> Directory.Exists(Path.Combine(path, "ref", targetFramework))) ??
+            throw InvalidOperationException("The $targetFramework targeting pack was not found.")
         let generator = Path.Combine(pack, "analyzers", "dotnet", "cs", "System.Text.RegularExpressions.Generator.dll")
         Assert.True(File.Exists(generator), generator)
         let document = XDocument.Parse(Project)
@@ -534,7 +536,7 @@ class BlockingTool {
         let properties = root.Elements("PropertyGroup").Single()
         properties.SetElementValue("GsharpToolFullPath", typeof(GsgenTask).Assembly.Location)
         properties.SetElementValue("GsgenToolFullPath", gsgen)
-        properties.SetElementValue("FrameworkReferences", Path.Combine(pack, "ref", "net10.0", "*.dll"))
+        properties.SetElementValue("FrameworkReferences", Path.Combine(pack, "ref", targetFramework, "*.dll"))
         properties.SetElementValue("GeneratorAssembly", generator)
         root
             .Elements("Import")
@@ -546,7 +548,7 @@ class BlockingTool {
                 "GsharpCompilerFullPath",
                 Path.Combine(RepoRoot.Path, "out", "bin", configuration, "Compiler", "gsc.dll")
             )
-            properties.SetElementValue("TargetFramework", "net10.0")
+            properties.SetElementValue("TargetFramework", targetFramework)
             properties.SetElementValue("OutputType", "Library")
             root.Add(
                 XElement.Parse(

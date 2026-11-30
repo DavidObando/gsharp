@@ -197,6 +197,32 @@ func AcceptPoint(p Point) int32;`
         }
     }
 
+    @Fact
+    func Emitted_EmptyStruct_DefaultsToSizeOne_UnlessStructLayoutIsExplicit() {
+        let source = `package EmptyLayoutProbe
+import System.Runtime.InteropServices
+
+struct DefaultEmpty {}
+
+@StructLayout(LayoutKind.Sequential)
+struct ExplicitSequentialEmpty {}
+`
+        let tempDir = MakeTempDir("gs_empty_struct_layout_")
+        try {
+            let (md, _) = CompileAndOpenMetadata(tempDir, source, target: "library")
+            let defaultLayout = md.GetTypeDefinition(FindTypeDef(md, "DefaultEmpty")).GetLayout()
+            Assert.False(defaultLayout.IsDefault)
+            Assert.Equal(1, defaultLayout.Size)
+            Assert.Equal(0, defaultLayout.PackingSize)
+            let explicitLayout = md.GetTypeDefinition(FindTypeDef(md, "ExplicitSequentialEmpty")).GetLayout()
+            Assert.True(explicitLayout.IsDefault)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+    }
+
     shared {
         private func FindTypeDef(md MetadataReader, name string) TypeDefinitionHandle {
             for h in md.TypeDefinitions {
