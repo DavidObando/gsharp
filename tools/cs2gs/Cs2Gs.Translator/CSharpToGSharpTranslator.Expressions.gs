@@ -6280,7 +6280,11 @@ partial class CSharpToGSharpTranslator {
             }
             if explicitArr.Initializer is {} explicitInit {
                 for element in explicitInit.Expressions {
-                    if element != nil && (IsNullOrDefaultLiteral(element) || this.IsNullDataRowRead(element)) {
+                    if element != nil &&
+                        (
+                        this.IsNullPreservingElementExpression(element, this.context.SemanticModel) ||
+                            this.IsNullDataRowRead(element)
+                    ) {
                         return true
                     }
                 }

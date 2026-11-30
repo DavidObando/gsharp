@@ -7129,53 +7129,96 @@ internal class MemberLookup {
                 }
                 yield break
             }
-            if !TypeSymbol.ContainsTypeParameter(source) && !TypeSymbol.ContainsSameCompilationUserType(source) &&
-                GetProjectionReceiverImportedType(source) is {} importedReceiver &&
-                importedReceiver.ReifyClosedClrType() is {} receiverClr && !receiverClr.ContainsGenericParameters {
+            let seeds = List[ImportedTypeSymbol]()
+            if source is StructSymbol userStruct {
+                for level in userStruct.GetHierarchy() {
+                    for implemented in level.ImplementedClrInterfaces {
+                        if GetProjectionReceiverImportedType(implemented) is {} importedImpl {
+                            seeds.Add(importedImpl)
+                        }
+                    }
+                    for userIface in level.Interfaces {
+                        for baseUserIface in userIface.SelfAndAllBaseInterfaces() {
+                            for baseClr in baseUserIface.BaseClrInterfaces {
+                                if GetProjectionReceiverImportedType(baseClr) is {} importedBaseIface {
+                                    seeds.Add(importedBaseIface)
+                                }
+                            }
+                        }
+                    }
+                    if level.ImportedBaseType is {} importedBase &&
+                        GetProjectionReceiverImportedType(importedBase) is {} importedBaseReceiver {
+                        seeds.Add(importedBaseReceiver)
+                    }
+                }
+            } else if source is InterfaceSymbol userInterface {
+                for baseUserIface in userInterface.SelfAndAllBaseInterfaces() {
+                    for baseClr in baseUserIface.BaseClrInterfaces {
+                        if GetProjectionReceiverImportedType(baseClr) is {} importedBaseIface {
+                            seeds.Add(importedBaseIface)
+                        }
+                    }
+                }
+            } else if GetProjectionReceiverImportedType(source) is {} rootImported {
+                seeds.Add(rootImported)
+            }
+            if seeds.Count > 0 {
+                let pending = Queue[(Imported ImportedTypeSymbol, Depth int32)]()
+                let visitedByDef = Dictionary[Type, List[ImmutableArray[TypeSymbol]]](TypeIdentityComparer.Instance)
                 var yieldedDeclared = false
-                let seen = HashSet[Type]()
-                for candidate in EnumerateSelfAndInterfaces(receiverClr) {
-                    if !seen.Add(candidate) || !candidate.IsGenericType || !ClrTypeUtilities.AreSame(
-                        candidate.GetGenericTypeDefinition(),
-                        targetOpenDefinition
-                    ) {
+                var metadataFailed = false
+                for seed in seeds {
+                    pending.Enqueue((seed, 0))
+                }
+                while pending.Count > 0 {
+                    let (current, depth) = pending.Dequeue()
+                    if depth >= 256 {
                         continue
                     }
-                    if TryGetSymbolicDeclaringContextCore(
-                        importedReceiver,
-                        candidate,
-                        out _,
-                        out var declaredArguments,
-                        0,
-                        nil,
-                        allowImplementedFallback: false
-                    ) {
-                        yieldedDeclared = true
-                        yield declaredArguments
-                    }
-                }
-                for var current Type? = receiverClr.BaseType; current != nil &&
-                    current.FullName != "System.Object"; current = current!!.BaseType {
-                    if !seen.Add(current) || !current.IsGenericType || !ClrTypeUtilities.AreSame(
-                        current.GetGenericTypeDefinition(),
-                        targetOpenDefinition
-                    ) {
+                    let currentOpen Type? = current.OpenDefinition ??
+                        (
+                        if current.ClrType is {IsGenericType: true} genericClr {
+                            genericClr.GetGenericTypeDefinition()
+                        } else {
+                            current.ClrType
+                        }
+                    )
+                    if currentOpen == nil {
                         continue
                     }
-                    if TryGetSymbolicDeclaringContextCore(
-                        importedReceiver,
-                        current,
-                        out _,
-                        out var declaredArguments,
-                        0,
-                        nil,
-                        allowImplementedFallback: false
-                    ) {
+                    let currentArgs = if !current.TypeArguments.IsDefaultOrEmpty {
+                        current.TypeArguments
+                    } else {
+                        current.GetElementPositions()
+                    }
+                    if !TryMarkHierarchyProjectionVisited(visitedByDef, currentOpen, currentArgs) {
+                        continue
+                    }
+                    if currentOpen.IsGenericType && ClrTypeUtilities.AreSame(currentOpen, targetOpenDefinition) {
                         yieldedDeclared = true
-                        yield declaredArguments
+                        yield currentArgs
+                    }
+                    if currentOpen.FullName == "System.Object" {
+                        continue
+                    }
+                    var relationships = ImmutableArray[TypeSymbol].Empty
+                    try {
+                        relationships = GetClrRelationshipTypeSymbols(current)
+                    } catch (error Exception) when error is System.IO.InvalidDataException ||
+                        error is System.IO.IOException ||
+                        error is BadImageFormatException ||
+                        error is NotSupportedException {
+                        ClrNullability.RecordMetadataReadFailure()
+                        metadataFailed = true
+                        continue
+                    }
+                    for relationship in relationships {
+                        if GetProjectionReceiverImportedType(relationship) is {} nextImported {
+                            pending.Enqueue((nextImported, depth + 1))
+                        }
                     }
                 }
-                if yieldedDeclared {
+                if !metadataFailed || yieldedDeclared {
                     yield break
                 }
             }
@@ -7230,6 +7273,66 @@ internal class MemberLookup {
                 }
                 yield builder.MoveToImmutable()
             }
+        }
+
+        private func TryMarkHierarchyProjectionVisited(
+            visitedByDef Dictionary[Type, List[ImmutableArray[TypeSymbol]]],
+            openDef Type,
+            arguments ImmutableArray[TypeSymbol]
+        ) bool {
+            if !visitedByDef.TryGetValue(openDef, out var existing) {
+                existing = List[ImmutableArray[TypeSymbol]]()
+                visitedByDef[openDef] = existing
+            } else {
+                for seenArgs in existing {
+                    if AreExactHierarchyArgumentsEqual(seenArgs, arguments) {
+                        return false
+                    }
+                }
+            }
+            existing.Add(arguments)
+            return true
+        }
+
+        private func AreExactHierarchyArgumentsEqual(
+            left ImmutableArray[TypeSymbol],
+            right ImmutableArray[TypeSymbol]
+        ) bool {
+            if left.Length != right.Length {
+                return false
+            }
+            for var i = 0; i < left.Length; i++ {
+                if !AreExactHierarchyTypeEqual(left[i], right[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func AreExactHierarchyTypeEqual(left TypeSymbol?, right TypeSymbol?) bool {
+            if object.ReferenceEquals(left, right) {
+                return true
+            }
+            if left == nil || right == nil {
+                return false
+            }
+            if left.ReferenceNullability != right.ReferenceNullability || !DeclarationBinder.TypeSignaturesEquivalent(
+                left,
+                right
+            ) {
+                return false
+            }
+            let leftPositions = left.GetElementPositions()
+            let rightPositions = right.GetElementPositions()
+            if leftPositions.Length != rightPositions.Length {
+                return false
+            }
+            for var i = 0; i < leftPositions.Length; i++ {
+                if !AreExactHierarchyTypeEqual(leftPositions[i], rightPositions[i]) {
+                    return false
+                }
+            }
+            return true
         }
 
         internal func TryProjectConstructedHierarchyClrType(
@@ -9494,7 +9597,12 @@ internal class MemberLookup {
                     )
                 }
                 var foundHierarchyProjection = false
-                if (annotatedActualForProjection != nil || actual is ImportedTypeSymbol) &&
+                if (
+                    annotatedActualForProjection != nil ||
+                        actual is ImportedTypeSymbol ||
+                        actual is StructSymbol ||
+                        actual is InterfaceSymbol
+                ) &&
                     TryMapUniqueConstructedTypeArgumentsThroughHierarchy(
                     (annotatedActualForProjection ?? actual)!!,
                     openDef,

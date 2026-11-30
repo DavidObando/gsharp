@@ -3063,92 +3063,163 @@ class CSharpTypeMapper {
         }
     }
 
+    private class ConstraintShapeTree {
+        init(
+            heads[]ITypeSymbol?,
+            arrayRanks[]int32,
+            arrayIsSz[]bool,
+            childStarts[]int32,
+            childCounts[]int32,
+            childIndices[]int32,
+            depths[]int32,
+            sizes[]int32
+        ) {
+            this.Heads = heads
+            this.ArrayRanks = arrayRanks
+            this.ArrayIsSz = arrayIsSz
+            this.ChildStarts = childStarts
+            this.ChildCounts = childCounts
+            this.ChildIndices = childIndices
+            this.Depths = depths
+            this.Sizes = sizes
+        }
+
+        prop Heads[]ITypeSymbol? {
+            get;
+        }
+
+        prop ArrayRanks[]int32 {
+            get;
+        }
+
+        prop ArrayIsSz[]bool {
+            get;
+        }
+
+        prop ChildStarts[]int32 {
+            get;
+        }
+
+        prop ChildCounts[]int32 {
+            get;
+        }
+
+        prop ChildIndices[]int32 {
+            get;
+        }
+
+        prop Depths[]int32 {
+            get;
+        }
+
+        prop Sizes[]int32 {
+            get;
+        }
+    }
+
     private class ConstraintPairComparer : IEqualityComparer[
-        (
-            Actual ITypeSymbol,
-            ActualOwner int32,
-            ActualPath string,
-            Bound ITypeSymbol,
-            BoundOwner int32,
-            BoundPath string,
-            Variance VarianceKind
-        )
+        (Actual ConstraintTypeShape, Bound ConstraintTypeShape, Variance VarianceKind)
     ] {
         func Equals(
-            x(
-                Actual ITypeSymbol,
-                ActualOwner int32,
-                ActualPath string,
-                Bound ITypeSymbol,
-                BoundOwner int32,
-                BoundPath string,
-                Variance VarianceKind
-            ),
-            y(
-                Actual ITypeSymbol,
-                ActualOwner int32,
-                ActualPath string,
-                Bound ITypeSymbol,
-                BoundOwner int32,
-                BoundPath string,
-                Variance VarianceKind
-            )
-        ) bool -> x.ActualOwner == y.ActualOwner &&
-            x.BoundOwner == y.BoundOwner &&
-            x.Variance == y.Variance &&
-            string.Equals(x.ActualPath, y.ActualPath, StringComparison.Ordinal) && string.Equals(
-            x.BoundPath,
-            y.BoundPath,
-            StringComparison.Ordinal
-        ) &&
-            SymbolEqualityComparer.Default.Equals(x.Actual, y.Actual) && SymbolEqualityComparer.Default.Equals(
-            x.Bound,
-            y.Bound
-        )
+            x(Actual ConstraintTypeShape, Bound ConstraintTypeShape, Variance VarianceKind),
+            y(Actual ConstraintTypeShape, Bound ConstraintTypeShape, Variance VarianceKind)
+        ) bool -> x.Variance == y.Variance &&
+            ShapesEqual(x.Actual, y.Actual) &&
+            ShapesEqual(x.Bound, y.Bound)
 
         func GetHashCode(
-            obj(
-                Actual ITypeSymbol,
-                ActualOwner int32,
-                ActualPath string,
-                Bound ITypeSymbol,
-                BoundOwner int32,
-                BoundPath string,
-                Variance VarianceKind
-            )
-        ) int32 -> HashCode
-            .Combine(
-            SymbolEqualityComparer.Default.GetHashCode(obj.Actual),
-            obj.ActualOwner,
-            obj.ActualPath,
-            SymbolEqualityComparer.Default.GetHashCode(obj.Bound),
-            obj.BoundOwner,
-            obj.BoundPath,
-            cast[int32](obj.Variance)
-        )
+            obj(Actual ConstraintTypeShape, Bound ConstraintTypeShape, Variance VarianceKind)
+        ) int32 -> HashCode.Combine(ShapeHash(obj.Actual), ShapeHash(obj.Bound), cast[int32](obj.Variance))
 
         shared {
             let Instance ConstraintPairComparer = ConstraintPairComparer()
+
+            private func ShapesEqual(x ConstraintTypeShape, y ConstraintTypeShape) bool {
+                if object.ReferenceEquals(x, y) {
+                    return true
+                }
+                if x.OwnerIndex != y.OwnerIndex || x.FixedNullable != y.FixedNullable || !string.Equals(
+                    x.Path,
+                    y.Path,
+                    StringComparison.Ordinal
+                ) ||
+                    !HeadsEqual(x.Symbol, y.Symbol) {
+                    return false
+                }
+                let xChildren = GetConstraintShapeChildren(x)
+                let yChildren = GetConstraintShapeChildren(y)
+                if xChildren.Count != yChildren.Count {
+                    return false
+                }
+                for var i = 0; i < xChildren.Count; i++ {
+                    if !ShapesEqual(xChildren[i], yChildren[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+
+            private func ShapeHash(shape ConstraintTypeShape) int32 {
+                var hash = HashCode()
+                hash.Add(shape.OwnerIndex)
+                hash.Add(shape.Path, StringComparer.Ordinal)
+                hash.Add(shape.FixedNullable)
+                if shape.Symbol is IArrayTypeSymbol array {
+                    hash.Add(array.Rank)
+                    hash.Add(array.IsSZArray)
+                } else {
+                    let head ITypeSymbol = if shape.Symbol is INamedTypeSymbol named {
+                        named.OriginalDefinition
+                    } else {
+                        shape.Symbol
+                    }
+                    hash.Add(SymbolEqualityComparer.Default.GetHashCode(head))
+                }
+                for child in GetConstraintShapeChildren(shape) {
+                    hash.Add(ShapeHash(child))
+                }
+                return hash.ToHashCode()
+            }
+
+            private func HeadsEqual(x ITypeSymbol, y ITypeSymbol) bool {
+                if x is IArrayTypeSymbol xArr {
+                    return y is IArrayTypeSymbol yArr && xArr.Rank == yArr.Rank && xArr.IsSZArray == yArr.IsSZArray
+                }
+                if y is IArrayTypeSymbol {
+                    return false
+                }
+                let xHead ITypeSymbol = if x is INamedTypeSymbol xNamed {
+                    xNamed.OriginalDefinition
+                } else {
+                    x
+                }
+                let yHead ITypeSymbol = if y is INamedTypeSymbol yNamed {
+                    yNamed.OriginalDefinition
+                } else {
+                    y
+                }
+                return SymbolEqualityComparer.Default.Equals(xHead, yHead)
+            }
         }
     }
 
     private class ConstraintProjectionDefComparer : IEqualityComparer[
-        (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+        (ActualHead ITypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
     ] {
         func Equals(
-            x(ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
-            y(ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+            x(ActualHead ITypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
+            y(ActualHead ITypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
         ) bool -> x.Variance == y.Variance &&
-            SymbolEqualityComparer.Default.Equals(x.ActualDef, y.ActualDef) && SymbolEqualityComparer.Default.Equals(
+            SymbolEqualityComparer.Default.Equals(x.ActualHead, y.ActualHead) && SymbolEqualityComparer.Default.Equals(
             x.BoundDef,
             y.BoundDef
         )
 
         func GetHashCode(
-            obj(ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+            obj(ActualHead ITypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
         ) int32 -> HashCode
             .Combine(
-            SymbolEqualityComparer.Default.GetHashCode(obj.ActualDef),
+            SymbolEqualityComparer.Default.GetHashCode(obj.ActualHead),
             SymbolEqualityComparer.Default.GetHashCode(obj.BoundDef),
             cast[int32](obj.Variance)
         )
@@ -4571,19 +4642,11 @@ class CSharpTypeMapper {
                             tp.ConstraintNullableAnnotations[c] == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
                         let boundShape = SubstituteConstraintShape(constraintType, candidateEnv, forceTopLevelNullable)
                         let activePairs = HashSet[
-                            (
-                                Actual ITypeSymbol,
-                                ActualOwner int32,
-                                ActualPath string,
-                                Bound ITypeSymbol,
-                                BoundOwner int32,
-                                BoundPath string,
-                                Variance VarianceKind
-                            )
+                            (Actual ConstraintTypeShape, Bound ConstraintTypeShape, Variance VarianceKind)
                         ](ConstraintPairComparer.Instance)
-                        let activeInProjectionMinDepth = Dictionary[
-                            (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
-                            int32
+                        let activeInProjectionAncestors = Dictionary[
+                            (ActualHead ITypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
+                            List[(Actual ConstraintShapeTree, Bound ConstraintShapeTree)]
                         ](ConstraintProjectionDefComparer.Instance)
                         TrySatisfyConstraintShape(
                             actualShape,
@@ -4594,7 +4657,7 @@ class CSharpTypeMapper {
                             alreadyNullable,
                             freshPromotions,
                             activePairs,
-                            activeInProjectionMinDepth,
+                            activeInProjectionAncestors,
                             out var nominallySatisfied
                         )
                         if !nominallySatisfied {
@@ -5145,19 +5208,11 @@ class CSharpTypeMapper {
                         nestedTp.ConstraintNullableAnnotations[c] == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
                     let boundShape = SubstituteConstraintShape(constraintType, nestedEnv, forceTopLevelNullable)
                     let activePairs = HashSet[
-                        (
-                            Actual ITypeSymbol,
-                            ActualOwner int32,
-                            ActualPath string,
-                            Bound ITypeSymbol,
-                            BoundOwner int32,
-                            BoundPath string,
-                            Variance VarianceKind
-                        )
+                        (Actual ConstraintTypeShape, Bound ConstraintTypeShape, Variance VarianceKind)
                     ](ConstraintPairComparer.Instance)
-                    let activeInProjectionMinDepth = Dictionary[
-                        (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
-                        int32
+                    let activeInProjectionAncestors = Dictionary[
+                        (ActualHead ITypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
+                        List[(Actual ConstraintShapeTree, Bound ConstraintShapeTree)]
                     ](ConstraintProjectionDefComparer.Instance)
                     TrySatisfyConstraintShape(
                         nestedShapes[k],
@@ -5168,7 +5223,7 @@ class CSharpTypeMapper {
                         alreadyNullable,
                         freshPromotions,
                         activePairs,
-                        activeInProjectionMinDepth,
+                        activeInProjectionAncestors,
                         out var nominallySatisfied
                     )
                     if !nominallySatisfied {
@@ -5537,15 +5592,176 @@ class CSharpTypeMapper {
             return false
         }
 
-        private func ConstraintShapeDepth(shape ConstraintTypeShape) int32 {
-            var maxChild = 0
-            for child in GetConstraintShapeChildren(shape) {
-                let childDepth = ConstraintShapeDepth(child)
-                if childDepth > maxChild {
-                    maxChild = childDepth
+        private func BuildConstraintShapeTree(shape ConstraintTypeShape) ConstraintShapeTree {
+            let heads = List[ITypeSymbol?]()
+            let arrayRanks = List[int32]()
+            let arrayIsSz = List[bool]()
+            let childStarts = List[int32]()
+            let childCounts = List[int32]()
+            let childIndices = List[int32]()
+            let depths = List[int32]()
+            let sizes = List[int32]()
+            FlattenConstraintShapeTree(
+                shape,
+                heads,
+                arrayRanks,
+                arrayIsSz,
+                childStarts,
+                childCounts,
+                childIndices,
+                depths,
+                sizes
+            )
+            return ConstraintShapeTree(
+                heads.ToArray(),
+                arrayRanks.ToArray(),
+                arrayIsSz.ToArray(),
+                childStarts.ToArray(),
+                childCounts.ToArray(),
+                childIndices.ToArray(),
+                depths.ToArray(),
+                sizes.ToArray()
+            )
+        }
+
+        private func FlattenConstraintShapeTree(
+            shape ConstraintTypeShape,
+            heads List[ITypeSymbol?],
+            arrayRanks List[int32],
+            arrayIsSz List[bool],
+            childStarts List[int32],
+            childCounts List[int32],
+            childIndices List[int32],
+            depths List[int32],
+            sizes List[int32]
+        ) int32 {
+            let index = heads.Count
+            if shape.Symbol is IArrayTypeSymbol array {
+                heads.Add(nil)
+                arrayRanks.Add(array.Rank)
+                arrayIsSz.Add(array.IsSZArray)
+            } else {
+                let head ITypeSymbol = if shape.Symbol is INamedTypeSymbol named {
+                    named.OriginalDefinition
+                } else {
+                    shape.Symbol
+                }
+                heads.Add(head)
+                arrayRanks.Add(0)
+                arrayIsSz.Add(false)
+            }
+            childStarts.Add(0)
+            childCounts.Add(0)
+            depths.Add(1)
+            sizes.Add(1)
+            let children = GetConstraintShapeChildren(shape)
+            if children.Count == 0 {
+                return index
+            }
+            let localChildren = [children.Count]int32
+            var maxDepth = 0
+            var totalSize = 1
+            for var i = 0; i < children.Count; i++ {
+                let childIndex = FlattenConstraintShapeTree(
+                    children[i],
+                    heads,
+                    arrayRanks,
+                    arrayIsSz,
+                    childStarts,
+                    childCounts,
+                    childIndices,
+                    depths,
+                    sizes
+                )
+                localChildren[i] = childIndex
+                if depths[childIndex] > maxDepth {
+                    maxDepth = depths[childIndex]
+                }
+                totalSize += sizes[childIndex]
+            }
+            childStarts[index] = childIndices.Count
+            childCounts[index] = localChildren.Length
+            for childIndex in localChildren {
+                childIndices.Add(childIndex)
+            }
+            depths[index] = maxDepth + 1
+            sizes[index] = totalSize
+            return index
+        }
+
+        private func ConstraintShapeTreeEmbeds(left ConstraintShapeTree, right ConstraintShapeTree) bool {
+            if left.Sizes[0] > right.Sizes[0] || left.Depths[0] > right.Depths[0] {
+                return false
+            }
+            let rightCount = right.Heads.Length
+            let memo = [left.Heads.Length * rightCount]uint8
+            return ConstraintShapeTreeEmbedsAt(left, right, 0, 0, rightCount, memo)
+        }
+
+        private func ConstraintShapeTreeEmbedsAt(
+            left ConstraintShapeTree,
+            right ConstraintShapeTree,
+            leftIndex int32,
+            rightIndex int32,
+            rightCount int32,
+            memo[]uint8
+        ) bool {
+            if left.Sizes[leftIndex] > right.Sizes[rightIndex] || left.Depths[leftIndex] > right.Depths[rightIndex] {
+                return false
+            }
+            let slot = leftIndex * rightCount + rightIndex
+            let cached = memo[slot]
+            if cached != 0 {
+                return cached == 2
+            }
+            let sameHead = if left.ArrayRanks[leftIndex] != 0 || right.ArrayRanks[rightIndex] != 0 {
+                left.ArrayRanks[leftIndex] == right.ArrayRanks[rightIndex] &&
+                    left.ArrayIsSz[leftIndex] == right.ArrayIsSz[rightIndex]
+            } else {
+                SymbolEqualityComparer.Default.Equals(left.Heads[leftIndex], right.Heads[rightIndex])
+            }
+            let leftChildCount = left.ChildCounts[leftIndex]
+            let rightChildCount = right.ChildCounts[rightIndex]
+            if sameHead && leftChildCount == rightChildCount {
+                let leftStart = left.ChildStarts[leftIndex]
+                let rightStart = right.ChildStarts[rightIndex]
+                var allMatched = true
+                for var k = 0; k < leftChildCount; k++ {
+                    if !ConstraintShapeTreeEmbedsAt(
+                        left,
+                        right,
+                        left.ChildIndices[leftStart + k],
+                        right.ChildIndices[rightStart + k],
+                        rightCount,
+                        memo
+                    ) {
+                        allMatched = false
+                        break
+                    }
+                }
+                if allMatched {
+                    memo[slot] = 2
+                    return true
                 }
             }
-            return maxChild + 1
+            if !(sameHead && leftChildCount == 1 && rightChildCount == 1) {
+                let rightStart = right.ChildStarts[rightIndex]
+                for var k = 0; k < rightChildCount; k++ {
+                    if ConstraintShapeTreeEmbedsAt(
+                        left,
+                        right,
+                        leftIndex,
+                        right.ChildIndices[rightStart + k],
+                        rightCount,
+                        memo
+                    ) {
+                        memo[slot] = 2
+                        return true
+                    }
+                }
+            }
+            memo[slot] = 1
+            return false
         }
 
         private func TrySatisfyConstraintShape(
@@ -5556,20 +5772,10 @@ class CSharpTypeMapper {
             crossedContravariance bool,
             alreadyNullable IReadOnlyList[HashSet[string]],
             freshPromotions IReadOnlyList[HashSet[string]],
-            activePairs HashSet[
-                (
-                    Actual ITypeSymbol,
-                    ActualOwner int32,
-                    ActualPath string,
-                    Bound ITypeSymbol,
-                    BoundOwner int32,
-                    BoundPath string,
-                    Variance VarianceKind
-                )
-            ],
-            activeInProjectionMinDepth Dictionary[
-                (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
-                int32
+            activePairs HashSet[(Actual ConstraintTypeShape, Bound ConstraintTypeShape, Variance VarianceKind)],
+            activeInProjectionAncestors Dictionary[
+                (ActualHead ITypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
+                List[(Actual ConstraintShapeTree, Bound ConstraintShapeTree)]
             ],
             out nominallyMatched bool
         ) bool {
@@ -5584,19 +5790,11 @@ class CSharpTypeMapper {
                     alreadyNullable,
                     freshPromotions,
                     activePairs,
-                    activeInProjectionMinDepth,
+                    activeInProjectionAncestors,
                     out nominallyMatched
                 )
             }
-            let pair = (
-                Actual: actual.Symbol,
-                ActualOwner: actual.OwnerIndex,
-                ActualPath: actual.Path,
-                Bound: bound.Symbol,
-                BoundOwner: bound.OwnerIndex,
-                BoundPath: bound.Path,
-                Variance: variance
-            )
+            let pair = (Actual: actual, Bound: bound, Variance: variance)
             if !activePairs.Add(pair) {
                 nominallyMatched = false
                 return false
@@ -5675,7 +5873,7 @@ class CSharpTypeMapper {
                             alreadyNullable,
                             freshPromotions,
                             activePairs,
-                            activeInProjectionMinDepth,
+                            activeInProjectionAncestors,
                             out nominallyMatched
                         )
                         return !unfixable && elemMatched
@@ -5689,7 +5887,7 @@ class CSharpTypeMapper {
                         alreadyNullable,
                         freshPromotions,
                         activePairs,
-                        activeInProjectionMinDepth,
+                        activeInProjectionAncestors,
                         out nominallyMatched
                     )
                     return !unfixable && elemMatched
@@ -5722,36 +5920,42 @@ class CSharpTypeMapper {
                             return false
                         }
                     }
-                    var trackedInProjectionDepth = false
-                    var hadPreviousInProjectionDepth = false
-                    var previousInProjectionDepth = 0
+                    var trackedInProjection = false
+                    var trackedAncestors List[(Actual ConstraintShapeTree, Bound ConstraintShapeTree)]? = nil
                     let inProjectionKey = if crossedContravariance &&
                         !sameDefinition &&
                         actual.Symbol is INamedTypeSymbol actualDefNamed {
                         (
-                            ActualDef: actualDefNamed.OriginalDefinition,
+                            ActualHead: cast[ITypeSymbol](actualDefNamed.OriginalDefinition),
                             BoundDef: boundNamed.OriginalDefinition,
                             Variance: variance
                         )
                     } else {
-                        (
-                            ActualDef: boundNamed.OriginalDefinition,
-                            BoundDef: boundNamed.OriginalDefinition,
-                            Variance: variance
-                        )
+                        (ActualHead: actual.Symbol, BoundDef: boundNamed.OriginalDefinition, Variance: variance)
                     }
-                    if crossedContravariance && !sameDefinition && actual.Symbol is INamedTypeSymbol {
-                        let currentBoundDepth = ConstraintShapeDepth(bound)
-                        if activeInProjectionMinDepth.TryGetValue(inProjectionKey, out var prevDepth) {
-                            if currentBoundDepth >= prevDepth {
-                                nominallyMatched = false
-                                return false
+                    // Kruskal homeomorphic embedding on the full instantiated (actual, bound)
+                    // pair terminates every expanding/oscillating contravariant cycle while
+                    // permitting finite projections where either side shrinks structurally.
+                    if crossedContravariance &&
+                        !sameDefinition &&
+                        (actual.Symbol is INamedTypeSymbol || actual.Symbol is ITypeParameterSymbol) {
+                        let currentActualTree = BuildConstraintShapeTree(actual)
+                        let currentBoundTree = BuildConstraintShapeTree(bound)
+                        if activeInProjectionAncestors.TryGetValue(inProjectionKey, out var ancestors) {
+                            for (prevActual, prevBound) in ancestors {
+                                if ConstraintShapeTreeEmbeds(prevActual, currentActualTree) &&
+                                    ConstraintShapeTreeEmbeds(prevBound, currentBoundTree) {
+                                    nominallyMatched = false
+                                    return false
+                                }
                             }
-                            hadPreviousInProjectionDepth = true
-                            previousInProjectionDepth = prevDepth
+                            trackedAncestors = ancestors
+                        } else {
+                            trackedAncestors = List[(Actual ConstraintShapeTree, Bound ConstraintShapeTree)]()
+                            activeInProjectionAncestors[inProjectionKey] = trackedAncestors
                         }
-                        activeInProjectionMinDepth[inProjectionKey] = currentBoundDepth
-                        trackedInProjectionDepth = true
+                        trackedAncestors.Add((currentActualTree, currentBoundTree))
+                        trackedInProjection = true
                     }
                     try {
                         let projections = ProjectShapeOntoBound(actual, boundNamed.OriginalDefinition)
@@ -5794,7 +5998,7 @@ class CSharpTypeMapper {
                                     alreadyNullable,
                                     candidateFresh,
                                     activePairs,
-                                    activeInProjectionMinDepth,
+                                    activeInProjectionAncestors,
                                     out var slotNominal
                                 )
                                 if !slotNominal {
@@ -5833,11 +6037,10 @@ class CSharpTypeMapper {
                         nominallyMatched = false
                         return false
                     } finally {
-                        if trackedInProjectionDepth {
-                            if hadPreviousInProjectionDepth {
-                                activeInProjectionMinDepth[inProjectionKey] = previousInProjectionDepth
-                            } else {
-                                activeInProjectionMinDepth.Remove(inProjectionKey)
+                        if trackedInProjection && trackedAncestors != nil {
+                            trackedAncestors.RemoveAt(trackedAncestors.Count - 1)
+                            if trackedAncestors.Count == 0 {
+                                activeInProjectionAncestors.Remove(inProjectionKey)
                             }
                         }
                     }

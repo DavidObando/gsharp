@@ -2435,6 +2435,413 @@ public static class Use
         Assert.Equal(expected, Invoke(translated, "Run"))
     }
 
+    /// PR #6265 ROOT1: contravariant projection cycle guard must inspect the whole
+    /// instantiated comparison pair so finite Flip/FlipPair/Fan proofs retain valid
+    /// nullable promotion while expanding/oscillating polymorphic cycles terminate.
+    @Fact
+    func Contravariant_Flip_And_Structural_Progress_Retains_Finite_Promotions_And_Terminates_On_Expanding_Cycles() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+using System.Collections.Generic;
+namespace FlipProgressApi;
+
+public interface IIn<in T> { }
+public interface IIn2<in T, in U> { }
+public class Big<T> { }
+public class Flip<T> : IIn<IIn<T>> { }
+public class Proof : IIn<IIn<Flip<string?>>> { }
+public class ProofDeep : IIn<IIn<Flip<Flip<string?>>>> { }
+public class FlipPair<T, U> : IIn2<IIn2<T, U>, U> { }
+public class ProofBig : IIn2<
+    IIn2<FlipPair<string?, Big<Big<Big<Big<string>>>>>, Big<Big<Big<Big<string>>>>>,
+    Big<Big<Big<Big<string>>>>> { }
+public class Fan<T> : IIn2<IIn2<T, T>, IIn2<T, T>> { }
+public class ProofFan : IIn2<IIn2<Fan<string?>, Fan<string?>>, IIn2<Fan<string?>, Fan<string?>>> { }
+
+public static class Api
+{
+    public static IList<T> Make<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn<Flip<IIn<T>>>
+        => new List<T> { value };
+
+    public static IList<T> MakeDeep<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn<Flip<Flip<IIn<T>>>>
+        => new List<T> { value };
+
+    public static IList<T> MakeBig<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn2<FlipPair<IIn2<T, Big<Big<Big<Big<string>>>>>, Big<Big<Big<Big<string>>>>>, Big<Big<Big<Big<string>>>>>
+        => new List<T> { value };
+
+    public static IList<T> MakeFan<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn2<Fan<IIn2<T, T>>, Fan<IIn2<T, T>>>
+        => new List<T> { value };
+}
+`
+        let producerPath = Path.Combine(this.directory, "FlipProgressApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "FlipProgressApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable enable
+using System.Collections.Generic;
+using FlipProgressApi;
+
+public static class Use
+{
+    static IList<string?> RunFlip(string value, Proof proof) =>
+        Api.Make<string, Proof>(value, proof);
+
+    static IList<string?> RunDeep(string value, ProofDeep proof) =>
+        Api.MakeDeep<string, ProofDeep>(value, proof);
+
+    static IList<string?> RunBig(string value, ProofBig proof) =>
+        Api.MakeBig<string, ProofBig>(value, proof);
+
+    static IList<string?> RunFan(string value, ProofFan proof) =>
+        Api.MakeFan<string, ProofFan>(value, proof);
+
+    public static int Run(string p)
+    {
+        var l1 = RunFlip(p, new Proof());
+        l1.Add(null);
+        var l2 = RunDeep(p, new ProofDeep());
+        l2.Add(null);
+        var l3 = RunBig(p, new ProofBig());
+        l3.Add(null);
+        var l4 = RunFan(p, new ProofFan());
+        l4.Add(null);
+        int same = (object.ReferenceEquals(l1[0], p) && l1[1] == null ? 1 : 0)
+            + (object.ReferenceEquals(l2[0], p) && l2[1] == null ? 1 : 0)
+            + (object.ReferenceEquals(l3[0], p) && l3[1] == null ? 1 : 0)
+            + (object.ReferenceEquals(l4[0], p) && l4[1] == null ? 1 : 0);
+        return same * 10 + p.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseFlipProgressCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseFlipProgressCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("Api.Make[string?, Proof](value, proof)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Api.Make[string, Proof]", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakeDeep[string?, ProofDeep](value, proof)", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakeBig[string?, ProofBig](value, proof)", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakeFan[string?, ProofFan](value, proof)", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseFlipProgressGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("42", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+
+        // Expanding and mutually oscillating contravariant interface cycles (`Grow`, `OscA`/`OscB`)
+        // live in their own metadata assembly because CoreCLR rejects recursive generic definitions
+        // at load time; verify both cs2gs termination/rollback and gsc Conversion.Classify termination.
+        const cycleApiSource = `#nullable enable
+using System.Collections.Generic;
+namespace CycleProgressApi;
+
+public interface IIn<in T> { }
+public class Big<T> { }
+public class Grow<T> : IIn<IIn<Grow<Big<T>>>>, IIn<Grow<T>> { }
+public class OscA<T> : IIn<IIn<OscB<Big<T>>>>, IIn<OscB<T>> { }
+public class OscB<T> : IIn<IIn<OscA<Big<T>>>> { }
+
+public static class CycleApi
+{
+    public static IEnumerable<T> GrowView<T, U>(T value, U grow)
+        where T : class?
+        where U : IIn<Grow<T>>
+        => new[] { value };
+
+    public static IEnumerable<T> OscView<T, U>(T value, U osc)
+        where T : class?
+        where U : IIn<OscB<T>>
+        => new[] { value };
+}
+`
+        let cycleApiPath = Path.Combine(this.directory, "CycleProgressApi5541.dll")
+        let cycleApiComp = CSharpCompilation.Create(
+            "CycleProgressApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(cycleApiSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let cycleApiEmit = cycleApiComp.Emit(cycleApiPath)
+        Assert.True(cycleApiEmit.Success, string.Join(Environment.NewLine, cycleApiEmit.Diagnostics))
+        const cycleSource = `#nullable enable
+using System.Collections.Generic;
+using CycleProgressApi;
+
+public static class CycleUse
+{
+    static IEnumerable<string?> RunGrow(string value, Grow<string> grow) =>
+        CycleApi.GrowView<string, Grow<string>>(value, grow);
+
+    static IEnumerable<string?> RunOsc(string value, OscA<string> osc) =>
+        CycleApi.OscView<string, OscA<string>>(value, osc);
+}
+`
+        let cycleTree = CSharpSyntaxTree.ParseText(
+            cycleSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "CycleUse.cs"
+        )
+        let cycleComp = CSharpCompilation.Create(
+            "UseFlipCycleCSharp",
+            []SyntaxTree{cycleTree},
+            CSharpProjectLoader
+                .RuntimeReferences()
+                .Append(MetadataReference.CreateFromFile(cycleApiPath))
+                .ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let cycleModel = cycleComp.GetSemanticModel(cycleTree)
+        let cyclePrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("CycleUse.cs", cycleTree, cycleModel),
+                TranslationContext(cycleComp, cycleModel, "CycleUse.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("CycleApi.GrowView[string, Grow[string]](value, grow)", cyclePrinted, StringComparison.Ordinal)
+        Assert.DoesNotContain("CycleApi.GrowView[string?, Grow[string]]", cyclePrinted, StringComparison.Ordinal)
+        Assert.Contains("CycleApi.OscView[string, OscA[string]](value, osc)", cyclePrinted, StringComparison.Ordinal)
+        Assert.DoesNotContain("CycleApi.OscView[string?, OscA[string]]", cyclePrinted, StringComparison.Ordinal)
+        using let cycleResolver = ReferenceResolver.WithReferences([]string{cycleApiPath})
+        let cycleGComp = GCompilation(cycleResolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(cyclePrinted))})
+        cycleGComp.IsLibrary = true
+        using let cyclePe = MemoryStream()
+        let cycleEmit = cycleGComp.Emit(cyclePe, pdbStream: nil, refStream: nil, assemblyName: "UseFlipCycleGSharp")
+        using let cycleDiag = StringWriter()
+        GSharp.Core.IO.DiagnosticWriter.WriteDiagnostics(cycleDiag, cycleEmit.Diagnostics)
+        Assert.True(cycleEmit.Success && cycleEmit.Diagnostics.IsEmpty, cyclePrinted + "\n" + cycleDiag.ToString())
+    }
+
+    /// PR #6265 ROOT3 (PRRT_kwDOCzQNb869wk-A): array and collection literal null seeding
+    /// must verify complete expressions with the active semantic model, excluding boxed
+    /// non-nullable value defaults and user-defined conversions returning non-null while
+    /// retaining true null and nullable-value defaults across trees.
+    @Fact
+    func ArrayAndCollectionLiteralNullSeeding_ExcludesBoxingAndUserDefinedConversions() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+namespace ArraySeedApi;
+
+public struct BoxStruct
+{
+    public int Code;
+}
+
+public sealed class Source
+{
+    public int Value;
+}
+
+public sealed class Target
+{
+    public int Tag;
+    public static int Calls;
+
+    public static explicit operator Target(string? s)
+    {
+        Calls++;
+        return new Target { Tag = s == null ? 7 : s.Length };
+    }
+
+    public static implicit operator Target(Source? s)
+    {
+        Calls++;
+        return new Target { Tag = s == null ? 9 : s.Value };
+    }
+}
+
+public static class Api
+{
+    public static int AcceptObjects(object[] items) =>
+        items.Length * 100 + (items[0] is int n ? n + 10 : items[0] is BoxStruct s ? s.Code + 20 : items[0] is Target t ? t.Tag + 30 : 1);
+
+    public static int AcceptTargets(Target[] items) =>
+        items.Length * 100 + items[0].Tag;
+
+    public static int AcceptNullableObjects(object?[] items) =>
+        items.Length * 10 + (items[0] == null ? 1 : 2);
+}
+`
+        let producerPath = Path.Combine(this.directory, "ArraySeedApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "ArraySeedApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable enable
+using ArraySeedApi;
+
+public static class Use
+{
+    static int BoxStructGeneric<T>() where T : struct =>
+        Api.AcceptObjects(new object[] { (object)default(T) });
+
+    static int BoxRefGeneric<T>() where T : class =>
+        Api.AcceptNullableObjects(new object[] { (object)default(T) });
+
+    static int BoxUnconstrainedGeneric<T>() =>
+        Api.AcceptNullableObjects(new object[] { (object?)default(T) });
+
+    public static int Run(string p)
+    {
+        Target.Calls = 0;
+        int a = Api.AcceptObjects(new object[] { (object)default(int) });
+        int b = Api.AcceptObjects(new object[] { default(int) });
+        int c = Api.AcceptObjects(new object[] { (object)default(BoxStruct) });
+        int d = Api.AcceptObjects(new object[] { (object)(int?)default(int) });
+        int e = BoxStructGeneric<int>();
+        int f = Api.AcceptTargets(new Target[] { (Target)(string?)null });
+        int g = Api.AcceptObjects(new object[] { (Target)(string?)null });
+        int h = Api.AcceptTargets(new Target[] { (Source?)null });
+        int n1 = Api.AcceptNullableObjects(new object[] { (object)default(int?) });
+        int n2 = Api.AcceptNullableObjects(new object[] { (object)default(string) });
+        int n3 = Api.AcceptNullableObjects(new object[] { (object?)null });
+        int n4 = BoxRefGeneric<string>();
+        int n5 = BoxUnconstrainedGeneric<string>();
+        int n6 = Foreign.RunCollection();
+        int n7 = Foreign.RunNullCollection();
+        return a + b + c + d + e + f + g + h + n1 + n2 + n3 + n4 + n5 + n6 + n7 + Target.Calls * 10000 + p.Length;
+    }
+}
+`
+        const foreignSource = `#nullable disable
+using ArraySeedApi;
+
+public static class Foreign
+{
+    public static int RunCollection()
+    {
+        object[] items = [(object)default(int)];
+        return Api.AcceptObjects(items);
+    }
+
+    public static int RunNullCollection()
+    {
+        object[] items = [(object)default(int?)];
+        return Api.AcceptNullableObjects(items);
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let consumerTree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let foreignTree = CSharpSyntaxTree.ParseText(
+            foreignSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Foreign.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseArraySeedCSharp",
+            []SyntaxTree{consumerTree, foreignTree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseArraySeedCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let consumerModel = consumerComp.GetSemanticModel(consumerTree)
+        let foreignModel = consumerComp.GetSemanticModel(foreignTree)
+        let translator = CSharpToGSharpTranslator()
+        let consumerPrinted = GSharpPrinter.Print(
+            translator.TranslateDocument(
+                LoadedDocument("Consumer.cs", consumerTree, consumerModel),
+                TranslationContext(consumerComp, consumerModel, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        let foreignPrinted = GSharpPrinter.Print(
+            translator.TranslateDocument(
+                LoadedDocument("Foreign.cs", foreignTree, foreignModel),
+                TranslationContext(consumerComp, foreignModel, "Foreign.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("Api.AcceptObjects([]object{", consumerPrinted, StringComparison.Ordinal)
+        Assert.Contains("Api.AcceptTargets([]Target{", consumerPrinted, StringComparison.Ordinal)
+        Assert.Contains("let items []object =", foreignPrinted, StringComparison.Ordinal)
+        Assert.Contains("let items []object? =", foreignPrinted, StringComparison.Ordinal)
+        let path = Path.Combine(this.directory, "UseArraySeedGSharp.dll")
+        using let resolver = ReferenceResolver.WithReferences([]string{producerPath})
+        let compilation = GCompilation(
+            resolver,
+            []GSyntaxTree{
+                GSyntaxTree.Parse(GSourceText.From(consumerPrinted)),
+                GSyntaxTree.Parse(GSourceText.From(foreignPrinted))
+            }
+        )
+        compilation.IsLibrary = true
+        {
+            using let peStream = File.Create(path)
+            let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "UseArraySeedGSharp")
+            using let diagnostics = StringWriter()
+            GSharp.Core.IO.DiagnosticWriter.WriteDiagnostics(diagnostics, emit.Diagnostics)
+            Assert.True(
+                emit.Success && emit.Diagnostics.IsEmpty,
+                consumerPrinted + "\n---\n" + foreignPrinted + "\n" + diagnostics.ToString()
+            )
+        }
+        let verification = IlVerifyRunner().Verify(path, []string{producerPath})
+        Assert.True(verification.Status == IlVerifyStatus.Passed, verification.Output)
+        Assert.Empty(verification.Errors)
+        let translated = EmittedFixture.Load(path)
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("31091", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
     @Fact
     func Transitive_Constructed_Constraint_Preserves_Arguments_With_Compiler_Gap_6296() {
         Directory.CreateDirectory(this.directory)

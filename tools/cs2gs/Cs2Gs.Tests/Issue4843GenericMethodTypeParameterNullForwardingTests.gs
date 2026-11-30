@@ -7,9 +7,11 @@ package Cs2Gs.Tests
 import Cs2Gs.CodeModel.Ast
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.CodeModel.RoundTrip
+import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
@@ -53,9 +55,149 @@ namespace Demo
     }
 }`)
         let flat = Regex.Replace(printed, "\\s+", " ")
+        Assert.Contains("open class P : ISignatureTypeProvider[string, object?]", flat, StringComparison.Ordinal)
         Assert.Contains("genericContext object?", flat, StringComparison.Ordinal)
+        Assert.Contains("func GetGenericTypeParameter(c object?, i int32)", flat, StringComparison.Ordinal)
+        Assert.Contains("func GetGenericMethodParameter(c object?, i int32)", flat, StringComparison.Ordinal)
         Assert.True(flat.Contains("DecodeSignature(this, genericContext)"), flat)
         Assert.DoesNotContain("genericContext!!", flat, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func Oblivious_ImplementedInterfaceSlotPromotion_ExecutesNullForwardingAndPreservesNonNullControl() {
+        let root = Path.Combine(
+            Directory.GetCurrentDirectory(),
+            "out",
+            "test-artifacts",
+            "issue4843-iface-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(root)
+        try {
+            const libSource = `#nullable enable
+namespace Iface4843;
+
+public interface IProvider<TType, TContext>
+{
+    TType Resolve(TContext context);
+    TType GetParam(TContext context, int index);
+}
+
+public sealed class Decoder
+{
+    public static int Calls;
+
+    public TType Decode<TType, TContext>(
+        IProvider<TType, TContext> provider,
+        TContext context,
+        bool invokeParam)
+    {
+        Calls++;
+        return invokeParam ? provider.GetParam(context, 1) : provider.Resolve(context);
+    }
+}
+`
+            let libPath = Path.Combine(root, "Iface4843.dll")
+            let libComp = CSharpCompilation.Create(
+                "Iface4843",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(libSource, CSharpParseOptions(LanguageVersion.Latest))},
+                CSharpProjectLoader.RuntimeReferences(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let libEmit = libComp.Emit(libPath)
+            Assert.True(libEmit.Success, string.Join(Environment.NewLine, libEmit.Diagnostics))
+
+            const consumerSource = `using Iface4843;
+namespace Demo
+{
+    public class NullProvider : IProvider<string, object>
+    {
+        public string RunNull(Decoder d) => d.Decode(this, null, false);
+        public string Resolve(object context) => context == null ? "nil-ok" : "val";
+        public string GetParam(object context, int index) => "p" + index;
+    }
+
+    public class NonNullProvider : IProvider<string, object>
+    {
+        public string RunValue(Decoder d, object ctx) => d.Decode(this, ctx, true);
+        public string Resolve(object context) => "val";
+        public string GetParam(object context, int index) => "v" + index;
+    }
+
+    public static class Driver
+    {
+        public static string Run()
+        {
+            Decoder.Calls = 0;
+            var d = new Decoder();
+            var a = new NullProvider().RunNull(d);
+            var b = new NonNullProvider().RunValue(d, "v");
+            return a + "|" + b + "|" + Decoder.Calls;
+        }
+    }
+}
+`
+            let libRef = MetadataReference.CreateFromFile(libPath)
+            let project = CSharpProjectLoader.LoadInMemory(
+                [](string, string){("Consumer.cs", consumerSource)},
+                CSharpProjectLoader.RuntimeReferences().Append(libRef).ToList()
+            )
+            Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+            let doc = Assert.Single(project.Documents)
+            let printed = GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    doc,
+                    TranslationContext(project.Compilation, doc.SemanticModel, doc.FilePath)
+                )
+            )
+            let flat = Regex.Replace(printed, "\\s+", " ")
+            Assert.Contains("class NullProvider : IProvider[string, object?]", flat, StringComparison.Ordinal)
+            Assert.Contains("func GetParam(context object?, index int32)", flat, StringComparison.Ordinal)
+            Assert.Contains("class NonNullProvider : IProvider[string, object]", flat, StringComparison.Ordinal)
+            Assert.Contains("func GetParam(context object, index int32)", flat, StringComparison.Ordinal)
+
+            let gsDll = Path.Combine(root, "Demo4843GSharp.dll")
+            using let resolver = ReferenceResolver.WithReferences([]string{libPath})
+            let compilation = GSharp
+                .Core
+                .CodeAnalysis
+                .Compilation
+                .Compilation(
+                resolver,
+                []GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree{
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Syntax
+                        .SyntaxTree
+                        .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From(printed))
+                }
+            )
+            compilation.IsLibrary = true
+            {
+                using let peStream = File.Create(gsDll)
+                let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "Demo4843GSharp")
+                using let diagWriter = StringWriter()
+                GSharp.Core.IO.DiagnosticWriter.WriteDiagnostics(diagWriter, emit.Diagnostics)
+                Assert.True(emit.Success && emit.Diagnostics.IsEmpty, printed + "\n" + diagWriter.ToString())
+            }
+            let verify = IlVerifyRunner().Verify(gsDll, []string{libPath})
+            Assert.True(verify.Status == IlVerifyStatus.Passed, verify.Output)
+            Assert.Empty(verify.Errors)
+            let loaded = EmittedFixture.Load(gsDll)
+            let driver = loaded.GetTypes().Single((t Type) -> t.Name == "Driver")
+            let actual = cast[string](driver.GetMethod("Run")!!.Invoke(nil, nil))
+            Assert.Equal("nil-ok|v1|2", actual)
+        } finally {
+            if Directory.Exists(root) {
+                Directory.Delete(root, recursive: true)
+            }
+        }
     }
 
     @Fact

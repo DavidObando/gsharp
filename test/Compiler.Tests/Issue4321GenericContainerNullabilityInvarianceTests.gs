@@ -561,6 +561,107 @@ func Main() {
         }
     }
 
+    /// PR #6265 ROOT2 (PRRT_kwDOCzQNb869wk9U): symbolic and open generic receivers
+    /// (`Rows[T]`, `Rows[Marker]`, `FixedInterfaceRows[T]`, `FixedInterfaceRows[Marker]`,
+    /// `NullableItems[Marker]`, `NullableItems[TRef]`) preserve declared hierarchy nullability
+    /// while unconstrained `NullableItems[T]` retains `T` per ADR-0193.
+    @Fact
+    func SymbolicAndOpenGenericHierarchyNullableProjection_CompileVerifyAndRejectInvalid() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        const contractSource = `#nullable enable
+using System.Collections;
+using System.Collections.Generic;
+
+namespace SymbolicHierarchy4321
+{
+    public sealed class Rows<T> : List<string?> { }
+
+    public sealed class NullableItems<T> : List<T?> { }
+
+    public sealed class FixedInterfaceRows<T> : IEnumerable<string?>
+    {
+        private readonly string?[] _items = new string?[] { "iface", null };
+        public IEnumerator<string?> GetEnumerator() => ((IEnumerable<string?>)_items).GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => _items.GetEnumerator();
+    }
+}
+`
+        let contract = fixture.CompileCSharp(contractSource, "SymbolicHierarchy4321")
+        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray()
+
+        const validSource = `import System
+import System.Collections.Generic
+import System.Linq
+import SymbolicHierarchy4321
+
+class Marker {
+    public let Tag string
+
+    init(tag string) {
+        Tag = tag
+    }
+}
+
+func ReadRowsOpen[T](r Rows[T]) string? -> r.First()
+
+func ReadIfaceOpen[T](r FixedInterfaceRows[T]) string? -> r.First()
+
+func ReadItemsOpen[T](items NullableItems[T]) T -> items.First()
+
+func ReadItemsRef[T class](items NullableItems[T]) T? -> items.First()
+
+func Main() {
+    let rOpen = Rows[int32]()
+    rOpen.Add("open-row")
+    rOpen.Add(nil)
+    let rMarker = Rows[Marker]()
+    rMarker.Add("marker-row")
+    rMarker.Add(nil)
+    let firstMarkerRow string? = rMarker.First()
+    let ifaceOpen = FixedInterfaceRows[int32]()
+    let ifaceMarker = FixedInterfaceRows[Marker]()
+    let firstMarkerIface string? = ifaceMarker.First()
+    let itemsInt = NullableItems[int32]()
+    itemsInt.Add(7)
+    let itemsMarker = NullableItems[Marker]()
+    itemsMarker.Add(Marker("m"))
+    itemsMarker.Add(nil)
+    let firstMarkerItem Marker? = itemsMarker.First()
+    let firstRefItem Marker? = ReadItemsRef[Marker](itemsMarker)
+    Console.Write("${ReadRowsOpen[int32](rOpen)}|${firstMarkerRow}|${ReadIfaceOpen[int32](ifaceOpen)}|${firstMarkerIface}|${ReadItemsOpen[int32](itemsInt)}|${firstMarkerItem?.Tag}|${firstRefItem?.Tag}")
+}
+`
+        let dll = fixture.Compile(validSource, "SymbolicHierarchyValid4321", executable: true, refArgs)
+        IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
+        Assert.Equal(Encoding.UTF8.GetBytes("open-row|marker-row|iface|iface|7|m|m"), fixture.RunBytes(dll))
+
+        let rejectedCases = [](Name string, Declaration string){
+            ("rows-open-tp-nonnull", "func Bad[T](r Rows[T]) string -> r.First()"),
+            ("rows-marker-nonnull", "func Bad(r Rows[Marker]) string -> r.First()"),
+            ("iface-open-tp-nonnull", "func Bad[T](r FixedInterfaceRows[T]) string -> r.First()"),
+            ("iface-marker-nonnull", "func Bad(r FixedInterfaceRows[Marker]) string -> r.First()"),
+            ("items-marker-nonnull", "func Bad(items NullableItems[Marker]) Marker -> items.First()"),
+            ("items-ref-tp-nonnull", "func Bad[T class](items NullableItems[T]) T -> items.First()")
+        }
+        for (name, declaration) in rejectedCases {
+            let source = "import System\nimport System.Collections.Generic\nimport System.Linq\nimport SymbolicHierarchy4321\n\nclass Marker {}\n\n" +
+                declaration +
+                "\n"
+            let (code, output) = fixture.TryCompile(
+                source,
+                "SymbolicHierarchyRejected4321_" + name,
+                executable: false,
+                refArgs
+            )
+            Assert.True(code != 0, name + ": expected GS0155, got exit 0:\n" + output)
+            Assert.Contains("error GS0155:", output, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+            Assert.False(File.Exists(Path.Combine(fixture.Directory, "SymbolicHierarchyRejected4321_" + name + ".dll")))
+        }
+    }
+
     shared {
         private const ContractSource string = `#nullable enable
 using System;

@@ -1282,7 +1282,8 @@ partial class CSharpToGSharpTranslator {
                 }
                 if element != nil &&
                     (
-                    IsNullOrDefaultLiteral(element) || this.IsNullDataRowRead(element) ||
+                    this.IsNullPreservingElementExpression(element, this.context.SemanticModel) ||
+                        this.IsNullDataRowRead(element) ||
                         (
                         projectedElement != nil &&
                             projectedElement.IsReferenceType == true &&
@@ -2384,6 +2385,12 @@ partial class CSharpToGSharpTranslator {
                 this.context.Compilation,
                 NormalizePositionalRecordProperty(symbol),
                 this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) {
+                return true
+            }
+            if ObliviousNullabilityAnalyzer.IsImplementedInterfacePromotedMemberOrParameter(
+                this.context.Compilation,
+                symbol
             ) {
                 return true
             }

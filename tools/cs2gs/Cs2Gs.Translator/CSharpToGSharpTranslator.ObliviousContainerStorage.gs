@@ -3419,7 +3419,7 @@ partial class CSharpToGSharpTranslator {
             )
             if initializer != nil {
                 for element in ArrayInitializerLeaves(initializer, literalType) {
-                    if seedNullElement && IsNullOrReferenceCastNull(element) {
+                    if seedNullElement && this.IsNullPreservingElementExpression(element, model) {
                         positions.Nullable.Add("0")
                     }
                     this.AddLiteralElementPositions(element, false, model, flow, positions)
@@ -3428,7 +3428,10 @@ partial class CSharpToGSharpTranslator {
             if literal is CollectionExpressionSyntax collection {
                 for element in collection.Elements {
                     if element is ExpressionElementSyntax expressionElement {
-                        if seedNullElement && IsNullOrReferenceCastNull(expressionElement.Expression) {
+                        if seedNullElement && this.IsNullPreservingElementExpression(
+                            expressionElement.Expression,
+                            model
+                        ) {
                             positions.Nullable.Add("0")
                         }
                         this.AddLiteralElementPositions(expressionElement.Expression, false, model, flow, positions)
@@ -3456,6 +3459,46 @@ partial class CSharpToGSharpTranslator {
             } else if ElementIsPositionZero(model.GetTypeInfo(element).Type) {
                 positions.UnionWith(Prefixed(Subtree(elementPositions, "0"), "0"))
             }
+        }
+
+        // Verifies that an element expression produces null through the active semantic
+        // model, excluding boxed non-nullable values and non-lifted user-defined conversions.
+        private func IsNullPreservingElementExpression(expression ExpressionSyntax?, model SemanticModel) bool {
+            if expression == nil {
+                return false
+            }
+            if this.UserDefinedConversionOperator(expression, model) is {} outerOperator {
+                let info = model.GetTypeInfo(expression)
+                if !ObliviousNullabilityAnalyzer.CanForwardConversionOperandNullability(
+                    info.ConvertedType,
+                    info.Type,
+                    outerOperator
+                ) {
+                    return !ObliviousNullabilityAnalyzer.IsNonNullableValueType(info.ConvertedType) &&
+                        ObliviousNullabilityAnalyzer.IsDeclaredNullablePosition(outerOperator.ReturnType)
+                }
+            }
+            var unwrapped ExpressionSyntax? = expression
+            while unwrapped is ParenthesizedExpressionSyntax ||
+                unwrapped is CheckedExpressionSyntax ||
+                (
+                unwrapped is PostfixUnaryExpressionSyntax suppress && suppress.IsKind(
+                    SyntaxKind.SuppressNullableWarningExpression
+                )
+            ) {
+                unwrapped = switch unwrapped {
+                    case parenthesized is ParenthesizedExpressionSyntax: parenthesized.Expression
+                    case checkedExpression is CheckedExpressionSyntax: checkedExpression.Expression
+                    case suppressExpr is PostfixUnaryExpressionSyntax: suppressExpr.Operand
+                    default: default(ExpressionSyntax?)
+                }
+            }
+            if unwrapped == nil {
+                return false
+            }
+            let operation IOperation? = ObliviousNullabilityAnalyzer.GetResultConversion(unwrapped, model) ??
+                model.GetOperation(unwrapped)
+            return IsNullPreservingElementOperation(operation)
         }
 
         shared {
@@ -4904,12 +4947,29 @@ partial class CSharpToGSharpTranslator {
                 )
             }
 
-            private func IsNullOrReferenceCastNull(expression ExpressionSyntax?) bool {
-                var current = Unparenthesize(expression)
-                while current is CastExpressionSyntax castExpr {
-                    current = Unparenthesize(castExpr.Expression)
+            private func IsNullPreservingElementOperation(operation IOperation?) bool {
+                return switch operation {
+                    case conversion is IConversionOperation: (
+                        ObliviousNullabilityAnalyzer.CanForwardCastOperandNullability(conversion) &&
+                            IsNullPreservingElementOperation(conversion.Operand)
+                    ) ||
+                        (
+                        conversion.OperatorMethod != nil && !ObliviousNullabilityAnalyzer.IsNonNullableValueType(
+                            conversion.Type
+                        ) &&
+                            ObliviousNullabilityAnalyzer.IsDeclaredNullablePosition(
+                            conversion.OperatorMethod!!.ReturnType
+                        )
+                    )
+                    case parenthesized is IParenthesizedOperation: IsNullPreservingElementOperation(
+                        parenthesized.Operand
+                    )
+                    case literal is ILiteralOperation: literal.ConstantValue.HasValue &&
+                        literal.ConstantValue.Value == nil
+                    case defaultOp is IDefaultValueOperation: defaultOp.Type != nil &&
+                        !ObliviousNullabilityAnalyzer.IsNonNullableValueType(defaultOp.Type)
+                    default: false
                 }
-                return current != nil && IsNullOrDefaultLiteral(current)
             }
 
             private func HasNonNullNestedReferencePosition(type ITypeSymbol?) bool {

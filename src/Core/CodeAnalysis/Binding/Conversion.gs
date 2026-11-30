@@ -114,6 +114,66 @@ class Conversion {
     /// Gets a value indicating whether the conversion is explicit or not.
     prop IsExplicit bool -> Exists && !IsImplicit
 
+    private class TypeSymbolShapeTree {
+        init(
+            clrHeads[]Type?,
+            symbolHeads[]TypeSymbol?,
+            arrayRanks[]int32,
+            arrayIsSz[]bool,
+            childStarts[]int32,
+            childCounts[]int32,
+            childIndices[]int32,
+            depths[]int32,
+            sizes[]int32
+        ) {
+            this.ClrHeads = clrHeads
+            this.SymbolHeads = symbolHeads
+            this.ArrayRanks = arrayRanks
+            this.ArrayIsSz = arrayIsSz
+            this.ChildStarts = childStarts
+            this.ChildCounts = childCounts
+            this.ChildIndices = childIndices
+            this.Depths = depths
+            this.Sizes = sizes
+        }
+
+        prop ClrHeads[]Type? {
+            get;
+        }
+
+        prop SymbolHeads[]TypeSymbol? {
+            get;
+        }
+
+        prop ArrayRanks[]int32 {
+            get;
+        }
+
+        prop ArrayIsSz[]bool {
+            get;
+        }
+
+        prop ChildStarts[]int32 {
+            get;
+        }
+
+        prop ChildCounts[]int32 {
+            get;
+        }
+
+        prop ChildIndices[]int32 {
+            get;
+        }
+
+        prop Depths[]int32 {
+            get;
+        }
+
+        prop Sizes[]int32 {
+            get;
+        }
+    }
+
     shared {
         /// States that there's no conversion between the given types.
         let None Conversion = Conversion(exists: false, isIdentity: false, isImplicit: false)
@@ -2426,7 +2486,8 @@ class Conversion {
                 created
             }
             for pair in active {
-                if pair.From == from && pair.To == to {
+                if (pair.From == from && pair.To == to) ||
+                    (TypeSymbolEmbeds(pair.From, from) && TypeSymbolEmbeds(pair.To, to)) {
                     return false
                 }
             }
@@ -4622,7 +4683,8 @@ class Conversion {
                 created
             }
             for pair in active {
-                if pair.From == from && pair.To == to {
+                if (pair.From == from && pair.To == to) ||
+                    (TypeSymbolEmbeds(pair.From, from) && TypeSymbolEmbeds(pair.To, to)) {
                     return false
                 }
             }
@@ -4995,6 +5057,236 @@ class Conversion {
         @ThreadStatic
         private var activeTypeArgumentMismatchPairs List[(From TypeSymbol, To TypeSymbol)]?
 
+        // Kruskal homeomorphic embedding on bare TypeSymbol trees terminates expanding
+        // or oscillating contravariant recursion while allowing finite proofs where
+        // either side structurally shrinks.
+        private func TypeSymbolEmbeds(left TypeSymbol, right TypeSymbol) bool {
+            let leftTree = BuildTypeSymbolShapeTree(left)
+            let rightTree = BuildTypeSymbolShapeTree(right)
+            if leftTree.Sizes[0] > rightTree.Sizes[0] || leftTree.Depths[0] > rightTree.Depths[0] {
+                return false
+            }
+            let rightCount = rightTree.Sizes.Length
+            let memo = [leftTree.Sizes.Length * rightCount]uint8
+            return TypeSymbolTreeEmbedsAt(leftTree, rightTree, 0, 0, rightCount, memo)
+        }
+
+        private func BuildTypeSymbolShapeTree(type TypeSymbol) TypeSymbolShapeTree {
+            let clrHeads = List[Type?]()
+            let symbolHeads = List[TypeSymbol?]()
+            let arrayRanks = List[int32]()
+            let arrayIsSz = List[bool]()
+            let childStarts = List[int32]()
+            let childCounts = List[int32]()
+            let childIndices = List[int32]()
+            let depths = List[int32]()
+            let sizes = List[int32]()
+            FlattenTypeSymbolShapeTree(
+                type,
+                clrHeads,
+                symbolHeads,
+                arrayRanks,
+                arrayIsSz,
+                childStarts,
+                childCounts,
+                childIndices,
+                depths,
+                sizes,
+                0
+            )
+            return TypeSymbolShapeTree(
+                clrHeads.ToArray(),
+                symbolHeads.ToArray(),
+                arrayRanks.ToArray(),
+                arrayIsSz.ToArray(),
+                childStarts.ToArray(),
+                childCounts.ToArray(),
+                childIndices.ToArray(),
+                depths.ToArray(),
+                sizes.ToArray()
+            )
+        }
+
+        private func FlattenTypeSymbolShapeTree(
+            type TypeSymbol,
+            clrHeads List[Type?],
+            symbolHeads List[TypeSymbol?],
+            arrayRanks List[int32],
+            arrayIsSz List[bool],
+            childStarts List[int32],
+            childCounts List[int32],
+            childIndices List[int32],
+            depths List[int32],
+            sizes List[int32],
+            depth int32
+        ) int32 {
+            let index = sizes.Count
+            let bare = type.StripToBareShape()
+            if bare is SliceTypeSymbol {
+                clrHeads.Add(nil)
+                symbolHeads.Add(nil)
+                arrayRanks.Add(1)
+                arrayIsSz.Add(true)
+            } else if bare is RectangularArrayTypeSymbol rect {
+                clrHeads.Add(nil)
+                symbolHeads.Add(nil)
+                arrayRanks.Add(rect.Rank)
+                arrayIsSz.Add(false)
+            } else if bare.ClrType is {IsArray: true} arrClr {
+                clrHeads.Add(nil)
+                symbolHeads.Add(nil)
+                arrayRanks.Add(arrClr.GetArrayRank())
+                arrayIsSz.Add(arrClr.IsSZArray)
+            } else if bare is ImportedTypeSymbol{OpenDefinition: {} openDef} {
+                clrHeads.Add(openDef)
+                symbolHeads.Add(nil)
+                arrayRanks.Add(0)
+                arrayIsSz.Add(false)
+            } else if bare is StructSymbol userStruct {
+                clrHeads.Add(nil)
+                symbolHeads.Add(userStruct.Definition ?? userStruct)
+                arrayRanks.Add(0)
+                arrayIsSz.Add(false)
+            } else if bare is InterfaceSymbol userIface {
+                clrHeads.Add(nil)
+                symbolHeads.Add(userIface.Definition ?? userIface)
+                arrayRanks.Add(0)
+                arrayIsSz.Add(false)
+            } else if bare.ClrType is {IsGenericType: true} genClr {
+                clrHeads.Add(genClr.GetGenericTypeDefinition())
+                symbolHeads.Add(nil)
+                arrayRanks.Add(0)
+                arrayIsSz.Add(false)
+            } else if bare.ClrType is {} clr {
+                clrHeads.Add(clr)
+                symbolHeads.Add(nil)
+                arrayRanks.Add(0)
+                arrayIsSz.Add(false)
+            } else {
+                clrHeads.Add(nil)
+                symbolHeads.Add(bare)
+                arrayRanks.Add(0)
+                arrayIsSz.Add(false)
+            }
+            childStarts.Add(0)
+            childCounts.Add(0)
+            depths.Add(1)
+            sizes.Add(1)
+            if depth >= 128 {
+                return index
+            }
+            let children = type.GetElementPositions()
+            if children.IsDefaultOrEmpty {
+                return index
+            }
+            let localChildren = [children.Length]int32
+            var maxDepth = 0
+            var totalSize = 1
+            for var i = 0; i < children.Length; i++ {
+                let childIndex = FlattenTypeSymbolShapeTree(
+                    children[i],
+                    clrHeads,
+                    symbolHeads,
+                    arrayRanks,
+                    arrayIsSz,
+                    childStarts,
+                    childCounts,
+                    childIndices,
+                    depths,
+                    sizes,
+                    depth + 1
+                )
+                localChildren[i] = childIndex
+                if depths[childIndex] > maxDepth {
+                    maxDepth = depths[childIndex]
+                }
+                totalSize += sizes[childIndex]
+            }
+            childStarts[index] = childIndices.Count
+            childCounts[index] = localChildren.Length
+            for childIndex in localChildren {
+                childIndices.Add(childIndex)
+            }
+            depths[index] = maxDepth + 1
+            sizes[index] = totalSize
+            return index
+        }
+
+        private func TypeSymbolTreeEmbedsAt(
+            left TypeSymbolShapeTree,
+            right TypeSymbolShapeTree,
+            leftIndex int32,
+            rightIndex int32,
+            rightCount int32,
+            memo[]uint8
+        ) bool {
+            if left.Sizes[leftIndex] > right.Sizes[rightIndex] || left.Depths[leftIndex] > right.Depths[rightIndex] {
+                return false
+            }
+            let slot = leftIndex * rightCount + rightIndex
+            let cached = memo[slot]
+            if cached != 0 {
+                return cached == 2
+            }
+            let sameHead = if left.ArrayRanks[leftIndex] != 0 || right.ArrayRanks[rightIndex] != 0 {
+                left.ArrayRanks[leftIndex] == right.ArrayRanks[rightIndex] &&
+                    left.ArrayIsSz[leftIndex] == right.ArrayIsSz[rightIndex]
+            } else if left.ClrHeads[leftIndex] != nil || right.ClrHeads[rightIndex] != nil {
+                left.ClrHeads[leftIndex] != nil && right.ClrHeads[rightIndex] != nil && ClrTypeUtilities.AreSame(
+                    left.ClrHeads[leftIndex]!!,
+                    right.ClrHeads[rightIndex]!!
+                )
+            } else {
+                object.ReferenceEquals(left.SymbolHeads[leftIndex], right.SymbolHeads[rightIndex]) ||
+                    DeclarationBinder.TypeSignaturesEquivalent(
+                    left.SymbolHeads[leftIndex],
+                    right.SymbolHeads[rightIndex]
+                )
+            }
+            let leftChildCount = left.ChildCounts[leftIndex]
+            let rightChildCount = right.ChildCounts[rightIndex]
+            if sameHead && leftChildCount == rightChildCount {
+                let leftStart = left.ChildStarts[leftIndex]
+                let rightStart = right.ChildStarts[rightIndex]
+                var allMatched = true
+                for var k = 0; k < leftChildCount; k++ {
+                    if !TypeSymbolTreeEmbedsAt(
+                        left,
+                        right,
+                        left.ChildIndices[leftStart + k],
+                        right.ChildIndices[rightStart + k],
+                        rightCount,
+                        memo
+                    ) {
+                        allMatched = false
+                        break
+                    }
+                }
+                if allMatched {
+                    memo[slot] = 2
+                    return true
+                }
+            }
+            if !(sameHead && leftChildCount == 1 && rightChildCount == 1) {
+                let rightStart = right.ChildStarts[rightIndex]
+                for var k = 0; k < rightChildCount; k++ {
+                    if TypeSymbolTreeEmbedsAt(
+                        left,
+                        right,
+                        leftIndex,
+                        right.ChildIndices[rightStart + k],
+                        rightCount,
+                        memo
+                    ) {
+                        memo[slot] = 2
+                        return true
+                    }
+                }
+            }
+            memo[slot] = 1
+            return false
+        }
+
         private func TryClassifyPlatformTypeArgumentMismatch(
             from TypeSymbol?,
             to TypeSymbol?,
@@ -5033,7 +5325,8 @@ class Conversion {
                 created
             }
             for pair in active {
-                if pair.From == from && pair.To == to {
+                if (pair.From == from && pair.To == to) ||
+                    (TypeSymbolEmbeds(pair.From, from) && TypeSymbolEmbeds(pair.To, to)) {
                     return false
                 }
             }
@@ -5807,22 +6100,13 @@ class Conversion {
                 }
                 return false
             }
-            // Preserve nullability stated on imported base and interface type arguments.
-            if includeAllPositions && MemberLookup.GetProjectionReceiverImportedType(from) is {} importedReceiver &&
-                importedReceiver.ClrType is {} receiverClr {
-                for candidate in SupertypesOf(receiverClr).Prepend(receiverClr) {
-                    if !candidate.IsGenericType || !ClrTypeUtilities.AreSame(
-                        candidate.GetGenericTypeDefinition(),
-                        targetDefinition
-                    ) ||
-                        !MemberLookup.TryGetSymbolicDeclaringContext(
-                        importedReceiver,
-                        candidate,
-                        out _,
-                        out var declaredArguments
-                    ) {
-                        continue
-                    }
+            // Preserve nullability stated on imported base and interface type arguments
+            // for closed, symbolic, and open receivers through the single hierarchy funnel.
+            if includeAllPositions && MemberLookup.GetProjectionReceiverImportedType(from) != nil {
+                for declaredArguments in MemberLookup.EnumerateConstructedTypeArgumentsThroughHierarchy(
+                    from,
+                    targetDefinition
+                ) {
                     projected = declaredArguments
                     if projected.Length == targetArguments.Length && (acceptProjection?.Invoke(projected) ?? true) {
                         return true
