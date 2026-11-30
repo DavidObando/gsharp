@@ -74,6 +74,17 @@ partial class SemanticModel {
         }
         cancellationToken.ThrowIfCancellationRequested()
         index.Get(cancellationToken)
+        if GetDirectBoundNode(node) is {} direct {
+            return direct
+        }
+        // #6276: resolve unanchored inner and terminal segments of a member-access chain from its bound receiver chain.
+        if node is ExpressionSyntax expression && IsMemberChainSegment(expression) {
+            return FindMemberChainBoundNode(expression)
+        }
+        return nil
+    }
+
+    private func GetDirectBoundNode(node SyntaxNode) BoundNode? {
         if index.Value.BoundBySyntax.TryGetValue(node, out var bound) {
             return PublicCompletionView(bound)
         }
@@ -277,7 +288,9 @@ partial class SemanticModel {
             }
             // An assignment answers the variable, field or property it writes, never the receiver
             // of the write (#6126). A write to a field-like event's backing field answers nothing.
-            if current is BoundFieldAssignmentExpression{Field: {IsEventBackingField: true}} {
+            if current is BoundFieldAssignmentExpression{Field: {IsEventBackingField: true}} ||
+                current is BoundFieldAccessExpression{Field: {IsEventBackingField: true}} ||
+                current is BoundTupleElementAccessExpression {
                 return SymbolInfo.None
             }
             if current is BoundExpression written && AssignedSymbol(written) is {} assigned {
@@ -308,6 +321,14 @@ partial class SemanticModel {
             if current is BoundImportedInstanceCallExpression{AssociatedProperty: not nil} importedPropertyCall &&
                 ReferencedImportedSymbol(importedPropertyCall) is {} importedPropertySymbol {
                 return SymbolInfo(importedPropertySymbol)
+            }
+            if current is BoundClrPropertyAccessExpression clrAccess &&
+                ReferencedImportedSymbol(clrAccess) is {} importedMemberSymbol {
+                return SymbolInfo(importedMemberSymbol)
+            }
+            if current is BoundLiteralExpression{ImportedConstantField: not nil} importedConstLiteral &&
+                ReferencedImportedSymbol(importedConstLiteral) is {} importedConstSymbol {
+                return SymbolInfo(importedConstSymbol)
             }
             let accessors = GetAccessors(current.GetType())
             for getter in accessors.SymbolProperties {

@@ -9045,6 +9045,9 @@ partial class Binder {
                     parentScope.ConditionalCompilation = ConditionalCompilationMap(conditionalSymbols)
                 }
                 let binder = Binder(parentScope, containingFunction)
+                if !object.ReferenceEquals(expression.SyntaxTree, referencingTree) {
+                    parentScope.SetSpeculativeTreeAlias(expression.SyntaxTree, referencingTree)
+                }
                 let previousPackage = parentScope.SetCurrentDeclaringPackage(containingFunction?.Package?.Name)
                 let previousTree = parentScope.SetCurrentReferencingSyntaxTree(referencingTree)
                 try {
