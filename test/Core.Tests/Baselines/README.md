@@ -2,8 +2,8 @@ The #5765 move of default CI to .NET 11 and version-base bump to `0.6` updates
 all 158 compiled sample hashes and their `AssemblyRef` digests: BCL references
 move from `10.0.0.0` to `11.0.0.0` because `SampleReferences.CreateResolver()`
 binds against the host runtime's `Microsoft.NETCore.App.Ref` pack (`net11.0`),
-and `Gsharp.Runtime.Channels` moves from `0.5.0.0` to `0.6.0.0` (while
-`Gsharp.Runtime.Values` stays pinned at `0.5.0.0` for the fixed-array V1 ABI). All other metadata table digests (`TypeRef`, `TypeDef`,
+and `Gsharp.Runtime.Channels` and `Gsharp.Runtime.Values` move from `0.5.0.0`
+to `0.6.0.0`. All other metadata table digests (`TypeRef`, `TypeDef`,
 `MemberRef`, `MethodDef`, `FieldDef`) and all `MethodBodies` digests remain
 byte-identical. The complete 163-entry sample inventory, five known-null
 entries, hashing policy, and reference-selection policy remain unchanged.

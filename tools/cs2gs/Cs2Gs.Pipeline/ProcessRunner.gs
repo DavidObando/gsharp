@@ -134,6 +134,18 @@ shared class ProcessRunner {
         } {
             psi.Environment.Remove(variable)
         }
+        // Issue #5765: test runs on mixed-runtime runners set
+        // DOTNET_ROLL_FORWARD=LatestMajor so net10.0 test hosts execute on
+        // .NET 11. Downgrade to Major for nested launches so older tools in
+        // another global.json scope (e.g. csharp-source's 0.4.x gsgen) stay on
+        // their target major runtime when installed.
+        if psi.Environment.TryGetValue("DOTNET_ROLL_FORWARD", out var rollForward) && string.Equals(
+            rollForward,
+            "LatestMajor",
+            StringComparison.OrdinalIgnoreCase
+        ) {
+            psi.Environment["DOTNET_ROLL_FORWARD"] = "Major"
+        }
         if environment != nil {
             for (name, value) in environment {
                 psi.Environment[name] = value

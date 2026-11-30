@@ -37,7 +37,7 @@ class FixedArrayAbiTests {
     func OwnerContainsFrozenSequentialValueDefinitions() {
         let assembly = typeof(Slice[_]).Assembly
         this.output.WriteLine("values owner: " + assembly.FullName)
-        Assert.Equal(Version(0, 5, 0, 0), assembly.GetName().Version)
+        Assert.Equal(FixedArrayAbi.ExpectedOwnerVersion, assembly.GetName().Version)
         for name in[]string{"Empty`1", "Leaf`1", "Branch`3"} {
             let type = assembly.GetType("Gsharp.Values.FixedArrays.V1." + name)
             Assert.NotNull(type)
@@ -167,12 +167,13 @@ using System.Reflection;
     func IndependentGsharpLibrariesExchangeCanonicalValues(referenceAssemblies bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let runtimeReference = Path.Combine(fixture.Directory, "runtime.ref.dll")
+        let expectedVersion = FixedArrayAbi.ExpectedOwnerVersion
         let source = File.ReadAllText(
             Path.Combine(IlVerifier.FindRepoRoot(), "src", "Sdk", "Gsharp.Runtime.Values", "FixedArrays.V1.gs")
         )
             .Replace(
             "@assembly: AssemblyMetadata",
-            "@assembly: AssemblyVersion(\"0.5.0.0\")\n@assembly: AssemblyMetadata",
+            "@assembly: AssemblyVersion(\"" + expectedVersion.ToString() + "\")\n@assembly: AssemblyMetadata",
             StringComparison.Ordinal
         )
         let runtime = fixture.Compile(
@@ -307,7 +308,7 @@ using System.Reflection;
             IlVerifier.Verify(image.Key, []string{runtime, producer, consumer})
         }
         let newer = EmittedFixture.Load(newerRuntime)
-        Assert.Equal(Version(0, 5, 0, 0), newer.GetName().Version)
+        Assert.Equal(expectedVersion, newer.GetName().Version)
         Assert.Equal(
             "99.2.0.0",
             newer
@@ -413,10 +414,12 @@ public static class FalseFixedShape` + (
     @InlineData("unmanaged")
     func IncompatibleCanonicalOwnerReportsDiagnostic(mutation string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
+        let expectedVersion = FixedArrayAbi.ExpectedOwnerVersion
+        let mismatchedVersion = Version(expectedVersion.Major, expectedVersion.Minor + 1, 0, 0)
         var source = `
 using System.Reflection;
 using System.Runtime.InteropServices;
-[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyVersion("` + expectedVersion.ToString() + `")]
 [assembly: AssemblyMetadata("GSharp.FixedArrayAbi", "1")]
 namespace Gsharp.Values.FixedArrays.V1 {
     [StructLayout(LayoutKind.Sequential)] public struct Empty<T> { }
@@ -436,7 +439,11 @@ namespace Gsharp.Values.FixedArrays.V1 {
                 "[assembly: AssemblyMetadata(\"GSharp.FixedArrayAbi\", \"1\")]\n[assembly: AssemblyMetadata(\"GSharp.FixedArrayAbi\", \"2\")]",
                 StringComparison.Ordinal
             )
-            case "version": source.Replace("0.5.0.0", "0.6.0.0", StringComparison.Ordinal)
+            case "version": source.Replace(
+                expectedVersion.ToString(),
+                mismatchedVersion.ToString(),
+                StringComparison.Ordinal
+            )
             case "field": source.Replace(
                 "public L Left; public R Right;",
                 "public R Right; public L Left;",

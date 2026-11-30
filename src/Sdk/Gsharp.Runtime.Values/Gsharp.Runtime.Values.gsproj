@@ -2,15 +2,7 @@
   <PropertyGroup>
     <TargetFramework>$(NetCoreAppTargetFramework)</TargetFramework>
     <AssemblyName>Gsharp.Runtime.Values</AssemblyName>
-    <AssemblyVersion>0.5.0.0</AssemblyVersion>
     <RootNamespace>Gsharp.Values</RootNamespace>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
-
-  <!-- Keep the fixed-array V1 ABI assembly version pinned at 0.5.0.0 after NBGV's GetBuildVersion across minor bumps in version.json (#5765). -->
-  <Target Name="_PinFixedArrayAbiAssemblyVersion" AfterTargets="GetBuildVersion" BeforeTargets="GenerateAssemblyNBGVVersionInfo">
-    <PropertyGroup>
-      <AssemblyVersion>0.5.0.0</AssemblyVersion>
-    </PropertyGroup>
-  </Target>
 </Project>
