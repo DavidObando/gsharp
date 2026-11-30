@@ -173,16 +173,44 @@ open class SyntaxTree {
             }
         }
 
-        /// Parses [`text`](paramref) as one expression on its own (#6079). The expression's tree holds
+        /// Parses [`text`](paramref) as one expression on its own (#6079, #6271). The expression's tree holds
         /// the parse diagnostics, and positions are offsets into [`text`](paramref).
         /// @param text The text of the expression.
         /// @returns The expression, or `null` when the text is not exactly one expression.
         func ParseExpression(text string) ExpressionSyntax? {
+            return ParseExpression(text, out _)
+        }
+
+        /// Parses [`text`](paramref) as one expression on its own (#6271). The expression's tree holds
+        /// the parse diagnostics, and positions are offsets into [`text`](paramref).
+        /// @param text The source text of the expression.
+        /// @returns The expression, or `null` when the text is not exactly one expression.
+        func ParseExpression(text SourceText) ExpressionSyntax? {
+            return ParseExpression(text, out _)
+        }
+
+        /// Parses [`text`](paramref) as one expression on its own and returns its parse diagnostics (#6271).
+        /// Positions are offsets into [`text`](paramref).
+        /// @param text The text of the expression.
+        /// @param diagnostics The diagnostics produced while lexing and parsing [`text`](paramref).
+        /// @returns The expression, or `null` when the text is not exactly one expression.
+        func ParseExpression(text string, out diagnostics ImmutableArray[Diagnostic]) ExpressionSyntax? {
             ArgumentNullException.ThrowIfNull(text, paramName: "text")
-            let syntaxTree = SyntaxTree(SourceText.From(text))
+            return ParseExpression(SourceText.From(text), out diagnostics)
+        }
+
+        /// Parses [`text`](paramref) as one expression on its own and returns its parse diagnostics (#6271).
+        /// Positions are offsets into [`text`](paramref).
+        /// @param text The source text of the expression.
+        /// @param diagnostics The diagnostics produced while lexing and parsing [`text`](paramref).
+        /// @returns The expression, or `null` when the text is not exactly one expression.
+        func ParseExpression(text SourceText, out diagnostics ImmutableArray[Diagnostic]) ExpressionSyntax? {
+            ArgumentNullException.ThrowIfNull(text, paramName: "text")
+            let syntaxTree = SyntaxTree(text)
             let parser = Parser(syntaxTree)
             let root = parser.ParseExpressionFragment(out var isSingleExpression)
             syntaxTree.SetParseResult(root, parser.Diagnostics.ToImmutableArray(), parser.DocumentationTokens)
+            diagnostics = syntaxTree.Diagnostics
             return if isSingleExpression &&
                 root.Members.Length == 1 &&
                 root.Members[0] is GlobalStatementSyntax{Statement: ExpressionStatementSyntax statement} {
