@@ -8910,7 +8910,9 @@ internal partial class StatementBinder {
             "Clone" or
             "AsReadOnly"
 
-        internal func IsPureViewOrQueryMethodOnArrayOrSpan(declFullName string, name string) bool -> name is "AsSpan" or
+        internal func IsPureViewOrQueryMethodOnArrayOrSpan(declFullName string, name string) bool ->
+        (declFullName == "System.Object" && name == "ReferenceEquals") ||
+            name is "AsSpan" or
             "AsMemory" or
             "CreateSpan" or
             "CreateReadOnlySpan" or

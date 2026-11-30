@@ -7387,15 +7387,34 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
+    internal func IsErasedArrayCarrierType(type ITypeSymbol?) bool -> type != nil &&
+        (
+        type.SpecialType == SpecialType.System_Object ||
+            type.SpecialType == SpecialType.System_Array ||
+            type.TypeKind == TypeKind.Interface ||
+            type is ITypeParameterSymbol{IsValueType: false}
+    )
+
     internal func GetArrayStorageOwner(
         symbol ISymbol?,
         model SemanticModel,
         visited HashSet[ISymbol],
-        preserveSubstitution bool = false
+        preserveSubstitution bool = false,
+        allowReferenceUpcasts bool = false
     ) ISymbol? {
-        if symbol == nil ||
-            SymbolValueType(symbol) is not IArrayTypeSymbol arrayType ||
-            (!arrayType.ElementType.IsReferenceType && !HasNestedTupleSlots(arrayType)) ||
+        if symbol == nil {
+            return nil
+        }
+        let declaredType = SymbolValueType(symbol)
+        let arrayType = declaredType as IArrayTypeSymbol
+        let erasedArrayCarrier = allowReferenceUpcasts && IsErasedArrayCarrierType(declaredType)
+        if (arrayType == nil && !erasedArrayCarrier) ||
+            (
+            arrayType != nil &&
+                !allowReferenceUpcasts &&
+                !arrayType.ElementType.IsReferenceType &&
+                !HasNestedTupleSlots(arrayType)
+        ) ||
             !visited.Add(symbol) {
             return nil
         }
@@ -7422,7 +7441,13 @@ internal shared class ObliviousNullabilityAnalyzer {
             if declaration is SingleVariableDesignationSyntax designation &&
                 GetDeconstructionAliasValue(designation) is {} value &&
                 declarationModel.GetSymbolInfo(value).Symbol is {} deconstructedSource {
-                return GetArrayStorageOwner(deconstructedSource, declarationModel, visited, preserveSubstitution) ??
+                return GetArrayStorageOwner(
+                    deconstructedSource,
+                    declarationModel,
+                    visited,
+                    preserveSubstitution,
+                    allowReferenceUpcasts
+                ) ??
                     local
             }
             if declaration is VariableDeclaratorSyntax{
@@ -7434,8 +7459,25 @@ internal shared class ObliviousNullabilityAnalyzer {
                 } else {
                     initializer
                 }
+                let source = if allowReferenceUpcasts {
+                    var operation = declarationModel.GetOperation(Unwrap(value, unwrapSuppressions: true))
+                    while operation is IConversionOperation conversion && conversion.OperatorMethod == nil {
+                        operation = conversion.Operand
+                    }
+                    switch operation {
+                        case reference is ILocalReferenceOperation: cast[ISymbol](reference.Local)
+                        case reference is IFieldReferenceOperation: cast[ISymbol](reference.Field)
+                        case reference is IPropertyReferenceOperation: cast[ISymbol](reference.Property)
+                        case reference is IParameterReferenceOperation: cast[ISymbol](reference.Parameter)
+                        case invocation is IInvocationOperation: cast[ISymbol](invocation.TargetMethod)
+                        default: default(ISymbol?)
+                    }
+                } else {
+                    declarationModel.GetSymbolInfo(Unwrap(value)).Symbol
+                }
                 if (
-                    type.IsVar ||
+                    allowReferenceUpcasts ||
+                        type.IsVar ||
                         initializer is RefExpressionSyntax ||
                         (
                         !declarationModel.GetNullableContext(declaration.SpanStart).HasFlag(
@@ -7444,14 +7486,21 @@ internal shared class ObliviousNullabilityAnalyzer {
                             SymbolEqualityComparer.Default.Equals(local.Type, declarationModel.GetTypeInfo(value).Type)
                     )
                 ) &&
-                    declarationModel.GetSymbolInfo(Unwrap(value)).Symbol is {} source &&
+                    source != nil &&
                     source is not IFieldSymbol{ContainingType: {IsTupleType: true}} &&
                     source is ILocalSymbol or
                     IFieldSymbol or
                     IPropertySymbol or
                     IParameterSymbol or
                     IMethodSymbol {
-                    return GetArrayStorageOwner(source, declarationModel, visited, preserveSubstitution) ?? local
+                    return GetArrayStorageOwner(
+                        source,
+                        declarationModel,
+                        visited,
+                        preserveSubstitution,
+                        allowReferenceUpcasts
+                    ) ??
+                        local
                 }
             }
         }
@@ -13155,9 +13204,13 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     // Taints the declaration symbol an lvalue-ish expression binds to (the
     // receiver of a null-check / null-assignment / `?.`).
+    // Oblivious taint must not seed explicitly annotated (#nullable enable) declarations.
     private func TaintTarget(expression ExpressionSyntax, model SemanticModel, tainted HashSet[ISymbol]) {
         let symbol ISymbol? = ResolveAssignable(expression, model)
-        if symbol != nil {
+        if symbol != nil && SymbolValueType(symbol)?.NullableAnnotation == Microsoft
+            .CodeAnalysis
+            .NullableAnnotation
+            .None {
             tainted.Add(symbol)
         }
     }

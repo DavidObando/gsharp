@@ -21496,7 +21496,12 @@ partial class CSharpToGSharpTranslator {
                         if !parameter.IsParams && element != nil && this.StorageTypesMayOverlap(element, rootType) {
                             return true
                         }
-                        if parameter.Type.SpecialType == SpecialType.System_Array && values == nil {
+                        if parameter.Type.SpecialType == SpecialType.System_Array &&
+                            (
+                            values == nil || values.Any(
+                                (value ITypeSymbol?) -> ObliviousNullabilityAnalyzer.IsErasedArrayCarrierType(value)
+                            )
+                        ) {
                             return true
                         }
                     }

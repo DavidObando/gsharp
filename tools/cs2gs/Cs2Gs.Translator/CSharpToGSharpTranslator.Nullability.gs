@@ -3688,6 +3688,16 @@ partial class CSharpToGSharpTranslator {
                 HashSet[string]
             ] = ConditionalWeakTable[object, HashSet[string]]()
 
+            private let EnvelopeCompilationIndices ObliviousNullabilityAnalyzer.ScopedCompilationCache[
+                EnvelopeCompilationWriteIndex
+            ] = ObliviousNullabilityAnalyzer.ScopedCompilationCache[EnvelopeCompilationWriteIndex]()
+
+            private let EnvelopeScopeIndices ObliviousNullabilityAnalyzer.ScopedCompilationCache[
+                ConditionalWeakTable[SyntaxNode, EnvelopeScopeWriteIndex]
+            ] = ObliviousNullabilityAnalyzer.ScopedCompilationCache[
+                ConditionalWeakTable[SyntaxNode, EnvelopeScopeWriteIndex]
+            ]()
+
             private func EffectiveDefaultParameter(parameter IParameterSymbol) IParameterSymbol -> switch parameter
                 .ContainingSymbol {
                 case method is IMethodSymbol{
@@ -4980,6 +4990,18 @@ partial class CSharpToGSharpTranslator {
             ](SymbolEqualityComparer.Default)
         }
 
+        private class EnvelopeCompilationWriteIndex {
+            let Writes Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]] =
+            Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]](
+                SymbolEqualityComparer.Default
+            )
+            let ElementWrites Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]] =
+            Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]](
+                SymbolEqualityComparer.Default
+            )
+            let ArrayContentEscapes HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
+        }
+
         private class EnvelopeQueryState {
             let ActiveDepth Dictionary[(Symbol ISymbol, ArrayElement bool), int32] = Dictionary[
                 (Symbol ISymbol, ArrayElement bool),
@@ -4993,12 +5015,7 @@ partial class CSharpToGSharpTranslator {
                 SyntaxNode,
                 EnvelopeScopeWriteIndex
             ]()
-            var CompilationWrites Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]]? =
-            nil
-            var CompilationElementWrites Dictionary[
-                ISymbol,
-                List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]
-            ]? = nil
+            var CompilationIndex EnvelopeCompilationWriteIndex? = nil
             var CutoffDepth int32 = int32.MaxValue
         }
 
@@ -5385,12 +5402,7 @@ partial class CSharpToGSharpTranslator {
             if expression == nil {
                 return false
             }
-            let conversion = ObliviousNullabilityAnalyzer.GetResultConversion(expression, model)
-            var operation IOperation? = if conversion != nil {
-                cast[IOperation](conversion)
-            } else {
-                model.GetOperation(expression)
-            }
+            var operation = GetEnvelopeExpressionOperation(expression, model)
             if operation == nil && IsSuppressedNullableSyntax(expression) {
                 var unwrapped ExpressionSyntax = expression
                 var keepUnwrapping = true
@@ -5426,6 +5438,12 @@ partial class CSharpToGSharpTranslator {
                 return this.OperationEnvelopeMayBeNull(operation, model, state)
             }
             return false
+        }
+
+        private func GetEnvelopeExpressionOperation(expression ExpressionSyntax, model SemanticModel) IOperation? {
+            return ObliviousNullabilityAnalyzer.GetResultConversion(expression, model) ?? model.GetOperation(
+                Unparenthesize(expression)
+            )
         }
 
         private func OperationEnvelopeMayBeNull(
@@ -5607,6 +5625,15 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let arraySymbol = localRef.Local.OriginalDefinition
+            let storageOwner = ObliviousNullabilityAnalyzer.GetArrayStorageOwner(
+                arraySymbol,
+                model,
+                HashSet[ISymbol](SymbolEqualityComparer.Default)
+            ) ??
+                arraySymbol
+            if this.GetEnvelopeCompilationIndex(state).ArrayContentEscapes.Contains(storageOwner.OriginalDefinition) {
+                return false
+            }
             let readNode = arrayElement.Syntax
             var enclosingStmt SyntaxNode? = readNode
             while enclosingStmt != nil && enclosingStmt is not StatementSyntax {
@@ -5694,7 +5721,7 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let StatementEscapesArray = (node SyntaxNode, ignoreId SyntaxNode?) -> {
-                for desc in node.DescendantNodes() {
+                for desc in node.DescendantNodesAndSelf() {
                     if desc is IdentifierNameSyntax id && !object.ReferenceEquals(id, ignoreId) &&
                         SymbolEqualityComparer.Default.Equals(
                         model.GetSymbolInfo(id).Symbol?.OriginalDefinition,
@@ -5948,7 +5975,7 @@ partial class CSharpToGSharpTranslator {
                                         }
                                         for expr in returned {
                                             if this.ArrayReferenceHasNullableElement(
-                                                owningModel.GetOperation(expr),
+                                                GetEnvelopeExpressionOperation(expr, owningModel),
                                                 owningModel,
                                                 innerState
                                             ) {
@@ -6022,7 +6049,7 @@ partial class CSharpToGSharpTranslator {
                                         }
                                         for expr in returned {
                                             if this.ArrayReferenceHasNullableElement(
-                                                owningModel.GetOperation(expr),
+                                                GetEnvelopeExpressionOperation(expr, owningModel),
                                                 owningModel,
                                                 innerState
                                             ) {
@@ -6078,10 +6105,20 @@ partial class CSharpToGSharpTranslator {
                     let index = this.GetOrBuildScopeWriteIndex(scope_, scopeOwner, innerState)
                     using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
                     let owningModel = this.context.SemanticModel
+                    let compilationIndex = this.GetEnvelopeCompilationIndex(innerState)
+                    let storageOwner = ObliviousNullabilityAnalyzer.GetArrayStorageOwner(
+                        arraySymbol,
+                        owningModel,
+                        HashSet[ISymbol](SymbolEqualityComparer.Default)
+                    ) ??
+                        arraySymbol
+                    if compilationIndex.ArrayContentEscapes.Contains(storageOwner.OriginalDefinition) {
+                        return true
+                    }
                     if index.Initializers.TryGetValue(arraySymbol, out var inits) {
                         for declarator in inits {
                             if this.ArrayReferenceHasNullableElement(
-                                owningModel.GetOperation(declarator.Initializer!!.Value),
+                                GetEnvelopeExpressionOperation(declarator.Initializer!!.Value, owningModel),
                                 owningModel,
                                 innerState
                             ) {
@@ -6119,6 +6156,9 @@ partial class CSharpToGSharpTranslator {
         private func ArrayMemberReceivesNullableWriteInCompilation(arrayMember ISymbol, state EnvelopeQueryState) bool {
             let (compWrites, compElemWrites) = this.GetOrBuildCompilationWriteIndices(state)
             let canonical = arrayMember.OriginalDefinition
+            if this.GetEnvelopeCompilationIndex(state).ArrayContentEscapes.Contains(canonical) {
+                return true
+            }
             if compElemWrites.TryGetValue(canonical, out var elemEntries) {
                 for entry in elemEntries {
                     using let writeModelScope = this.context.UseSemanticModelFor(entry.Tree, this.context.Compilation)
@@ -6801,6 +6841,25 @@ partial class CSharpToGSharpTranslator {
             if state.ScopeIndices.TryGetValue(scope_, out var cached) {
                 return cached
             }
+            let scopes = EnvelopeScopeIndices.GetValue(
+                scopeOwner,
+                (owner Microsoft.CodeAnalysis.Compilation) -> ConditionalWeakTable[
+                    SyntaxNode,
+                    EnvelopeScopeWriteIndex
+                ]()
+            )
+            let index = scopes.GetValue(
+                scope_,
+                (root SyntaxNode) -> this.BuildEnvelopeScopeWriteIndex(root, scopeOwner)
+            )
+            state.ScopeIndices[scope_] = index
+            return index
+        }
+
+        private func BuildEnvelopeScopeWriteIndex(
+            scope_ SyntaxNode,
+            scopeOwner CSharpCompilation
+        ) EnvelopeScopeWriteIndex {
             let index = EnvelopeScopeWriteIndex()
             using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
             let owningModel = this.context.SemanticModel
@@ -6860,23 +6919,84 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            state.ScopeIndices[scope_] = index
             return index
+        }
+
+        private func RecordEnvelopeArrayContentEscape(
+            expression ExpressionSyntax,
+            model SemanticModel,
+            escapes HashSet[ISymbol]
+        ) {
+            var operation = GetEnvelopeExpressionOperation(expression, model)
+            while operation is IConversionOperation conversion && conversion.OperatorMethod == nil {
+                operation = conversion.Operand
+            }
+            let symbol ISymbol? = switch operation {
+                case local is ILocalReferenceOperation: local.Local
+                case field is IFieldReferenceOperation: field.Field
+                case property is IPropertyReferenceOperation: property.Property
+                case parameter is IParameterReferenceOperation: parameter.Parameter
+                default: default(ISymbol?)
+            }
+            if symbol == nil {
+                return
+            }
+            let owner = ObliviousNullabilityAnalyzer.GetArrayStorageOwner(
+                symbol,
+                model,
+                HashSet[ISymbol](SymbolEqualityComparer.Default),
+                allowReferenceUpcasts: true
+            )
+            if owner == nil {
+                return
+            }
+            let elementType = (
+                ObliviousNullabilityAnalyzer.SymbolDeclaredType(owner) as IArrayTypeSymbol
+            )?.ElementType ??
+                (operation?.Type as IArrayTypeSymbol)?.ElementType ??
+                this.context.Compilation.GetSpecialType(SpecialType.System_Object)
+            let call = expression.Ancestors().FirstOrDefault(
+                (node SyntaxNode) -> node is InvocationExpressionSyntax or
+                    ObjectCreationExpressionSyntax or
+                    ImplicitObjectCreationExpressionSyntax or
+                    ElementAccessExpressionSyntax or
+                    ConstructorInitializerSyntax
+            )
+            if call != nil && !this.InvocationStorageMayWriteType(call, elementType) {
+                return
+            }
+            escapes.Add(owner.OriginalDefinition)
         }
 
         private func GetOrBuildCompilationWriteIndices(state EnvelopeQueryState)(
             Writes Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]],
             ElementWrites Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]]
         ) {
-            if state.CompilationWrites != nil && state.CompilationElementWrites != nil {
-                return (state.CompilationWrites!!, state.CompilationElementWrites!!)
+            let index = this.GetEnvelopeCompilationIndex(state)
+            return (index.Writes, index.ElementWrites)
+        }
+
+        private func GetEnvelopeCompilationIndex(state EnvelopeQueryState?) EnvelopeCompilationWriteIndex {
+            if state?.CompilationIndex is {} existing {
+                return existing
             }
-            let writes = Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]](
-                SymbolEqualityComparer.Default
+            let index = EnvelopeCompilationIndices.GetValue(
+                this.context.Compilation,
+                (owner Microsoft.CodeAnalysis.Compilation) -> this.BuildEnvelopeCompilationIndex(
+                    cast[CSharpCompilation](owner)
+                )
             )
-            let elementWrites = Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]](
-                SymbolEqualityComparer.Default
-            )
+            if state != nil {
+                state.CompilationIndex = index
+            }
+            return index
+        }
+
+        private func BuildEnvelopeCompilationIndex(compilation CSharpCompilation) EnvelopeCompilationWriteIndex {
+            let index = EnvelopeCompilationWriteIndex()
+            let writes = index.Writes
+            let elementWrites = index.ElementWrites
+            CompilationMeasurements.Count("translation.cross_project_envelope_compilation_index_builds")
             let AddEntry = (
                 targetMap Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]],
                 key ISymbol,
@@ -6889,11 +7009,27 @@ partial class CSharpToGSharpTranslator {
                 }
                 list.Add((assignment, tree))
             }
-            let compilation = this.context.Compilation
-            for tree in compilation.SyntaxTrees {
+            for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {
+                let tree = root.SyntaxTree
                 using let modelScope = this.context.UseSemanticModelFor(tree, compilation)
                 let owningModel = this.context.SemanticModel
-                for candidate in tree.GetRoot().DescendantNodes() {
+                for candidate in TranslationContext.GetEffectiveNodes(root, compilation) {
+                    CompilationMeasurements.Count("translation.cross_project_envelope_compilation_index_node_visits")
+                    if candidate is ArgumentSyntax argument {
+                        this.RecordEnvelopeArrayContentEscape(
+                            argument.Expression,
+                            owningModel,
+                            index.ArrayContentEscapes
+                        )
+                    } else if candidate is InvocationExpressionSyntax{
+                        Expression: MemberAccessExpressionSyntax receiverCall
+                    } {
+                        this.RecordEnvelopeArrayContentEscape(
+                            receiverCall.Expression,
+                            owningModel,
+                            index.ArrayContentEscapes
+                        )
+                    }
                     if candidate is AssignmentExpressionSyntax assignment &&
                         (
                         assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
@@ -6930,9 +7066,7 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            state.CompilationWrites = writes
-            state.CompilationElementWrites = elementWrites
-            return (writes, elementWrites)
+            return index
         }
 
         private func MemberReceivesNullableWriteInCompilation(member ISymbol, state EnvelopeQueryState) bool {
@@ -6956,18 +7090,28 @@ partial class CSharpToGSharpTranslator {
         // auto-properties that lack both an inline initializer and definite non-null
         // postcondition assignment across every normal exit of every constructor
         // (following `: this(...)` chains).
-        private func MemberMayObserveClrDefaultNull(member ISymbol, state EnvelopeQueryState) bool {
+        private func MemberMayObserveClrDefaultNull(
+            member ISymbol,
+            state EnvelopeQueryState,
+            backingStorage bool = false
+        ) bool {
             let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(member)
             if !this.TypeMayBeDefaultNull(declaredType) {
                 return false
             }
             switch member {
                 case field is IFieldSymbol {
+                    if field.IsImplicitlyDeclared && field.AssociatedSymbol is IPropertySymbol associatedProperty {
+                        return this.MemberMayObserveClrDefaultNull(associatedProperty, state, backingStorage: true)
+                    }
                     if field.IsConst ||
                         field.IsImplicitlyDeclared ||
                         field.IsRequired ||
                         field.DeclaringSyntaxReferences.IsDefaultOrEmpty {
                         return false
+                    }
+                    if !field.IsStatic && field.ContainingType.TypeKind == TypeKind.Struct {
+                        return true
                     }
                     for reference in field.DeclaringSyntaxReferences {
                         if reference.GetSyntax() is VariableDeclaratorSyntax{Initializer: not nil} {
@@ -6982,12 +7126,13 @@ partial class CSharpToGSharpTranslator {
                     if IsSynthesizedParameterBackedProperty(property) {
                         return property.ContainingType?.TypeKind == TypeKind.Struct
                     }
-                    var isAutoProperty = false
+                    var isAutoProperty = backingStorage
+                    var hasInitializer = false
                     for part in EnumeratePropertyParts(property) {
                         for reference in part.DeclaringSyntaxReferences {
                             if reference.GetSyntax() is PropertyDeclarationSyntax propDecl {
                                 if propDecl.Initializer != nil {
-                                    return false
+                                    hasInitializer = true
                                 }
                                 if propDecl.ExpressionBody == nil &&
                                     propDecl.AccessorList != nil &&
@@ -7002,6 +7147,12 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                     if !isAutoProperty {
+                        return false
+                    }
+                    if !property.IsStatic && property.ContainingType.TypeKind == TypeKind.Struct {
+                        return true
+                    }
+                    if hasInitializer {
                         return false
                     }
                 }
@@ -7241,40 +7392,13 @@ partial class CSharpToGSharpTranslator {
                 return assigned
             }
 
-            let TransferFinallyRegion = (finallyRegion ControlFlowRegion, start bool) -> {
-                let first = finallyRegion.FirstBlockOrdinal
-                let last = finallyRegion.LastBlockOrdinal
-                var hasBranching = false
-                for var ord = first; ord <= last && ord < blockCount; ord++ {
-                    if graph.Blocks[ord].ConditionalSuccessor != nil {
-                        hasBranching = true
-                        break
-                    }
-                }
-                if hasBranching {
-                    var preserved = start
-                    for var ord = first; ord <= last && ord < blockCount; ord++ {
-                        if !TransferBlock(graph.Blocks[ord], true) {
-                            preserved = false
-                            break
-                        }
-                    }
-                    return preserved
-                }
-                var assigned = start
-                for var ord = first; ord <= last && ord < blockCount; ord++ {
-                    assigned = TransferBlock(graph.Blocks[ord], assigned)
-                }
-                return assigned
-            }
-
             let PropagateBranch = (branch ControlFlowBranch?, outVal bool) -> {
                 if branch == nil || branch.Destination == nil || branch.Semantics == ControlFlowBranchSemantics.Throw {
                     return false
                 }
                 var transferred = outVal
                 for finallyRegion in branch.FinallyRegions {
-                    transferred = TransferFinallyRegion(finallyRegion, transferred)
+                    transferred = this.TransferEnvelopeFinallyRegion(graph, finallyRegion, transferred, TransferBlock)
                 }
                 let dest = branch.Destination!!.Ordinal
                 var changed = false
@@ -7344,6 +7468,101 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             return false
+        }
+
+        private func TransferEnvelopeFinallyRegion(
+            graph ControlFlowGraph,
+            region ControlFlowRegion,
+            start bool,
+            transferBlock Func[BasicBlock, bool, bool]
+        ) bool {
+            let first = region.FirstBlockOrdinal
+            let last = region.LastBlockOrdinal
+            let reachable = [graph.Blocks.Length]bool
+            let incoming = Enumerable.Repeat(true, graph.Blocks.Length).ToArray()
+            reachable[first] = true
+            incoming[first] = start
+            var exceptionalEntry = start
+            for var ordinal = first; ordinal <= last; ordinal++ {
+                exceptionalEntry &= transferBlock(graph.Blocks[ordinal], true)
+            }
+            let regions = Stack[ControlFlowRegion]()
+            regions.Push(region)
+            while regions.Count != 0 {
+                let nested = regions.Pop()
+                if nested.Kind == ControlFlowRegionKind.Catch || nested.Kind == ControlFlowRegionKind.FilterAndHandler {
+                    reachable[nested.FirstBlockOrdinal] = true
+                    incoming[nested.FirstBlockOrdinal] = exceptionalEntry
+                }
+                for child in nested.NestedRegions {
+                    regions.Push(child)
+                }
+            }
+            let TransferBranch = (branch ControlFlowBranch, value bool) -> {
+                var result = value
+                for nested in branch.FinallyRegions {
+                    if nested.FirstBlockOrdinal >= first &&
+                        nested.LastBlockOrdinal <= last &&
+                        (nested.FirstBlockOrdinal != first || nested.LastBlockOrdinal != last) {
+                        result = this.TransferEnvelopeFinallyRegion(graph, nested, result, transferBlock)
+                    }
+                }
+                return result
+            }
+            let Branches = (block BasicBlock) -> []ControlFlowBranch? {
+                block.FallThroughSuccessor,
+                block.ConditionalSuccessor
+            }
+            var changed = true
+            while changed {
+                changed = false
+                for var ordinal = first; ordinal <= last; ordinal++ {
+                    if !reachable[ordinal] {
+                        continue
+                    }
+                    let block = graph.Blocks[ordinal]
+                    let outgoing = transferBlock(block, incoming[ordinal])
+                    for branch in Branches(block) {
+                        if branch == nil || branch.Destination == nil {
+                            continue
+                        }
+                        let destination = branch.Destination.Ordinal
+                        if destination < first || destination > last {
+                            continue
+                        }
+                        let value = TransferBranch(branch, outgoing)
+                        if !reachable[destination] {
+                            reachable[destination] = true
+                            incoming[destination] = value
+                            changed = true
+                        } else if incoming[destination] && !value {
+                            incoming[destination] = false
+                            changed = true
+                        }
+                    }
+                }
+            }
+            for var ordinal = first; ordinal <= last; ordinal++ {
+                if !reachable[ordinal] {
+                    continue
+                }
+                let block = graph.Blocks[ordinal]
+                let outgoing = transferBlock(block, incoming[ordinal])
+                for branch in Branches(block) {
+                    if branch == nil ||
+                        branch.Semantics == ControlFlowBranchSemantics.Throw ||
+                        branch.Semantics == ControlFlowBranchSemantics.Rethrow ||
+                        branch.Semantics == ControlFlowBranchSemantics.ProgramTermination {
+                        continue
+                    }
+                    let destination = branch.Destination?.Ordinal
+                    if (destination == nil || destination < first || destination > last) &&
+                        !TransferBranch(branch, outgoing) {
+                        return false
+                    }
+                }
+            }
+            return true
         }
 
         private func ClassifyOwnMemberDeconstruction(
