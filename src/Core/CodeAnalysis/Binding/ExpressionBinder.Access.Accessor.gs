@@ -3722,6 +3722,9 @@ internal partial class ExpressionBinder {
     private func CollectFailedMemberTailExpressions(memberPart ExpressionSyntax, error BoundErrorExpression) {
         switch memberPart {
             case call is CallExpressionSyntax {
+                if call.Callee != nil {
+                    CollectFailedMemberTailExpressions(call.Callee, error)
+                }
                 if call.TypeArgumentList is {} callTypeArguments {
                     for argument in callTypeArguments.Arguments {
                         let _ = bindTypeClause(argument)
@@ -3734,6 +3737,34 @@ internal partial class ExpressionBinder {
                     error.KeepOperands(callError)
                 }
             }
+            case literal is StructLiteralExpressionSyntax {
+                if literal.TypeArgumentList is {} literalTypeArguments {
+                    for argument in literalTypeArguments.Arguments {
+                        let _ = bindTypeClause(argument)
+                    }
+                }
+                if literal.SpreadExpression is {} spreadSource {
+                    error.KeepOperands(BindExpression(spreadSource))
+                }
+                for element in literal.Elements {
+                    switch element {
+                        case fieldInit is FieldInitializerSyntax {
+                            CollectFailedInitializerValue(fieldInit.Value, error)
+                        }
+                        case content is StructLiteralContentElementSyntax {
+                            let contentExpr = if content.Expression is SpreadElementExpressionSyntax spreadElement {
+                                spreadElement.Expression
+                            } else {
+                                content.Expression
+                            }
+                            error.KeepOperands(BindExpression(contentExpr))
+                        }
+                    }
+                }
+            }
+            case generic is GenericNameExpressionSyntax {
+                BindTypeArgumentsForRejectionRecovery(generic)
+            }
             case index is IndexExpressionSyntax {
                 CollectFailedMemberTailExpressions(index.Target, error)
                 for indexArgument in index.Indices {
@@ -3745,7 +3776,7 @@ internal partial class ExpressionBinder {
                     CollectFailedMemberTailExpressions(creation.Target, error)
                 }
                 for initializer in creation.Initializers {
-                    error.KeepOperands(BindExpression(initializer.Value))
+                    CollectFailedInitializerValue(initializer.Value, error)
                 }
             }
             case collection is CollectionInitializerExpressionSyntax {
@@ -3760,7 +3791,20 @@ internal partial class ExpressionBinder {
                 CollectFailedMemberTailExpressions(accessor.LeftPart, error)
                 CollectFailedMemberTailExpressions(accessor.RightPart, error)
             }
+            case unary is UnaryExpressionSyntax {
+                CollectFailedMemberTailExpressions(unary.Operand, error)
+            }
         }
+    }
+
+    private func CollectFailedInitializerValue(value ExpressionSyntax, error BoundErrorExpression) {
+        if value is CollectionInitializerExpressionSyntax{Target: nil} braced {
+            for element in BindCollectionElementValues(braced) {
+                error.KeepOperands(element)
+            }
+            return
+        }
+        error.KeepOperands(BindExpression(value))
     }
 
     private func IsNonLocalValueReceiverName(name string) bool -> SubmissionBinding.HasMember($scope, name) ||

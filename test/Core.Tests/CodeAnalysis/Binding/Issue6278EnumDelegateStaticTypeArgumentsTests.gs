@@ -583,6 +583,80 @@ func F(arr[]int32) {
         )
     }
 
+    @Theory
+    @InlineData("let x = Plain[int32].Inner{X: missing}")
+    @InlineData("let x = Plain[int32].Inner{...missing}")
+    @InlineData("let x = Plain[int32].Inner{X: 1, ...missing}")
+    @InlineData("let x = Plain[int32].Inner{X: 1, missing}")
+    @InlineData("let x = Plain[int32].Inner{missing}")
+    func RejectedStaticReceiverWithStructLiteralTail_DiagnosesSpreadAndElements(statement string) {
+        let source = Declarations + "\nfunc F(arr[]int32) {\n    " + statement + "\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6279_struct_literal_tail.gs"))
+        let errors = Compilation(tree)
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0149")
+        let missingError = Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0125")
+        Assert.Equal("missing", source.Substring(missingError.Location.Span.Start, missingError.Location.Span.Length))
+    }
+
+    @Fact
+    func RejectedStaticReceiverWithGenericStructLiteralTail_DiagnosesTypeArgsSpreadAndValues() {
+        let source = Declarations +
+            "\nfunc F(arr[]int32) {\n    let x = Plain[int32].Inner[MissingA, MissingB]{...missingSpread, X: missingVal}\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6279_generic_struct_literal_tail.gs"))
+        let errors = Compilation(tree)
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0149")
+        let typeArgErrors = errors.Where((d Diagnostic) -> d.Id == "GS0113").ToArray()
+        Assert.Equal(2, typeArgErrors.Length)
+        Assert.Equal(
+            "MissingA",
+            source.Substring(typeArgErrors[0].Location.Span.Start, typeArgErrors[0].Location.Span.Length)
+        )
+        Assert.Equal(
+            "MissingB",
+            source.Substring(typeArgErrors[1].Location.Span.Start, typeArgErrors[1].Location.Span.Length)
+        )
+        let missingErrors = errors.Where((d Diagnostic) -> d.Id == "GS0125").ToArray()
+        Assert.Equal(2, missingErrors.Length)
+        Assert.Equal(
+            "missingSpread",
+            source.Substring(missingErrors[0].Location.Span.Start, missingErrors[0].Location.Span.Length)
+        )
+        Assert.Equal(
+            "missingVal",
+            source.Substring(missingErrors[1].Location.Span.Start, missingErrors[1].Location.Span.Length)
+        )
+    }
+
+    @Theory
+    @InlineData("let x = Plain[int32].Inner{X: argValue}")
+    @InlineData("let x = Plain[int32].Inner{...argValue}")
+    func RejectedStaticReceiverWithStructLiteralTail_PreservesSemanticsInSemanticModel(statement string) {
+        let source = Declarations + "\nfunc F(arr[]int32) {\n    let argValue = 1\n    " + statement + "\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6279_struct_literal_model.gs"))
+        let compilation = Compilation(tree)
+        let model = compilation.GetSemanticModel(tree)
+        let errors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0149")
+        let fBody = tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().Last()
+        let argRef = Assert.Single(
+            fBody
+                .DescendantNodes()
+                .OfType[NameExpressionSyntax]()
+                .Where((n NameExpressionSyntax) -> n.IdentifierToken.Text == "argValue")
+        )
+        Assert.Equal("argValue", Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(argRef).Symbol).Name)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(argRef).Type)
+    }
+
     shared {
         private func WrongCountMessage(name string, expectedCount int32, span string) string {
             let givenCount = span.Split(',').Length
@@ -666,6 +740,9 @@ func OnEvent(sender object?, e EventArgs) {}
 func OnUnhandled(sender object, e UnhandledExceptionEventArgs) {}
 
 class Plain {
+    struct Inner {
+        var X int32
+    }
     shared {
         var Field int32 = 0
         func Make() int32 -> 1
