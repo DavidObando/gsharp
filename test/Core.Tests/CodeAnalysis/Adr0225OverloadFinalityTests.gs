@@ -2458,8 +2458,8 @@ partial open class Base {
 }
 `
         let baseResult = BindNothing(basePrefix, []string{"}\n", baseWitness})
-        AssertWitness(basePrefix + baseWitness, "GS0148")
-        AssertFutureDependent(baseResult, "GS0148", "later-member")
+        AssertWitness(basePrefix + baseWitness, "GS0643")
+        AssertFutureDependent(baseResult, "GS0643", "later-member")
 
         const keepLiteralObsolete = `package P
 

@@ -283,11 +283,12 @@ internal partial class OverloadResolver {
             // (TryBindClrConstructorCall) resolved and consumed the explicit
             // `[...]` type-argument list itself (via `Type.MakeGenericType`)
             // before building this aggregate, so seeing one here is expected
-            // and must not be treated as an arity mismatch.
+            // and must not be treated as an arity mismatch. Name the type as written, so an alias of a
+            // closed generic type (`type A = G[int32]`) is not called `G` (#6203).
             Diagnostics.ReportWrongTypeArgumentCount(
                 unexpectedTypeArguments.Location,
-                classType.Name,
-                0,
+                syntax.Identifier.ValueText,
+                GetGenericArityOfConstructedName(syntax, classType, unexpectedTypeArguments.Arguments.Count),
                 unexpectedTypeArguments.Arguments.Count
             )
             return BoundErrorExpression(syntax)
@@ -1645,6 +1646,30 @@ internal partial class OverloadResolver {
         }
     }
 
+    /// Gets the arity of a generic type that the type name of a construction also denotes, or 0 (#6203).
+    /// A name after a receiver (`Shelf.Item[...]`, `Q.Op[...]`) is looked up in the container that the
+    /// receiver gives. A simple name reaches what the binder's lookup gives for each arity, so an alias
+    /// (`type Item = Shelf.Item`) does not reach a generic type of the same name.
+    /// @param syntax The construction.
+    /// @param classType The non-generic type that the construction resolved to.
+    /// @param typeArgumentCount The number of type arguments that the construction gives.
+    /// @returns The arity, or 0.
+    private func GetGenericArityOfConstructedName(
+        syntax CallExpressionSyntax,
+        classType StructSymbol,
+        typeArgumentCount int32
+    ) int32 {
+        let identifier = syntax.Identifier
+        if syntax.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(accessor.RightPart, syntax) {
+            return Scope.GetSameNamedGenericTypeArity(classType, identifier.ValueText, typeArgumentCount)
+        }
+        return Scope.GetGenericArityOfName(
+            identifier.ValueText,
+            typeArgumentCount,
+            (arity int32) -> lookupTypeWithArity(identifier, arity)
+        )
+    }
+
     private func TryCloseGenericExplicitConstructorType(
         syntax CallExpressionSyntax,
         classType StructSymbol,
@@ -1654,12 +1679,14 @@ internal partial class OverloadResolver {
     ) bool {
         constructed = classType
         if !classType.IsGenericDefinition {
-            // A type-argument list on a non-generic class is a usage error.
+            // A type-argument list on a non-generic class is a usage error. A same-named generic class
+            // gets GS0148 with its arity. The report names the type as written, as an alias can name a
+            // closed generic type (#6203).
             if syntax.TypeArgumentList is {} unexpectedTypeArguments {
                 Diagnostics.ReportWrongTypeArgumentCount(
                     unexpectedTypeArguments.Location,
-                    classType.Name,
-                    0,
+                    syntax.Identifier.ValueText,
+                    GetGenericArityOfConstructedName(syntax, classType, unexpectedTypeArguments.Arguments.Count),
                     unexpectedTypeArguments.Arguments.Count
                 )
                 return false

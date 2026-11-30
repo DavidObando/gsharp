@@ -3821,7 +3821,7 @@ internal partial class ExpressionBinder {
         // wins.
         // receiver: non-null per the reassignment above (see comment there);
         // the switch above re-widens it for the compiler for the rest of the method.
-        // (Interface Object member fallback ran above so type-arg errors on ToString report GS0148.)
+        // (Interface Object member fallback ran above so type-arg errors on ToString report GS0643.)
         // Issue #4013: before falling back to the generic "Cannot find
         // function" text, say so when the member DOES exist but only as an
         // explicit interface implementation. Since #4013 such a member is no
@@ -4455,8 +4455,9 @@ internal partial class ExpressionBinder {
         }
     }
 
-    /// Reports GS0148 when explicit type arguments match no CLR candidate, or suppresses GS0159
-    /// when a matching-arity generic candidate exists after GS0113 (#6200, #6201).
+    /// Reports GS0148 when explicit type arguments match no CLR candidate, or GS0643 when no candidate is
+    /// generic (#6203). Suppresses GS0159 when a matching-arity generic candidate exists after GS0113
+    /// (#6200, #6201).
     private func TryHandleFailedClrMethodTypeArguments(
         directCandidates IReadOnlyList[MethodInfo]?,
         extensionCandidates IReadOnlyList[MethodInfo]?,

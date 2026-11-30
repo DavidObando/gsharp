@@ -2663,6 +2663,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Only 'base' is valid after ':' in a constructor initializer. For same-class chaining, use 'convenience init() {{ init(args) }}'."
     )
+    internal let TypeArgumentsOnNonGeneric DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0643",
+        DiagnosticSeverity.Error,
+        "'{0}' is not generic and cannot be used with type arguments."
+    )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",
         DiagnosticSeverity.Error,

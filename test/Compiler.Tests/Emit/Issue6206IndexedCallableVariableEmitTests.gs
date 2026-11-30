@@ -14,7 +14,7 @@ import Xunit
 /// Issue #6206: `fns[i](x)` on a bare variable/field/property of an indexable
 /// container of callables parses with a `TypeArgumentList` under ADR-0020 and
 /// must bind as index-then-call, while genuine generic calls, constructors,
-/// and #6186 `GS0148` diagnostics remain intact.
+/// and the #6186 diagnostics (`GS0643` since #6203) remain intact.
 open class Issue6206IndexedCallableVariableEmitTests {
     @Fact
     func Repro_And_ContainerShapes_Execute() {
@@ -323,13 +323,13 @@ func Main() {
 
     @Fact
     func NegativeControls_ReportExpectedDiagnostics() {
-        // Non-generic function with type argument -> GS0148
+        // Non-generic function with type argument -> GS0643 (#6203)
         let nonGenericErrors = CompileExpectingErrors(`package P
 func Use(x int32) int32 -> x
 func Main() {
     let a = Use[int32](1)
 }`)
-        Assert.Contains("GS0148", nonGenericErrors, StringComparison.Ordinal)
+        Assert.Contains("GS0643", nonGenericErrors, StringComparison.Ordinal)
 
         // Undefined callee -> GS0130
         let undefinedErrors = CompileExpectingErrors(`package P
