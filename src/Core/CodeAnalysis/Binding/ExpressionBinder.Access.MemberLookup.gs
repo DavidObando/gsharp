@@ -2252,7 +2252,8 @@ internal partial class ExpressionBinder {
                         i
                     ),
                     targetLocation,
-                    indexSyntaxes.Count
+                    indexSyntaxes.Count,
+                    receiverTypeOverride: target.Type
                 )
                 if verifyCallArgumentsAfterConversions != nil {
                     read = verifyCallArgumentsAfterConversions(
@@ -2757,7 +2758,8 @@ internal partial class ExpressionBinder {
                         i
                     ),
                     targetLocation,
-                    writtenArgumentCount: 1
+                    writtenArgumentCount: 1,
+                    receiverTypeOverride: target.Type
                 )
             }
             if readReported {
@@ -3938,7 +3940,7 @@ internal partial class ExpressionBinder {
                             calleeProperty: selectedIndexer,
                             calleePropertyOwner: target.Type,
                             receiverSpan: receiverSpan,
-                            receiverType: target.Type
+                            receiverType: targetType
                         )
                     )
                     return BindUserIndexerArgument(
@@ -4427,7 +4429,8 @@ internal partial class ExpressionBinder {
                     userIndexer!!.Parameters[i],
                     i + 1
                 ),
-                targetLocation
+                targetLocation,
+                receiverTypeOverride: target.Type
             )
         }
         let clrType Type? = target.Type.ClrType ??
@@ -4478,7 +4481,8 @@ internal partial class ExpressionBinder {
                             userIntIndexer!!.Parameters[i],
                             i + 1
                         ),
-                        targetLocation
+                        targetLocation,
+                        receiverTypeOverride: srcRef.Type
                     )
                     return BoundBlockExpression(nil, statements.ToImmutable(), userRead)
                 }
@@ -4930,7 +4934,8 @@ internal partial class ExpressionBinder {
                     userRangeIndexer!!.Parameters[i],
                     i + 1
                 ),
-                targetLocation
+                targetLocation,
+                receiverTypeOverride: target.Type
             )
         }
         let clrType Type? = target.Type.ClrType ??
@@ -5266,7 +5271,8 @@ internal partial class ExpressionBinder {
                     userRangeIndexer!!.Parameters[i],
                     i + 1
                 ),
-                targetLocation
+                targetLocation,
+                receiverTypeOverride: target.Type
             )
         }
         let clrType Type? = target.Type.ClrType ??

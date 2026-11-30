@@ -105,7 +105,12 @@ internal partial class OverloadResolver {
                     calleeFunction: nullSafetyFailure.Candidate,
                     functionCandidates: overloads,
                     receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
-                    receiverType: receiverType
+                    receiverType: receiverType,
+                    sourceTypeSubstitution: if receiverType != nil {
+                        TryBuildReceiverSubstitution(receiverType)
+                    } else {
+                        default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
+                    }
                 )
             )
         } else if ambiguous {

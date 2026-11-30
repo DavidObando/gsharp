@@ -2626,6 +2626,7 @@ internal partial class ExpressionBinder {
                         ce,
                         methodName,
                         argumentNames,
+                        ifaceRecv,
                         typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
                     )
                     if ifaceMethod == nil {
@@ -2659,6 +2660,7 @@ internal partial class ExpressionBinder {
                         ce,
                         methodName,
                         argumentNames,
+                        receiver.Type,
                         typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
                     )
                     if tpIfaceMethod == nil {

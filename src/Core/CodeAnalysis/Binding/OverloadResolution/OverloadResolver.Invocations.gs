@@ -1472,16 +1472,6 @@ internal partial class OverloadResolver {
         argumentNames ImmutableArray[string] = default(ImmutableArray[string]),
         typeArgumentsAlreadyBound bool = false
     ) BoundExpression {
-        using let _ = Diagnostics.PushCallDiagnosticContext(
-            DiagnosticBag.CallDiagnosticContext(
-                callText: ce.Location.Text,
-                callSpan: ce.Location.Span,
-                calleeName: extension.Name,
-                calleeFunction: extension,
-                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
-                receiverType: receiver.Type
-            )
-        )
         // The type arguments are checked before the value arguments, as C# reports CS0308 (#6186).
         if !extension.IsGeneric && ce.TypeArgumentList is {} unexpectedTypeArguments {
             ReportTypeArgumentsOnNonGenericFunction(
@@ -1683,6 +1673,17 @@ internal partial class OverloadResolver {
                 }
             }
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: ce.Location.Text,
+                callSpan: ce.Location.Span,
+                calleeName: extension.Name,
+                calleeFunction: extension,
+                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                receiverType: receiver.Type,
+                sourceTypeSubstitution: substitution
+            )
+        )
         // Match ordinary calls before converting physical parameter slots. The receiver stays outside the packed argument vector.
         if isVariadic {
             let variadicParameter = extension.Parameters[extension.Parameters.Length - 1]
@@ -1934,16 +1935,6 @@ internal partial class OverloadResolver {
         explicitOwnerType TypeSymbol? = nil,
         typeArgumentsAlreadyBound bool = false
     ) BoundExpression {
-        using let _ = Diagnostics.PushCallDiagnosticContext(
-            DiagnosticBag.CallDiagnosticContext(
-                callText: ce.Location.Text,
-                callSpan: ce.Location.Span,
-                calleeName: method.Name,
-                calleeFunction: method,
-                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
-                receiverType: receiver.Type
-            )
-        )
         // Issue #950 / #2044 / #2058: enforce `protected`/`private` method
         // access — a `protected` method is only callable from the declaring
         // type and its derived types, and a `private` method is only
@@ -2199,6 +2190,17 @@ internal partial class OverloadResolver {
                 }
             }
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: ce.Location.Text,
+                callSpan: ce.Location.Span,
+                calleeName: method.Name,
+                calleeFunction: method,
+                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                receiverType: receiver.Type,
+                sourceTypeSubstitution: substitution
+            )
+        )
         // ADR-0101 follow-up / issue #812: pack or pass-through trailing
         // variadic arguments before per-position conversion. Mirrors the
         // top-level call path: a single trailing argument whose substituted

@@ -214,6 +214,7 @@ internal partial class ExpressionBinder {
                 ce,
                 methodName,
                 allNames,
+                receiver.Type,
                 typeArgumentsAlreadyBound: typeArgumentsAlreadyBound
             )
             if selected == nil {
@@ -314,6 +315,7 @@ internal partial class ExpressionBinder {
                     ce,
                     methodName,
                     argumentNames,
+                    receiverClass,
                     typeArgumentsAlreadyBound: typeArgumentsAlreadyBound
                 )
                 if selected != nil {

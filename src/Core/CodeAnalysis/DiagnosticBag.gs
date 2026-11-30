@@ -962,7 +962,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             receiverType TypeSymbol? = nil,
             clrReceiverType Type? = nil,
             symbolicDeclaringType TypeSymbol? = nil,
-            symbolicMethodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+            symbolicMethodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
+            sourceTypeSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
         ) {
             CallText = callText
             CallSpan = callSpan
@@ -980,6 +981,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             ClrReceiverType = clrReceiverType
             SymbolicDeclaringType = symbolicDeclaringType
             SymbolicMethodTypeArguments = symbolicMethodTypeArguments
+            SourceTypeSubstitution = sourceTypeSubstitution
         }
 
         internal prop CallText SourceText? {
@@ -1043,6 +1045,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         }
 
         internal prop SymbolicMethodTypeArguments ImmutableArray[TypeSymbol?] {
+            get;
+        }
+
+        internal prop SourceTypeSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? {
             get;
         }
     }

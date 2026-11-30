@@ -2184,7 +2184,8 @@ internal partial class ExpressionBinder {
             probeArguments,
             ce,
             methodName,
-            argumentNames
+            argumentNames,
+            structSym
         )
         if method == nil {
             result = BoundErrorExpression(nil)
@@ -2231,7 +2232,8 @@ internal partial class ExpressionBinder {
                         arguments,
                         ce,
                         methodName,
-                        argumentNames
+                        argumentNames,
+                        structSym
                     )
                     break
                 }
@@ -4749,7 +4751,8 @@ internal partial class ExpressionBinder {
                 arguments,
                 ce,
                 methodName,
-                argumentNames
+                argumentNames,
+                ownerType
             )
             if method == nil {
                 return BoundErrorExpression(nil)
@@ -4828,16 +4831,6 @@ internal partial class ExpressionBinder {
                 overloads.ReportTypeArgumentsOnNonGenericFunction(unexpectedTypeArguments, method.Name)
                 return BoundErrorExpression(nil)
             }
-            using let _ = Diagnostics.PushCallDiagnosticContext(
-                DiagnosticBag.CallDiagnosticContext(
-                    callText: ce.Location.Text,
-                    callSpan: ce.Location.Span,
-                    calleeName: method.Name,
-                    calleeFunction: method,
-                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
-                    receiverType: effectiveOwnerType
-                )
-            )
             // ADR-0101 follow-up / issue #812: a user-declared static method
             // may declare a trailing variadic parameter. Allow flexible
             // arity, infer the element type from trailing args (if generic),
@@ -5057,6 +5050,17 @@ internal partial class ExpressionBinder {
                     }
                 }
             }
+            using let _ = Diagnostics.PushCallDiagnosticContext(
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: ce.Location.Text,
+                    callSpan: ce.Location.Span,
+                    calleeName: method.Name,
+                    calleeFunction: method,
+                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                    receiverType: ownerType,
+                    sourceTypeSubstitution: substitution
+                )
+            )
             // ADR-0101 follow-up / issue #812: pack / pass-through for the
             // variadic slot. A single trailing arg whose type already equals
             // the substituted slice type passes through; otherwise wrap the
@@ -5962,7 +5966,8 @@ internal partial class ExpressionBinder {
                     IsStatic = method.IsStatic,
                     StaticOwnerType = owner,
                     TypeParameters = method.TypeParameters,
-                    ReturnRefKind = method.ReturnRefKind
+                    ReturnRefKind = method.ReturnRefKind,
+                    OriginalDefinition = method.OriginalDefinition ?? method
                 }
                 if !builder.Any(
                     (existing FunctionSymbol) -> BoundScope.FunctionSignaturesEqual(existing, constructedMethod)

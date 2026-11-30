@@ -2434,6 +2434,16 @@ internal partial class OverloadResolver {
                 }
             }
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: function.Name,
+                calleeFunction: function,
+                functionCandidates: overloadSet,
+                sourceTypeSubstitution: substitution
+            )
+        )
         for var i = 0; i < fixedParamCount; i++ {
             var argument = boundArguments[i]
             let parameter = function.Parameters[i]

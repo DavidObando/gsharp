@@ -324,7 +324,7 @@ internal shared class DiagnosticPayloads {
 
     private func FormatCalleeDisplay(context DiagnosticBag.CallDiagnosticContext) string? {
         if context.CalleeFunction is {} function {
-            return FormatFunctionSignature(function)
+            return FormatFunctionSignature(function, context.SourceTypeSubstitution)
         }
         if context.CalleeMethod is {} method {
             return FormatMethodBaseSignature(
@@ -407,13 +407,13 @@ internal shared class DiagnosticPayloads {
         let list = List[string]()
         if !context.FunctionCandidates.IsDefaultOrEmpty {
             for candidate in context.FunctionCandidates {
-                let signature = FormatFunctionSignature(candidate)
+                let signature = FormatFunctionSignature(candidate, context.SourceTypeSubstitution)
                 if seen.Add(signature) {
                     list.Add(signature)
                 }
             }
         } else if context.CalleeFunction is {} calleeFn {
-            AddSiblingMemberCandidates(calleeFn, seen, list)
+            AddSiblingMemberCandidates(calleeFn, context.SourceTypeSubstitution, seen, list)
         }
         let declaringType = context.SymbolicDeclaringType ?? context.ReceiverType
         if context.MethodCandidates != nil {
@@ -482,12 +482,17 @@ internal shared class DiagnosticPayloads {
         }
     }
 
-    private func AddSiblingMemberCandidates(function FunctionSymbol, seen HashSet[string], list List[string]) {
+    private func AddSiblingMemberCandidates(
+        function FunctionSymbol,
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
+        seen HashSet[string],
+        list List[string]
+    ) {
         let owner = GetSourceMethodOwner(function)
         if IsConstructor(function) {
             if owner is StructSymbol ctorOwner {
                 for ctor in ctorOwner.EffectiveExplicitConstructors {
-                    let sig = FormatFunctionSignature(ctor.Function)
+                    let sig = FormatFunctionSignature(ctor.Function, substitution)
                     if seen.Add(sig) {
                         list.Add(sig)
                     }
@@ -501,7 +506,7 @@ internal shared class DiagnosticPayloads {
                 function.Name,
                 MemberQuery.InheritedStatic(MemberKinds.Method)
             ) {
-                let sig = FormatFunctionSignature(sibling)
+                let sig = FormatFunctionSignature(sibling, substitution)
                 if seen.Add(sig) {
                     list.Add(sig)
                 }
@@ -514,7 +519,7 @@ internal shared class DiagnosticPayloads {
                 function.Name,
                 MemberQuery.Static(MemberKinds.Method)
             ) {
-                let sig = FormatFunctionSignature(sibling)
+                let sig = FormatFunctionSignature(sibling, substitution)
                 if seen.Add(sig) {
                     list.Add(sig)
                 }
@@ -527,7 +532,7 @@ internal shared class DiagnosticPayloads {
                 function.Name,
                 MemberQuery.Instance(MemberKinds.Method)
             ) {
-                let sig = FormatFunctionSignature(sibling)
+                let sig = FormatFunctionSignature(sibling, substitution)
                 if seen.Add(sig) {
                     list.Add(sig)
                 }
@@ -538,7 +543,7 @@ internal shared class DiagnosticPayloads {
                 function.Name,
                 MemberQuery.Instance(MemberKinds.Method)
             ) {
-                let sig = FormatFunctionSignature(sibling)
+                let sig = FormatFunctionSignature(sibling, substitution)
                 if seen.Add(sig) {
                     list.Add(sig)
                 }
@@ -584,12 +589,68 @@ internal shared class DiagnosticPayloads {
         return builder.ToString()
     }
 
-    internal func FormatFunctionSignature(function FunctionSymbol) string {
+    private func FormatSourceOwner(owner TypeSymbol, substitution Dictionary[TypeParameterSymbol, TypeSymbol]?) string {
+        if substitution == nil || substitution.Count == 0 {
+            return FormatTypeDisplay(owner)
+        }
+        if owner is StructSymbol ownerStruct &&
+            (ownerStruct.Definition == nil || object.ReferenceEquals(ownerStruct.Definition, ownerStruct)) &&
+            !ownerStruct.TypeParameters.IsDefaultOrEmpty {
+            let builder = StringBuilder()
+            if ownerStruct.ContainingType is {} containing {
+                builder.Append(FormatSourceOwner(containing, substitution)).Append('.')
+            }
+            builder.Append(ownerStruct.Name).Append('[')
+            for var i = 0; i < ownerStruct.TypeParameters.Length; i++ {
+                if i > 0 {
+                    builder.Append(", ")
+                }
+                let tp = ownerStruct.TypeParameters[i]
+                let resolved = if substitution.TryGetValue(tp, out var concrete) {
+                    concrete
+                } else {
+                    cast[TypeSymbol](tp)
+                }
+                builder.Append(FormatTypeDisplay(resolved))
+            }
+            builder.Append(']')
+            return builder.ToString()
+        }
+        if owner is InterfaceSymbol ownerIface &&
+            (ownerIface.Definition == nil || object.ReferenceEquals(ownerIface.Definition, ownerIface)) &&
+            !ownerIface.DeclaredTypeParameters.IsDefaultOrEmpty {
+            let builder = StringBuilder()
+            if ownerIface.ContainingType is {} containing {
+                builder.Append(FormatSourceOwner(containing, substitution)).Append('.')
+            }
+            builder.Append(ownerIface.Name).Append('[')
+            for var i = 0; i < ownerIface.DeclaredTypeParameters.Length; i++ {
+                if i > 0 {
+                    builder.Append(", ")
+                }
+                let tp = ownerIface.DeclaredTypeParameters[i]
+                let resolved = if substitution.TryGetValue(tp, out var concrete) {
+                    concrete
+                } else {
+                    cast[TypeSymbol](tp)
+                }
+                builder.Append(FormatTypeDisplay(resolved))
+            }
+            builder.Append(']')
+            return builder.ToString()
+        }
+        return FormatTypeDisplay(Binder.SubstituteType(owner, substitution))
+    }
+
+    internal func FormatFunctionSignature(
+        function FunctionSymbol,
+        substitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+    ) string {
         let builder = StringBuilder()
         let owner TypeSymbol? = GetSourceMethodOwner(function)
         let isCtor = IsConstructor(function)
         if owner != nil {
-            builder.Append(FormatTypeDisplay(owner)).Append('.')
+            builder.Append(FormatSourceOwner(owner, substitution)).Append('.')
         }
         builder.Append(
             if isCtor {
@@ -604,7 +665,12 @@ internal shared class DiagnosticPayloads {
                 if i > 0 {
                     builder.Append(", ")
                 }
-                builder.Append(function.TypeParameters[i].Name)
+                let tp = function.TypeParameters[i]
+                if substitution != nil && substitution.TryGetValue(tp, out var concreteArg) {
+                    builder.Append(FormatTypeDisplay(concreteArg))
+                } else {
+                    builder.Append(tp.Name)
+                }
             }
             builder.Append(']')
         }
@@ -620,12 +686,17 @@ internal shared class DiagnosticPayloads {
             }
             let parameter = function.Parameters[i]
             AppendRefKindPrefix(builder, parameter.RefKind)
+            let rawParamType TypeSymbol? = if substitution != nil && parameter.Type != nil {
+                Binder.SubstituteType(parameter.Type, substitution)
+            } else {
+                parameter.Type
+            }
             if parameter.IsVariadic {
                 builder.Append("...")
-                let variadicType = if parameter.Type is SliceTypeSymbol sliceParam {
+                let variadicType = if rawParamType is SliceTypeSymbol sliceParam {
                     sliceParam.ElementType
                 } else {
-                    parameter.Type
+                    rawParamType
                 }
                 builder.Append(
                     if variadicType != nil {
@@ -636,8 +707,8 @@ internal shared class DiagnosticPayloads {
                 )
             } else {
                 builder.Append(
-                    if parameter.Type != nil {
-                        FormatTypeDisplay(parameter.Type)
+                    if rawParamType != nil {
+                        FormatTypeDisplay(rawParamType)
                     } else {
                         "?"
                     }

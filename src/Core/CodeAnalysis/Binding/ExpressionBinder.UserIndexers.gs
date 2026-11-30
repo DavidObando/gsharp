@@ -356,7 +356,8 @@ internal partial class ExpressionBinder {
         substitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
         convert(int32, TypeSymbol) -> BoundExpression,
         targetLocation TextLocation,
-        writtenArgumentCount int32? = nil
+        writtenArgumentCount int32? = nil,
+        receiverTypeOverride TypeSymbol? = nil
     ) BoundExpression {
         let argumentCount = writtenArgumentCount ?? indexer.Parameters.Length
         if indexer.GetterSymbol == nil {
@@ -381,7 +382,7 @@ internal partial class ExpressionBinder {
                     calleeProperty: indexer,
                     calleePropertyOwner: target.Type,
                     receiverSpan: receiverSpan,
-                    receiverType: target.Type
+                    receiverType: receiverTypeOverride ?? target.Type
                 )
             )
             for var i = 0; i < indexer.Parameters.Length; i++ {
@@ -724,7 +725,7 @@ internal partial class ExpressionBinder {
                     calleeProperty: indexer,
                     calleePropertyOwner: target.Type,
                     receiverSpan: writeReceiverSpan,
-                    receiverType: target.Type
+                    receiverType: originalTarget.Type
                 )
             )
             for var i = 0; i < indexer.Parameters.Length; i++ {
@@ -789,19 +790,27 @@ internal partial class ExpressionBinder {
                         let reElementType = SubstituteIndexerType(reStoredType, resubstitution)
                         let rebuiltArgs = ImmutableArray.CreateBuilder[BoundExpression](reselected.Parameters.Length)
                         {
+                            let reselectedReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+                                nil,
+                                originalTarget.Syntax,
+                                nil,
+                                location.Text
+                            ) ??
+                                (
+                                if location.Span.Length > 0 {
+                                    location.Span
+                                } else {
+                                    default(TextSpan?)
+                                }
+                            )
                             using let _ = Diagnostics.PushCallDiagnosticContext(
                                 DiagnosticBag.CallDiagnosticContext(
                                     callText: location.Text,
                                     callSpan: TextSpan(0, location.Text?.Length ?? 0),
                                     calleeName: "this[]",
                                     calleeProperty: reselected,
-                                    calleePropertyOwner: originalTarget.Type,
-                                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(
-                                        nil,
-                                        originalTarget.Syntax,
-                                        nil,
-                                        location.Text
-                                    ),
+                                    calleePropertyOwner: review ?? originalTarget.Type,
+                                    receiverSpan: reselectedReceiverSpan,
                                     receiverType: originalTarget.Type
                                 )
                             )

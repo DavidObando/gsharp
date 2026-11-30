@@ -744,6 +744,153 @@ func Test(b IBox[int32]) {
     }
 
     @Fact
+    func Gs0154_GenericClassInstanceMethod_SubstitutesDisplayAndCandidatesWhileKeepingOpenId() {
+        let source = `package Demo
+
+class Box[T] {
+    func Put(value T) { }
+    func Put(value T, count int32) { }
+}
+
+func Test(b Box[int32]) {
+    b.Put("bad")
+}
+`
+        let (compilation, tree) = Compile(source)
+        Assert.Empty(tree.Diagnostics)
+        let diagnostic = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154"))
+        Assert.Equal("Put", diagnostic.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("Box[int32].Put(int32)", diagnostic.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal("M:Demo.Box`1.Put(`0)", diagnostic.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        Assert.Equal(
+            "Box[int32].Put(int32)\nBox[int32].Put(int32, int32)",
+            diagnostic.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        Assert.Equal("value", diagnostic.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("int32", diagnostic.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("string", diagnostic.Properties[DiagnosticPropertyKeys.ActualType])
+        AssertReceiverPayload(diagnostic, tree.Text, "b", "Box[int32]", "T:Demo.Box`1")
+    }
+
+    @Fact
+    func Gs0154_DerivedInheritingGenericIndexer_KeepsDerivedReceiverAndDeclaredBaseId() {
+        let source = `package Demo
+
+open class Base[T] {
+    prop this[in key T] int32 {
+        get {
+            return 0
+        }
+        set { }
+    }
+
+    prop this[in key T, extra int32] int32 {
+        get {
+            return extra
+        }
+        set { }
+    }
+}
+
+class Derived : Base[int32] { }
+
+func Test(d Derived, n int32?) {
+    let r = d[in n]
+    d[in n] = 1
+    d[in n, 0] = 2
+}
+`
+        let (compilation, tree) = Compile(source)
+        Assert.Empty(tree.Diagnostics)
+        let diagnostics = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0154")
+            .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(3, diagnostics.Length)
+
+        let readDiag = diagnostics[0]
+        Assert.Equal("this[]", readDiag.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("Base[int32].this[in int32]", readDiag.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal("P:Demo.Base`1.Item(`0@)", readDiag.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        AssertReceiverPayload(readDiag, tree.Text, "d", "Derived", "T:Demo.Derived")
+
+        let singleWriteDiag = diagnostics[1]
+        Assert.Equal("this[]", singleWriteDiag.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("Base[int32].this[in int32]", singleWriteDiag.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal("P:Demo.Base`1.Item(`0@)", singleWriteDiag.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        AssertReceiverPayload(singleWriteDiag, tree.Text, "d", "Derived", "T:Demo.Derived")
+
+        let multiWriteDiag = diagnostics[2]
+        Assert.Equal("this[]", multiWriteDiag.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal(
+            "Base[int32].this[in int32, int32]",
+            multiWriteDiag.Properties[DiagnosticPropertyKeys.CalleeDisplay]
+        )
+        Assert.Equal(
+            "P:Demo.Base`1.Item(`0@,System.Int32)",
+            multiWriteDiag.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+        )
+        AssertReceiverPayload(multiWriteDiag, tree.Text, "d", "Derived", "T:Demo.Derived")
+    }
+
+    @Fact
+    func Gs0154_OverloadedSharedStaticNullSafety_PopulatesReceiverAndOpenGenericId() {
+        let source = `package Demo
+
+class Box[T] {
+    shared {
+        func Put(value T) { }
+        func Put(value T, count int32) { }
+    }
+}
+
+class Widget {
+    shared {
+        func Put(value string) { }
+        func Put(value string, count int32) { }
+    }
+}
+
+func Test(maybeText string?) {
+    Box[string].Put(maybeText)
+    Widget.Put(maybeText)
+}
+`
+        let (compilation, tree) = Compile(source)
+        Assert.Empty(tree.Diagnostics)
+        let diagnostics = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0154")
+            .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(2, diagnostics.Length)
+
+        let genericStatic = diagnostics[0]
+        Assert.Equal("Put", genericStatic.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("Box[string].Put(string)", genericStatic.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal("M:Demo.Box`1.Put(`0)", genericStatic.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        Assert.Equal(
+            "Box[string].Put(string)\nBox[string].Put(string, int32)",
+            genericStatic.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        AssertReceiverPayload(genericStatic, tree.Text, "Box[string]", "Box[string]", "T:Demo.Box`1")
+
+        let nonGenericStatic = diagnostics[1]
+        Assert.Equal("Put", nonGenericStatic.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("Widget.Put(string)", nonGenericStatic.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal(
+            "M:Demo.Widget.Put(System.String)",
+            nonGenericStatic.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+        )
+        Assert.Equal(
+            "Widget.Put(string)\nWidget.Put(string, int32)",
+            nonGenericStatic.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        AssertReceiverPayload(nonGenericStatic, tree.Text, "Widget", "Widget", "T:Demo.Widget")
+    }
+
+    @Fact
     func OtherDiagnostics_KeepNonNullEmptyPropertiesByDefault() {
         let source = `package Demo
 
