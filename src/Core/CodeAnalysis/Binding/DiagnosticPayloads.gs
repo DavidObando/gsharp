@@ -137,7 +137,7 @@ internal shared class DiagnosticPayloads {
             builder[DiagnosticPropertyKeys.MissingName] = name
         }
         builder[DiagnosticPropertyKeys.LookupPosition] = location.Span.Start.ToString(CultureInfo.InvariantCulture)
-        if currentFunction != nil && !currentFunction.IsTopLevelEntryPoint {
+        if currentFunction != nil && !IsSyntheticFunction(currentFunction) {
             let isCtor = IsConstructor(currentFunction)
             let owner TypeSymbol? = GetSourceMethodOwner(currentFunction)
             let scopeKind = if isCtor {
@@ -157,25 +157,43 @@ internal shared class DiagnosticPayloads {
             ) is {Length: > 0} docId {
                 builder[DiagnosticPropertyKeys.EnclosingScopeId] = docId
             }
-        } else if (boundScope?.TryLookupSymbol("this") as VariableSymbol)?.Type is {} thisType &&
-            thisType != TypeSymbol.Error {
-            builder[DiagnosticPropertyKeys.ScopeKind] = "Type"
-            builder[DiagnosticPropertyKeys.EnclosingScope] = FormatTypeDisplay(thisType)
-            if GetTypeId(thisType) is {Length: > 0} typeDocId {
-                builder[DiagnosticPropertyKeys.EnclosingScopeId] = typeDocId
+        } else if currentFunction != nil && !currentFunction.IsTopLevelEntryPoint && currentFunction.Name.StartsWith(
+            "<lambda",
+            StringComparison.Ordinal
+        ) {
+            builder[DiagnosticPropertyKeys.ScopeKind] = "Function"
+            let lexicalOwner TypeSymbol? = currentFunction.LexicalEnclosingType ?? GetSourceMethodOwner(currentFunction)
+            if lexicalOwner != nil && lexicalOwner != TypeSymbol.Error {
+                builder[DiagnosticPropertyKeys.EnclosingScope] = FormatTypeDisplay(lexicalOwner)
+                if GetTypeId(lexicalOwner) is {Length: > 0} lexicalDocId {
+                    builder[DiagnosticPropertyKeys.EnclosingScopeId] = lexicalDocId
+                }
+            } else if ResolvePackageName(currentFunction, boundScope) is {Length: > 0} lambdaPackage {
+                builder[DiagnosticPropertyKeys.EnclosingScope] = lambdaPackage
+                builder[DiagnosticPropertyKeys.EnclosingScopeId] = "N:$lambdaPackage"
             }
-        } else if (
-            if !string.IsNullOrEmpty(currentFunction?.Package?.Name) {
-                currentFunction!!.Package!!.Name
-            } else {
-                boundScope?.GetCurrentDeclaringPackageName()
-            }
-        ) is {Length: > 0} packageName {
-            builder[DiagnosticPropertyKeys.ScopeKind] = "Package"
-            builder[DiagnosticPropertyKeys.EnclosingScope] = packageName
-            builder[DiagnosticPropertyKeys.EnclosingScopeId] = "N:$packageName"
         } else {
-            builder[DiagnosticPropertyKeys.ScopeKind] = "Global"
+            let enclosingType TypeSymbol? = (
+                if currentFunction != nil {
+                    GetSourceMethodOwner(currentFunction) ?? currentFunction.LexicalEnclosingType
+                } else {
+                    default(TypeSymbol?)
+                }
+            ) ??
+                (boundScope?.TryLookupSymbol("this") as VariableSymbol)?.Type
+            if enclosingType != nil && enclosingType != TypeSymbol.Error {
+                builder[DiagnosticPropertyKeys.ScopeKind] = "Type"
+                builder[DiagnosticPropertyKeys.EnclosingScope] = FormatTypeDisplay(enclosingType)
+                if GetTypeId(enclosingType) is {Length: > 0} typeDocId {
+                    builder[DiagnosticPropertyKeys.EnclosingScopeId] = typeDocId
+                }
+            } else if ResolvePackageName(currentFunction, boundScope) is {Length: > 0} packageName {
+                builder[DiagnosticPropertyKeys.ScopeKind] = "Package"
+                builder[DiagnosticPropertyKeys.EnclosingScope] = packageName
+                builder[DiagnosticPropertyKeys.EnclosingScopeId] = "N:$packageName"
+            } else {
+                builder[DiagnosticPropertyKeys.ScopeKind] = "Global"
+            }
         }
         return builder.ToImmutable()
     }
@@ -298,6 +316,18 @@ internal shared class DiagnosticPayloads {
             return DocumentationIdProvider.GetDocumentationId(clrType)
         }
         return nil
+    }
+
+    private func IsSyntheticFunction(function FunctionSymbol) bool -> function.IsTopLevelEntryPoint ||
+        (function.Declaration == nil && function.Name.Length > 0 && function.Name[0] == '<')
+
+    private func ResolvePackageName(
+        currentFunction FunctionSymbol?,
+        boundScope BoundScope?
+    ) string? -> if !string.IsNullOrEmpty(currentFunction?.Package?.Name) {
+        currentFunction!!.Package!!.Name
+    } else {
+        boundScope?.GetCurrentDeclaringPackageName()
     }
 
     private func IsConstructor(function FunctionSymbol) bool -> string.Equals(

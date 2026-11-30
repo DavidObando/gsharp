@@ -891,6 +891,38 @@ func Test(maybeText string?) {
     }
 
     @Fact
+    func Gs0130AndGs0125_ContextuallyReboundLambda_DeduplicateAndKeepStableScopePayload() {
+        let source = `package Demo
+
+func Visit(action (string) -> void) { }
+
+class Runner {
+    func Run() {
+        Visit((s string) -> {
+            undefinedHelper()
+            let v = missingLocal
+        })
+    }
+}
+`
+        let (compilation, tree) = Compile(source)
+        Assert.Empty(tree.Diagnostics)
+        let callDiag = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0130"))
+        Assert.Equal("undefinedHelper", callDiag.Properties[DiagnosticPropertyKeys.MissingName])
+        let _ = AssertLookupPosition(callDiag, tree.Text, "undefinedHelper")
+        Assert.Equal("Function", callDiag.Properties[DiagnosticPropertyKeys.ScopeKind])
+        Assert.Equal("Runner", callDiag.Properties[DiagnosticPropertyKeys.EnclosingScope])
+        Assert.Equal("T:Demo.Runner", callDiag.Properties[DiagnosticPropertyKeys.EnclosingScopeId])
+
+        let varDiag = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0125"))
+        Assert.Equal("missingLocal", varDiag.Properties[DiagnosticPropertyKeys.MissingName])
+        let _ = AssertLookupPosition(varDiag, tree.Text, "missingLocal")
+        Assert.Equal("Function", varDiag.Properties[DiagnosticPropertyKeys.ScopeKind])
+        Assert.Equal("Runner", varDiag.Properties[DiagnosticPropertyKeys.EnclosingScope])
+        Assert.Equal("T:Demo.Runner", varDiag.Properties[DiagnosticPropertyKeys.EnclosingScopeId])
+    }
+
+    @Fact
     func OtherDiagnostics_KeepNonNullEmptyPropertiesByDefault() {
         let source = `package Demo
 
