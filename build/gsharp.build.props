@@ -19,6 +19,8 @@
   <PropertyGroup>
     <NetCoreAppTargetFramework>net10.0</NetCoreAppTargetFramework>
     <GsharpCompilerPackageTargetFramework Condition="'$(GsharpCompilerPackageTargetFramework)' == ''">net10.0</GsharpCompilerPackageTargetFramework>
+    <!-- Allow net10.0 CLI tools and test hosts to run on .NET 11-only machines (#5765). -->
+    <RollForward Condition="'$(RollForward)' == ''">Major</RollForward>
   </PropertyGroup>
 
   <!-- Package Reference Definitions -->

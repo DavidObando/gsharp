@@ -221,6 +221,40 @@ open class Issue4072Stage4FixtureContractTests {
         }
     }
 
+    @Fact
+    func BuiltConfiguredSourceRoot_PrefersAssemblyRepoRootSdkOverArchivedSourcePackages() {
+        let assemblyRoot string? = GsharpTestProjectRunner.FindAssemblyRepoRoot()
+        Assert.NotNull(assemblyRoot)
+        let assemblySdk = GsharpTestProjectRunner.ResolveLocalSdkPackage(assemblyRoot, "Release") ??
+            throw InvalidOperationException("Build the G# SDK packages before this regression test.")
+        let sourceRoot = Path.Combine(
+            AppContext.BaseDirectory,
+            "issue5765-built-source-root",
+            Guid.NewGuid().ToString("N")
+        )
+        let archivedNupkgs = Path.Combine(sourceRoot, "out", "bin", "Release", "nupkgs")
+        Directory.CreateDirectory(archivedNupkgs)
+        File.WriteAllText(Path.Combine(archivedNupkgs, "Gsharp.NET.Sdk.0.4.1271.nupkg"), "archived")
+        let originalSourceRoot string? = Environment.GetEnvironmentVariable(
+            GsharpTestProjectRunner.SourceRootEnvironmentVariable
+        )
+        try {
+            Environment.SetEnvironmentVariable(GsharpTestProjectRunner.SourceRootEnvironmentVariable, sourceRoot)
+            let resolvedRoot = GsharpTestProjectRunner.FindRepoRoot()
+            Assert.Equal(CanonicalRootPath.Resolve(sourceRoot), resolvedRoot)
+            let selectedSdk = GsharpTestProjectRunner.ResolveLocalSdkPackage(resolvedRoot, "Release")
+            Assert.NotNull(selectedSdk)
+            Assert.Equal(assemblySdk.Version, selectedSdk!!.Version)
+            Assert.Equal(assemblySdk.NupkgPath, selectedSdk!!.NupkgPath)
+        } finally {
+            Environment.SetEnvironmentVariable(
+                GsharpTestProjectRunner.SourceRootEnvironmentVariable,
+                originalSourceRoot
+            )
+            Directory.Delete(sourceRoot, recursive: true)
+        }
+    }
+
     @Theory
     @InlineData(false)
     @InlineData(true)

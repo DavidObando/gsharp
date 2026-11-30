@@ -13,41 +13,41 @@ import System.Linq
 import Xunit
 
 /// Issue #6186: a type-argument list on a call to a callee that declares no type parameters
-/// reports GS0148 (C# CS0308). Each type argument is bound, so an undefined type name reports
+/// reports GS0643 (#6203, C# CS0308). Each type argument is bound, so an undefined type name reports
 /// GS0113.
 open class Issue6186TypeArgumentsOnNonGenericCallTests {
     @Theory
-    @InlineData("let k = Use[Nope](x)", "GS0113 Nope|GS0148 [Nope]")
-    @InlineData("let k = Use[int32](x)", "GS0148 [int32]")
-    @InlineData("let k = Use[int32, string](x)", "GS0148 [int32, string]")
-    @InlineData("let k = Use[Nope]()", "GS0113 Nope|GS0148 [Nope]") // before the value-argument count
-    @InlineData("let k = Use[int32](x, x)", "GS0148 [int32]")
-    @InlineData("let k = c.M[int32]()", "GS0148 [int32]")
-    @InlineData("let k = C.S[Nope]()", "GS0113 Nope|GS0148 [Nope]")
-    @InlineData("let k = f[Nope]()", "GS0113 Nope|GS0148 [Nope]")
-    @InlineData("let k = Over[int32]()", "GS0148 [int32]") // before overload selection
-    @InlineData("let k = Over[Nope](x)", "GS0113 Nope|GS0148 [Nope]")
-    @InlineData("let k = c.O[int32]()", "GS0148 [int32]")
-    @InlineData("let k = C.SO[Nope](x)", "GS0113 Nope|GS0148 [Nope]")
-    @InlineData("let k = c.Ext[int32]()", "GS0148 [int32]")
-    @InlineData("let k = c.EO[int32]()", "GS0148 [int32]")
-    @InlineData("let k = n.Invoke[int32](x)", "GS0148 [int32]") // the Invoke of a named delegate
-    @InlineData("let k = n.Invoke[Nope](x)", "GS0113 Nope|GS0148 [Nope]") // #6200: no cascading GS0159
-    @InlineData("let k = Over[int32](x)", "GS0148 [int32]") // an overload set without a generic candidate
-    @InlineData("let k = c.M[int32](x)", "GS0148 [int32]") // an instance method
-    @InlineData("let k = C.S[int32](x)", "GS0148 [int32]") // a static method
-    @InlineData("let k = c.Ext[int32](x)", "GS0148 [int32]") // an extension function
-    @InlineData("let k = f[int32](x)", "GS0148 [int32]") // a function value
-    @InlineData("let k = c.Fn[int32](x)", "GS0148 [int32]") // a function-typed field
-    @InlineData("let k = c.P[int32](x)", "GS0148 [int32]") // a function-typed property
-    @InlineData("let k = c.O[int32](x)", "GS0148 [int32]") // overloaded methods without a generic candidate
-    @InlineData("let k = C.SO[int32](x)", "GS0148 [int32]") // overloaded static methods
-    @InlineData("let k = c.EO[int32](x)", "GS0148 [int32]") // overloaded extension functions
-    @InlineData("let k = i.IM[int32](x)", "GS0148 [int32]") // an interface method
-    @InlineData("let k = b.Get[int32](x)", "GS0148 [int32]") // a method of a constructed generic class
+    @InlineData("let k = Use[Nope](x)", "GS0113 Nope|GS0643 [Nope]")
+    @InlineData("let k = Use[int32](x)", "GS0643 [int32]")
+    @InlineData("let k = Use[int32, string](x)", "GS0643 [int32, string]")
+    @InlineData("let k = Use[Nope]()", "GS0113 Nope|GS0643 [Nope]") // before the value-argument count
+    @InlineData("let k = Use[int32](x, x)", "GS0643 [int32]")
+    @InlineData("let k = c.M[int32]()", "GS0643 [int32]")
+    @InlineData("let k = C.S[Nope]()", "GS0113 Nope|GS0643 [Nope]")
+    @InlineData("let k = f[Nope]()", "GS0113 Nope|GS0643 [Nope]")
+    @InlineData("let k = Over[int32]()", "GS0643 [int32]") // before overload selection
+    @InlineData("let k = Over[Nope](x)", "GS0113 Nope|GS0643 [Nope]")
+    @InlineData("let k = c.O[int32]()", "GS0643 [int32]")
+    @InlineData("let k = C.SO[Nope](x)", "GS0113 Nope|GS0643 [Nope]")
+    @InlineData("let k = c.Ext[int32]()", "GS0643 [int32]")
+    @InlineData("let k = c.EO[int32]()", "GS0643 [int32]")
+    @InlineData("let k = n.Invoke[int32](x)", "GS0643 [int32]") // the Invoke of a named delegate
+    @InlineData("let k = n.Invoke[Nope](x)", "GS0113 Nope|GS0643 [Nope]") // #6200: no cascading GS0159
+    @InlineData("let k = Over[int32](x)", "GS0643 [int32]") // an overload set without a generic candidate
+    @InlineData("let k = c.M[int32](x)", "GS0643 [int32]") // an instance method
+    @InlineData("let k = C.S[int32](x)", "GS0643 [int32]") // a static method
+    @InlineData("let k = c.Ext[int32](x)", "GS0643 [int32]") // an extension function
+    @InlineData("let k = f[int32](x)", "GS0643 [int32]") // a function value
+    @InlineData("let k = c.Fn[int32](x)", "GS0643 [int32]") // a function-typed field
+    @InlineData("let k = c.P[int32](x)", "GS0643 [int32]") // a function-typed property
+    @InlineData("let k = c.O[int32](x)", "GS0643 [int32]") // overloaded methods without a generic candidate
+    @InlineData("let k = C.SO[int32](x)", "GS0643 [int32]") // overloaded static methods
+    @InlineData("let k = c.EO[int32](x)", "GS0643 [int32]") // overloaded extension functions
+    @InlineData("let k = i.IM[int32](x)", "GS0643 [int32]") // an interface method
+    @InlineData("let k = b.Get[int32](x)", "GS0643 [int32]") // a method of a constructed generic class
     @InlineData("let k = Gen[int32, int32](x)", "GS0148 [int32, int32]") // a generic function, wrong arity
     @InlineData("let k = c.G[int32, int32](x)", "GS0148 [int32, int32]") // a generic method, wrong arity
-    @InlineData("let k = c.M[Nope](x)", "GS0113 Nope|GS0148 [Nope]") // #6200: no cascading GS0159
+    @InlineData("let k = c.M[Nope](x)", "GS0113 Nope|GS0643 [Nope]") // #6200: no cascading GS0159
     @InlineData("let k = arr[int32?](x)", "GS0131 arr") // unambiguously type-shaped argument stays on GS0131
     @InlineData("let k = ints[x](x)", "GS0131 ints[x]") // non-callable indexed element reports GS0131
     func TypeArgumentsThatDoNotMatchTheCallee_ReportTheArity(statement string, expected string) {
@@ -75,14 +75,14 @@ open class Issue6186TypeArgumentsOnNonGenericCallTests {
     ) // an imported instance delegate property
     func ImportedDelegateMembers_ReportTheArity(statement string) {
         let source = "package P\n\nimport System\nimport System.Net.Http\n\nfunc F() {\n    " + statement + "\n}\n"
-        Assert.Contains("GS0148 [int32]", Errors(source))
+        Assert.Contains("GS0643 [int32]", Errors(source))
     }
 
     @Fact
     func CallsInsideAClass_ReportTheArity() {
         // A bare method, a bare static method, `this.M`, `base.BM` and a bare function-typed field.
         Assert.Equal(
-            []string{"GS0148 [int32]", "GS0148 [int32]", "GS0148 [int32]", "GS0148 [int32]", "GS0148 [int32]"},
+            []string{"GS0643 [int32]", "GS0643 [int32]", "GS0643 [int32]", "GS0643 [int32]", "GS0643 [int32]"},
             Errors(Source("let k = 0") + Inside)
         )
     }
@@ -90,7 +90,7 @@ open class Issue6186TypeArgumentsOnNonGenericCallTests {
     @Fact
     func Issue6186Repro_ReportsEveryError() {
         let source = "package P\n\nfunc Use(x int32) int32 -> x\n\nfunc F() {\n    let x = 1\n    let y = Use[Nope](x)\n    let z = Use[int32](x)\n    let w = y + z\n}\n"
-        Assert.Equal([]string{"GS0113 Nope", "GS0148 [Nope]", "GS0148 [int32]"}, Errors(source))
+        Assert.Equal([]string{"GS0113 Nope", "GS0643 [Nope]", "GS0643 [int32]"}, Errors(source))
     }
 
     shared {

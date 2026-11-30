@@ -1647,6 +1647,84 @@ partial class BoundScope {
         return false
     }
 
+    /// Gets the lowest arity at which a simple name denotes a generic source type (#6203). A
+    /// construction of a non-generic type with type arguments reports GS0148 against that generic
+    /// type, as C# reports CS0305.
+    /// @param writtenName The simple type name that the construction uses.
+    /// @param excludedArity The number of type arguments that the construction gives.
+    /// @param lookupByArity The lookup that binds the name at the construction, for an arity. An alias
+    /// (`type Op = Q.Op`, `type Item = Shelf.Item`) can hide a generic type of the same name, so only
+    /// this lookup tells whether the name reaches that type.
+    /// @returns The arity, or 0 when the name denotes no generic type.
+    internal func GetGenericArityOfName(
+        writtenName string,
+        excludedArity int32,
+        lookupByArity(int32) -> TypeSymbol?
+    ) int32 {
+        // Try the arities of the same-named generic declarations, lowest first. A source declaration has
+        // no limit on its number of type parameters.
+        let arities = SortedSet[int32]()
+        var scope_ BoundScope? = this
+        while scope_ != nil {
+            if scope_.aliasCandidatesByLeafName.TryGetValue(writtenName, out var bucket) {
+                for var i = 0; i < bucket.Length; i++ {
+                    let arity = GetTypeAliasArity(bucket[i].Value)
+                    if arity > 0 && arity != excludedArity {
+                        arities.Add(arity)
+                    }
+                }
+            }
+            scope_ = scope_.Parent
+        }
+        // A closed generic target (`type A = G[int32]`) has arity 0, so it does not count as generic.
+        // An ambiguous name (`Op[T]` in two imported packages) still denotes a generic type.
+        for arity in arities {
+            if lookupByArity(arity) is {} resolved && GetTypeAliasArity(resolved) == arity {
+                return arity
+            }
+            if !TryLookupTypeAlias(writtenName, arity, out _, out var ambiguous) && ambiguous {
+                return arity
+            }
+        }
+        return 0
+    }
+
+    /// Gets the lowest arity of a generic source type that has the written name, the containing type
+    /// and the package of [`type`](paramref) (#6203). Use it for a name after a receiver
+    /// (`Shelf.Item[...]`, `Q.Op[...]`): the receiver gives the container that the name is looked up in.
+    /// @param type The non-generic type that the construction resolved to.
+    /// @param writtenName The type name after the receiver.
+    /// @param excludedArity The number of type arguments that the construction gives.
+    /// @returns The arity, or 0 when the container has no such generic type.
+    internal func GetSameNamedGenericTypeArity(type TypeSymbol, writtenName string, excludedArity int32) int32 {
+        let definition = TypeDefinition(type)
+        // Compare the containing type by identity, not by name: `Host.Inner` and `Host[T].Inner[U]` have
+        // the same dotted name.
+        let container = ContainingTypeDefinition(definition)
+        let packageName = TypePackageName(definition)
+        var best = 0
+        var scope_ BoundScope? = this
+        while scope_ != nil {
+            if scope_.aliasCandidatesByLeafName.TryGetValue(writtenName, out var bucket) {
+                for var i = 0; i < bucket.Length; i++ {
+                    let candidate = TypeDefinition(bucket[i].Value)
+                    let arity = GetTypeAliasArity(candidate)
+                    if arity == 0 || arity == excludedArity || (best != 0 && arity >= best) {
+                        continue
+                    }
+                    let sameName = string.Equals(candidate.Name, writtenName, StringComparison.Ordinal)
+                    let sameOwner = object.ReferenceEquals(ContainingTypeDefinition(candidate), container)
+                    let samePackage = string.Equals(TypePackageName(candidate), packageName, StringComparison.Ordinal)
+                    if sameName && sameOwner && samePackage {
+                        best = arity
+                    }
+                }
+            }
+            scope_ = scope_.Parent
+        }
+        return best
+    }
+
     /// Issue #1174: resolves a nested type by its enclosing [`container`](paramref)
     /// and simple [`simpleName`](paramref), rather than by global simple
     /// name. This is required when a top-level type shares the nested type's
@@ -3450,6 +3528,17 @@ partial class BoundScope {
                 }
             }
             return score
+        }
+
+        /// Gets the definition of the containing type of [`type`](paramref), or `null` for a
+        /// top-level type (#6203).
+        /// @param type The type.
+        /// @returns The definition of the containing type, or `null`.
+        private func ContainingTypeDefinition(type TypeSymbol) TypeSymbol? {
+            if TypeContainingType(type) is {} container {
+                return TypeDefinition(container)
+            }
+            return nil
         }
 
         /// Issue #1080: returns the enclosing type of a (possibly nested) user type

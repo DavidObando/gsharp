@@ -2331,10 +2331,15 @@ internal partial class ExpressionBinder {
                     // T(value), retaining the resolved owner rather than a homonym.
                     if nestedConversionType != nil {
                         if ce.TypeArgumentList is {} typeArgumentList {
+                            // A same-named generic nested type gets GS0148 with its arity (#6203).
                             Diagnostics.ReportWrongTypeArgumentCount(
                                 typeArgumentList.Location,
                                 nestedConversionType.Name,
-                                0,
+                                $scope.GetSameNamedGenericTypeArity(
+                                    nestedConversionType,
+                                    ce.Identifier.ValueText,
+                                    typeArgumentList.Arguments.Count
+                                ),
                                 typeArgumentList.Arguments.Count
                             )
                             return BoundErrorExpression(ce)
@@ -2698,10 +2703,15 @@ internal partial class ExpressionBinder {
                     }
                     if nestedConversionType != nil {
                         if ce.TypeArgumentList is {} typeArgList {
+                            // A same-named generic nested type gets GS0148 with its arity (#6203).
                             Diagnostics.ReportWrongTypeArgumentCount(
                                 typeArgList.Location,
                                 nestedConversionType.Name,
-                                0,
+                                $scope.GetSameNamedGenericTypeArity(
+                                    nestedConversionType,
+                                    ce.Identifier.ValueText,
+                                    typeArgList.Arguments.Count
+                                ),
                                 typeArgList.Arguments.Count
                             )
                             return BoundErrorExpression(ce)

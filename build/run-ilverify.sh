@@ -76,17 +76,20 @@ if ! dotnet tool run ilverify --version >/dev/null 2>&1; then
 fi
 echo "    ilverify $(dotnet tool run ilverify --version)"
 
-# Reference set: the newest host Microsoft.NETCore.App 10.x BCL, filtered the
-# same way as test/Compiler.Tests/IlVerifier.gs (System.*, mscorlib,
-# netstandard, plus the few Microsoft.* facades). This matches the implicit
-# references gsc resolves for /targetframework:net10.0.
+# Reference set: the newest host Microsoft.NETCore.App BCL matching the active
+# SDK major version, filtered the same way as test/Compiler.Tests/IlVerifier.gs
+# (System.*, mscorlib, netstandard, plus the few Microsoft.* facades). This
+# matches the implicit references gsc resolves for /targetframework:$TARGET_FRAMEWORK.
+SDK_MAJOR="$(dotnet --version | cut -d. -f1)"
+TARGET_FRAMEWORK="net${SDK_MAJOR}.0"
 RUNTIME_DIR="$(dotnet --list-runtimes \
-    | awk '$1 == "Microsoft.NETCore.App" && $2 ~ /^10\./ { path = $3; ver = $2 }
+    | awk -v major="$SDK_MAJOR" '$1 == "Microsoft.NETCore.App" && $2 ~ ("^" major "\\.") { path = $3; ver = $2 }
            END { if (ver != "") { gsub(/[\[\]]/, "", path); print path "/" ver } }')"
 [[ -n "$RUNTIME_DIR" && -d "$RUNTIME_DIR" ]] || {
-    echo "ERROR: could not locate a Microsoft.NETCore.App 10.x runtime via 'dotnet --list-runtimes'"
+    echo "ERROR: could not locate a Microsoft.NETCore.App ${SDK_MAJOR}.x runtime via 'dotnet --list-runtimes'"
     exit 1
 }
+echo "==> Target framework: $TARGET_FRAMEWORK"
 echo "==> BCL reference dir: $RUNTIME_DIR"
 
 REF_ARGS=()
@@ -94,6 +97,7 @@ for dll in "$RUNTIME_DIR"/System.*.dll \
            "$RUNTIME_DIR"/mscorlib.dll \
            "$RUNTIME_DIR"/netstandard.dll \
            "$RUNTIME_DIR"/Microsoft.CSharp.dll \
+           "$RUNTIME_DIR"/Microsoft.Extensions.*.dll \
            "$RUNTIME_DIR"/Microsoft.VisualBasic.Core.dll \
            "$RUNTIME_DIR"/Microsoft.Win32.Primitives.dll \
            "$RUNTIME_DIR"/Microsoft.Win32.Registry.dll; do
@@ -134,7 +138,7 @@ verify_sample() {
     local dll="$sample_out/$name.dll"
 
     # Mirror SampleConformanceTests.RunEmittedAsync's gsc invocation.
-    local gsc_args=("/out:$dll" "/target:exe" "/targetframework:net10.0" "/nowarn:GS9100")
+    local gsc_args=("/out:$dll" "/target:exe" "/targetframework:$TARGET_FRAMEWORK" "/nowarn:GS9100")
     if [[ "$uses_extensions" == "yes" ]]; then
         gsc_args+=("/r:$EXTENSIONS_DLL")
     fi

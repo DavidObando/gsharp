@@ -128,7 +128,8 @@ internal shared class IlVerifyFalsePositives {
             let proof = RuntimeReturnProof(assemblyPath)
             return (
                 proof == "53F7DA756296143D0A75614CB77F44F73B041C89228800D21DF7C698256FC931" ||
-                    proof == "660BFC9A5C5062CFAB3AC4C7562D6BFC21609B115BEC20356803252CDFDE535A",
+                    proof == "660BFC9A5C5062CFAB3AC4C7562D6BFC21609B115BEC20356803252CDFDE535A" ||
+                    proof == "3BBC7C871CF04463F4921025A16A6DBA2C1A78FC74F760EA8164F323E7A7B8B5",
                 2
             )
         } catch (BadImageFormatException) {

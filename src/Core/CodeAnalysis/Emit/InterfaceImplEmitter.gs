@@ -72,6 +72,9 @@ internal class InterfaceImplEmitter {
                     .memberRefs
                     .GetMethodEntityHandle(method.ExternalOverriddenMethod!!, method.ExternalOverrideContainingType)
                 this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, implHandle, declaration)
+                if MethodInfoHelpers.IsCovariantMethodOverride(method) {
+                    this.AddPreserveBaseOverridesAttribute(implHandle)
+                }
             }
         }
         for property in structSymbol.Properties {

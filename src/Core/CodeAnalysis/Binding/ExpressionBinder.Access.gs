@@ -910,15 +910,17 @@ internal partial class ExpressionBinder {
                 continue
             }
             let fullName = prefix + "." + typeSimpleName
-            if $scope.TryResolveType(fullName, out var resolved) && !resolved.IsGenericTypeDefinition {
-                expectedArity = 0
-                return true
-            }
+            // A generic type of the same name gives its arity before the non-generic type gives 0
+            // (#6203), so GS0148 names the generic type, as C# CS0305 does.
             for var arity = 1; arity <= 16; arity++ {
                 if arity != excludedArity && $scope.TryResolveType(fullName + "`" + arity.ToString(), out _) {
                     expectedArity = arity
                     return true
                 }
+            }
+            if $scope.TryResolveType(fullName, out var resolved) && !resolved.IsGenericTypeDefinition {
+                expectedArity = 0
+                return true
             }
         }
         if !string.IsNullOrEmpty(namespacePrefix) {
@@ -949,11 +951,6 @@ internal partial class ExpressionBinder {
                 if walkFailed {
                     continue
                 }
-                if $scope.References!!.TryResolveNestedType(current, typeSimpleName, out var plainNested) &&
-                    !plainNested.IsGenericTypeDefinition {
-                    expectedArity = 0
-                    return true
-                }
                 for var arity = 1; arity <= 16; arity++ {
                     if arity != excludedArity && $scope.References!!.TryResolveNestedType(
                         current,
@@ -963,6 +960,11 @@ internal partial class ExpressionBinder {
                         expectedArity = arity
                         return true
                     }
+                }
+                if $scope.References!!.TryResolveNestedType(current, typeSimpleName, out var plainNested) &&
+                    !plainNested.IsGenericTypeDefinition {
+                    expectedArity = 0
+                    return true
                 }
             }
         }

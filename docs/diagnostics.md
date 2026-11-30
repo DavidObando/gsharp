@@ -226,7 +226,7 @@ declaration.
 | GS0145 | Error | Variadic parameter is not the last parameter. | `func f(a ...int, b string)`. |
 | GS0146 | Error | Variadic parameter only allowed on top-level function declarations. | Variadic parameter on a closure or method. |
 | GS0147 | Error | Too few arguments for variadic function. | Calling a variadic function with fewer than the minimum required arguments. |
-| GS0148 | Error | Generic function has wrong number of type arguments, or a non-generic function, method or function value has type arguments. | `f[int, string]()` when `f` takes only one type parameter; `g[int]()` when `g` takes none. |
+| GS0148 | Error | Generic function or type has the wrong number of type arguments. A function, method or type that is not generic reports GS0643. | `f[int, string]()` when `f` takes only one type parameter. |
 | GS0149 | Error | Type is not generic. | `int[string]` — `int` accepts no type arguments. |
 | GS0150 | Error | Type-parameter variance position violation. | A covariant type parameter used in a contravariant position. |
 | GS0151 | Error | Type argument inference failed. | The compiler could not infer a type argument from the call arguments. |
@@ -1558,6 +1558,7 @@ ADR-0149 adds a dedicated qualifier clause for explicit interface implementation
 | GS0640 | Error | A property declaration has an initializer (`prop X T = value`). The `PropertyDecl` grammar has no initializer. | Declare a field (`var X T = value`) or assign the property in `init`. |
 | GS0641 | Error | A source annotation or nullable-producing operator requires `T?`, but `T` has no proven reference or nonnullable value kind. | Constrain the actual domain with `class`, `class?`, a sufficient reference-class bound, `struct`, or `unmanaged`. `notnull`, interface-only bounds, and a dependent parameter's bare class bound are insufficient. Use bare `T` for a complete nullable type argument. See ADR-0224. |
 | GS0642 | Error | A constructor initializer uses a target other than `base` after `:`. | Use `: base(args)` for a superclass constructor, or `convenience init() { init(args) }` for same-class chaining. |
+| GS0643 | Error | A call or construction gives type arguments to a function, method, function value or type that is not generic (`Use[int32](x)` when `Use` has no type parameters, `Plain[int32]()` when `Plain` is not generic). A type clause such as `var p Plain[int32]` reports GS0149. | Remove the type arguments, or call or construct a generic function or type. |
 | GS0499 | Error | A field assignment targets a temporary struct value rather than writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |

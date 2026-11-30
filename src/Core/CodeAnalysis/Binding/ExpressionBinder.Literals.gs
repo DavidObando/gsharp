@@ -1888,6 +1888,17 @@ internal partial class ExpressionBinder {
         }
     }
 
+    /// Looks up a simple source type name with an arity, as a struct literal binds it (#6203).
+    /// @param name The simple type name.
+    /// @param arity The arity.
+    /// @returns The type, or null.
+    private func LookupSourceTypeByArity(name string, arity int32) TypeSymbol? {
+        if binderCtx.TryLookupSourceType($scope, name, arity, getCurrentFunction(), out var resolved, out _) {
+            return resolved
+        }
+        return nil
+    }
+
     private func BindStructLiteralExpression(
         syntax StructLiteralExpressionSyntax
     ) BoundExpression -> BindStructLiteralExpression(syntax, resolvedDefinition: nil)
@@ -2475,11 +2486,23 @@ internal partial class ExpressionBinder {
                 )
             }
         } else if syntax.TypeArgumentList != nil && initialStructSymbol.ClrType is not{IsConstructedGenericType: true} {
+            // A same-named generic type gets GS0148 with its arity (#6203). A qualified literal
+            // (`Outer.Inner[...]{}`) comes with its definition; a simple name asks the lookup that bound it.
+            let typeArgumentCount = syntax.TypeArgumentList!!.Arguments.Count
+            let genericArity = if resolvedDefinition != nil {
+                $scope.GetSameNamedGenericTypeArity(initialStructSymbol, typeName, typeArgumentCount)
+            } else {
+                $scope.GetGenericArityOfName(
+                    typeName,
+                    typeArgumentCount,
+                    (arity int32) -> LookupSourceTypeByArity(typeName, arity)
+                )
+            }
             Diagnostics.ReportWrongTypeArgumentCount(
                 syntax.TypeArgumentList!!.Location,
                 typeName,
-                0,
-                syntax.TypeArgumentList!!.Arguments.Count
+                genericArity,
+                typeArgumentCount
             )
             return BoundErrorExpression(nil)
         } else if !enclosingTypeArguments.IsDefaultOrEmpty {
