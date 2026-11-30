@@ -663,17 +663,20 @@ class ReferenceResolver : IDisposable {
     }
 
     /// Resolves a nested CLR type on [`containingType`](paramref) or an accessible base type,
-    /// filtering by metadata name (which includes arity) before hiding (#6289).
+    /// filtering by metadata name (which includes arity) before hiding and enforcing
+    /// use-site visibility (#6289).
     /// @param containingType The enclosing CLR type.
     /// @param nestedName The metadata simple name (including `` `N `` for generic arity).
     /// @param nestedType The resolved nested type on success.
     /// @param declaringContainer The declaring type in the inheritance chain.
-    /// @returns Whether a matching nested type exists.
+    /// @param canAccessProtected Predicate answering whether the lexical use site has family access.
+    /// @returns Whether an accessible matching nested type exists.
     internal func TryResolveNestedType(
         containingType Type?,
         nestedName string,
         @NotNullWhen(true) out nestedType Type?,
-        @NotNullWhen(true) out declaringContainer Type?
+        @NotNullWhen(true) out declaringContainer Type?,
+        canAccessProtected((Type) -> bool)? = nil
     ) bool {
         nestedType = nil
         declaringContainer = nil
@@ -681,36 +684,26 @@ class ReferenceResolver : IDisposable {
             return false
         }
         try {
-            let direct = containingType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
-            if direct != nil {
-                nestedType = direct
-                declaringContainer = containingType
-                return true
-            }
-            var current Type? = containingType.BaseType
+            var current Type? = containingType
             while current != nil {
                 let lookupType = if current.IsConstructedGenericType {
                     current.GetGenericTypeDefinition()
                 } else {
                     current
                 }
-                let inherited = lookupType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
-                if inherited != nil {
-                    let accessible = !inherited.IsNestedPrivate &&
-                        (
-                        inherited.IsNestedPublic ||
-                            inherited.IsNestedFamily ||
-                            inherited.IsNestedFamORAssem ||
-                            (
-                            (inherited.IsNestedAssembly || inherited.IsNestedFamANDAssem) &&
-                                CanAccessInternalMembers(inherited.Assembly)
-                        )
-                    )
-                    if accessible {
-                        nestedType = inherited
+                let candidate = lookupType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
+                if candidate != nil {
+                    let hasFamilyAccess = canAccessProtected != nil && canAccessProtected(current)
+                    if ClrMemberVisibility.IsNestedTypeVisible(
+                        candidate,
+                        CanAccessInternalMembers(candidate.Assembly),
+                        hasFamilyAccess
+                    ) {
+                        nestedType = candidate
                         declaringContainer = current
                         return true
                     }
+                    // An inaccessible declaration still hides ancestors of the same name and arity.
                     return false
                 }
                 current = current.BaseType

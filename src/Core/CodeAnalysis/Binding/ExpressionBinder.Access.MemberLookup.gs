@@ -2097,10 +2097,35 @@ internal partial class ExpressionBinder {
             if !classSymbol.GetStaticMethodGroup(name).IsEmpty {
                 return false
             }
-            if $scope.References!!.TryResolveNestedType(classSymbol.ClassType, name, out var nestedType) {
+            if TryResolveNestedClrTypeForUseSite(
+                classSymbol.ClassType,
+                name,
+                out var nestedType,
+                out var declaringContainer
+            ) {
+                if nestedType.IsGenericTypeDefinition && declaringContainer.IsConstructedGenericType {
+                    let outerReceiver = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver
+                    GetEffectiveClrNestedEnclosingArguments(
+                        classSymbol.ClassType,
+                        outerReceiver,
+                        declaringContainer,
+                        out var enclosingClrArgs,
+                        out var enclosingSymbolicArgs,
+                        out _
+                    )
+                    if nestedType.GetGenericArguments().Length == enclosingClrArgs.Length {
+                        return TryCloseImportedGenericTypeReceiver(
+                            nestedType,
+                            enclosingSymbolicArgs,
+                            nameExpr,
+                            out nestedClassSymbol,
+                            out failureHandled
+                        )
+                    }
+                }
                 let nested = $scope.CreateImportedClassSymbol(nestedType, nameExpr)
                 nestedClassSymbol = CloseImportedNestedType(
-                    classSymbol.ClassType,
+                    declaringContainer,
                     nested,
                     nameExpr,
                     classSymbol.SymbolicReceiver,
@@ -2117,10 +2142,11 @@ internal partial class ExpressionBinder {
                 .IsEmpty {
                 return false
             }
-            if !$scope.References!!.TryResolveNestedType(
+            if !TryResolveNestedClrTypeForUseSite(
                 classSymbol.ClassType,
                 genericName + "`" + genericArity.ToString(),
-                out var nestedGenericType
+                out var nestedGenericType,
+                out var declaringContainer
             ) {
                 if TryFindNestedClrTypeExpectedArity(classSymbol, genericName, genericArity, out var expectedArity) {
                     BindTypeArgumentsForRejectionRecovery(leftPart)
@@ -2143,27 +2169,20 @@ internal partial class ExpressionBinder {
                 Diagnostics.TruncateTo(diagMark)
                 return false
             }
-            let outerClrArgs = if classSymbol.ClassType.IsConstructedGenericType {
-                classSymbol.ClassType.GetGenericArguments()
-            } else {
-                Array.Empty[Type]()
-            }
+            let outerReceiver = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver
+            GetEffectiveClrNestedEnclosingArguments(
+                classSymbol.ClassType,
+                outerReceiver,
+                declaringContainer,
+                out var outerClrArgs,
+                out var outerSymbolicArgs,
+                out _
+            )
             if nestedGenericType.GetGenericArguments().Length != outerClrArgs.Length + segmentTypeArgs.Length {
                 return false
             }
-            let outerReceiver = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver
             let combinedArgs = ImmutableArray.CreateBuilder[TypeSymbol](outerClrArgs.Length + segmentTypeArgs.Length)
-            for var i = 0; i < outerClrArgs.Length; i++ {
-                combinedArgs.Add(
-                    if outerReceiver != nil &&
-                        !outerReceiver.TypeArguments.IsDefaultOrEmpty &&
-                        i < outerReceiver.TypeArguments.Length {
-                        outerReceiver.TypeArguments[i]
-                    } else {
-                        TypeSymbol.FromClrTypeWithoutNullability(outerClrArgs[i], NullabilityFreeReason.TypeStructure)
-                    }
-                )
-            }
+            combinedArgs.AddRange(outerSymbolicArgs)
             combinedArgs.AddRange(segmentTypeArgs)
             return TryCloseImportedGenericTypeReceiver(
                 nestedGenericType,

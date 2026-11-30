@@ -1739,56 +1739,38 @@ partial class BoundScope {
         if string.IsNullOrEmpty(simpleName) || !HasNestedTypeAliasCandidates(simpleName) {
             return 0
         }
-        var best = GetDirectNestedGenericTypeArity(TypeDefinition(container), simpleName, excludedArity)
+        let arities = SortedSet[int32]()
+        CollectDirectNestedGenericArities(TypeDefinition(container), simpleName, excludedArity, arities)
         if container is StructSymbol containerStruct {
             let baseChain = containerStruct.GetHierarchy()
             for var level = 1; level < baseChain.Count; level++ {
                 let c = baseChain[level]
-                let definition = c.Definition ?? c
-                let inheritedBest = GetDirectNestedGenericTypeArity(
-                    definition,
-                    simpleName,
-                    excludedArity,
-                    accessFrom: containerStruct
-                )
-                if inheritedBest != 0 && (best == 0 || inheritedBest < best) {
-                    best = inheritedBest
-                } else if inheritedBest == 0 && TypeMemberModel.DeclaresAnyStaticMember(c, simpleName) {
-                    break
-                }
+                CollectDirectNestedGenericArities(c.Definition ?? c, simpleName, excludedArity, arities)
             }
         }
-        return best
+        for arity in arities {
+            if TryLookupNestedTypeAliasInHierarchy(container, simpleName, arity, out _, out _) {
+                return arity
+            }
+        }
+        return 0
     }
 
-    private func GetDirectNestedGenericTypeArity(
+    private func CollectDirectNestedGenericArities(
         containerDefinition TypeSymbol,
         simpleName string,
         excludedArity int32,
-        accessFrom StructSymbol? = nil
-    ) int32 {
-        var best = 0
+        arities SortedSet[int32]
+    ) {
         for pair in EnumerateNestedTypeAliasCandidates(containerDefinition, simpleName) {
             let candidate = TypeDefinition(pair.Value)
             let arity = GetTypeAliasArity(candidate)
-            if arity == 0 || arity == excludedArity || (best != 0 && arity >= best) {
-                continue
+            if arity > 0 &&
+                arity != excludedArity &&
+                IsNestedTypeMatch(pair.Key, pair.Value, simpleName, containerDefinition) {
+                arities.Add(arity)
             }
-            if !IsNestedTypeMatch(pair.Key, pair.Value, simpleName, containerDefinition) {
-                continue
-            }
-            if accessFrom != nil &&
-                containerDefinition is StructSymbol declaringStruct &&
-                !AccessibilityChecker.IsAccessibleFromType(
-                NestedTypeAccessibility(candidate),
-                declaringStruct,
-                accessFrom
-            ) {
-                continue
-            }
-            best = arity
         }
-        return best
     }
 
     /// Gets the lowest generic arity at which a package-qualified source name resolves (#6285).

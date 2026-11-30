@@ -835,11 +835,18 @@ internal partial class DeclarationBinder {
                 }
                 let containingType Type? = current!!.ClrType
                 var nestedClrType Type? = nil
+                var nestedDeclaring Type? = nil
+                let canAccessProtected = (declaring Type) -> binderCtx.HasClrFamilyAccess(
+                    declaring,
+                    currentFunction: nil
+                )
                 if containingType != nil && arity > 0 {
-                    $scope.References!!.TryResolveNestedType(
+                    let _ = $scope.References!!.TryResolveNestedType(
                         containingType,
                         segments[i] + "`" + arity.ToString(),
-                        out nestedClrType
+                        out nestedClrType,
+                        out nestedDeclaring,
+                        canAccessProtected
                     )
                 }
                 if containingType == nil ||
@@ -847,11 +854,26 @@ internal partial class DeclarationBinder {
                     nestedClrType == nil && !$scope.References!!.TryResolveNestedType(
                         containingType,
                         segments[i],
-                        out nestedClrType
+                        out nestedClrType,
+                        out nestedDeclaring,
+                        canAccessProtected
                     )
                 ) {
                     resolved = false
                     break
+                }
+                if nestedClrType.IsGenericTypeDefinition &&
+                    nestedDeclaring != nil &&
+                    nestedDeclaring.IsConstructedGenericType {
+                    let baseArgs = nestedDeclaring.GetGenericArguments()
+                    if nestedClrType.GetGenericArguments().Length == baseArgs.Length {
+                        try {
+                            nestedClrType = nestedClrType.MakeGenericType(baseArgs)
+                        } catch (ArgumentException) {
+                            resolved = false
+                            break
+                        }
+                    }
                 }
                 current = TypeSymbol.FromClrTypeWithoutNullability(
                     nestedClrType,

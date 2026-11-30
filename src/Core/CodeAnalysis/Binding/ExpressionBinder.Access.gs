@@ -980,9 +980,20 @@ internal partial class ExpressionBinder {
                 var current = outerType
                 var walkFailed = false
                 for var i = outerLen; i < prefixSegments.Length; i++ {
-                    if !$scope.References!!.TryResolveNestedType(current, prefixSegments[i], out var next) {
+                    if !TryResolveNestedClrTypeForUseSite(current, prefixSegments[i], out var next, out var declaring) {
                         walkFailed = true
                         break
+                    }
+                    if next.IsGenericTypeDefinition && declaring.IsConstructedGenericType {
+                        let baseArgs = declaring.GetGenericArguments()
+                        if next.GetGenericArguments().Length == baseArgs.Length {
+                            try {
+                                next = next.MakeGenericType(baseArgs)
+                            } catch (ArgumentException) {
+                                walkFailed = true
+                                break
+                            }
+                        }
                     }
                     current = next
                 }
@@ -990,18 +1001,44 @@ internal partial class ExpressionBinder {
                     continue
                 }
                 for var arity = 1; arity <= 16; arity++ {
-                    if arity != excludedArity && $scope.References!!.TryResolveNestedType(
+                    if arity != excludedArity &&
+                        TryResolveNestedClrTypeForUseSite(
                         current,
                         typeSimpleName + "`" + arity.ToString(),
-                        out _
+                        out var candidate,
+                        out var candidateDeclaring
                     ) {
-                        expectedArity = arity
-                        return true
+                        let enclosingArity = if candidateDeclaring.IsGenericType {
+                            candidateDeclaring.GetGenericArguments().Length
+                        } else {
+                            0
+                        }
+                        let ownArity = candidate.GetGenericArguments().Length - enclosingArity
+                        if ownArity > 0 && ownArity != excludedArity {
+                            expectedArity = ownArity
+                            return true
+                        }
                     }
                 }
-                if $scope.References!!.TryResolveNestedType(current, typeSimpleName, out var plainNested) &&
-                    !plainNested.IsGenericTypeDefinition {
-                    foundNonGeneric = true
+                if TryResolveNestedClrTypeForUseSite(
+                    current,
+                    typeSimpleName,
+                    out var plainNested,
+                    out var plainDeclaring
+                ) {
+                    let enclosingArity = if plainDeclaring.IsGenericType {
+                        plainDeclaring.GetGenericArguments().Length
+                    } else {
+                        0
+                    }
+                    let ownArity = if plainNested.IsGenericTypeDefinition {
+                        plainNested.GetGenericArguments().Length - enclosingArity
+                    } else {
+                        0
+                    }
+                    if ownArity == 0 {
+                        foundNonGeneric = true
+                    }
                 }
             }
         }
@@ -1056,9 +1093,20 @@ internal partial class ExpressionBinder {
             var current = outerType
             var walkFailed = false
             for var i = outerLen; i < prefixSegments.Length; i++ {
-                if !$scope.References!!.TryResolveNestedType(current, prefixSegments[i], out var next) {
+                if !TryResolveNestedClrTypeForUseSite(current, prefixSegments[i], out var next, out var declaring) {
                     walkFailed = true
                     break
+                }
+                if next.IsGenericTypeDefinition && declaring.IsConstructedGenericType {
+                    let baseArgs = declaring.GetGenericArguments()
+                    if next.GetGenericArguments().Length == baseArgs.Length {
+                        try {
+                            next = next.MakeGenericType(baseArgs)
+                        } catch (ArgumentException) {
+                            walkFailed = true
+                            break
+                        }
+                    }
                 }
                 current = next
             }
@@ -1067,22 +1115,34 @@ internal partial class ExpressionBinder {
             }
             // Now resolve the terminal name as a nested type of `current`.
             var nestedType Type? = nil
+            var declaringContainer Type? = nil
             if arity > 0 {
                 if typeArgumentList == nil {
                     return false
                 }
-                $scope.References!!.TryResolveNestedType(
+                let _ = TryResolveNestedClrTypeForUseSite(
                     current,
                     typeSimpleName + "`" + arity.ToString(),
-                    out nestedType
+                    out nestedType,
+                    out declaringContainer
                 )
             } else {
-                $scope.References!!.TryResolveNestedType(current, typeSimpleName, out nestedType)
+                let _ = TryResolveNestedClrTypeForUseSite(
+                    current,
+                    typeSimpleName,
+                    out nestedType,
+                    out declaringContainer
+                )
             }
-            if nestedType == nil {
+            if nestedType == nil || declaringContainer == nil {
                 continue
             }
-            // Close the generic if type arguments are supplied.
+            let enclosingClrArgs = if declaringContainer.IsConstructedGenericType {
+                declaringContainer.GetGenericArguments()
+            } else {
+                Array.Empty[Type]()
+            }
+            // Close the generic if type arguments or enclosing generic-base arguments apply.
             if arity > 0 {
                 if !nestedType.IsGenericTypeDefinition {
                     continue
@@ -1090,42 +1150,71 @@ internal partial class ExpressionBinder {
                 if typeArgumentList is not TypeArgumentListSyntax typeArguments {
                     return false
                 }
-                if nestedType.GetGenericArguments().Length != arity {
+                let totalArity = enclosingClrArgs.Length + arity
+                if nestedType.GetGenericArguments().Length != totalArity {
                     continue
                 }
                 if !TryResolveClrConstructionTypeArgs(
                     typeArguments,
-                    out var clrArgs,
-                    out var symbolic,
+                    out var ownClrArgs,
+                    out var ownSymbolic,
                     out var hasSymbolicArg
                 ) {
                     typeArgumentsFailed = true
                     return false
                 }
+                let combinedClrArgs = [totalArity]Type
+                let combinedSymbolicBuilder = ImmutableArray.CreateBuilder[TypeSymbol](totalArity)
+                for var k = 0; k < enclosingClrArgs.Length; k++ {
+                    combinedClrArgs[k] = enclosingClrArgs[k]
+                    combinedSymbolicBuilder.Add(
+                        TypeSymbol.FromClrTypeWithoutNullability(
+                            enclosingClrArgs[k],
+                            NullabilityFreeReason.TypeStructure
+                        )
+                    )
+                }
+                for var k = 0; k < arity; k++ {
+                    combinedClrArgs[enclosingClrArgs.Length + k] = ownClrArgs[k]
+                    combinedSymbolicBuilder.Add(ownSymbolic[k])
+                }
+                let combinedSymbolic = combinedSymbolicBuilder.MoveToImmutable()
                 if Binder.ReportUnsatisfiedGenericTypeConstraint(
                     Diagnostics,
                     nestedType,
-                    clrArgs,
-                    symbolic,
+                    combinedClrArgs,
+                    combinedSymbolic,
                     typeArguments.Location,
                     bindingScope: $scope,
-                    typeArgumentLocation: (i int32) -> typeArguments.Arguments[i].Location
+                    typeArgumentLocation: (i int32) -> if i >= enclosingClrArgs.Length {
+                        typeArguments.Arguments[i - enclosingClrArgs.Length].Location
+                    } else {
+                        typeArguments.Location
+                    }
                 ) {
                     constraintFailed = true
                     return false
                 }
                 try {
-                    clrType = nestedType.MakeGenericType(clrArgs)
+                    clrType = nestedType.MakeGenericType(combinedClrArgs)
                     if hasSymbolicArg {
                         openGenericDefinition = nestedType
-                        symbolicTypeArgs = symbolic
+                        symbolicTypeArgs = combinedSymbolic
                     }
                     return true
                 } catch (ArgumentException) {
                     continue
                 }
             } else if nestedType.IsGenericTypeDefinition {
-                continue
+                if enclosingClrArgs.Length == 0 || nestedType.GetGenericArguments().Length != enclosingClrArgs.Length {
+                    continue
+                }
+                try {
+                    clrType = nestedType.MakeGenericType(enclosingClrArgs)
+                    return true
+                } catch (ArgumentException) {
+                    continue
+                }
             }
             clrType = nestedType
             return true

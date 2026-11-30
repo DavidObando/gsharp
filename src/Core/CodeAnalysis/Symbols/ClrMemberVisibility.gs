@@ -140,6 +140,23 @@ shared class ClrMemberVisibility {
         includeInternal
     )
 
+    /// Whether an imported nested CLR type is visible at the current use site (#6289).
+    /// Protected requires family access, protected-internal requires family or assembly access,
+    /// and private-protected requires both.
+    /// @param nestedType The candidate nested CLR type.
+    /// @param includeInternal Whether friend internals are visible for its assembly.
+    /// @param hasFamilyAccess Whether an enclosing class derives from its declaring type.
+    /// @returns `true` when the nested type is accessible at the use site.
+    internal func IsNestedTypeVisible(nestedType Type?, includeInternal bool, hasFamilyAccess bool) bool ->
+    nestedType != nil &&
+        (
+        nestedType.IsNestedPublic ||
+            (nestedType.IsNestedAssembly && includeInternal) ||
+            (nestedType.IsNestedFamily && hasFamilyAccess) ||
+            (nestedType.IsNestedFamORAssem && (hasFamilyAccess || includeInternal)) ||
+            (nestedType.IsNestedFamANDAssem && hasFamilyAccess && includeInternal)
+    )
+
     /// Returns the event's `add` accessor when it is visible here.
     /// @param eventInfo The event to inspect.
     /// @param includeInternal Whether friend internals are visible.

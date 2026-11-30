@@ -1831,13 +1831,15 @@ internal partial class ExpressionBinder {
                 TryGetGenericSegmentNameAndArity(genericSegmentPart, out var genericIdentifier, out var genericArity) {
                 let mangledName = currentPath + "." + genericIdentifier.ValueText + "`" + genericArity.ToString()
                 var openGenericType Type? = nil
+                var declaringContainer Type? = nil
                 var resolvedOpenGeneric = $scope.TryResolveType(mangledName, out openGenericType)
                 var currentContainerClrType Type? = nil
                 if !resolvedOpenGeneric && $scope.TryResolveType(currentPath, out currentContainerClrType) {
-                    resolvedOpenGeneric = $scope.References!!.TryResolveNestedType(
+                    resolvedOpenGeneric = TryResolveNestedClrTypeForUseSite(
                         currentContainerClrType,
                         genericIdentifier.ValueText + "`" + genericArity.ToString(),
-                        out openGenericType
+                        out openGenericType,
+                        out declaringContainer
                     )
                 }
                 if genericSegmentTail != nil && resolvedOpenGeneric && openGenericType != nil {
@@ -1861,10 +1863,24 @@ internal partial class ExpressionBinder {
                         }
                         return false
                     }
+                    var closeArgs = segmentTypeArgs
+                    if declaringContainer != nil && declaringContainer.IsConstructedGenericType {
+                        let baseClrArgs = declaringContainer.GetGenericArguments()
+                        let combined = ImmutableArray.CreateBuilder[TypeSymbol](
+                            baseClrArgs.Length + segmentTypeArgs.Length
+                        )
+                        for baseArg in baseClrArgs {
+                            combined.Add(
+                                TypeSymbol.FromClrTypeWithoutNullability(baseArg, NullabilityFreeReason.TypeStructure)
+                            )
+                        }
+                        combined.AddRange(segmentTypeArgs)
+                        closeArgs = combined.MoveToImmutable()
+                    }
                     let closeDiagnosticCount = Diagnostics.Count
                     if TryCloseImportedGenericTypeReceiver(
                         openGenericType,
-                        segmentTypeArgs,
+                        closeArgs,
                         genericSegmentPart,
                         out var closedGenericImported
                     ) {
@@ -1909,9 +1925,11 @@ internal partial class ExpressionBinder {
                             out _
                         ) ||
                             (
-                            currentContainerClrType != nil && $scope.References!!.TryResolveNestedType(
+                            currentContainerClrType != nil &&
+                                TryResolveNestedClrTypeForUseSite(
                                 currentContainerClrType,
                                 genericIdentifier.ValueText + "`" + otherArity.ToString(),
+                                out _,
                                 out _
                             )
                         )
@@ -2315,7 +2333,7 @@ internal partial class ExpressionBinder {
                     return true
                 }
             }
-            if $scope.References!!.TryResolveNestedType(clrType, headName, out _) {
+            if TryResolveNestedClrTypeForUseSite(clrType, headName, out _, out _) {
                 return true
             }
             return false
@@ -2331,7 +2349,7 @@ internal partial class ExpressionBinder {
         if prop != nil && prop.GetIndexParameters().Length == 0 {
             return true
         }
-        if $scope.References!!.TryResolveNestedType(clrType, headName, out _) {
+        if TryResolveNestedClrTypeForUseSite(clrType, headName, out _, out _) {
             return true
         }
         try {

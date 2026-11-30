@@ -1150,6 +1150,50 @@ internal class BinderContext {
         return true
     }
 
+    /// Gets whether the lexical binding context has family access to [`declaringType`](paramref) (#6289).
+    /// @param declaringType The CLR type declaring a protected nested type or member.
+    /// @param currentFunction The currently bound function, or `null` in declaration/signature position.
+    /// @returns `true` when an enclosing source class derives from [`declaringType`](paramref).
+    internal func HasClrFamilyAccess(declaringType Type?, currentFunction FunctionSymbol?) bool {
+        if declaringType == nil ||
+            (currentFunction != nil && AccessibilityChecker.NormalizeAccessContext(currentFunction) == nil) {
+            return false
+        }
+        let declaringDefinition = if declaringType.IsGenericType {
+            declaringType.GetGenericTypeDefinition()
+        } else {
+            declaringType
+        }
+        let start TypeSymbol? = if currentFunction != nil {
+            currentFunction.ReceiverType ?? currentFunction.StaticOwnerType ?? currentFunction.LexicalEnclosingType
+        } else {
+            CurrentContainingType
+        }
+        for var type TypeSymbol? = start; type != nil; type = type!!.ContainingType {
+            if type is not StructSymbol{IsClass: true} enclosingClass {
+                continue
+            }
+            let importedBase = TypeMemberModel.GetNearestImportedBase(enclosingClass)?.ClrType
+            var currentClr Type? = importedBase
+            while currentClr != nil {
+                let currentDef = if currentClr.IsGenericType {
+                    currentClr.GetGenericTypeDefinition()
+                } else {
+                    currentClr
+                }
+                if currentClr.IsSameAs(declaringType) || currentDef.IsSameAs(declaringDefinition) {
+                    return true
+                }
+                try {
+                    currentClr = currentClr.BaseType
+                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                    break
+                }
+            }
+        }
+        return false
+    }
+
     /// Issue #1201: resolves the compilation's non-alias type imports
     /// (`import Ns.Type`) to the user-defined (cref:StructSymbol)s
     /// whose `shared` (static) members are thereby brought into scope for

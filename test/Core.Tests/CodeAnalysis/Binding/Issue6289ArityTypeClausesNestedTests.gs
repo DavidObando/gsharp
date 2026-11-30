@@ -251,6 +251,291 @@ func F() {
         Assert.Equal("Type 'Secret' is not generic.", errors[5].Message)
     }
 
+    @Theory
+    @InlineData("var x HiddenDerived.Item[int32, int32]? = nil", "Item", "GS0149", "Type 'Item' is not generic.")
+    @InlineData(
+        "let a = HiddenDerived.Item[int32, int32]()",
+        "[int32, int32]",
+        "GS0643",
+        "'Item' is not generic and cannot be used with type arguments."
+    )
+    @InlineData("let m = HiddenDerived.Item[int32, int32].Make()", "Item", "GS0149", "Type 'Item' is not generic.")
+    @InlineData(
+        "let p = HiddenDerived.Pt[int32, int32]{X: 1}",
+        "[int32, int32]",
+        "GS0643",
+        "'Pt' is not generic and cannot be used with type arguments."
+    )
+    func PrivateMidNestedGeneric_HidesPublicRootGenericInWrongArityDiagnostics(
+        statement string,
+        span string,
+        id string,
+        message string
+    ) {
+        AssertSingleError(statement, id, span, message)
+    }
+
+    @Fact
+    func ImportedClrProtectedNestedTypes_EnforceFamilyAndAssemblyAccessibility() {
+        let librarySource = `[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FriendApp")]
+
+namespace Issue6289AccessLib
+{
+    public class BaseAcc
+    {
+        protected class Secret<T>
+        {
+            public Secret() { }
+            public static int Make() => 1;
+        }
+        protected internal class ProtInt<T>
+        {
+            public ProtInt() { }
+            public static int Make() => 2;
+        }
+        private protected class PrivProt<T>
+        {
+            public PrivProt() { }
+            public static int Make() => 3;
+        }
+    }
+
+    public class DerivedAcc : BaseAcc
+    {
+        public class Secret
+        {
+            public Secret() { }
+            public static int Make() => 10;
+        }
+        public class ProtInt
+        {
+            public ProtInt() { }
+            public static int Make() => 20;
+        }
+        public class PrivProt
+        {
+            public PrivProt() { }
+            public static int Make() => 30;
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let unrelatedSource = `package App
+import Issue6289AccessLib
+
+func Unrelated() {
+    let a = DerivedAcc.Secret[int32]()
+    var b DerivedAcc.Secret[int32]? = nil
+    let c = DerivedAcc.Secret[int32].Make()
+    let d = DerivedAcc.ProtInt[int32]()
+    let e = DerivedAcc.PrivProt[int32]()
+}
+`
+        let unrelatedErrors = ErrorsOfWithResolver(unrelatedSource, resolver)
+        Assert.Equal(5, unrelatedErrors.Length)
+        Assert.Equal("GS0643", unrelatedErrors[0].Id)
+        Assert.Equal("GS0149", unrelatedErrors[1].Id)
+        Assert.Equal("GS0149", unrelatedErrors[2].Id)
+        Assert.Equal("GS0643", unrelatedErrors[3].Id)
+        Assert.Equal("GS0643", unrelatedErrors[4].Id)
+
+        let directProtectedErrors = ErrorsOfWithResolver(`package App
+import Issue6289AccessLib
+
+func UnrelatedDirect() {
+    let a = BaseAcc.Secret[int32]()
+    var b BaseAcc.Secret[int32]? = nil
+}
+`, resolver)
+        Assert.Equal(2, directProtectedErrors.Length)
+
+        let derivedValidSource = `package App
+import Issue6289AccessLib
+
+class SubAcc : DerivedAcc {
+    func Allowed() {
+        let a = DerivedAcc.Secret[int32]()
+        var b DerivedAcc.Secret[int32]? = a
+        let c = DerivedAcc.Secret[int32].Make()
+        let d = DerivedAcc.ProtInt[int32]()
+        var e DerivedAcc.ProtInt[int32]? = d
+        let f = DerivedAcc.ProtInt[int32].Make()
+        let g = BaseAcc.Secret[int32]()
+        var h BaseAcc.Secret[int32]? = g
+    }
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(derivedValidSource, resolver))
+
+        let derivedPrivProtSource = `package App
+import Issue6289AccessLib
+
+class SubAcc : DerivedAcc {
+    func RejectPrivateProtected() {
+        let a = DerivedAcc.PrivProt[int32]()
+        var b DerivedAcc.PrivProt[int32]? = nil
+    }
+}
+`
+        let privProtErrors = ErrorsOfWithResolver(derivedPrivProtSource, resolver)
+        Assert.Equal(2, privProtErrors.Length)
+        Assert.Equal("GS0643", privProtErrors[0].Id)
+        Assert.Equal("GS0149", privProtErrors[1].Id)
+
+        // Friend assembly: protected-internal is visible without derivation, while private-protected
+        // requires both family and assembly access.
+        using let friendResolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+        friendResolver.CurrentAssemblyName = "FriendApp"
+        let friendValidSource = `package FriendApp
+import Issue6289AccessLib
+
+func UnrelatedFriend() {
+    let a = DerivedAcc.ProtInt[int32]()
+    var b DerivedAcc.ProtInt[int32]? = a
+    let c = DerivedAcc.ProtInt[int32].Make()
+}
+
+class SubFriend : DerivedAcc {
+    func DerivedFriend() {
+        let a = DerivedAcc.PrivProt[int32]()
+        var b DerivedAcc.PrivProt[int32]? = a
+        let c = DerivedAcc.PrivProt[int32].Make()
+    }
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(friendValidSource, friendResolver))
+
+        let friendUnrelatedPrivProt = `package FriendApp
+import Issue6289AccessLib
+
+func UnrelatedFriendReject() {
+    let a = DerivedAcc.Secret[int32]()
+    let b = DerivedAcc.PrivProt[int32]()
+    var c DerivedAcc.PrivProt[int32]? = nil
+}
+`
+        let friendErrors = ErrorsOfWithResolver(friendUnrelatedPrivProt, friendResolver)
+        Assert.Equal(3, friendErrors.Length)
+        Assert.Equal("GS0643", friendErrors[0].Id)
+        Assert.Equal("GS0643", friendErrors[1].Id)
+        Assert.Equal("GS0149", friendErrors[2].Id)
+    }
+
+    @Fact
+    func ImportedClrGenericBaseNestedTypes_ResolveAndCloseWithEffectiveBaseArguments() {
+        let librarySource = `namespace Issue6289GenBaseLib
+{
+    public class GenBase<T>
+    {
+        public class Item<U>
+        {
+            public T Outer;
+            public U Inner;
+            public Item(T outer, U inner) { Outer = outer; Inner = inner; }
+            public static int Make() => 1;
+        }
+        public struct Pt<U>
+        {
+            public T Outer;
+            public U Inner;
+        }
+        public class Plain
+        {
+            public T Outer;
+            public Plain(T outer) { Outer = outer; }
+            public static int Make() => 2;
+        }
+    }
+
+    public class ConcreteDerived : GenBase<string>
+    {
+        public class Item
+        {
+            public Item() { }
+        }
+        public struct Pt
+        {
+            public int X;
+        }
+    }
+
+    public class OpenDerived<A> : GenBase<A>
+    {
+        public class Item
+        {
+            public Item() { }
+        }
+        public struct Pt
+        {
+            public int X;
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let validSource = `package App
+import Issue6289GenBaseLib
+
+class MyTag {
+    init() {}
+}
+
+func F() {
+    let a = ConcreteDerived.Item[int32]("hi", 42)
+    let aOuter string = a.Outer
+    let aInner int32 = a.Inner
+    var b ConcreteDerived.Item[int32]? = a
+    let m = ConcreteDerived.Item[int32].Make()
+    let p = ConcreteDerived.Pt[int32]{Outer: "hi", Inner: 7}
+    let pOuter string = p.Outer
+    let pInner int32 = p.Inner
+    let pl = ConcreteDerived.Plain("hi")
+    let plOuter string = pl.Outer
+    var plt ConcreteDerived.Plain? = pl
+    let pm = ConcreteDerived.Plain.Make()
+
+    let sa = OpenDerived[MyTag].Item[int32](MyTag(), 5)
+    let saOuter MyTag = sa.Outer
+    let saInner int32 = sa.Inner
+    var sb OpenDerived[MyTag].Item[int32]? = sa
+    let sm = OpenDerived[MyTag].Item[int32].Make()
+    let sp = OpenDerived[MyTag].Pt[int32]{Outer: MyTag(), Inner: 9}
+    let spOuter MyTag = sp.Outer
+    let spInner int32 = sp.Inner
+    let spl = OpenDerived[MyTag].Plain(MyTag())
+    let splOuter MyTag = spl.Outer
+    var splt OpenDerived[MyTag].Plain? = spl
+    let spm = OpenDerived[MyTag].Plain.Make()
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(validSource, resolver))
+
+        let wrongAritySource = `package App
+import Issue6289GenBaseLib
+
+func F() {
+    let a = ConcreteDerived.Item[int32, int32]()
+    var b ConcreteDerived.Item[int32, int32]? = nil
+    let c = ConcreteDerived.Item[int32, int32].Make()
+    let d = ConcreteDerived.Pt[int32, int32]{X: 1}
+}
+`
+        let errors = ErrorsOfWithResolver(wrongAritySource, resolver)
+        Assert.Equal(4, errors.Length)
+        Assert.All(
+            errors,
+            (e Diagnostic) -> {
+                Assert.Equal("GS0148", e.Id)
+                Assert.Contains("requires 1 type arguments but was given 2", e.Message, StringComparison.Ordinal)
+            }
+        )
+    }
+
     // ── Issue #6280: non-generic nested type clauses report GS0149 ─────────
 
     @Theory
@@ -787,6 +1072,39 @@ class PrivDerived : PrivBase {
     init() {}
     class Hidden {
         init() {}
+    }
+}
+
+open class HiddenRoot {
+    init() {}
+    class Item[T] {
+        init() {}
+    }
+    struct Pt[T] {
+        var X T
+    }
+}
+
+open class HiddenMid : HiddenRoot {
+    init() {}
+    private class Item[T] {
+        init() {}
+    }
+    private struct Pt[T] {
+        var X T
+    }
+}
+
+class HiddenDerived : HiddenMid {
+    init() {}
+    class Item {
+        init() {}
+        shared {
+            func Make() int32 -> 1
+        }
+    }
+    struct Pt {
+        var X int32
     }
 }
 

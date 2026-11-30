@@ -5125,6 +5125,24 @@ partial class Binder {
         return 0
     }
 
+    private func CanAccessProtectedClrNestedType(declaringType Type) bool -> binderCtx.HasClrFamilyAccess(
+        declaringType,
+        function
+    )
+
+    private func TryResolveNestedClrTypeInBinder(
+        containingType Type?,
+        nestedName string,
+        @NotNullWhen(true) out nestedType Type?,
+        @NotNullWhen(true) out declaringContainer Type?
+    ) bool -> $scope.References!!.TryResolveNestedType(
+        containingType,
+        nestedName,
+        out nestedType,
+        out declaringContainer,
+        CanAccessProtectedClrNestedType
+    )
+
     private func TryFindQualifiedClrTypeClauseExpectedArity(
         segmentTexts[]string,
         outerLen int32,
@@ -5149,22 +5167,32 @@ partial class Binder {
         if outerClrType == nil {
             return false
         }
-        let parent = WalkNestedSegments(outerClrType, segmentTexts, outerLen, segmentTexts.Length - 1, 0)
+        let parent = WalkNestedSegments(outerClrType, segmentTexts, outerLen, segmentTexts.Length - 1, 0, out _)
         if parent == nil {
             return false
         }
         let lastName = segmentTexts[segmentTexts.Length - 1]
         for var arity = 1; arity <= 16; arity++ {
-            if arity != excludedArity && $scope.References!!.TryResolveNestedType(
+            if arity != excludedArity &&
+                TryResolveNestedClrTypeInBinder(
                 parent,
                 lastName + "`" + arity.ToString(),
-                out _
+                out var candidate,
+                out var candidateDeclaring
             ) {
-                expectedArity = arity
-                return true
+                let enclosingArity = if candidateDeclaring.IsGenericType {
+                    candidateDeclaring.GetGenericArguments().Length
+                } else {
+                    0
+                }
+                let ownArity = candidate.GetGenericArguments().Length - enclosingArity
+                if ownArity > 0 && ownArity != excludedArity {
+                    expectedArity = ownArity
+                    return true
+                }
             }
         }
-        if $scope.References!!.TryResolveNestedType(parent, lastName, out _) {
+        if TryResolveNestedClrTypeInBinder(parent, lastName, out _, out _) {
             return true
         }
         return false
@@ -5655,9 +5683,37 @@ partial class Binder {
             // Walk remaining segments as nested types. For the deepest segment,
             // if the clause has type arguments, prefer the arity-mangled
             // generic nested type so `Outer.Generic[T]` matches `Outer+Generic`1`.
-            let walked Type? = WalkNestedSegments(clrType, segmentTexts, outerLen, totalSegments, targetArity)
-            if walked != nil && (targetArity == 0 || walked.IsGenericTypeDefinition) {
-                return ConstructIfGeneric(walked, syntax, targetArity, segmentTexts, outerLen)
+            let walked Type? = WalkNestedSegments(
+                clrType,
+                segmentTexts,
+                outerLen,
+                totalSegments,
+                targetArity,
+                out var walkedDeclaringContainer
+            )
+            if walked != nil {
+                let enclosingArity = if walkedDeclaringContainer != nil &&
+                    walkedDeclaringContainer.IsConstructedGenericType {
+                    walkedDeclaringContainer.GetGenericArguments().Length
+                } else {
+                    0
+                }
+                let exactArityMatch = if targetArity == 0 {
+                    !walked.IsGenericTypeDefinition || walked.GetGenericArguments().Length == enclosingArity
+                } else {
+                    walked.IsGenericTypeDefinition && walked.GetGenericArguments().Length == enclosingArity +
+                        targetArity
+                }
+                if exactArityMatch {
+                    return ConstructIfGeneric(
+                        walked,
+                        syntax,
+                        targetArity,
+                        segmentTexts,
+                        outerLen,
+                        walkedDeclaringContainer
+                    )
+                }
             }
         }
         // Source types have no CLR representation while binding. Preserve the
@@ -5747,10 +5803,15 @@ partial class Binder {
             let isLast = i == syntax.QualifierIdentifierTokens.Length - 1
             var next Type? = nil
             if isLast && targetArity > 0 {
-                $scope.References!!.TryResolveNestedType(current, segmentText + "`" + targetArity.ToString(), out next)
+                let _ = TryResolveNestedClrTypeInBinder(
+                    current,
+                    segmentText + "`" + targetArity.ToString(),
+                    out next,
+                    out _
+                )
             }
             if next == nil {
-                $scope.References!!.TryResolveNestedType(current, segmentText, out next)
+                let _ = TryResolveNestedClrTypeInBinder(current, segmentText, out next, out _)
             }
             if next == nil {
                 Diagnostics.ReportUndefinedNestedType(
@@ -5825,23 +5886,42 @@ partial class Binder {
         segmentTexts[]string,
         start int32,
         end int32,
-        targetArity int32
+        targetArity int32,
+        out lastDeclaringContainer Type?
     ) Type? {
+        lastDeclaringContainer = nil
         var current = container
         for var i = start; i < end; i++ {
             let name = segmentTexts[i]
             let isLast = i == end - 1
             var next Type? = nil
+            var declaring Type? = nil
             if isLast && targetArity > 0 {
-                $scope.References!!.TryResolveNestedType(current, name + "`" + targetArity.ToString(), out next)
+                let _ = TryResolveNestedClrTypeInBinder(
+                    current,
+                    name + "`" + targetArity.ToString(),
+                    out next,
+                    out declaring
+                )
             }
             if next == nil {
-                $scope.References!!.TryResolveNestedType(current, name, out next)
+                let _ = TryResolveNestedClrTypeInBinder(current, name, out next, out declaring)
             }
             if next == nil {
                 return nil
             }
+            if !isLast && next.IsGenericTypeDefinition && declaring != nil && declaring.IsConstructedGenericType {
+                let baseArgs = declaring.GetGenericArguments()
+                if next.GetGenericArguments().Length == baseArgs.Length {
+                    try {
+                        next = next.MakeGenericType(baseArgs)
+                    } catch (ArgumentException) {
+                        return nil
+                    }
+                }
+            }
             current = next
+            lastDeclaringContainer = declaring
         }
         return current
     }
@@ -5857,9 +5937,24 @@ partial class Binder {
         syntax TypeClauseSyntax,
         targetArity int32,
         segmentTexts[]string,
-        outerLen int32
+        outerLen int32,
+        declaringContainer Type? = nil
     ) TypeSymbol? {
+        let enclosingClrArgs = if declaringContainer != nil && declaringContainer.IsConstructedGenericType {
+            declaringContainer.GetGenericArguments()
+        } else {
+            Array.Empty[Type]()
+        }
         if targetArity == 0 {
+            if clrType.IsGenericTypeDefinition && enclosingClrArgs.Length > 0 && clrType.GetGenericArguments()
+                .Length == enclosingClrArgs
+                .Length {
+                try {
+                    return ResolveClrTypeClauseSymbol(clrType.MakeGenericType(enclosingClrArgs))
+                } catch (ArgumentException) {
+                    return nil
+                }
+            }
             return ResolveClrTypeClauseSymbol(clrType)
         }
         // targetArity > 0 is only ever computed from HasTypeArguments (or an
@@ -5885,16 +5980,24 @@ partial class Binder {
         } else {
             syntax.DottedName
         }
-        if !clrType.IsGenericTypeDefinition {
+        if !clrType.IsGenericTypeDefinition || clrType.GetGenericArguments().Length != enclosingClrArgs.Length +
+            targetArity {
             BindTypeClauseArgumentsForRejectionRecovery(typeArguments)
             var expectedArity = 0
             let _ = TryFindQualifiedClrTypeClauseExpectedArity(segmentTexts, outerLen, targetArity, out expectedArity)
             ReportInvalidTypeClauseTypeArguments(lastSegmentLocation, lastSegmentName, expectedArity, targetArity)
             return nil
         }
-        let clrArgs = [targetArity]Type
-        let symbolicArgs = ImmutableArray.CreateBuilder[TypeSymbol](targetArity)
+        let totalArity = enclosingClrArgs.Length + targetArity
+        let clrArgs = [totalArity]Type
+        let symbolicArgs = ImmutableArray.CreateBuilder[TypeSymbol](totalArity)
         var hasSymbolicArg = false
+        for var i = 0; i < enclosingClrArgs.Length; i++ {
+            clrArgs[i] = enclosingClrArgs[i]
+            symbolicArgs.Add(
+                TypeSymbol.FromClrTypeWithoutNullability(enclosingClrArgs[i], NullabilityFreeReason.TypeStructure)
+            )
+        }
         var anyArgFailed = false
         for var i = 0; i < targetArity; i++ {
             let ta TypeSymbol? = BindTypeClause(typeArguments[i])
@@ -5908,7 +6011,7 @@ partial class Binder {
                 ta,
                 typeArguments[i].Identifier?.Location ?? identifierToken.Location,
                 clrType,
-                i
+                enclosingClrArgs.Length + i
             ) {
                 anyArgFailed = true
                 continue
@@ -5919,7 +6022,7 @@ partial class Binder {
             } else {
                 typeof(object)
             }
-            clrArgs[i] = ProjectGenericArgument(ta, erasedArgument, &hasSymbolicArg)
+            clrArgs[enclosingClrArgs.Length + i] = ProjectGenericArgument(ta, erasedArgument, &hasSymbolicArg)
         }
         if anyArgFailed {
             return nil
@@ -5995,11 +6098,17 @@ partial class Binder {
             if outerClrType == nil {
                 continue
             }
-            let nestedDef Type? = WalkNestedSegmentsPerArity(outerClrType, segmentTexts, syntax, outerLen, segmentCount)
-            if nestedDef == nil {
-                continue
+            let constructed TypeSymbol? = TryConstructPerSegmentClrNestedType(
+                syntax,
+                segmentTexts,
+                outerClrType,
+                outerLen - 1,
+                segmentCount,
+                out var segmentFailureHandled
+            )
+            if constructed != nil || segmentFailureHandled {
+                return constructed
             }
-            return ConstructNestedClrTypeFromSegments(syntax, nestedDef, outerLen - 1, segmentCount)
         }
         Diagnostics.ReportUndefinedType(
             Invariant.Required(
@@ -6011,6 +6120,258 @@ partial class Binder {
             syntax.DottedName
         )
         return nil
+    }
+
+    private func TryConstructPerSegmentClrNestedType(
+        syntax TypeClauseSyntax,
+        segmentTexts[]string,
+        outerClrType Type,
+        firstArgSegment int32,
+        segmentCount int32,
+        out failureHandled bool
+    ) TypeSymbol? {
+        failureHandled = false
+        let identifierToken = Invariant.Required(
+            syntax.Identifier,
+            "a dotted-qualifier type clause has a head Identifier",
+            expression: "syntax.Identifier"
+        )
+        // Walk and close segment-by-segment so inherited nested types declared on a generic base
+        // receive the base's effective type arguments (including symbolic arguments) (#6289).
+        var currentClr Type = outerClrType
+        var currentSymbolic ImportedTypeSymbol? = nil
+        if syntax.SegmentHasTypeArguments(firstArgSegment) {
+            let outerArgs = Invariant.Required(
+                syntax.GetSegmentTypeArguments(firstArgSegment),
+                "SegmentHasTypeArguments(firstArgSegment) was true",
+                expression: "syntax.GetSegmentTypeArguments(firstArgSegment)"
+            )
+            if !outerClrType.IsGenericTypeDefinition || outerClrType.GetGenericArguments().Length != outerArgs.Count {
+                return nil
+            }
+            let outerClrArgs = [outerArgs.Count]Type
+            let outerSymbolicBuilder = ImmutableArray.CreateBuilder[TypeSymbol](outerArgs.Count)
+            var outerHasSymbolic = false
+            var anyOuterFailed = false
+            for var j = 0; j < outerArgs.Count; j++ {
+                let ta TypeSymbol? = BindTypeClause(outerArgs[j])
+                if ta == nil {
+                    anyOuterFailed = true
+                    continue
+                }
+                outerSymbolicBuilder.Add(ta)
+                if ReportByRefLikeGenericTypeArgument(
+                    Diagnostics,
+                    ta,
+                    outerArgs[j].Identifier?.Location ?? identifierToken.Location,
+                    outerClrType,
+                    j
+                ) {
+                    anyOuterFailed = true
+                    continue
+                }
+                outerClrArgs[j] = ProjectGenericArgument(ta, typeof(object), &outerHasSymbolic)
+            }
+            if anyOuterFailed {
+                failureHandled = true
+                return nil
+            }
+            let outerSymbolic = outerSymbolicBuilder.MoveToImmutable()
+            if ReportUnsatisfiedGenericTypeConstraint(
+                Diagnostics,
+                outerClrType,
+                outerClrArgs,
+                outerSymbolic,
+                identifierToken.Location,
+                bindingScope: $scope
+            ) {
+                failureHandled = true
+                return nil
+            }
+            try {
+                currentClr = outerClrType.MakeGenericType(outerClrArgs)
+            } catch (ArgumentException) {
+                failureHandled = true
+                Diagnostics.ReportTypeNotGeneric(identifierToken.Location, syntax.DottedName)
+                return nil
+            }
+            if outerHasSymbolic {
+                currentSymbolic = ImportedTypeSymbol.GetConstructed(currentClr, outerClrType, outerSymbolic)
+            }
+        }
+        for var i = firstArgSegment + 1; i < segmentCount; i++ {
+            let name = segmentTexts[i]
+            let segLocation = syntax.QualifierIdentifierTokens[i - 1].Location
+            let ownArgsList = if syntax.SegmentHasTypeArguments(i) {
+                Invariant.Required(
+                    syntax.GetSegmentTypeArguments(i),
+                    "SegmentHasTypeArguments(i) was true",
+                    expression: "syntax.GetSegmentTypeArguments(i)"
+                )
+            } else {
+                default(GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[TypeClauseSyntax]?)
+            }
+            let ownArity = ownArgsList?.Count ?? 0
+            var nestedDef Type? = nil
+            var declaringContainer Type? = nil
+            if ownArity > 0 {
+                let _ = TryResolveNestedClrTypeInBinder(
+                    currentClr,
+                    name + "`" + ownArity.ToString(),
+                    out nestedDef,
+                    out declaringContainer
+                )
+            }
+            if nestedDef == nil {
+                let _ = TryResolveNestedClrTypeInBinder(currentClr, name, out nestedDef, out declaringContainer)
+            }
+            if nestedDef == nil || declaringContainer == nil {
+                return nil
+            }
+            var enclosingClrArgs = if declaringContainer.IsConstructedGenericType {
+                declaringContainer.GetGenericArguments()
+            } else {
+                Array.Empty[Type]()
+            }
+            var enclosingSymbolicArgs = ImmutableArray[TypeSymbol].Empty
+            var enclosingHasSymbolic = false
+            if enclosingClrArgs.Length > 0 {
+                if currentSymbolic != nil && MemberLookup.TryGetSymbolicDeclaringContext(
+                    currentSymbolic,
+                    declaringContainer,
+                    out _,
+                    out var projectedBaseArgs
+                ) &&
+                    projectedBaseArgs.Length == enclosingClrArgs.Length {
+                    enclosingSymbolicArgs = projectedBaseArgs
+                    let projectedClr = [enclosingClrArgs.Length]Type
+                    for var k = 0; k < projectedBaseArgs.Length; k++ {
+                        projectedClr[k] = ProjectGenericArgument(
+                            projectedBaseArgs[k],
+                            typeof(object),
+                            &enclosingHasSymbolic
+                        )
+                    }
+                    enclosingClrArgs = projectedClr
+                } else {
+                    let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol](enclosingClrArgs.Length)
+                    for arg in enclosingClrArgs {
+                        symBuilder.Add(
+                            TypeSymbol.FromClrTypeWithoutNullability(arg, NullabilityFreeReason.TypeStructure)
+                        )
+                    }
+                    enclosingSymbolicArgs = symBuilder.MoveToImmutable()
+                }
+            }
+            let expectedTotal = if nestedDef.IsGenericTypeDefinition {
+                nestedDef.GetGenericArguments().Length
+            } else {
+                0
+            }
+            if expectedTotal != enclosingClrArgs.Length + ownArity {
+                if ownArgsList is {} badArgs {
+                    BindTypeClauseArgumentsForRejectionRecovery(badArgs)
+                    var nestedExpectedArity = 0
+                    for var candidateArity = 1; candidateArity <= 16; candidateArity++ {
+                        if candidateArity != ownArity &&
+                            TryResolveNestedClrTypeInBinder(
+                            currentClr,
+                            name + "`" + candidateArity.ToString(),
+                            out var otherDef,
+                            out var otherDeclaring
+                        ) {
+                            let otherEnclosing = if otherDeclaring.IsGenericType {
+                                otherDeclaring.GetGenericArguments().Length
+                            } else {
+                                0
+                            }
+                            let otherOwn = otherDef.GetGenericArguments().Length - otherEnclosing
+                            if otherOwn > 0 && otherOwn != ownArity {
+                                nestedExpectedArity = otherOwn
+                                break
+                            }
+                        }
+                    }
+                    ReportInvalidTypeClauseTypeArguments(segLocation, name, nestedExpectedArity, ownArity)
+                    failureHandled = true
+                    return nil
+                }
+                return nil
+            }
+            if !nestedDef.IsGenericTypeDefinition {
+                currentClr = nestedDef
+                currentSymbolic = nil
+                continue
+            }
+            let totalArity = enclosingClrArgs.Length + ownArity
+            let combinedClr = [totalArity]Type
+            let combinedSymbolic = ImmutableArray.CreateBuilder[TypeSymbol](totalArity)
+            var combinedHasSymbolic = enclosingHasSymbolic
+            for var k = 0; k < enclosingClrArgs.Length; k++ {
+                combinedClr[k] = enclosingClrArgs[k]
+                combinedSymbolic.Add(enclosingSymbolicArgs[k])
+            }
+            var anyOwnFailed = false
+            if ownArgsList is {} ownArgs {
+                for var k = 0; k < ownArity; k++ {
+                    let ta TypeSymbol? = BindTypeClause(ownArgs[k])
+                    if ta == nil {
+                        anyOwnFailed = true
+                        continue
+                    }
+                    combinedSymbolic.Add(ta)
+                    if ReportByRefLikeGenericTypeArgument(
+                        Diagnostics,
+                        ta,
+                        ownArgs[k].Identifier?.Location ?? segLocation,
+                        nestedDef,
+                        enclosingClrArgs.Length + k
+                    ) {
+                        anyOwnFailed = true
+                        continue
+                    }
+                    combinedClr[enclosingClrArgs.Length + k] = ProjectGenericArgument(
+                        ta,
+                        typeof(object),
+                        &combinedHasSymbolic
+                    )
+                }
+            }
+            if anyOwnFailed {
+                failureHandled = true
+                return nil
+            }
+            let finalSymbolic = combinedSymbolic.MoveToImmutable()
+            if ReportUnsatisfiedGenericTypeConstraint(
+                Diagnostics,
+                nestedDef,
+                combinedClr,
+                finalSymbolic,
+                segLocation,
+                bindingScope: $scope
+            ) {
+                failureHandled = true
+                return nil
+            }
+            try {
+                let closed = nestedDef.MakeGenericType(combinedClr)
+                currentClr = closed
+                currentSymbolic = if combinedHasSymbolic || nestedDef.FullName?.StartsWith(
+                    "System.Tuple`",
+                    StringComparison.Ordinal
+                ) == true ||
+                    NativeSliceTypes.IsDefinition(closed, out _) || ManagedReferenceTypes.IsDefinition(closed, out _) {
+                    ImportedTypeSymbol.GetConstructed(closed, nestedDef, finalSymbolic)
+                } else {
+                    nil
+                }
+            } catch (ArgumentException) {
+                Diagnostics.ReportTypeNotGeneric(segLocation, name)
+                failureHandled = true
+                return nil
+            }
+        }
+        return currentSymbolic ?? ResolveClrTypeClauseSymbol(currentClr)
     }
 
     /// Issue #1506: resolves the first [`outerLen`](paramref) segments to a single
@@ -6055,183 +6416,6 @@ partial class Binder {
             return !ambiguousAcrossImportedPackages
         }
         return binderCtx.ImportedTypeOverridesSourceType($scope, name, sourceType, arity, function, importedType)
-    }
-
-    /// Issue #1506: walks [`segmentTexts`](paramref) from [`start`](paramref) to
-    /// [`end`](paramref), treating each as a nested type of the previous. Each segment
-    /// prefers its OWN arity-mangled name (`Name`k` where `k` is that segment's
-    /// declared type-argument count) before the unmangled name, so a nested generic such as
-    /// `Outer[T].Inner[U]` matches. Returns `null` when any segment fails.
-    private func WalkNestedSegmentsPerArity(
-        container Type,
-        segmentTexts[]string,
-        syntax TypeClauseSyntax,
-        start int32,
-        end int32
-    ) Type? {
-        var current = container
-        for var i = start; i < end; i++ {
-            let name = segmentTexts[i]
-            let ownArity = if syntax.SegmentHasTypeArguments(i) {
-                Invariant.Required(
-                    syntax.GetSegmentTypeArguments(i),
-                    "SegmentHasTypeArguments(i) was true, and both read the same per-segment slot",
-                    expression: "syntax.GetSegmentTypeArguments(i)"
-                )
-                    .Count
-            } else {
-                0
-            }
-            var next Type? = nil
-            if ownArity > 0 {
-                $scope.References!!.TryResolveNestedType(current, name + "`" + ownArity.ToString(), out next)
-            }
-            if next == nil {
-                $scope.References!!.TryResolveNestedType(current, name, out next)
-            }
-            if next == nil {
-                return nil
-            }
-            current = next
-        }
-        return current
-    }
-
-    /// Issue #1506: constructs the deepest nested CLR definition
-    /// [`nestedDef`](paramref) over the cumulative type-argument vector gathered from
-    /// segments [`firstArgSegment`](paramref)..[`segmentCount`](paramref)-1 in
-    /// source order. The cumulative order matches reflection's
-    /// (cref:Type.GetGenericArguments) (outer parameters first), so
-    /// `List[int32].Enumerator` closes `List`1+Enumerator` over
-    /// `int32`. Mirrors (cref:ConstructIfGeneric)'s per-argument erasure
-    /// (#313 type parameters / #671 user types project onto `System.Object`) and
-    /// by-ref-like rejection (#367).
-    private func ConstructNestedClrTypeFromSegments(
-        syntax TypeClauseSyntax,
-        nestedDef Type,
-        firstArgSegment int32,
-        segmentCount int32
-    ) TypeSymbol? {
-        let identifierToken = Invariant.Required(
-            syntax.Identifier,
-            "a dotted-qualifier type clause has a head Identifier",
-            expression: "syntax.Identifier"
-        )
-        let argSyntaxes = List[TypeClauseSyntax]()
-        for var i = firstArgSegment; i < segmentCount; i++ {
-            if !syntax.SegmentHasTypeArguments(i) {
-                continue
-            }
-            for ta in Invariant.Required(
-                syntax.GetSegmentTypeArguments(i),
-                "SegmentHasTypeArguments(i) was true, and both read the same per-segment slot",
-                expression: "syntax.GetSegmentTypeArguments(i)"
-            ) {
-                argSyntaxes.Add(ta)
-            }
-        }
-        if !nestedDef.IsGenericTypeDefinition || nestedDef.GetGenericArguments().Length != argSyntaxes.Count {
-            for argSyntax in argSyntaxes {
-                let _ = BindTypeClause(argSyntax)
-            }
-            let lastSegmentIndex = segmentCount - 1
-            let lastLocation = if lastSegmentIndex == 0 {
-                identifierToken.Location
-            } else {
-                syntax.QualifierIdentifierTokens[lastSegmentIndex - 1].Location
-            }
-            let lastName = if lastSegmentIndex == 0 {
-                identifierToken.ValueText
-            } else {
-                syntax.QualifierIdentifierTokens[lastSegmentIndex - 1].ValueText
-            }
-            if !nestedDef.IsGenericTypeDefinition {
-                if argSyntaxes.Count == 0 {
-                    return ResolveClrTypeClauseSymbol(nestedDef)
-                }
-                Diagnostics.ReportTypeNotGeneric(lastLocation, lastName)
-                return nil
-            }
-            let expected = nestedDef.GetGenericArguments().Length
-            let lastSupplied = if syntax.SegmentHasTypeArguments(lastSegmentIndex) {
-                Invariant.Required(
-                    syntax.GetSegmentTypeArguments(lastSegmentIndex),
-                    "SegmentHasTypeArguments(lastSegmentIndex) was true",
-                    expression: "syntax.GetSegmentTypeArguments(lastSegmentIndex)"
-                )
-                    .Count
-            } else {
-                0
-            }
-            let outerTotal = argSyntaxes.Count - lastSupplied
-            if lastSupplied > 0 && outerTotal == expected {
-                var nestedExpectedArity = 0
-                if nestedDef.DeclaringType is {} declaringParent {
-                    for var arity = 1; arity <= 16; arity++ {
-                        if arity != lastSupplied && $scope.References!!.TryResolveNestedType(
-                            declaringParent,
-                            lastName + "`" + arity.ToString(),
-                            out _
-                        ) {
-                            nestedExpectedArity = arity
-                            break
-                        }
-                    }
-                }
-                ReportInvalidTypeClauseTypeArguments(lastLocation, lastName, nestedExpectedArity, lastSupplied)
-                return nil
-            }
-            Diagnostics.ReportWrongTypeArgumentCount(
-                identifierToken.Location,
-                syntax.DottedName,
-                expected,
-                argSyntaxes.Count
-            )
-            return nil
-        }
-        let clrArgs = [argSyntaxes.Count]Type
-        let symbolicArgs = ImmutableArray.CreateBuilder[TypeSymbol](argSyntaxes.Count)
-        var hasSymbolicArg = false
-        for var i = 0; i < argSyntaxes.Count; i++ {
-            let ta TypeSymbol? = BindTypeClause(argSyntaxes[i])
-            if ta == nil {
-                return nil
-            }
-            symbolicArgs.Add(ta)
-            if ReportByRefLikeGenericTypeArgument(
-                Diagnostics,
-                ta,
-                argSyntaxes[i].Identifier?.Location ?? identifierToken.Location,
-                nestedDef,
-                i
-            ) {
-                return nil
-            }
-            clrArgs[i] = ProjectGenericArgument(ta, typeof(object), &hasSymbolicArg)
-        }
-        // Issue #4032: MetadataLoadContext's MakeGenericType does not validate
-        // constraints, so ask them here.
-        if ReportUnsatisfiedGenericTypeConstraint(
-            Diagnostics,
-            nestedDef,
-            clrArgs,
-            symbolicArgs.ToImmutable(),
-            identifierToken.Location,
-            bindingScope: $scope
-        ) {
-            return nil
-        }
-        try {
-            let closed = nestedDef.MakeGenericType(clrArgs)
-            if hasSymbolicArg || nestedDef.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true ||
-                NativeSliceTypes.IsDefinition(closed, out _) || ManagedReferenceTypes.IsDefinition(closed, out _) {
-                return ImportedTypeSymbol.GetConstructed(closed, nestedDef, symbolicArgs.MoveToImmutable())
-            }
-            return ResolveClrTypeClauseSymbol(closed)
-        } catch (ArgumentException) {
-            Diagnostics.ReportTypeNotGeneric(identifierToken.Location, syntax.DottedName)
-            return nil
-        }
     }
 
     /// Projects a symbolic generic argument onto a closed CLR type while
@@ -6873,9 +7057,20 @@ partial class Binder {
             var current = outer
             var resolved = true
             for var i = outerLen; i < segments.Length; i++ {
-                if !$scope.References!!.TryResolveNestedType(current, segments[i], out var next) {
+                if !TryResolveNestedClrTypeInBinder(current, segments[i], out var next, out var declaring) {
                     resolved = false
                     break
+                }
+                if next.IsGenericTypeDefinition && declaring.IsConstructedGenericType {
+                    let baseArgs = declaring.GetGenericArguments()
+                    if next.GetGenericArguments().Length == baseArgs.Length {
+                        try {
+                            next = next.MakeGenericType(baseArgs)
+                        } catch (ArgumentException) {
+                            resolved = false
+                            break
+                        }
+                    }
                 }
                 current = next
             }
