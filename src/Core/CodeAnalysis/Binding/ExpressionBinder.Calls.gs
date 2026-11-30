@@ -108,7 +108,15 @@ internal partial class ExpressionBinder {
                 .Take(2)
                 .ToArray()
             if cloneMethods.Length != 1 {
-                Diagnostics.ReportUnableToFindMember(diagnosticLocation, "<Clone>$$")
+                Diagnostics.ReportUnableToFindMember(
+                    diagnosticLocation,
+                    "<Clone>$$",
+                    DiagnosticPayloads.ForMissingMember(
+                        "<Clone>$$",
+                        DiagnosticPayloads.ResolveReceiverSpan(nil, receiver.Syntax, nil, diagnosticLocation.Text),
+                        receiverType
+                    )
+                )
                 return BoundErrorExpression(nil)
             }
             copy = BoundImportedInstanceCallExpression(
@@ -257,7 +265,20 @@ internal partial class ExpressionBinder {
                 statements.Add(BoundExpressionStatement(initSyntax, propertyAssignment))
                 continue
             }
-            Diagnostics.ReportUnableToFindMember(initSyntax.FieldIdentifier.Location, memberName)
+            Diagnostics.ReportUnableToFindMember(
+                initSyntax.FieldIdentifier.Location,
+                memberName,
+                DiagnosticPayloads.ForMissingMember(
+                    memberName,
+                    DiagnosticPayloads.ResolveReceiverSpan(
+                        nil,
+                        receiver.Syntax,
+                        nil,
+                        initSyntax.FieldIdentifier.Location.Text
+                    ),
+                    receiverType
+                )
+            )
         }
         return BoundBlockExpression(nil, statements.ToImmutable(), BoundVariableExpression(nil, copiedValue))
     }
@@ -2412,11 +2433,22 @@ internal partial class ExpressionBinder {
                 continue
             }
             if !Conversion.Classify(actualType, expectedType).IsImplicit {
+                let ctorCandidates = List[MethodBase](constructors.Count)
+                for ctor in constructors {
+                    ctorCandidates.Add(ctor)
+                }
                 Diagnostics.ReportWrongArgumentType(
                     syntax.Arguments[index].Location,
                     parameter.Name ?? "value",
                     expectedType,
-                    actualType
+                    actualType,
+                    DiagnosticBag.CallDiagnosticContext(
+                        callText: syntax.Location.Text,
+                        callSpan: syntax.Location.Span,
+                        calleeName: candidates[0].DeclaringType?.Name ?? syntax.Identifier.ValueText,
+                        calleeMethod: candidates[0],
+                        methodCandidates: ctorCandidates
+                    )
                 )
                 return true
             }
@@ -2495,6 +2527,19 @@ internal partial class ExpressionBinder {
                     } else {
                         syntax.Location
                     }
+                    let ctorCandidates = List[MethodBase](constructors.Count)
+                    for ctor in constructors {
+                        ctorCandidates.Add(ctor)
+                    }
+                    using let _ = Diagnostics.PushCallDiagnosticContext(
+                        DiagnosticBag.CallDiagnosticContext(
+                            callText: syntax.Location.Text,
+                            callSpan: syntax.Location.Span,
+                            calleeName: constructor.DeclaringType?.Name ?? syntax.Identifier.ValueText,
+                            calleeMethod: constructor,
+                            methodCandidates: ctorCandidates
+                        )
+                    )
                     conversions.ReportByRefStorageMismatch(
                         location,
                         parameters[parameterIndex].Name ?? "value",
@@ -2576,6 +2621,27 @@ internal partial class ExpressionBinder {
                 out _,
                 out _
             ) {
+                let ctorCandidates = List[MethodBase](constructors.Count)
+                for ctor in constructors {
+                    ctorCandidates.Add(ctor)
+                }
+                using let _ = Diagnostics.PushCallDiagnosticContext(
+                    DiagnosticBag.CallDiagnosticContext(
+                        callText: syntax.Location.Text,
+                        callSpan: syntax.Location.Span,
+                        calleeName: if constructors.Count > 0 {
+                            constructors[0].DeclaringType?.Name ?? syntax.Identifier.ValueText
+                        } else {
+                            syntax.Identifier.ValueText
+                        },
+                        calleeMethod: if constructors.Count == 1 {
+                            constructors[0]
+                        } else {
+                            default(MethodBase?)
+                        },
+                        methodCandidates: ctorCandidates
+                    )
+                )
                 conversions.ReportByRefStorageMismatch(
                     inlineOut.Location,
                     parameterName ?? "value",

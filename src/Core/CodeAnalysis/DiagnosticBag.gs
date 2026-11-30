@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis
 
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -12,6 +13,7 @@ import System.Collections
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
+import System.Reflection
 import System.Runtime.CompilerServices
 
 /// Represents a collection of code analysis diagnostics information.
@@ -511,15 +513,37 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         messageArguments
     )
 
+    private func ReportWithProperties(
+        location TextLocation,
+        descriptor DiagnosticDescriptor,
+        properties ImmutableDictionary[string, string?],
+        messageArguments ...object
+    ) -> ReportWithSuggestions(
+        location,
+        descriptor,
+        descriptor.Severity,
+        ImmutableArray[DiagnosticSuggestion].Empty,
+        messageArguments,
+        properties
+    )
+
     // ADR-0227 D2: a report with the fixes that the report site already knows.
     private func ReportWithSuggestions(
         location TextLocation,
         descriptor DiagnosticDescriptor,
         severity DiagnosticSeverity,
         suggestions ImmutableArray[DiagnosticSuggestion],
-        messageArguments[]object
+        messageArguments[]object,
+        properties ImmutableDictionary[string, string?]? = nil
     ) {
-        let created = Diagnostic.CreateReported(descriptor, location, severity, messageArguments, suggestions)
+        let created = Diagnostic.CreateReported(
+            descriptor,
+            location,
+            severity,
+            messageArguments,
+            suggestions,
+            properties
+        )
         // ADR-0225: the binder states the premise when it reports, so the finality is fixed at
         // creation. A copy after Add would break the reference identity that the bag tracks.
         let stack List[PrefixPremise]? = premises
@@ -756,6 +780,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         descriptor DiagnosticDescriptor,
         kind PrefixLookupKind,
         messageArguments ...object
+    ) -> ReportFailedLookupWithProperties(location, descriptor, kind, nil, messageArguments)
+
+    private func ReportFailedLookupWithProperties(
+        location TextLocation,
+        descriptor DiagnosticDescriptor,
+        kind PrefixLookupKind,
+        properties ImmutableDictionary[string, string?]?,
+        messageArguments ...object
     ) {
         let stack List[PrefixPremise]? = premises
         let premise PrefixPremise? = if stack == nil || stack.Count == 0 {
@@ -766,12 +798,26 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         if premise != nil {
             PushPremise(premise)
             try {
-                Report(location, descriptor, descriptor.Severity, messageArguments)
+                ReportWithSuggestions(
+                    location,
+                    descriptor,
+                    descriptor.Severity,
+                    ImmutableArray[DiagnosticSuggestion].Empty,
+                    messageArguments,
+                    properties
+                )
             } finally {
                 PopPremise()
             }
         } else {
-            Report(location, descriptor, descriptor.Severity, messageArguments)
+            ReportWithSuggestions(
+                location,
+                descriptor,
+                descriptor.Severity,
+                ImmutableArray[DiagnosticSuggestion].Empty,
+                messageArguments,
+                properties
+            )
         }
     }
 
@@ -856,6 +902,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         messageArguments ...object
+    ) -> ReportCallResolutionWithProperties(location, descriptor, nil, messageArguments)
+
+    private func ReportCallResolutionWithProperties(
+        location TextLocation,
+        descriptor DiagnosticDescriptor,
+        properties ImmutableDictionary[string, string?]?,
+        messageArguments ...object
     ) {
         let stack List[PrefixPremise]? = premises
         let premise PrefixPremise? = if (stack == nil || stack.Count == 0) && PrefixBindingContext.Current != nil {
@@ -866,13 +919,160 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         if premise != nil {
             PushPremise(premise)
             try {
-                Report(location, descriptor, descriptor.Severity, messageArguments)
+                ReportWithSuggestions(
+                    location,
+                    descriptor,
+                    descriptor.Severity,
+                    ImmutableArray[DiagnosticSuggestion].Empty,
+                    messageArguments,
+                    properties
+                )
             } finally {
                 PopPremise()
             }
         } else {
-            Report(location, descriptor, descriptor.Severity, messageArguments)
+            ReportWithSuggestions(
+                location,
+                descriptor,
+                descriptor.Severity,
+                ImmutableArray[DiagnosticSuggestion].Empty,
+                messageArguments,
+                properties
+            )
         }
+    }
+
+    // Active call-target contexts for structured GS0154 payloads, innermost last.
+    private var callDiagnosticContexts List[CallDiagnosticContext]?
+
+    internal struct CallDiagnosticContext {
+        internal init(
+            callText SourceText?,
+            callSpan TextSpan,
+            calleeName string?,
+            calleeFunction FunctionSymbol? = nil,
+            calleeMethod MethodBase? = nil,
+            calleeProperty PropertySymbol? = nil,
+            calleePropertyOwner TypeSymbol? = nil,
+            calleeType TypeSymbol? = nil,
+            functionCandidates ImmutableArray[FunctionSymbol] = default(ImmutableArray[FunctionSymbol]),
+            methodCandidates IReadOnlyList[MethodBase]? = nil,
+            receiverSpan TextSpan? = nil,
+            receiverType TypeSymbol? = nil,
+            clrReceiverType Type? = nil
+        ) {
+            CallText = callText
+            CallSpan = callSpan
+            CalleeName = calleeName
+            CalleeFunction = calleeFunction
+            CalleeMethod = calleeMethod
+            CalleeProperty = calleeProperty
+            CalleePropertyOwner = calleePropertyOwner
+            CalleeType = calleeType
+            FunctionCandidates = functionCandidates
+            MethodCandidates = methodCandidates
+            ReceiverSpan = receiverSpan
+            ReceiverType = receiverType
+            ClrReceiverType = clrReceiverType
+        }
+
+        internal prop CallText SourceText? {
+            get;
+        }
+
+        internal prop CallSpan TextSpan {
+            get;
+        }
+
+        internal prop CalleeName string? {
+            get;
+        }
+
+        internal prop CalleeFunction FunctionSymbol? {
+            get;
+        }
+
+        internal prop CalleeMethod MethodBase? {
+            get;
+        }
+
+        internal prop CalleeProperty PropertySymbol? {
+            get;
+        }
+
+        internal prop CalleePropertyOwner TypeSymbol? {
+            get;
+        }
+
+        internal prop CalleeType TypeSymbol? {
+            get;
+        }
+
+        internal prop FunctionCandidates ImmutableArray[FunctionSymbol] {
+            get;
+        }
+
+        internal prop MethodCandidates IReadOnlyList[MethodBase]? {
+            get;
+        }
+
+        internal prop ReceiverSpan TextSpan? {
+            get;
+        }
+
+        internal prop ReceiverType TypeSymbol? {
+            get;
+        }
+
+        internal prop ClrReceiverType Type? {
+            get;
+        }
+    }
+
+    internal struct CallDiagnosticContextScope : IDisposable {
+        private let bag DiagnosticBag?
+
+        internal init(bag DiagnosticBag) {
+            this.bag = bag
+        }
+
+        func Dispose() {
+            bag?.PopCallDiagnosticContext()
+        }
+    }
+
+    /// Starts a call diagnostic context scope so nested GS0154 reports capture callee metadata.
+    /// @param context The call target metadata.
+    /// @returns A scope that pops the context when disposed.
+    internal func PushCallDiagnosticContext(context CallDiagnosticContext) CallDiagnosticContextScope {
+        if callDiagnosticContexts == nil {
+            callDiagnosticContexts = List[CallDiagnosticContext]()
+        }
+        callDiagnosticContexts!!.Add(context)
+        return CallDiagnosticContextScope(this)
+    }
+
+    internal func PopCallDiagnosticContext() {
+        callDiagnosticContexts!!.RemoveAt(callDiagnosticContexts!!.Count - 1)
+    }
+
+    internal func TryGetActiveCallDiagnosticContext(location TextLocation) CallDiagnosticContext? {
+        let contexts = callDiagnosticContexts
+        if contexts == nil || contexts.Count == 0 {
+            return nil
+        }
+        for var i = contexts.Count - 1; i >= 0; i-- {
+            let candidate = contexts[i]
+            if candidate.CallText == nil ||
+                (
+                object.ReferenceEquals(candidate.CallText, location.Text) &&
+                    candidate.CallSpan.Start <= location.Span.Start &&
+                    location.Span.End <= candidate.CallSpan.End
+            ) {
+                return candidate
+            }
+        }
+        return nil
     }
 
     // ADR-0225 D6.5: a later top-level `func operator implicit` can convert to or from a type of this

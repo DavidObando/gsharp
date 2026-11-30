@@ -497,7 +497,11 @@ internal partial class ExpressionBinder {
                 receiverClrType = importedBaseClr
                 flags = BindingFlags.Public | BindingFlags.Static
             } else {
-                Diagnostics.ReportUnableToFindMember(eventNameSyntax.Location, eventName)
+                Diagnostics.ReportUnableToFindMember(
+                    eventNameSyntax.Location,
+                    eventName,
+                    DiagnosticPayloads.ForMissingMember(eventName, accessor.LeftPart.Span, staticStruct)
+                )
                 return BoundErrorExpression(nil)
             }
         } else if staticLeftName != nil &&
@@ -515,7 +519,11 @@ internal partial class ExpressionBinder {
                 ifaceCompound is {} resolvedIfaceCompound {
                 return resolvedIfaceCompound
             }
-            Diagnostics.ReportUnableToFindMember(eventNameSyntax.Location, eventName)
+            Diagnostics.ReportUnableToFindMember(
+                eventNameSyntax.Location,
+                eventName,
+                DiagnosticPayloads.ForMissingMember(eventName, accessor.LeftPart.Span, staticInterface)
+            )
             return BoundErrorExpression(nil)
         } else if staticLeftName != nil &&
             EventReceiverNameCanBindAsType(staticLeftName, eventNameSyntax) &&
@@ -606,7 +614,12 @@ internal partial class ExpressionBinder {
                 staticSymbolicContainer = ctorImported.SymbolicReceiver
                 flags = BindingFlags.Public | BindingFlags.Static
             } else {
-                Diagnostics.ReportUnableToFindMember(eventNameSyntax.Location, eventName)
+                let ctorReceiver TypeSymbol? = cast[TypeSymbol?](ctorStruct) ?? cast[TypeSymbol?](ctorInterface)
+                Diagnostics.ReportUnableToFindMember(
+                    eventNameSyntax.Location,
+                    eventName,
+                    DiagnosticPayloads.ForMissingMember(eventName, accessor.LeftPart.Span, ctorReceiver)
+                )
                 return BoundErrorExpression(nil)
             }
         } else {
@@ -987,7 +1000,16 @@ internal partial class ExpressionBinder {
                 }
             }
             if eventInfo == nil {
-                Diagnostics.ReportUnableToFindMember(eventNameSyntax.Location, eventName)
+                Diagnostics.ReportUnableToFindMember(
+                    eventNameSyntax.Location,
+                    eventName,
+                    DiagnosticPayloads.ForMissingMember(
+                        eventName,
+                        accessor.LeftPart.Span,
+                        boundReceiver?.Type ?? staticSymbolicContainer,
+                        clrReceiverType: receiverClrType
+                    )
+                )
                 return BoundErrorExpression(nil)
             }
         }

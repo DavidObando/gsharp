@@ -2488,7 +2488,27 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(nil)
             }
-            Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
+            let staticReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+                ce,
+                receiverSyntax,
+                receiverStart,
+                ce.Location.Text
+            )
+            let staticReceiverType = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver ?? receiver?.Type
+            Diagnostics.ReportUnableToFindFunction(
+                ce.Location,
+                methodName,
+                DiagnosticPayloads.ForMissingFunction(
+                    methodName,
+                    staticReceiverSpan,
+                    staticReceiverType,
+                    clrReceiverType: if staticReceiverType == nil {
+                        classSymbol.ClassType
+                    } else {
+                        default(Type?)
+                    }
+                )
+            )
             return BoundErrorExpression(nil)
         }
         // Issue #1320: normalize a sequence[T]/asyncsequence[T] or user-element
@@ -2960,6 +2980,17 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
             let effectiveReceiverSyntax SyntaxNode? = receiverSyntax ?? receiver?.Syntax
+            let callReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+                ce,
+                effectiveReceiverSyntax,
+                receiverStart,
+                ce.Location.Text
+            )
+            let callMissingProperties = DiagnosticPayloads.ForMissingFunction(
+                methodName,
+                callReceiverSpan,
+                receiver?.Type ?? effectiveReceiverType
+            )
             if (
                 receiver?.Type is NullableTypeSymbol nullableRecvType &&
                     IsApplicableNullableUnderlyingCall(
@@ -2989,7 +3020,8 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportNilableReceiverCall(
                     ce.Location,
                     methodName,
-                    DescribeCallReceiver(receiver, effectiveReceiverSyntax, receiverStart)
+                    DescribeCallReceiver(receiver, effectiveReceiverSyntax, receiverStart),
+                    callMissingProperties
                 )
             } else if !TryReportValueNullableByRefArgument(
                 ce,
@@ -2999,7 +3031,7 @@ internal partial class ExpressionBinder {
                 effectiveReceiverType,
                 typeArgSymbols
             ) {
-                Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
+                Diagnostics.ReportUnableToFindFunction(ce.Location, methodName, callMissingProperties)
             }
             return BoundErrorExpression(nil)
         }
@@ -3876,7 +3908,22 @@ internal partial class ExpressionBinder {
         ) {
             return BoundErrorExpression(nil)
         }
-        Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
+        let clrCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+            ce,
+            receiverSyntax ?? receiver?.Syntax,
+            receiverStart,
+            ce.Location.Text
+        )
+        Diagnostics.ReportUnableToFindFunction(
+            ce.Location,
+            methodName,
+            DiagnosticPayloads.ForMissingFunction(
+                methodName,
+                clrCallReceiverSpan,
+                receiver?.Type ?? effectiveReceiverType,
+                clrReceiverType: clrType
+            )
+        )
         return BoundErrorExpression(nil)
     }
 
@@ -4066,6 +4113,23 @@ internal partial class ExpressionBinder {
                 } else {
                     ce.Location
                 }
+                let methodCandidates = List[MethodBase]()
+                for candidate in methods {
+                    if string.Equals(candidate.Name, methodName, StringComparison.Ordinal) {
+                        methodCandidates.Add(candidate)
+                    }
+                }
+                using let _ = Diagnostics.PushCallDiagnosticContext(
+                    DiagnosticBag.CallDiagnosticContext(
+                        callText: ce.Location.Text,
+                        callSpan: ce.Location.Span,
+                        calleeName: methodName,
+                        calleeMethod: method,
+                        methodCandidates: methodCandidates,
+                        receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                        receiverType: receiverType
+                    )
+                )
                 Diagnostics.ReportWrongValueNullableByRefArgument(
                     location,
                     parameters[paramIndex].Name ?? "value",
@@ -4117,6 +4181,23 @@ internal partial class ExpressionBinder {
                 } else {
                     ce.Location
                 }
+                let methodCandidates = List[MethodBase]()
+                for candidate in methods {
+                    if string.Equals(candidate.Name, methodName, StringComparison.Ordinal) {
+                        methodCandidates.Add(candidate)
+                    }
+                }
+                using let _ = Diagnostics.PushCallDiagnosticContext(
+                    DiagnosticBag.CallDiagnosticContext(
+                        callText: ce.Location.Text,
+                        callSpan: ce.Location.Span,
+                        calleeName: methodName,
+                        calleeMethod: method,
+                        methodCandidates: methodCandidates,
+                        receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                        receiverType: receiverType
+                    )
+                )
                 conversions.ReportByRefStorageMismatch(
                     location,
                     parameters[paramIndex].Name ?? "value",
@@ -4227,10 +4308,17 @@ internal partial class ExpressionBinder {
         if rollbackDiagnosticMark >= 0 {
             Diagnostics.TruncateTo(rollbackDiagnosticMark)
         }
+        let receiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+            ce,
+            receiverSyntax ?? receiver.Syntax,
+            receiverStart,
+            ce.Location.Text
+        )
         Diagnostics.ReportNilableReceiverCall(
             ce.Location,
             ce.Identifier.ValueText,
-            DescribeCallReceiver(receiver, receiverSyntax, receiverStart)
+            DescribeCallReceiver(receiver, receiverSyntax, receiverStart),
+            DiagnosticPayloads.ForMissingFunction(ce.Identifier.ValueText, receiverSpan, receiver.Type)
         )
         return true
     }

@@ -686,15 +686,28 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         let rawConvertedArguments = ImmutableArray.CreateBuilder[BoundExpression](indexer.Parameters.Length)
-        for var i = 0; i < indexer.Parameters.Length; i++ {
-            let parameter = indexer.Parameters[i]
-            let parameterType = SubstituteIndexerType(parameter.Type, substitution)
-            let converted = if i >= indexSyntaxes.Count {
-                BindUserIndexerDefaultArgument(parameter, parameterType)
-            } else {
-                BindUserIndexerArgument(indexSyntaxes[i], preBound, nil, parameter, parameterType, i)
+        {
+            using let _ = Diagnostics.PushCallDiagnosticContext(
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: location.Text,
+                    callSpan: TextSpan(0, location.Text?.Length ?? 0),
+                    calleeName: "this[]",
+                    calleeProperty: indexer,
+                    calleePropertyOwner: target.Type,
+                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(nil, target.Syntax, nil, location.Text),
+                    receiverType: target.Type
+                )
+            )
+            for var i = 0; i < indexer.Parameters.Length; i++ {
+                let parameter = indexer.Parameters[i]
+                let parameterType = SubstituteIndexerType(parameter.Type, substitution)
+                let converted = if i >= indexSyntaxes.Count {
+                    BindUserIndexerDefaultArgument(parameter, parameterType)
+                } else {
+                    BindUserIndexerArgument(indexSyntaxes[i], preBound, nil, parameter, parameterType, i)
+                }
+                rawConvertedArguments.Add(converted)
             }
-            rawConvertedArguments.Add(converted)
         }
         var elementType = SubstituteIndexerType(storedType, substitution)
         var verifiedConvertedArguments = rawConvertedArguments.MoveToImmutable()
@@ -746,16 +759,34 @@ internal partial class ExpressionBinder {
                         reselectedView = review
                         let reElementType = SubstituteIndexerType(reStoredType, resubstitution)
                         let rebuiltArgs = ImmutableArray.CreateBuilder[BoundExpression](reselected.Parameters.Length)
-                        for var k = 0; k < reselected.Parameters.Length; k++ {
-                            let param = reselected.Parameters[k]
-                            let paramType = SubstituteIndexerType(param.Type, resubstitution)
-                            rebuiltArgs.Add(
-                                if k >= indexSyntaxes.Count {
-                                    BindUserIndexerDefaultArgument(param, paramType)
-                                } else {
-                                    BindUserIndexerArgument(indexSyntaxes[k], repreBound, nil, param, paramType, k)
-                                }
+                        {
+                            using let _ = Diagnostics.PushCallDiagnosticContext(
+                                DiagnosticBag.CallDiagnosticContext(
+                                    callText: location.Text,
+                                    callSpan: TextSpan(0, location.Text?.Length ?? 0),
+                                    calleeName: "this[]",
+                                    calleeProperty: reselected,
+                                    calleePropertyOwner: originalTarget.Type,
+                                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(
+                                        nil,
+                                        originalTarget.Syntax,
+                                        nil,
+                                        location.Text
+                                    ),
+                                    receiverType: originalTarget.Type
+                                )
                             )
+                            for var k = 0; k < reselected.Parameters.Length; k++ {
+                                let param = reselected.Parameters[k]
+                                let paramType = SubstituteIndexerType(param.Type, resubstitution)
+                                rebuiltArgs.Add(
+                                    if k >= indexSyntaxes.Count {
+                                        BindUserIndexerDefaultArgument(param, paramType)
+                                    } else {
+                                        BindUserIndexerArgument(indexSyntaxes[k], repreBound, nil, param, paramType, k)
+                                    }
+                                )
+                            }
                         }
                         return cast[BoundExpression](
                             BoundUserInstanceCallExpression(

@@ -81,7 +81,8 @@ class Diagnostic {
         source Diagnostic,
         location TextLocation,
         additionalLocations ImmutableArray[TextLocation],
-        suggestions ImmutableArray[DiagnosticSuggestion]
+        suggestions ImmutableArray[DiagnosticSuggestion],
+        properties ImmutableDictionary[string, string?]
     ) {
         Descriptor = source.Descriptor
         Location = location
@@ -89,7 +90,7 @@ class Diagnostic {
         Severity = source.Severity
         Message = source.Message
         AdditionalLocations = additionalLocations
-        Properties = source.Properties
+        Properties = properties
         MessageArguments = source.MessageArguments
         Suggestions = suggestions
         PrefixFinality = source.PrefixFinality
@@ -197,13 +198,15 @@ class Diagnostic {
     /// @param location The primary location of the copy.
     /// @param additionalLocations The additional locations of the copy.
     /// @param suggestions The suggestions of the copy, with their changes on the edited text.
+    /// @param properties Updated properties for the copy, or `null` to keep the original properties.
     /// @returns The copy.
     internal func WithLocations(
         location TextLocation,
         additionalLocations ImmutableArray[TextLocation],
-        suggestions ImmutableArray[DiagnosticSuggestion]
+        suggestions ImmutableArray[DiagnosticSuggestion],
+        properties ImmutableDictionary[string, string?]? = nil
     ) Diagnostic {
-        return Diagnostic(this, location, additionalLocations, suggestions)
+        return Diagnostic(this, location, additionalLocations, suggestions, properties ?? Properties)
     }
 
     /// Returns a copy of this diagnostic with the given prefix finality (ADR-0225).
@@ -296,14 +299,15 @@ class Diagnostic {
             location TextLocation,
             severity DiagnosticSeverity,
             messageArguments[]object?,
-            suggestions ImmutableArray[DiagnosticSuggestion] = default(ImmutableArray[DiagnosticSuggestion])
+            suggestions ImmutableArray[DiagnosticSuggestion] = default(ImmutableArray[DiagnosticSuggestion]),
+            properties ImmutableDictionary[string, string?]? = nil
         ) Diagnostic -> Diagnostic(
             descriptor,
             location,
             severity,
             string.Format(descriptor.MessageFormat, messageArguments),
             ImmutableArray[TextLocation].Empty,
-            ImmutableDictionary[string, string?].Empty,
+            properties ?? ImmutableDictionary[string, string?].Empty,
             FormatArguments(messageArguments),
             if suggestions.IsDefault {
                 ImmutableArray[DiagnosticSuggestion].Empty

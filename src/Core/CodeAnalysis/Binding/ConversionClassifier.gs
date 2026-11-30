@@ -4320,12 +4320,40 @@ internal class ConversionClassifier {
             !rejectsImportedParameter {
             return false
         }
-        Diagnostics.ReportWrongArgumentType(
-            location,
-            parameter.Name ?? "arg${parameter.Position}",
-            targetType,
-            argument.Type
+        let activeContext = Diagnostics.TryGetActiveCallDiagnosticContext(location)
+        let effectiveContext = activeContext ??
+            (
+            if parameter.Member is MethodBase clrMethod {
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: location.Text,
+                    callSpan: location.Span,
+                    calleeName: if clrMethod.IsConstructor {
+                        clrMethod.DeclaringType?.Name ?? "init"
+                    } else {
+                        clrMethod.Name
+                    },
+                    calleeMethod: clrMethod
+                )
+            } else {
+                default(DiagnosticBag.CallDiagnosticContext?)
+            }
         )
+        if effectiveContext is {} ctx {
+            Diagnostics.ReportWrongArgumentType(
+                location,
+                parameter.Name ?? "arg${parameter.Position}",
+                targetType,
+                argument.Type,
+                ctx
+            )
+        } else {
+            Diagnostics.ReportWrongArgumentType(
+                location,
+                parameter.Name ?? "arg${parameter.Position}",
+                targetType,
+                argument.Type
+            )
+        }
         rebound = BoundErrorExpression(argument.Syntax)
         return true
     }

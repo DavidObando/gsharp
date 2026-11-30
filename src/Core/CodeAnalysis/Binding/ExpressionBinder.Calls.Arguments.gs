@@ -1149,7 +1149,15 @@ internal partial class ExpressionBinder {
         if arguments.Length != expectedArity {
             Diagnostics.ReportWrongArgumentCount(ce.Location, methodName, expectedArity, arguments.Length)
         } else {
-            Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
+            Diagnostics.ReportUnableToFindFunction(
+                ce.Location,
+                methodName,
+                DiagnosticPayloads.ForMissingFunction(
+                    methodName,
+                    DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                    receiver.Type
+                )
+            )
         }
         result = BoundErrorExpression(nil)
         return true
@@ -1347,7 +1355,20 @@ internal partial class ExpressionBinder {
         if arguments.Length != expectedArity {
             Diagnostics.ReportWrongArgumentCount(ce.Location, methodName, expectedArity, arguments.Length)
         } else {
-            Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
+            Diagnostics.ReportUnableToFindFunction(
+                ce.Location,
+                methodName,
+                DiagnosticPayloads.ForMissingFunction(
+                    methodName,
+                    DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                    staticOwnerType,
+                    clrReceiverType: if staticOwnerType == nil {
+                        classSymbol.ClassType
+                    } else {
+                        default(Type?)
+                    }
+                )
+            )
         }
         result = BoundErrorExpression(nil)
         return true
@@ -3344,7 +3365,11 @@ internal partial class ExpressionBinder {
             out var explicitTypeArgs,
             out var typeArgSymbols
         ) {
-            Diagnostics.ReportUnableToFindFunction(synthesizedCall.Location, methodName)
+            Diagnostics.ReportUnableToFindFunction(
+                synthesizedCall.Location,
+                methodName,
+                DiagnosticPayloads.ForMissingFunction(methodName, syntax.InterfaceTypeClause.Span, ifaceType)
+            )
             return BoundErrorExpression(nil)
         }
         if PrefixBindingContext.Current is {} prefixCut &&

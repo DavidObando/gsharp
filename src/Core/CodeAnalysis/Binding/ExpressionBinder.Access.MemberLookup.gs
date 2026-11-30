@@ -1628,8 +1628,15 @@ internal partial class ExpressionBinder {
         compoundSyntax EventSubscriptionExpressionSyntax? = nil
     ) {
         let memberName = memberNameSyntax.IdentifierToken.ValueText
+        let effectiveReceiverSyntax SyntaxNode? = receiverSyntax ?? receiver?.Syntax
+        let receiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+            memberNameSyntax,
+            effectiveReceiverSyntax,
+            receiverStart,
+            memberNameSyntax.Location.Text
+        )
+        let properties = DiagnosticPayloads.ForMissingMember(memberName, receiverSpan, receiver?.Type)
         if probingNullableUnderlyingMemberDepth == 0 && receiver != nil {
-            let effectiveReceiverSyntax SyntaxNode? = receiverSyntax ?? receiver.Syntax
             if (
                 receiver.Type is NullableTypeSymbol nullableRecvType &&
                     IsApplicableNullableUnderlyingMember(
@@ -1653,12 +1660,13 @@ internal partial class ExpressionBinder {
                     memberNameSyntax.Location,
                     memberName,
                     DescribeCallReceiver(receiver, effectiveReceiverSyntax, receiverStart),
-                    allowNullConditional: kind == NilableMemberAccessKind.Read
+                    allowNullConditional: kind == NilableMemberAccessKind.Read,
+                    properties
                 )
                 return
             }
         }
-        Diagnostics.ReportUnableToFindMember(memberNameSyntax.Location, memberName)
+        Diagnostics.ReportUnableToFindMember(memberNameSyntax.Location, memberName, properties)
     }
 
     private func IsSourceInstanceMemberAccessible(

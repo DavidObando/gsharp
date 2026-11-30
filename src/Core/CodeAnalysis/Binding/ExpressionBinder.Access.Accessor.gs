@@ -2836,7 +2836,15 @@ internal partial class ExpressionBinder {
                         }
                     }
                 }
-                Diagnostics.ReportUnableToFindMember(ne.Location, memberName)
+                Diagnostics.ReportUnableToFindMember(
+                    ne.Location,
+                    memberName,
+                    DiagnosticPayloads.ForMissingMember(
+                        memberName,
+                        DiagnosticPayloads.ResolveReceiverSpan(ne, diagnosticText: ne.Location.Text),
+                        interfaceSym
+                    )
+                )
                 return BoundErrorExpression(nil)
             }
         }
@@ -2846,7 +2854,15 @@ internal partial class ExpressionBinder {
         if TryBuildUserMethodGroup(receiver: nil, staticMethods, out var staticGroup) {
             return staticGroup
         }
-        Diagnostics.ReportUnableToFindMember(ne.Location, memberName)
+        Diagnostics.ReportUnableToFindMember(
+            ne.Location,
+            memberName,
+            DiagnosticPayloads.ForMissingMember(
+                memberName,
+                DiagnosticPayloads.ResolveReceiverSpan(ne, diagnosticText: ne.Location.Text),
+                interfaceSym
+            )
+        )
         return BoundErrorExpression(nil)
     }
 
@@ -4002,7 +4018,15 @@ internal partial class ExpressionBinder {
             let imported = CreateInheritedImportedClassSymbol(inheritedImportedType, ne)
             return BindAccessorStep(receiver: nil, imported, ne)
         }
-        Diagnostics.ReportUnableToFindMember(ne.Location, memberName)
+        Diagnostics.ReportUnableToFindMember(
+            ne.Location,
+            memberName,
+            DiagnosticPayloads.ForMissingMember(
+                memberName,
+                DiagnosticPayloads.ResolveReceiverSpan(ne, diagnosticText: ne.Location.Text),
+                structSym
+            )
+        )
         return BoundErrorExpression(nil)
     }
 
@@ -4334,6 +4358,16 @@ internal partial class ExpressionBinder {
                 overloads.ReportTypeArgumentsOnNonGenericFunction(unexpectedTypeArguments, method.Name)
                 return BoundErrorExpression(nil)
             }
+            using let _ = Diagnostics.PushCallDiagnosticContext(
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: ce.Location.Text,
+                    callSpan: ce.Location.Span,
+                    calleeName: method.Name,
+                    calleeFunction: method,
+                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                    receiverType: effectiveOwnerType
+                )
+            )
             // ADR-0101 follow-up / issue #812: a user-declared static method
             // may declare a trailing variadic parameter. Allow flexible
             // arity, infer the element type from trailing args (if generic),
@@ -4874,7 +4908,15 @@ internal partial class ExpressionBinder {
             let imported = CreateInheritedImportedClassSymbol(inheritedImportedType, ce)
             return BindAccessorCall(receiver: nil, imported, ce)
         }
-        Diagnostics.ReportUnableToFindMember(ce.Location, methodName)
+        Diagnostics.ReportUnableToFindMember(
+            ce.Location,
+            methodName,
+            DiagnosticPayloads.ForMissingMember(
+                methodName,
+                DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                ownerType
+            )
+        )
         return BoundErrorExpression(nil)
     }
 

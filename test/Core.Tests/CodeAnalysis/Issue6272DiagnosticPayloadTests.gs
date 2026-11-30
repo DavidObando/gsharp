@@ -1,0 +1,434 @@
+// <copyright file="Issue6272DiagnosticPayloadTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.CodeFixes
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Collections.Immutable
+import System.Globalization
+import System.Linq
+import System.Threading
+import Xunit
+
+/// Verifies structured (cref:Diagnostic.Properties) payloads for GS0158, GS0159, GS0154, GS0130, and GS0125 (#6272).
+class Issue6272DiagnosticPayloadTests {
+    @Fact
+    func Gs0158_InstanceChainedStaticAndClrReceivers_PopulateMissingNameSpanAndType() {
+        let source = `package Demo
+
+import System.Collections.Generic
+
+class Inner {
+    var Count int32
+}
+
+class Outer {
+    var B Inner = Inner{}
+}
+
+class Widget {
+    var Value int32
+}
+
+func Test(a Outer, w Widget, s string, items List[int32]) {
+    let x1 = w.Missing
+    let x2 = a.B.Missing
+    let x3 = Widget.MissingStatic
+    let x4 = s.NoSuchStringMember
+    let x5 = items.NoSuchListMember
+    w.MissingWrite = 1
+    a.B.MissingChainWrite = 2
+}
+`
+        let (compilation, tree) = Compile(source)
+        let diagnostics = compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0158").ToArray()
+        Assert.Equal(7, diagnostics.Length)
+
+        AssertMemberPayload(diagnostics[0], tree.Text, "Missing", "w", "Widget", "T:Demo.Widget")
+        AssertMemberPayload(diagnostics[1], tree.Text, "Missing", "a.B", "Inner", "T:Demo.Inner")
+        AssertMemberPayload(diagnostics[2], tree.Text, "MissingStatic", "Widget", "Widget", "T:Demo.Widget")
+        AssertMemberPayload(diagnostics[3], tree.Text, "NoSuchStringMember", "s", "string", "T:System.String")
+        AssertMemberPayload(
+            diagnostics[4],
+            tree.Text,
+            "NoSuchListMember",
+            "items",
+            "System.Collections.Generic.List[int32]",
+            "T:System.Collections.Generic.List`1"
+        )
+        AssertMemberPayload(diagnostics[5], tree.Text, "MissingWrite", "w", "Widget", "T:Demo.Widget")
+        AssertMemberPayload(diagnostics[6], tree.Text, "MissingChainWrite", "a.B", "Inner", "T:Demo.Inner")
+    }
+
+    @Fact
+    func Gs0158_NullableReceiver_PopulatesMissingNameSpanAndNullableType() {
+        let source = `package Demo
+
+class Widget {
+    var Value int32
+}
+
+func Test(w Widget?) {
+    let x = w.Value
+}
+`
+        let (compilation, tree) = Compile(source)
+        let diagnostic = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0158"))
+        AssertMemberPayload(diagnostic, tree.Text, "Value", "w", "Widget?", "T:Demo.Widget")
+    }
+
+    @Fact
+    func Gs0159_SourceChainedClrAndNullableReceivers_PopulateMissingNameSpanAndType() {
+        let source = `package Demo
+
+import System
+
+class Inner {
+    func Ping() { }
+}
+
+class Outer {
+    var B Inner = Inner{}
+}
+
+class Widget {
+    func Run() { }
+}
+
+func Test(a Outer, w Widget, nullableWidget Widget?, s string) {
+    w.NoSuchMethod(1)
+    a.B.NoSuchChainMethod()
+    s.NoSuchStringMethod()
+    Math.NoSuchStaticMethod(1)
+    nullableWidget.Run()
+}
+`
+        let (compilation, tree) = Compile(source)
+        let diagnostics = compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0159").ToArray()
+        Assert.Equal(5, diagnostics.Length)
+
+        AssertMemberPayload(diagnostics[0], tree.Text, "NoSuchMethod", "w", "Widget", "T:Demo.Widget")
+        AssertMemberPayload(diagnostics[1], tree.Text, "NoSuchChainMethod", "a.B", "Inner", "T:Demo.Inner")
+        AssertMemberPayload(diagnostics[2], tree.Text, "NoSuchStringMethod", "s", "string", "T:System.String")
+        AssertMemberPayload(diagnostics[3], tree.Text, "NoSuchStaticMethod", "Math", "System.Math", "T:System.Math")
+        AssertMemberPayload(diagnostics[4], tree.Text, "Run", "nullableWidget", "Widget?", "T:Demo.Widget")
+    }
+
+    @Fact
+    func Gs0154_FunctionMethodConstructorAndOverloadedCalls_PopulateCalleeAndCandidates() {
+        let source = `package Demo
+
+func Add(a int32, b int32) int32 -> a + b
+
+func Overloaded(x string) { }
+func Overloaded(x string, y int32) { }
+
+class Inner {
+    func Format(n int32) string -> n.ToString()
+    func Format(n int32, prefix string) string -> prefix + n.ToString()
+}
+
+class Outer {
+    var B Inner = Inner{}
+}
+
+class Point(X int32, Y int32)
+
+class Box {
+    init(value int32) { }
+    init(value string, count int32) { }
+}
+
+func Test(a Outer, maybeText string?) {
+    let r1 = Add("bad", 1)
+    let r2 = a.B.Format("bad")
+    let r3 = Point("bad", 2)
+    let r4 = Box("bad")
+    Overloaded(maybeText)
+}
+`
+        let (compilation, tree) = Compile(source)
+        let diagnostics = compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0154").ToArray()
+        Assert.Equal(5, diagnostics.Length)
+
+        // Free function call.
+        let freeCall = diagnostics[0]
+        Assert.Equal("Add", freeCall.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("Add(int32, int32)", freeCall.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal(
+            "M:Demo.Add(System.Int32,System.Int32)",
+            freeCall.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+        )
+        Assert.Equal("Add(int32, int32)", freeCall.Properties[DiagnosticPropertyKeys.CandidateOverloads])
+        Assert.Equal("a", freeCall.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("int32", freeCall.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("string", freeCall.Properties[DiagnosticPropertyKeys.ActualType])
+        Assert.False(freeCall.Properties.ContainsKey(DiagnosticPropertyKeys.ReceiverType))
+
+        // Chained receiver method call with multiple overloads on Inner.
+        let methodCall = diagnostics[1]
+        Assert.Equal("Format", methodCall.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("Inner.Format(int32)", methodCall.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal("M:Demo.Inner.Format(System.Int32)", methodCall.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        Assert.Equal(
+            "Inner.Format(int32)\nInner.Format(int32, string)",
+            methodCall.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        Assert.Equal("n", methodCall.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("int32", methodCall.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("string", methodCall.Properties[DiagnosticPropertyKeys.ActualType])
+        AssertReceiverPayload(methodCall, tree.Text, "a.B", "Inner", "T:Demo.Inner")
+
+        // Primary constructor call.
+        let primaryCtor = diagnostics[2]
+        Assert.Equal("Point", primaryCtor.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("Point.init(int32, int32)", primaryCtor.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal(
+            "M:Demo.Point.#ctor(System.Int32,System.Int32)",
+            primaryCtor.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+        )
+        Assert.Equal("Point.init(int32, int32)", primaryCtor.Properties[DiagnosticPropertyKeys.CandidateOverloads])
+        Assert.Equal("X", primaryCtor.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("int32", primaryCtor.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("string", primaryCtor.Properties[DiagnosticPropertyKeys.ActualType])
+
+        // Overloaded explicit constructor call.
+        let explicitCtor = diagnostics[3]
+        Assert.Equal("Box", explicitCtor.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("Box.init(int32)", explicitCtor.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal("M:Demo.Box.#ctor(System.Int32)", explicitCtor.Properties[DiagnosticPropertyKeys.CalleeSymbolId])
+        Assert.Equal(
+            "Box.init(int32)\nBox.init(string, int32)",
+            explicitCtor.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        Assert.Equal("value", explicitCtor.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("int32", explicitCtor.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("string", explicitCtor.Properties[DiagnosticPropertyKeys.ActualType])
+
+        // Overloaded free function rejected by null-safety gate.
+        let overloadedNullSafety = diagnostics[4]
+        Assert.Equal("Overloaded", overloadedNullSafety.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal("Overloaded(string)", overloadedNullSafety.Properties[DiagnosticPropertyKeys.CalleeDisplay])
+        Assert.Equal(
+            "M:Demo.Overloaded(System.String)",
+            overloadedNullSafety.Properties[DiagnosticPropertyKeys.CalleeSymbolId]
+        )
+        Assert.Equal(
+            "Overloaded(string)\nOverloaded(string, int32)",
+            overloadedNullSafety.Properties[DiagnosticPropertyKeys.CandidateOverloads]
+        )
+        Assert.Equal("x", overloadedNullSafety.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("string", overloadedNullSafety.Properties[DiagnosticPropertyKeys.ExpectedType])
+        Assert.Equal("string?", overloadedNullSafety.Properties[DiagnosticPropertyKeys.ActualType])
+    }
+
+    @Fact
+    func Gs0130_UnknownFunctionInFunctionAndMethodScopes_PopulatesNamePositionAndScope() {
+        let source = `package Demo
+
+func Run() {
+    let localVal = 1
+    UnknownHelper(localVal)
+}
+
+class Worker {
+    func Compute() {
+        UnknownMethodCall()
+    }
+}
+`
+        let (compilation, tree) = Compile(source)
+        let model = compilation.GetSemanticModel(tree)
+        let diagnostics = compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0130").ToArray()
+        Assert.Equal(2, diagnostics.Length)
+
+        let inFunction = diagnostics[0]
+        Assert.Equal("UnknownHelper", inFunction.Properties[DiagnosticPropertyKeys.MissingName])
+        let pos1 = AssertLookupPosition(inFunction, tree.Text, "UnknownHelper")
+        Assert.Equal("Function", inFunction.Properties[DiagnosticPropertyKeys.ScopeKind])
+        Assert.Equal("Demo.Run", inFunction.Properties[DiagnosticPropertyKeys.EnclosingScope])
+        Assert.Equal("M:Demo.Run", inFunction.Properties[DiagnosticPropertyKeys.EnclosingScopeId])
+        Assert.Contains(model.LookupSymbols(pos1), (s Symbol) -> s.Name == "localVal")
+
+        let inMethod = diagnostics[1]
+        Assert.Equal("UnknownMethodCall", inMethod.Properties[DiagnosticPropertyKeys.MissingName])
+        let _ = AssertLookupPosition(inMethod, tree.Text, "UnknownMethodCall")
+        Assert.Equal("Method", inMethod.Properties[DiagnosticPropertyKeys.ScopeKind])
+        Assert.Equal("Worker.Compute", inMethod.Properties[DiagnosticPropertyKeys.EnclosingScope])
+        Assert.Equal("M:Demo.Worker.Compute", inMethod.Properties[DiagnosticPropertyKeys.EnclosingScopeId])
+    }
+
+    @Fact
+    func Gs0125_UnknownVariableInFunctionMethodConstructorAndWrite_PopulatesNamePositionAndScope() {
+        let source = `package Demo
+
+func Run() {
+    let visible = 42
+    let a = missingInFunc
+    missingWrite = 1
+}
+
+class Worker {
+    init() {
+        let b = missingInCtor
+    }
+
+    func Compute() {
+        let c = missingInMethod
+    }
+}
+`
+        let (compilation, tree) = Compile(source)
+        let model = compilation.GetSemanticModel(tree)
+        let diagnostics = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0125")
+            .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+            .ToArray()
+        Assert.Equal(4, diagnostics.Length)
+
+        let inFunc = diagnostics[0]
+        Assert.Equal("missingInFunc", inFunc.Properties[DiagnosticPropertyKeys.MissingName])
+        let posFunc = AssertLookupPosition(inFunc, tree.Text, "missingInFunc")
+        Assert.Equal("Function", inFunc.Properties[DiagnosticPropertyKeys.ScopeKind])
+        Assert.Equal("Demo.Run", inFunc.Properties[DiagnosticPropertyKeys.EnclosingScope])
+        Assert.Equal("M:Demo.Run", inFunc.Properties[DiagnosticPropertyKeys.EnclosingScopeId])
+        Assert.Contains(model.LookupSymbols(posFunc), (s Symbol) -> s.Name == "visible")
+
+        let writeDiag = diagnostics[1]
+        Assert.Equal("missingWrite", writeDiag.Properties[DiagnosticPropertyKeys.MissingName])
+        let _ = AssertLookupPosition(writeDiag, tree.Text, "missingWrite")
+        Assert.Equal("Function", writeDiag.Properties[DiagnosticPropertyKeys.ScopeKind])
+        Assert.Equal("Demo.Run", writeDiag.Properties[DiagnosticPropertyKeys.EnclosingScope])
+
+        let inCtor = diagnostics[2]
+        Assert.Equal("missingInCtor", inCtor.Properties[DiagnosticPropertyKeys.MissingName])
+        let _ = AssertLookupPosition(inCtor, tree.Text, "missingInCtor")
+        Assert.Equal("Constructor", inCtor.Properties[DiagnosticPropertyKeys.ScopeKind])
+        Assert.Equal("Worker.init", inCtor.Properties[DiagnosticPropertyKeys.EnclosingScope])
+        Assert.Equal("M:Demo.Worker.#ctor", inCtor.Properties[DiagnosticPropertyKeys.EnclosingScopeId])
+
+        let inMethod = diagnostics[3]
+        Assert.Equal("missingInMethod", inMethod.Properties[DiagnosticPropertyKeys.MissingName])
+        let _ = AssertLookupPosition(inMethod, tree.Text, "missingInMethod")
+        Assert.Equal("Method", inMethod.Properties[DiagnosticPropertyKeys.ScopeKind])
+        Assert.Equal("Worker.Compute", inMethod.Properties[DiagnosticPropertyKeys.EnclosingScope])
+        Assert.Equal("M:Demo.Worker.Compute", inMethod.Properties[DiagnosticPropertyKeys.EnclosingScopeId])
+    }
+
+    @Fact
+    func Gs0125_TopLevelPackageScope_PopulatesPackageScopeMetadata() {
+        let source = `package Demo
+
+let x = missingGlobal
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "test.gs"))
+        let compilation = Compilation(tree)
+        let diagnostic = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0125"))
+        Assert.Equal("missingGlobal", diagnostic.Properties[DiagnosticPropertyKeys.MissingName])
+        let _ = AssertLookupPosition(diagnostic, tree.Text, "missingGlobal")
+        Assert.Equal("Package", diagnostic.Properties[DiagnosticPropertyKeys.ScopeKind])
+        Assert.Equal("Demo", diagnostic.Properties[DiagnosticPropertyKeys.EnclosingScope])
+        Assert.Equal("N:Demo", diagnostic.Properties[DiagnosticPropertyKeys.EnclosingScopeId])
+    }
+
+    @Fact
+    func BodyLocalDelta_RelocatesReceiverSpanStartAndLookupPositionInProperties() {
+        let before = `package Demo
+
+class Widget {
+    var Value int32
+}
+
+func First() int32 {
+    return 1
+}
+
+func Second(w Widget) {
+    let a = w.Missing
+    let b = unknownLocal
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(before, "test.gs"))
+        let compilation = Compilation(tree){IsLibrary = true}
+        let targetStart = before.IndexOf("return 1", StringComparison.Ordinal)
+        let edit = TextChange(TextSpan(targetStart, "return 1".Length), "return 100000")
+        let docChanges = DocumentChanges(tree, ImmutableArray.Create(edit), ImmutableArray[TextSpan].Empty)
+        let changes = FixChanges(ImmutableArray.Create(docChanges))
+        let delta = DiagnosticDeltaCalculator.Compute(
+            DeltaBaseline.Create(compilation),
+            changes,
+            ImmutableArray[Diagnostic].Empty,
+            CancellationToken.None
+        )
+        Assert.True(delta.BodyLocal)
+        let relocatedMember = Assert.Single(delta.Persisting.Where((d Diagnostic) -> d.Id == "GS0158"))
+        let relocatedVar = Assert.Single(delta.Persisting.Where((d Diagnostic) -> d.Id == "GS0125"))
+        let editedText = docChanges.GetChangedText()
+        AssertMemberPayload(relocatedMember, editedText, "Missing", "w", "Widget", "T:Demo.Widget")
+        let _ = AssertLookupPosition(relocatedVar, editedText, "unknownLocal")
+    }
+
+    @Fact
+    func OtherDiagnostics_KeepNonNullEmptyPropertiesByDefault() {
+        let source = `package Demo
+
+func Run() {
+    let x int32 = "notAnInt"
+}
+`
+        let (compilation, _) = Compile(source)
+        let diagnostic = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0155"))
+        Assert.NotNull(diagnostic.Properties)
+        Assert.Empty(diagnostic.Properties)
+    }
+
+    private func Compile(source string)(Compilation Compilation, Tree SyntaxTree) {
+        let tree = SyntaxTree.Parse(SourceText.From(source, "test.gs"))
+        let compilation = Compilation(tree){IsLibrary = true}
+        return (compilation, tree)
+    }
+
+    private func AssertMemberPayload(
+        diagnostic Diagnostic,
+        text SourceText,
+        expectedMissingName string,
+        expectedReceiverText string,
+        expectedReceiverType string,
+        expectedReceiverTypeId string
+    ) {
+        Assert.Equal(expectedMissingName, diagnostic.Properties[DiagnosticPropertyKeys.MissingName])
+        AssertReceiverPayload(diagnostic, text, expectedReceiverText, expectedReceiverType, expectedReceiverTypeId)
+    }
+
+    private func AssertReceiverPayload(
+        diagnostic Diagnostic,
+        text SourceText,
+        expectedReceiverText string,
+        expectedReceiverType string,
+        expectedReceiverTypeId string
+    ) {
+        Assert.True(diagnostic.Properties.TryGetValue(DiagnosticPropertyKeys.ReceiverSpanStart, out var startText))
+        Assert.True(diagnostic.Properties.TryGetValue(DiagnosticPropertyKeys.ReceiverSpanLength, out var lengthText))
+        let start = int32.Parse(startText!!, CultureInfo.InvariantCulture)
+        let length = int32.Parse(lengthText!!, CultureInfo.InvariantCulture)
+        Assert.Equal(expectedReceiverText, text.ToString(TextSpan(start, length)))
+        Assert.Equal(expectedReceiverType, diagnostic.Properties[DiagnosticPropertyKeys.ReceiverType])
+        Assert.Equal(expectedReceiverTypeId, diagnostic.Properties[DiagnosticPropertyKeys.ReceiverTypeId])
+    }
+
+    private func AssertLookupPosition(diagnostic Diagnostic, text SourceText, expectedName string) int32 {
+        Assert.True(diagnostic.Properties.TryGetValue(DiagnosticPropertyKeys.LookupPosition, out var positionText))
+        let position = int32.Parse(positionText!!, CultureInfo.InvariantCulture)
+        Assert.Equal(diagnostic.Location.Span.Start, position)
+        Assert.Equal(expectedName, text.ToString(TextSpan(position, expectedName.Length)))
+        return position
+    }
+}
