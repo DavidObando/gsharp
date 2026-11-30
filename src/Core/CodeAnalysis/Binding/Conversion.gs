@@ -3500,14 +3500,14 @@ class Conversion {
                 let openDef = slotType.GetGenericTypeDefinition()
                 let openParams = openDef.GetGenericArguments()
                 let args = slotType.GetGenericArguments()
-                let isInterface = openDef.IsInterface
+                let hasDeclaredVariance = openDef.IsInterface || ClrTypeUtilities.IsDelegateType(openDef)
                 var sawAny = false
                 var combined = TypeParameterVariance.None
                 for var k = 0; k < args.Length && k < openParams.Length; k++ {
                     if !args[k].ContainsGenericParameters {
                         continue
                     }
-                    let posVar = if isInterface {
+                    let posVar = if hasDeclaredVariance {
                         let attrs = openParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
                         switch attrs {
                             case GenericParameterAttributes.Covariant: TypeParameterVariance.Out

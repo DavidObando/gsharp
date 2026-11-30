@@ -4172,30 +4172,65 @@ class CSharpTypeMapper {
                 } else {
                     named.ContainingType
                 }
-                return NamedTypeReference(
-                    named.Name,
-                    namedSymbol
-                        .TypeArguments
-                        .Select(
-                        (argument ITypeSymbol, index int32) -> {
-                            let normalized = NormalizeAnonymousProjectedStorage(argument, named.TypeArguments[index])
-                            return if ShouldWidenObliviousAnonymousStoragePosition(argument) &&
-                                (
-                                index >= namedSymbol.TypeParameters.Length ||
-                                    !TypeParameterForbidsNullableReferenceArgument(
-                                    namedSymbol.TypeParameters[index],
-                                    namedSymbol
-                                )
-                            ) {
-                                WithNullable(normalized, true)!!
-                            } else {
-                                normalized
-                            }
+                let normalizedArguments = List[GTypeReference](named.TypeArguments.Count)
+                for var index = 0; index < named.TypeArguments.Count; index++ {
+                    normalizedArguments.Add(
+                        NormalizeAnonymousProjectedStorage(namedSymbol.TypeArguments[index], named.TypeArguments[index])
+                    )
+                }
+                let flatParamSymbols = FlatNamedTypeArguments(namedSymbol.OriginalDefinition)
+                let flatArgSymbols = FlatNamedTypeArguments(namedSymbol)
+                let flatArgRefs = FlattenNamedTypeReferences(containingType, normalizedArguments)
+                let offset = flatArgSymbols.Count - namedSymbol.TypeArguments.Length
+                let refOffset = flatArgSymbols.Count - flatArgRefs.Count
+                let candidateParams = List[ITypeParameterSymbol](flatParamSymbols.Count)
+                let candidateArgs = List[ITypeSymbol](flatArgSymbols.Count)
+                let ownCandidateIndices = [named.TypeArguments.Count]int32
+                for var i = 0; i < ownCandidateIndices.Length; i++ {
+                    ownCandidateIndices[i] = -1
+                }
+                for var i = 0; i < flatParamSymbols.Count && i < flatArgSymbols.Count; i++ {
+                    if flatParamSymbols[i] is ITypeParameterSymbol tp {
+                        if i >= offset && i - offset < ownCandidateIndices.Length {
+                            ownCandidateIndices[i - offset] = candidateParams.Count
+                        }
+                        candidateParams.Add(tp)
+                        candidateArgs.Add(flatArgSymbols[i])
+                    }
+                }
+                let alreadyNullable = [candidateParams.Count]bool
+                let canPromote = [candidateParams.Count]bool
+                var candidateIndex = 0
+                for var i = 0; i < flatParamSymbols.Count && i < flatArgSymbols.Count; i++ {
+                    if flatParamSymbols[i] is not ITypeParameterSymbol tp {
+                        continue
+                    }
+                    let argSym = flatArgSymbols[i]
+                    let refIndex = i - refOffset
+                    let refNullable = refIndex >= 0 && refIndex < flatArgRefs.Count && flatArgRefs[refIndex].IsNullable
+                    alreadyNullable[candidateIndex] = argSym.IsReferenceType &&
+                        (
+                        refNullable || argSym.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                    )
+                    if i >= offset {
+                        canPromote[candidateIndex] = ShouldWidenObliviousAnonymousStoragePosition(argSym) &&
+                            !TypeParameterForbidsNullableReferenceArgument(tp, namedSymbol)
+                    }
+                    candidateIndex++
+                }
+                RefineTypeParameterPromotions(candidateParams, candidateArgs, alreadyNullable, canPromote)
+                let finalArguments = List[GTypeReference](named.TypeArguments.Count)
+                for var index = 0; index < normalizedArguments.Count; index++ {
+                    let normalized = normalizedArguments[index]
+                    finalArguments.Add(
+                        if ownCandidateIndices[index] >= 0 && canPromote[ownCandidateIndices[index]] {
+                            WithNullable(normalized, true)!!
+                        } else {
+                            normalized
                         }
                     )
-                        .ToList(),
-                    containingType
-                ){IsNullable = named.IsNullable}
+                }
+                return NamedTypeReference(named.Name, finalArguments, containingType){IsNullable = named.IsNullable}
             }
             if symbol is INamedTypeSymbol{DelegateInvokeMethod: {} invoke} &&
                 mapped is ArrowTypeReference arrow &&
@@ -4266,6 +4301,240 @@ class CSharpTypeMapper {
             } finally {
                 seen?.Remove(parameter)
             }
+        }
+
+        internal func RefineTypeParameterPromotions(
+            parameters IReadOnlyList[ITypeParameterSymbol],
+            typeArguments IReadOnlyList[ITypeSymbol],
+            alreadyNullable[]bool,
+            canPromote[]bool
+        ) {
+            let count = Math.Min(parameters.Count, typeArguments.Count)
+            if count == 0 {
+                return
+            }
+            let indexByParam = Dictionary[ITypeParameterSymbol, int32](SymbolEqualityComparer.Default)
+            for var i = 0; i < count; i++ {
+                indexByParam[parameters[i].OriginalDefinition] = i
+            }
+            var refined = true
+            while refined {
+                refined = false
+                for var i = 0; i < count; i++ {
+                    let tp = parameters[i]
+                    let isSourceDeclared = tp.Locations.Any((location Location) -> location.IsInSource)
+                    for var c = 0; c < tp.ConstraintTypes.Length; c++ {
+                        let constraintType = tp.ConstraintTypes[c]
+                        if constraintType is ITypeParameterSymbol boundTp {
+                            if !canPromote[i] {
+                                continue
+                            }
+                            if !isSourceDeclared &&
+                                c < tp.ConstraintNullableAnnotations.Length &&
+                                tp.ConstraintNullableAnnotations[c] == Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .Annotated {
+                                continue
+                            }
+                            if indexByParam.TryGetValue(boundTp.OriginalDefinition, out var boundIndex) &&
+                                !canPromote[boundIndex] &&
+                                !alreadyNullable[boundIndex] {
+                                canPromote[i] = false
+                                refined = true
+                                break
+                            }
+                            continue
+                        }
+                        if constraintType is INamedTypeSymbol{IsGenericType: true} boundNamed &&
+                            ConstraintMentionsCandidateParameter(boundNamed, indexByParam) &&
+                            ValidateConstructedConstraintBound(
+                            boundNamed,
+                            typeArguments[i],
+                            VarianceKind.Out,
+                            indexByParam,
+                            alreadyNullable,
+                            canPromote
+                        ) {
+                            refined = true
+                        }
+                    }
+                }
+            }
+        }
+
+        private func FlatNamedTypeArguments(type INamedTypeSymbol) List[ITypeSymbol] {
+            let arguments = if type.ContainingType != nil {
+                FlatNamedTypeArguments(type.ContainingType)
+            } else {
+                List[ITypeSymbol]()
+            }
+            arguments.AddRange(type.TypeArguments)
+            return arguments
+        }
+
+        private func FlattenNamedTypeReferences(
+            containingType GTypeReference?,
+            ownArguments IReadOnlyList[GTypeReference]
+        ) List[GTypeReference] {
+            let result = if containingType is NamedTypeReference parentNamed {
+                FlattenNamedTypeReferences(parentNamed.ContainingType, parentNamed.TypeArguments)
+            } else {
+                List[GTypeReference]()
+            }
+            for arg in ownArguments {
+                result.Add(arg)
+            }
+            return result
+        }
+
+        private func ComposeRoslynVariance(outer VarianceKind, inner VarianceKind) VarianceKind -> switch outer {
+            case VarianceKind.Out: inner
+            case VarianceKind.In: switch inner {
+                case VarianceKind.Out: VarianceKind.In
+                case VarianceKind.In: VarianceKind.Out
+                default: VarianceKind.None
+            }
+            default: VarianceKind.None
+        }
+
+        private func ConstraintMentionsCandidateParameter(
+            type ITypeSymbol?,
+            indexByParam Dictionary[ITypeParameterSymbol, int32]
+        ) bool {
+            if type == nil {
+                return false
+            }
+            if type is ITypeParameterSymbol tp {
+                return indexByParam.ContainsKey(tp.OriginalDefinition)
+            }
+            if type is IArrayTypeSymbol array {
+                return ConstraintMentionsCandidateParameter(array.ElementType, indexByParam)
+            }
+            if type is INamedTypeSymbol named {
+                for arg in FlatNamedTypeArguments(named) {
+                    if ConstraintMentionsCandidateParameter(arg, indexByParam) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        private func TryProjectActualTypeArgumentsOntoBound(
+            actual ITypeSymbol?,
+            boundDefinition INamedTypeSymbol
+        ) IReadOnlyList[ITypeSymbol]? {
+            if actual == nil {
+                return nil
+            }
+            if actual is IArrayTypeSymbol array &&
+                array.Rank == 1 &&
+                boundDefinition.TypeKind == TypeKind.Interface &&
+                boundDefinition.TypeArguments.Length == 1 &&
+                boundDefinition.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
+                (
+                boundDefinition.Name is "IEnumerable" or
+                    "IList" or
+                    "ICollection" or
+                    "IReadOnlyList" or
+                    "IReadOnlyCollection"
+            ) {
+                return List[ITypeSymbol]{array.ElementType}
+            }
+            if actual is INamedTypeSymbol named {
+                if boundDefinition.TypeKind == TypeKind.Interface {
+                    if SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, boundDefinition) {
+                        return FlatNamedTypeArguments(named)
+                    }
+                    for iface in named.AllInterfaces {
+                        if SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, boundDefinition) {
+                            return FlatNamedTypeArguments(iface)
+                        }
+                    }
+                } else {
+                    for var current INamedTypeSymbol? = named; current != nil; current = current?.BaseType {
+                        if SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, boundDefinition) {
+                            return FlatNamedTypeArguments(current)
+                        }
+                    }
+                }
+            }
+            return nil
+        }
+
+        private func ValidateConstructedConstraintBound(
+            bound ITypeSymbol,
+            actual ITypeSymbol?,
+            outerVariance VarianceKind,
+            indexByParam Dictionary[ITypeParameterSymbol, int32],
+            alreadyNullable[]bool,
+            canPromote[]bool
+        ) bool {
+            if actual == nil {
+                return false
+            }
+            if bound is ITypeParameterSymbol refTp {
+                if !indexByParam.TryGetValue(refTp.OriginalDefinition, out var refIdx) || !canPromote[refIdx] {
+                    return false
+                }
+                let actualNullable = if actual is ITypeParameterSymbol actualTp && indexByParam.TryGetValue(
+                    actualTp.OriginalDefinition,
+                    out var actualIdx
+                ) {
+                    alreadyNullable[actualIdx] || canPromote[actualIdx]
+                } else {
+                    actual.IsReferenceType &&
+                        actual.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                }
+                if !actualNullable && outerVariance != VarianceKind.Out {
+                    canPromote[refIdx] = false
+                    return true
+                }
+                return false
+            }
+            if bound is IArrayTypeSymbol boundArray &&
+                actual is IArrayTypeSymbol actualArray &&
+                boundArray.Rank == actualArray.Rank {
+                return ValidateConstructedConstraintBound(
+                    boundArray.ElementType,
+                    actualArray.ElementType,
+                    VarianceKind.None,
+                    indexByParam,
+                    alreadyNullable,
+                    canPromote
+                )
+            }
+            if bound is INamedTypeSymbol{IsGenericType: true} boundNamed &&
+                TryProjectActualTypeArgumentsOntoBound(actual, boundNamed.OriginalDefinition) is {} actualFlatArgs {
+                let boundFlatArgs = FlatNamedTypeArguments(boundNamed)
+                let boundFlatParams = FlatNamedTypeArguments(boundNamed.OriginalDefinition)
+                let isInterface = boundNamed.TypeKind == TypeKind.Interface || boundNamed.TypeKind == TypeKind.Delegate
+                let argCount = Math.Min(boundFlatArgs.Count, actualFlatArgs.Count)
+                var changed = false
+                for var k = 0; k < argCount; k++ {
+                    if !ConstraintMentionsCandidateParameter(boundFlatArgs[k], indexByParam) {
+                        continue
+                    }
+                    let slotVariance = if isInterface &&
+                        k < boundFlatParams.Count &&
+                        boundFlatParams[k] is ITypeParameterSymbol boundParam {
+                        boundParam.Variance
+                    } else {
+                        VarianceKind.None
+                    }
+                    changed |= ValidateConstructedConstraintBound(
+                        boundFlatArgs[k],
+                        actualFlatArgs[k],
+                        ComposeRoslynVariance(outerVariance, slotVariance),
+                        indexByParam,
+                        alreadyNullable,
+                        canPromote
+                    )
+                }
+                return changed
+            }
+            return false
         }
 
         private func AnonymousShapeKey(properties IReadOnlyList[IPropertySymbol]) string -> string.Join(

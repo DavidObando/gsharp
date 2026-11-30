@@ -4993,6 +4993,7 @@ partial class CSharpToGSharpTranslator {
                     let flatArgSymbols = FlatTypeArguments(namedSymbol)
                     let flatArgRefs = FlattenNamedTypeArgumentRefs(containingType, named.TypeArguments)
                     let candidateParams = List[ITypeParameterSymbol](flatParamSymbols.Count)
+                    let candidateArgs = List[ITypeSymbol](flatArgSymbols.Count)
                     let ownCandidateIndices = [named.TypeArguments.Count]int32
                     for var i = 0; i < ownCandidateIndices.Length; i++ {
                         ownCandidateIndices[i] = -1
@@ -5003,6 +5004,7 @@ partial class CSharpToGSharpTranslator {
                                 ownCandidateIndices[i - offset] = candidateParams.Count
                             }
                             candidateParams.Add(tp)
+                            candidateArgs.Add(flatArgSymbols[i])
                         }
                     }
                     let alreadyNullable = [candidateParams.Count]bool
@@ -5030,7 +5032,12 @@ partial class CSharpToGSharpTranslator {
                         }
                         candidateIndex++
                     }
-                    RefineDependentTypeParameterPromotions(candidateParams, alreadyNullable, canPromote)
+                    CSharpTypeMapper.RefineTypeParameterPromotions(
+                        candidateParams,
+                        candidateArgs,
+                        alreadyNullable,
+                        canPromote
+                    )
                     for var i = 0; i < named.TypeArguments.Count; i++ {
                         let allow = ownCandidateIndices[i] >= 0 && canPromote[ownCandidateIndices[i]]
                         let argument = PromoteNestedPosition(
@@ -5105,48 +5112,6 @@ partial class CSharpToGSharpTranslator {
                     current = arguments[index]
                 }
                 return true
-            }
-
-            private func RefineDependentTypeParameterPromotions(
-                parameters IReadOnlyList[ITypeParameterSymbol],
-                alreadyNullable[]bool,
-                canPromote[]bool
-            ) {
-                let indexByParam = Dictionary[ITypeParameterSymbol, int32](SymbolEqualityComparer.Default)
-                for var i = 0; i < parameters.Count; i++ {
-                    indexByParam[parameters[i].OriginalDefinition] = i
-                }
-                var refined = true
-                while refined {
-                    refined = false
-                    for var i = 0; i < parameters.Count; i++ {
-                        if !canPromote[i] {
-                            continue
-                        }
-                        let tp = parameters[i]
-                        let isSourceDeclared = tp.Locations.Any((location Location) -> location.IsInSource)
-                        for var c = 0; c < tp.ConstraintTypes.Length; c++ {
-                            if tp.ConstraintTypes[c] is not ITypeParameterSymbol boundTp {
-                                continue
-                            }
-                            if !isSourceDeclared &&
-                                c < tp.ConstraintNullableAnnotations.Length &&
-                                tp.ConstraintNullableAnnotations[c] == Microsoft
-                                .CodeAnalysis
-                                .NullableAnnotation
-                                .Annotated {
-                                continue
-                            }
-                            if indexByParam.TryGetValue(boundTp.OriginalDefinition, out var boundIndex) &&
-                                !canPromote[boundIndex] &&
-                                !alreadyNullable[boundIndex] {
-                                canPromote[i] = false
-                                refined = true
-                                break
-                            }
-                        }
-                    }
-                }
             }
 
             private func RefineMethodTypeArgumentBindings(
@@ -5225,7 +5190,7 @@ partial class CSharpToGSharpTranslator {
                         IsNonNullReferencePosition(arg, includeOblivious: true) &&
                         !NullableTypeArgumentViolatesTranslatedConstraints(tp, owner)
                 }
-                RefineDependentTypeParameterPromotions(parameters, alreadyNullable, canPromote)
+                CSharpTypeMapper.RefineTypeParameterPromotions(parameters, typeArguments, alreadyNullable, canPromote)
                 for var i = 0; i < parameters.Count; i++ {
                     if !canPromote[i] && bindings.TryGetValue(parameters[i], out var bound) {
                         bound.Nullable.Remove("")

@@ -9027,11 +9027,17 @@ internal shared class ObliviousNullabilityAnalyzer {
                     }
                     return
                 }
-                if contractType is ITypeParameterSymbol typeParameter {
-                    let definition = createdType.OriginalDefinition
-                    let paramIndex = definition.TypeParameters.IndexOf(typeParameter)
-                    if paramIndex >= 0 && paramIndex < createdType.TypeArguments.Length {
-                        let slotType = createdType.TypeArguments[paramIndex]
+                if contractType is ITypeParameterSymbol typeParameter &&
+                    typeParameter.ContainingType is {} declaringType &&
+                    TryGetEffectiveTypeParameterIndex(
+                    createdType,
+                    declaringType.OriginalDefinition,
+                    typeParameter.Ordinal,
+                    out var paramIndex
+                ) {
+                    let effectiveArguments = EffectiveTypeArguments(createdType)
+                    if paramIndex >= 0 && paramIndex < effectiveArguments.Count {
+                        let slotType = effectiveArguments[paramIndex]
                         if NestedTupleSlots(slotType).Count > 0 {
                             CollectDeclarationTupleFlow(
                                 target,

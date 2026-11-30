@@ -651,6 +651,14 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func MapInferredLocalDeclarationType(local ILocalSymbol, location Location) GTypeReference? {
+            if this
+                .state
+                .ManagedReferenceArrayNullable
+                .ManagedReferenceArrayProjectedLocalType
+                .TryGetValue(local, out var projectedLocalType) &&
+                projectedLocalType is INamedTypeSymbol {
+                return this.typeMapper.MapProjectedSignatureType(projectedLocalType, this.context, location)
+            }
             var mapped = this.GetDeconstructedTupleStorageType(local) ?? this.typeMapper.MapEventType(
                 local.Type,
                 this.context,
@@ -6992,8 +7000,12 @@ partial class CSharpToGSharpTranslator {
             // more than a nullable annotation, spell the upcast (`arm as T`).
             // Mirrors CoerceSwitchArmValue's reference rule for switch
             // arms; each arm is coerced independently.
+            let projectedResultType = if resultType?.IsReferenceType == true && resultType.TypeKind != TypeKind.Error {
+                this.GetManagedReferenceArrayProjectedExpressionType(conditional)
+            } else {
+                default(ITypeSymbol?)
+            }
             if resultType?.IsReferenceType == true && resultType.TypeKind != TypeKind.Error {
-                let projectedResultType = this.GetManagedReferenceArrayProjectedExpressionType(conditional)
                 let effectiveResultType = projectedResultType ?? resultType
                 let preserveProjectedNestedArrays = projectedResultType != nil
                 if trueType?.IsReferenceType == true &&
@@ -7027,14 +7039,15 @@ partial class CSharpToGSharpTranslator {
             // one. Restricted to reference-type results (a `Nullable<V>` value
             // result is handled by C#'s own lifting / numeric paths above).
             if CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(resultType) {
-                var mappedResult GTypeReference? = this.typeMapper.Map(
-                    resultType,
-                    this.context,
-                    conditional.GetLocation()
-                )
+                let nilArmResultType = projectedResultType ?? resultType!!
+                var mappedResult GTypeReference? = if projectedResultType != nil {
+                    this.typeMapper.MapProjectedSignatureType(nilArmResultType, this.context, conditional.GetLocation())
+                } else {
+                    this.typeMapper.Map(nilArmResultType, this.context, conditional.GetLocation())
+                }
                 let sinkPositions = this.SinkNullablePositions(conditional, resultType)
                 if sinkPositions.Count > 0 {
-                    mappedResult = PromoteNestedPositions(mappedResult, resultType, sinkPositions, "")
+                    mappedResult = PromoteNestedPositions(mappedResult, nilArmResultType, sinkPositions, "")
                 }
                 let nullableResult GTypeReference? = MakeNullable(mappedResult)
                 if !(whenTrue is DefaultValueExpression) && IsNullLiteral(conditional.WhenTrue) {

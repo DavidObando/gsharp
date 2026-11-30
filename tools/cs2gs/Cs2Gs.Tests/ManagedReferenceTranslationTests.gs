@@ -1815,6 +1815,55 @@ public class Probe {
     }
 
     @Fact
+    func ConditionalNullArmPreservesProjectedNestedArrayHierarchy() {
+        const source = `using Gsharp.Values;
+namespace ManagedArrayProjectedNestedHierarchyNullArm;
+public interface IProducer<out T> {
+    int Value { get; }
+}
+public sealed class Producer<T> : IProducer<T[][]> {
+    public int Value => 42;
+}
+public class Probe {
+    private static IProducer<T[][]> WrapInterface<T>(T[] source) =>
+        new Producer<T>();
+
+    public static int Run(bool flag) {
+        var source = new ManagedRef<int>[1];
+        var selected = flag ? WrapInterface(source) : null;
+        return selected == null ? 7 : selected.Value;
+    }
+}`
+        let references = List[MetadataReference](
+            CSharpProjectLoader.RuntimeReferences()
+        ){MetadataReference.CreateFromFile(typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location)}
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("ManagedArrayProjectedNestedHierarchyNullArm.cs", source)},
+            references
+        )
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Empty(context.Diagnostics)
+        Assert.Contains("default(IProducer[[][]managed[int32]?]?)", text, StringComparison.Ordinal)
+        let resultTrue = EmittedOracle.Evaluate(
+            text + "\nProbe.Run(true)",
+            []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
+        )
+        Assert.Empty(resultTrue.Diagnostics)
+        Assert.Null(resultTrue.UnhandledException)
+        Assert.Equal(42, resultTrue.Value)
+        let resultFalse = EmittedOracle.Evaluate(
+            text + "\nProbe.Run(false)",
+            []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
+        )
+        Assert.Empty(resultFalse.Diagnostics)
+        Assert.Null(resultFalse.UnhandledException)
+        Assert.Equal(7, resultFalse.Value)
+    }
+
+    @Fact
     func ManagedReferenceArrayProjectionRejectsArrayCovarianceErasure() {
         const source = `#nullable enable
 using Gsharp.Values;

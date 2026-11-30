@@ -1711,6 +1711,202 @@ public static class Use
 }`, []string{"class Holder[T class?]", "-> Holder[string?](value)", "return Holder[string?](p)"}, []string{"Run", "14"})
     }
 
+    /// PR #6265 round-7 review (PRRT_kwDOCzQNb869U0BN): a nested generic collection
+    /// initializer (`Outer<T>.Inner<U>` with `U = List<(string, int)>`) resolves `U`'s
+    /// enclosing-inclusive index (`1`, not local `0`) via `TryGetEffectiveTypeParameterIndex`
+    /// and `EffectiveTypeArguments`, recording tuple-leaf null evidence at `1.0.0`.
+    @Fact
+    func Nested_Generic_Collection_Initializer_Uses_Enclosing_Inclusive_Tuple_Slot_Index() {
+        this.Check("ReviewRound7NestedOuterInnerTuple", `#nullable disable
+using System.Collections;
+using System.Collections.Generic;
+using ObLib;
+
+public class Outer<T>
+{
+    public class Inner<U> : IEnumerable<U>
+    {
+        public readonly List<U> Items = new();
+        public void Add(U item) => Items.Add(item);
+        public IEnumerator<U> GetEnumerator() => Items.GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => Items.GetEnumerator();
+    }
+}
+
+public static class Use
+{
+    public static int Run(string p)
+    {
+        Outer<int>.Inner<List<(string, int)>> bag = new Outer<int>.Inner<List<(string, int)>>
+        {
+new List<(string, int)> { (null, 1), (p, 2) }
+        };
+        return (bag.Items[0][0].Item1 == null ? 10 : 0) + (bag.Items[0][1].Item1 ?? "").Length + bag.Items[0][1].Item2;
+    }
+}`, []string{
+                "Outer[int32].Inner[List[(string?, int32)]]",
+                "List[(string?, int32)]{ (nil, 1), (p, 2) }"
+            }, []string{"Run", "14"})
+    }
+
+    /// PR #6265 round-7 review (duck 168743df4): constructed generic constraints
+    /// (`where U : Base<T>?` with `Derived : Base<string>`) are validated against the
+    /// complete substituted candidate vector in both anonymous-shape normalization and
+    /// container/call promotions, suppressing `T -> string?` when `Derived` projects
+    /// invariant `Base<string>` while allowing `DerivedNullable : Base<string?>` and
+    /// covariant `IOutBase<out T>`.
+    @Fact
+    func Constructed_Generic_Constraint_Validates_Projected_Base_In_Candidate_Vector() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+namespace ConstructedBoundApi;
+
+public class Base<T> { }
+public class Derived : Base<string> { }
+public class DerivedNullable : Base<string?> { }
+public interface IOutBase<out T> { }
+public class DerivedOut : IOutBase<string> { }
+
+public class Holder<T, U>
+    where T : class?
+    where U : Base<T>?
+{
+    public T? Key;
+    public U? Value;
+}
+
+public class StrictHolder<T, U>
+    where T : class?
+    where U : Base<T>
+{
+    public T? Key;
+    public U? Value;
+}
+
+public class OutHolder<T, U>
+    where T : class?
+    where U : IOutBase<T>?
+{
+    public T? Key;
+    public U? Value;
+}
+
+public static class SiblingApi
+{
+    public static System.Collections.Generic.IEnumerable<T> View<T, U>(T value, U items)
+        where U : System.Collections.Generic.IList<T>
+        => new[] { value };
+
+    public static System.Collections.Generic.IEnumerable<T> ViewNested<T, U>(T value, U items)
+        where U : System.Collections.Generic.IEnumerable<System.Collections.Generic.IList<T>>
+        => new[] { value };
+}
+`
+        let producerPath = Path.Combine(this.directory, "ConstructedBoundApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "ConstructedBoundApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable disable
+using System.Collections.Generic;
+using System.Linq;
+using ConstructedBoundApi;
+
+public static class Use
+{
+#nullable enable
+    static IEnumerable<string?> RunView(string value, List<string> items) =>
+        SiblingApi.View<string, List<string>>(value, items);
+
+    static IEnumerable<string?> RunViewNested(string value, List<List<string>> items) =>
+        SiblingApi.ViewNested<string, List<List<string>>>(value, items);
+
+    static IEnumerable<string?> RunViewNullable(string value, List<string?> items) =>
+        SiblingApi.View<string, List<string?>>(value, items);
+#nullable disable
+
+    public static int Run(string p)
+    {
+        var d = new Derived();
+        var dn = new DerivedNullable();
+        var dout = new DerivedOut();
+        var shape = new
+        {
+Item = new Holder<string, Derived> { Key = p, Value = d },
+Strict = new StrictHolder<string, Derived> { Key = p, Value = d },
+NullableBase = new Holder<string, DerivedNullable> { Key = p, Value = dn },
+OutItem = new OutHolder<string, DerivedOut> { Key = p, Value = dout }
+        };
+        var items = new List<string> { p };
+        var nestedItems = new List<List<string>> { items };
+        var nullableItems = new List<string?> { p, null };
+        var v1 = RunView(p, items).First();
+        var v2 = RunViewNested(p, nestedItems).First();
+        var v3 = RunViewNullable(p, nullableItems).First();
+        int same = (object.ReferenceEquals(shape.Item.Value, d) ? 1 : 0)
++ (object.ReferenceEquals(shape.Strict.Value, d) ? 1 : 0)
++ (object.ReferenceEquals(shape.NullableBase.Value, dn) ? 1 : 0)
++ (object.ReferenceEquals(shape.OutItem.Value, dout) ? 1 : 0)
++ (object.ReferenceEquals(v1, p) ? 1 : 0)
++ (object.ReferenceEquals(v2, p) ? 1 : 0)
++ (object.ReferenceEquals(v3, p) ? 1 : 0);
+        return same * 10 + shape.Item.Key.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseConstructedBoundCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseConstructedBoundCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("Holder[string, Derived?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Holder[string?, Derived?]", printed, StringComparison.Ordinal)
+        Assert.Contains("StrictHolder[string, Derived]", printed, StringComparison.Ordinal)
+        Assert.Contains("Holder[string?, DerivedNullable?]", printed, StringComparison.Ordinal)
+        Assert.Contains("OutHolder[string?, DerivedOut?]", printed, StringComparison.Ordinal)
+        Assert.Contains("SiblingApi.View[string, List[string]](value, items)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("SiblingApi.View[string?, List[string]]", printed, StringComparison.Ordinal)
+        Assert.Contains(
+            "SiblingApi.ViewNested[string, List[List[string]]](value, items)",
+            printed,
+            StringComparison.Ordinal
+        )
+        Assert.DoesNotContain("SiblingApi.ViewNested[string?, List[List[string]]]", printed, StringComparison.Ordinal)
+        Assert.Contains("SiblingApi.View[string?, List[string?]](value, items)", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseConstructedBoundGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("72", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
     /// Issue #5567: a coalesce whose right operand is a platform-typed element
     /// read (`Node.Holes(p)[1] ?? Node.Lines(p)[0]`, nested jagged or generic
     /// collection indexer reads) is already typed non-null by `gsc`, so cs2gs
