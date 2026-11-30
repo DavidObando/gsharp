@@ -91,6 +91,91 @@ open class ProcessRunnerTests {
         Assert.Equal("current-package", result.Stdout)
     }
 
+    @Fact
+    func Run_InheritedSdkEnvironmentPolicy_StripsSdkPathsAndDowngradesLatestMajor() {
+        let sdkVars = []string{
+            "MSBuildSDKsPath",
+            "MSBUILD_EXE_PATH",
+            "MSBuildExtensionsPath",
+            "MSBuildExtensionsPath32",
+            "MSBuildExtensionsPath64",
+            "MSBuildUserExtensionsPath",
+            "DOTNET_MSBUILD_SDK_RESOLVER_SDKS_DIR",
+            "DOTNET_MSBUILD_SDK_RESOLVER_SDKS_VER",
+            "DOTNET_MSBUILD_SDK_RESOLVER_CLI_DIR"
+        }
+        let saved = Dictionary[string, string?](StringComparer.Ordinal)
+        for name in sdkVars {
+            saved[name] = Environment.GetEnvironmentVariable(name)
+        }
+        saved["DOTNET_ROLL_FORWARD"] = Environment.GetEnvironmentVariable("DOTNET_ROLL_FORWARD")
+        try {
+            for name in sdkVars {
+                Environment.SetEnvironmentVariable(name, "/fake/" + name)
+            }
+            Environment.SetEnvironmentVariable("DOTNET_ROLL_FORWARD", "LatestMajor")
+            let result = ProcessRunner.Run(
+                "/bin/sh",
+                []string{
+                    "-c",
+                    "printf 'MSBuildSDKsPath=%s\\n' \"$${MSBuildSDKsPath:-<unset>}\"; " +
+                        "printf 'MSBUILD_EXE_PATH=%s\\n' \"$${MSBUILD_EXE_PATH:-<unset>}\"; " +
+                        "printf 'MSBuildExtensionsPath=%s\\n' \"$${MSBuildExtensionsPath:-<unset>}\"; " +
+                        "printf 'MSBuildExtensionsPath32=%s\\n' \"$${MSBuildExtensionsPath32:-<unset>}\"; " +
+                        "printf 'MSBuildExtensionsPath64=%s\\n' \"$${MSBuildExtensionsPath64:-<unset>}\"; " +
+                        "printf 'MSBuildUserExtensionsPath=%s\\n' \"$${MSBuildUserExtensionsPath:-<unset>}\"; " +
+                        "printf 'DOTNET_MSBUILD_SDK_RESOLVER_SDKS_DIR=%s\\n' \"$${DOTNET_MSBUILD_SDK_RESOLVER_SDKS_DIR:-<unset>}\"; " +
+                        "printf 'DOTNET_MSBUILD_SDK_RESOLVER_SDKS_VER=%s\\n' \"$${DOTNET_MSBUILD_SDK_RESOLVER_SDKS_VER:-<unset>}\"; " +
+                        "printf 'DOTNET_MSBUILD_SDK_RESOLVER_CLI_DIR=%s\\n' \"$${DOTNET_MSBUILD_SDK_RESOLVER_CLI_DIR:-<unset>}\"; " +
+                        "printf 'DOTNET_ROLL_FORWARD=%s\\n' \"$${DOTNET_ROLL_FORWARD:-<unset>}\""
+                },
+                timeout: TimeSpan.FromSeconds(10)
+            )
+            Assert.Equal(0, result.ExitCode)
+            let lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+            for name in sdkVars {
+                Assert.Contains(name + "=<unset>", lines)
+            }
+            Assert.Contains("DOTNET_ROLL_FORWARD=Major", lines)
+        } finally {
+            for (name, previous) in saved {
+                Environment.SetEnvironmentVariable(name, previous)
+            }
+        }
+    }
+
+    @Fact
+    func Run_InheritedSdkEnvironmentPolicy_RespectsExplicitCallerOverridesAndRemovals() {
+        let previousSdkPath = Environment.GetEnvironmentVariable("MSBuildSDKsPath")
+        let previousRollForward = Environment.GetEnvironmentVariable("DOTNET_ROLL_FORWARD")
+        try {
+            Environment.SetEnvironmentVariable("MSBuildSDKsPath", "/fake/inherited-sdks")
+            Environment.SetEnvironmentVariable("DOTNET_ROLL_FORWARD", "LatestMajor")
+            let overridden = ProcessRunner.Run(
+                "/bin/sh",
+                []string{"-c", "printf '%s|%s' \"$${MSBuildSDKsPath:-<unset>}\" \"$${DOTNET_ROLL_FORWARD:-<unset>}\""},
+                timeout: TimeSpan.FromSeconds(10),
+                environment: Dictionary[string, string]{
+                    ["MSBuildSDKsPath"] = "/custom/caller-sdks",
+                    ["DOTNET_ROLL_FORWARD"] = "LatestMajor"
+                }
+            )
+            Assert.Equal(0, overridden.ExitCode)
+            Assert.Equal("/custom/caller-sdks|LatestMajor", overridden.Stdout)
+            let removed = ProcessRunner.RunWithRemovedEnvironment(
+                "/bin/sh",
+                []string{"-c", "printf '%s' \"$${DOTNET_ROLL_FORWARD:-<unset>}\""},
+                []string{"DOTNET_ROLL_FORWARD"},
+                timeout: TimeSpan.FromSeconds(10)
+            )
+            Assert.Equal(0, removed.ExitCode)
+            Assert.Equal("<unset>", removed.Stdout)
+        } finally {
+            Environment.SetEnvironmentVariable("MSBuildSDKsPath", previousSdkPath)
+            Environment.SetEnvironmentVariable("DOTNET_ROLL_FORWARD", previousRollForward)
+        }
+    }
+
     /// Stage 4 (and every other stage) must never let a child inherit our
     /// console's stdin: `cat` with no input reads until EOF, so it only
     /// exits immediately if stdin was redirected and closed rather than
