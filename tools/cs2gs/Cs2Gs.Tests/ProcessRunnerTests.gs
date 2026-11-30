@@ -92,7 +92,7 @@ open class ProcessRunnerTests {
     }
 
     @Fact
-    func Run_InheritedSdkEnvironmentPolicy_StripsSdkPathsAndDowngradesLatestMajor() {
+    func Run_InheritedSdkEnvironmentPolicy_StripsSdkPathsAndPreservesRollForward() {
         let sdkVars = []string{
             "MSBuildSDKsPath",
             "MSBUILD_EXE_PATH",
@@ -136,7 +136,7 @@ open class ProcessRunnerTests {
             for name in sdkVars {
                 Assert.Contains(name + "=<unset>", lines)
             }
-            Assert.Contains("DOTNET_ROLL_FORWARD=Major", lines)
+            Assert.Contains("DOTNET_ROLL_FORWARD=LatestMajor", lines)
         } finally {
             for (name, previous) in saved {
                 Environment.SetEnvironmentVariable(name, previous)
