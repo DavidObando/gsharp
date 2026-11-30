@@ -5135,7 +5135,8 @@ partial class Binder {
         nestedName string,
         @NotNullWhen(true) out nestedType Type?,
         @NotNullWhen(true) out declaringContainer Type?
-    ) bool -> $scope.References!!.TryResolveNestedType(
+    ) bool -> $scope
+        .TryResolveNestedClrType(
         containingType,
         nestedName,
         out nestedType,
@@ -5167,7 +5168,7 @@ partial class Binder {
         if outerClrType == nil {
             return false
         }
-        let parent = WalkNestedSegments(outerClrType, segmentTexts, outerLen, segmentTexts.Length - 1, 0, out _)
+        let parent = WalkNestedSegments(outerClrType, segmentTexts, outerLen, segmentTexts.Length - 1, 0, out _, out _)
         if parent == nil {
             return false
         }
@@ -5224,6 +5225,17 @@ partial class Binder {
                 }
                 let ownArity = candidate.GetGenericArguments().Length - enclosingArity
                 if ownArity > 0 && ownArity != excludedArity {
+                    let _ = $scope.TryLookupNestedTypeAliasInHierarchy(
+                        container,
+                        nestedName,
+                        ownArity,
+                        out _,
+                        out _,
+                        out var blockedByHiding
+                    )
+                    if blockedByHiding {
+                        continue
+                    }
                     expectedArity = ownArity
                     return true
                 }
@@ -5329,12 +5341,12 @@ partial class Binder {
                     segmentTexts[i],
                     requestedArity,
                     out nested,
-                    out resolvedOwner
+                    out resolvedOwner,
+                    out var blockedByHiding
                 ) {
-                    if previousDefinition is StructSymbol prevStruct && TypeMemberModel.GetNearestImportedBase(
-                        prevStruct
-                    )
-                        ?.ClrType is {} importedBaseClr {
+                    if !blockedByHiding &&
+                        previousDefinition is StructSymbol prevStruct &&
+                        TypeMemberModel.GetNearestImportedBase(prevStruct)?.ClrType is {} importedBaseClr {
                         let metaName = if requestedArity > 0 {
                             segmentTexts[i] + "`" + requestedArity.ToString()
                         } else {
@@ -5801,6 +5813,7 @@ partial class Binder {
                 outerLen,
                 totalSegments,
                 targetArity,
+                out var walkedParentContainer,
                 out var walkedDeclaringContainer
             )
             if walked != nil {
@@ -5823,6 +5836,7 @@ partial class Binder {
                         targetArity,
                         segmentTexts,
                         outerLen,
+                        walkedParentContainer,
                         walkedDeclaringContainer
                     )
                 }
@@ -5999,13 +6013,16 @@ partial class Binder {
         start int32,
         end int32,
         targetArity int32,
+        out lastParentContainer Type?,
         out lastDeclaringContainer Type?
     ) Type? {
+        lastParentContainer = nil
         lastDeclaringContainer = nil
         var current = container
         for var i = start; i < end; i++ {
             let name = segmentTexts[i]
             let isLast = i == end - 1
+            let parentBeforeStep = current
             var next Type? = nil
             var declaring Type? = nil
             if isLast && targetArity > 0 {
@@ -6033,6 +6050,7 @@ partial class Binder {
                 }
             }
             current = next
+            lastParentContainer = parentBeforeStep
             lastDeclaringContainer = declaring
         }
         return current
@@ -6050,19 +6068,47 @@ partial class Binder {
         targetArity int32,
         segmentTexts[]string,
         outerLen int32,
+        parentContainer Type? = nil,
         declaringContainer Type? = nil
     ) TypeSymbol? {
-        let enclosingClrArgs = if declaringContainer != nil && declaringContainer.IsConstructedGenericType {
-            declaringContainer.GetGenericArguments()
-        } else {
-            Array.Empty[Type]()
+        var enclosingClrArgs = Array.Empty[Type]()
+        var enclosingSymbolicArgs = ImmutableArray[TypeSymbol].Empty
+        var enclosingHasSymbolic = false
+        if declaringContainer != nil && declaringContainer.IsConstructedGenericType {
+            MemberLookup.TryGetEffectiveClrNestedEnclosingArguments(
+                parentContainer ?? declaringContainer,
+                outerReceiver: nil,
+                declaringContainer,
+                out enclosingSymbolicArgs,
+                out enclosingHasSymbolic
+            )
+            let projectedClr = [enclosingSymbolicArgs.Length]Type
+            for var k = 0; k < enclosingSymbolicArgs.Length; k++ {
+                projectedClr[k] = ProjectGenericArgument(
+                    enclosingSymbolicArgs[k],
+                    typeof(object),
+                    &enclosingHasSymbolic
+                )
+            }
+            enclosingClrArgs = projectedClr
         }
         if targetArity == 0 {
             if clrType.IsGenericTypeDefinition && enclosingClrArgs.Length > 0 && clrType.GetGenericArguments()
                 .Length == enclosingClrArgs
                 .Length {
                 try {
-                    return ResolveClrTypeClauseSymbol(clrType.MakeGenericType(enclosingClrArgs))
+                    let closedPlain = clrType.MakeGenericType(enclosingClrArgs)
+                    if enclosingHasSymbolic || clrType.FullName?.StartsWith(
+                        "System.Tuple`",
+                        StringComparison.Ordinal
+                    ) == true ||
+                        NativeSliceTypes.IsDefinition(closedPlain, out _) || ManagedReferenceTypes.IsDefinition(
+                        closedPlain,
+                        out _
+                    ) {
+                        return ImportedTypeSymbol.GetConstructed(closedPlain, clrType, enclosingSymbolicArgs)
+                    }
+                    return ResolveClrTypeClauseSymbol(closedPlain)
                 } catch (ArgumentException) {
                     return nil
                 }
@@ -6103,12 +6149,10 @@ partial class Binder {
         let totalArity = enclosingClrArgs.Length + targetArity
         let clrArgs = [totalArity]Type
         let symbolicArgs = ImmutableArray.CreateBuilder[TypeSymbol](totalArity)
-        var hasSymbolicArg = false
+        var hasSymbolicArg = enclosingHasSymbolic
         for var i = 0; i < enclosingClrArgs.Length; i++ {
             clrArgs[i] = enclosingClrArgs[i]
-            symbolicArgs.Add(
-                TypeSymbol.FromClrTypeWithoutNullability(enclosingClrArgs[i], NullabilityFreeReason.TypeStructure)
-            )
+            symbolicArgs.Add(enclosingSymbolicArgs[i])
         }
         var anyArgFailed = false
         for var i = 0; i < targetArity; i++ {
@@ -6398,40 +6442,24 @@ partial class Binder {
                 }
                 return nil
             }
-            var enclosingClrArgs = if declaringContainer.IsConstructedGenericType {
-                declaringContainer.GetGenericArguments()
-            } else {
-                Array.Empty[Type]()
-            }
-            var enclosingSymbolicArgs = ImmutableArray[TypeSymbol].Empty
-            var enclosingHasSymbolic = false
-            if enclosingClrArgs.Length > 0 {
-                if currentSymbolic != nil && MemberLookup.TryGetSymbolicDeclaringContext(
-                    currentSymbolic,
-                    declaringContainer,
-                    out _,
-                    out var projectedBaseArgs
-                ) &&
-                    projectedBaseArgs.Length == enclosingClrArgs.Length {
-                    enclosingSymbolicArgs = projectedBaseArgs
-                    let projectedClr = [enclosingClrArgs.Length]Type
-                    for var k = 0; k < projectedBaseArgs.Length; k++ {
-                        projectedClr[k] = ProjectGenericArgument(
-                            projectedBaseArgs[k],
-                            typeof(object),
-                            &enclosingHasSymbolic
-                        )
-                    }
-                    enclosingClrArgs = projectedClr
-                } else {
-                    let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol](enclosingClrArgs.Length)
-                    for arg in enclosingClrArgs {
-                        symBuilder.Add(
-                            TypeSymbol.FromClrTypeWithoutNullability(arg, NullabilityFreeReason.TypeStructure)
-                        )
-                    }
-                    enclosingSymbolicArgs = symBuilder.MoveToImmutable()
+            var enclosingClrArgs = Array.Empty[Type]()
+            MemberLookup.TryGetEffectiveClrNestedEnclosingArguments(
+                currentClr,
+                currentSymbolic,
+                declaringContainer,
+                out var enclosingSymbolicArgs,
+                out var enclosingHasSymbolic
+            )
+            if !enclosingSymbolicArgs.IsDefaultOrEmpty {
+                let projectedClr = [enclosingSymbolicArgs.Length]Type
+                for var k = 0; k < enclosingSymbolicArgs.Length; k++ {
+                    projectedClr[k] = ProjectGenericArgument(
+                        enclosingSymbolicArgs[k],
+                        typeof(object),
+                        &enclosingHasSymbolic
+                    )
                 }
+                enclosingClrArgs = projectedClr
             }
             let expectedTotal = if nestedDef.IsGenericTypeDefinition {
                 nestedDef.GetGenericArguments().Length

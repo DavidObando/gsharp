@@ -2083,7 +2083,8 @@ internal partial class ExpressionBinder {
         classSymbol ImportedClassSymbol,
         leftPart ExpressionSyntax,
         @NotNullWhen(true) out nestedClassSymbol ImportedClassSymbol?,
-        out failureHandled bool
+        out failureHandled bool,
+        isArityBlockedBySource((string, int32) -> bool)? = nil
     ) bool {
         nestedClassSymbol = nil
         failureHandled = false
@@ -2148,7 +2149,18 @@ internal partial class ExpressionBinder {
                 out var nestedGenericType,
                 out var declaringContainer
             ) {
-                if TryFindNestedClrTypeExpectedArity(classSymbol, genericName, genericArity, out var expectedArity) {
+                let isArityBlocked((int32) -> bool)? = if isArityBlockedBySource != nil {
+                    (candidateArity int32) -> isArityBlockedBySource(genericName, candidateArity)
+                } else {
+                    default(((int32) -> bool)?)
+                }
+                if TryFindNestedClrTypeExpectedArity(
+                    classSymbol,
+                    genericName,
+                    genericArity,
+                    out var expectedArity,
+                    isArityBlocked
+                ) {
                     BindTypeArgumentsForRejectionRecovery(leftPart)
                     if expectedArity == 0 {
                         Diagnostics.ReportTypeNotGeneric(genericIdentifier.Location, genericName)

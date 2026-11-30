@@ -682,12 +682,19 @@ class ReferenceResolver : IDisposable {
         nestedName string,
         @NotNullWhen(true) out nestedType Type?,
         @NotNullWhen(true) out declaringContainer Type?,
-        canAccessProtected((Type) -> bool)? = nil
+        canAccessProtected((Type) -> bool)? = nil,
+        consumerAssemblyName string? = nil,
+        hasExplicitConsumerAssemblyName bool = false
     ) bool {
         nestedType = nil
         declaringContainer = nil
         if containingType == nil || string.IsNullOrEmpty(nestedName) {
             return false
+        }
+        let effectiveConsumer = if hasExplicitConsumerAssemblyName {
+            consumerAssemblyName
+        } else {
+            consumerAssemblyName ?? CurrentAssemblyName
         }
         try {
             var current Type? = containingType
@@ -702,7 +709,7 @@ class ReferenceResolver : IDisposable {
                     let hasFamilyAccess = canAccessProtected != nil && canAccessProtected(current)
                     if ClrMemberVisibility.IsNestedTypeVisible(
                         candidate,
-                        CanAccessInternalMembers(candidate.Assembly),
+                        CanAccessInternalMembers(candidate.Assembly, effectiveConsumer),
                         hasFamilyAccess
                     ) {
                         nestedType = candidate

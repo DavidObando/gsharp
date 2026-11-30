@@ -772,6 +772,281 @@ func RejectUnrelatedAndWrongArity() {
         Assert.Equal("ProtectedInner", protectedInner.Name)
     }
 
+    @Fact
+    func PrivateSourceMid_BlocksInheritedClrGenericAcrossAllPositions() {
+        let librarySource = `namespace Issue6289BlockedClrLib
+{
+    public class ClrRoot
+    {
+        public class Item<T>
+        {
+            public Item() { }
+            public static int Make() => 1;
+        }
+        public struct Pt<T>
+        {
+            public T X;
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+        let source = `package App
+import Issue6289BlockedClrLib
+
+open class Mid : ClrRoot {
+    private class Item[T] {
+        init() {}
+    }
+    private struct Pt[T] {
+        var X T
+    }
+}
+
+class Leaf : Mid {
+    class Item {
+        init() {}
+        shared {
+            func Make() int32 -> 2
+        }
+    }
+    struct Pt {
+        var X int32
+    }
+}
+
+func F() {
+    var t Leaf.Item[int32]? = nil
+    let c = Leaf.Item[int32]()
+    let m = Leaf.Item[int32].Make()
+    let p = Leaf.Pt[int32]{X: 1}
+    var t2 Leaf.Item[int32, int32]? = nil
+    let c2 = Leaf.Item[int32, int32]()
+}
+`
+        let errors = ErrorsOfWithResolver(source, resolver)
+        Assert.Equal(6, errors.Length)
+        Assert.Equal("GS0149", errors[0].Id)
+        Assert.Equal("GS0643", errors[1].Id)
+        Assert.Equal("GS0149", errors[2].Id)
+        Assert.Equal("GS0643", errors[3].Id)
+        Assert.Equal("GS0149", errors[4].Id)
+        Assert.Equal("GS0643", errors[5].Id)
+    }
+
+    @Fact
+    func NearerSourceStaticMethod_WinsOverInheritedClrNestedConstructor() {
+        let librarySource = `namespace Issue6289StaticMethodLib
+{
+    public class ClrRoot
+    {
+        public class Item
+        {
+            public Item() { }
+        }
+        public class Item<T>
+        {
+            public Item() { }
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+        let validSource = `package App
+import Issue6289StaticMethodLib
+
+class Derived : ClrRoot {
+    shared {
+        func Item() int32 -> 42
+    }
+}
+
+func F() {
+    let n int32 = Derived.Item()
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(validSource, resolver))
+
+        let badArgsSource = `package App
+import Issue6289StaticMethodLib
+
+class Derived : ClrRoot {
+    shared {
+        func Item() int32 -> 42
+    }
+}
+
+func F() {
+    let n = Derived.Item[int32]()
+}
+`
+        let err = Assert.Single(ErrorsOfWithResolver(badArgsSource, resolver))
+        Assert.Equal("GS0643", err.Id)
+    }
+
+    @Fact
+    func InheritedClrNonGenericStruct_WinsOverSourceGenericStructForUnannotatedLiteral() {
+        let librarySource = `namespace Issue6289StructArity0Lib
+{
+    public class ClrRoot
+    {
+        public struct Pt
+        {
+            public int X;
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+        let source = `package App
+import Issue6289StructArity0Lib
+
+class Derived : ClrRoot {
+    struct Pt[T] {
+        var Y T
+    }
+}
+
+func F() {
+    let p = Derived.Pt{X: 1}
+    let x int32 = p.X
+    let g = Derived.Pt[string]{Y: "ok"}
+    let y string = g.Y
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(source, resolver))
+    }
+
+    @Fact
+    func InheritedClrNullableGenericBaseArguments_PreserveNullabilityAcrossAllPositions() {
+        let librarySource = `#nullable enable
+namespace Issue6289NullBaseLib
+{
+    public class NullBase<T>
+    {
+        public class Item<U>
+        {
+            public T Value;
+            public Item(T value) { Value = value; }
+            public static T DefaultValue() => default!;
+        }
+        public struct Pt<U>
+        {
+            public T Value;
+        }
+        public class Plain
+        {
+            public T Value;
+            public Plain(T value) { Value = value; }
+            public static T DefaultValue() => default!;
+        }
+    }
+
+    public class NullDerived : NullBase<string?> { }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let validSource = `package App
+import Issue6289NullBaseLib
+
+func CheckValid(a NullDerived.Item[int32], b NullDerived.Plain) {
+    let ok1 string? = NullDerived.Item[int32](nil).Value
+    let ok2 string? = Issue6289NullBaseLib.NullDerived.Item[int32](nil).Value
+    let ok3 string? = a.Value
+    let ok4 string? = b.Value
+    let ok5 string? = NullDerived.Item[int32].DefaultValue()
+    let ok6 string? = Issue6289NullBaseLib.NullDerived.Item[int32].DefaultValue()
+    let ok7 string? = NullDerived.Plain.DefaultValue()
+    let ok8 string? = NullDerived.Pt[int32]{Value: nil}.Value
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(validSource, resolver))
+
+        let invalidSource = `package App
+import Issue6289NullBaseLib
+
+func CheckInvalid(a NullDerived.Item[int32], b NullDerived.Plain) {
+    let s1 string = NullDerived.Item[int32](nil).Value
+    let s2 string = Issue6289NullBaseLib.NullDerived.Item[int32](nil).Value
+    let s3 string = a.Value
+    let s4 string = b.Value
+    let s5 string = NullDerived.Item[int32].DefaultValue()
+    let s6 string = Issue6289NullBaseLib.NullDerived.Item[int32].DefaultValue()
+    let s7 string = NullDerived.Plain.DefaultValue()
+    let s8 string = NullDerived.Pt[int32]{Value: nil}.Value
+}
+`
+        let errors = ErrorsOfWithResolver(invalidSource, resolver)
+        Assert.Equal(8, errors.Length)
+        Assert.All(errors, (e Diagnostic) -> Assert.Equal("GS0155", e.Id))
+    }
+
+    @Fact
+    func SharedReferenceResolverNestedVisibility_UsesCompilationConsumerAssemblyName() {
+        let librarySource = `[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FriendComp")]
+
+namespace Issue6289SharedResolverLib
+{
+    public class BaseVis
+    {
+        internal class InternalItem<T>
+        {
+            public InternalItem() { }
+        }
+        protected internal class ProtIntItem<T>
+        {
+            public ProtIntItem() { }
+        }
+        private protected class PrivProtItem<T>
+        {
+            public PrivProtItem() { }
+        }
+    }
+
+    public class DerivedVis : BaseVis
+    {
+        public class InternalItem { public InternalItem() { } }
+        public class ProtIntItem { public ProtIntItem() { } }
+        public class PrivProtItem { public PrivProtItem() { } }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        let probeSource = `package App
+import Issue6289SharedResolverLib
+
+class SubVis : DerivedVis {
+    func Check() {
+        let a = DerivedVis.InternalItem[int32]()
+        let b = DerivedVis.ProtIntItem[int32]()
+        let c = DerivedVis.PrivProtItem[int32]()
+        var ta DerivedVis.InternalItem[int32]? = a
+        var tb DerivedVis.ProtIntItem[int32]? = b
+        var tc DerivedVis.PrivProtItem[int32]? = c
+    }
+}
+`
+        // Resolver defaults to FriendComp, but compilation is StrangerComp -> must NOT inherit friend access.
+        using let friendNamedResolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+        friendNamedResolver.CurrentAssemblyName = "FriendComp"
+        let strangerErrors = ErrorsOfWithResolver(probeSource, friendNamedResolver, assemblyName: "StrangerComp")
+        Assert.Equal(4, strangerErrors.Length)
+        Assert.Equal("GS0643", strangerErrors[0].Id)
+        Assert.Equal("GS0643", strangerErrors[1].Id)
+        Assert.Equal("GS0149", strangerErrors[2].Id)
+        Assert.Equal("GS0149", strangerErrors[3].Id)
+
+        // Resolver defaults to StrangerComp, but compilation is FriendComp -> MUST get friend access.
+        using let strangerNamedResolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+        strangerNamedResolver.CurrentAssemblyName = "StrangerComp"
+        Assert.Empty(ErrorsOfWithResolver(probeSource, strangerNamedResolver, assemblyName: "FriendComp"))
+    }
+
     // ── Issue #6280: non-generic nested type clauses report GS0149 ─────────
 
     @Theory
@@ -1128,9 +1403,18 @@ func F() {
                 .ToArray()
         }
 
-        private func ErrorsOfWithResolver(source string, resolver ReferenceResolver)[]Diagnostic {
+        private func ErrorsOfWithResolver(
+            source string,
+            resolver ReferenceResolver,
+            assemblyName string? = nil
+        )[]Diagnostic {
             let tree = SyntaxTree.Parse(SourceText.From(source, "issue6289_ref.gs"))
-            return Compilation(resolver, tree)
+            let compilation = if assemblyName != nil {
+                Compilation(resolver, tree){AssemblyName = assemblyName}
+            } else {
+                Compilation(resolver, tree)
+            }
+            return compilation
                 .GetDiagnostics()
                 .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
                 .ToArray()

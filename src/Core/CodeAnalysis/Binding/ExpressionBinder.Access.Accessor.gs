@@ -1865,15 +1865,17 @@ internal partial class ExpressionBinder {
                     }
                     var closeArgs = segmentTypeArgs
                     if declaringContainer != nil && declaringContainer.IsConstructedGenericType {
-                        let baseClrArgs = declaringContainer.GetGenericArguments()
-                        let combined = ImmutableArray.CreateBuilder[TypeSymbol](
-                            baseClrArgs.Length + segmentTypeArgs.Length
+                        MemberLookup.TryGetEffectiveClrNestedEnclosingArguments(
+                            currentContainerClrType ?? declaringContainer,
+                            outerReceiver: nil,
+                            declaringContainer,
+                            out var baseSymbolicArgs,
+                            out _
                         )
-                        for baseArg in baseClrArgs {
-                            combined.Add(
-                                TypeSymbol.FromClrTypeWithoutNullability(baseArg, NullabilityFreeReason.TypeStructure)
-                            )
-                        }
+                        let combined = ImmutableArray.CreateBuilder[TypeSymbol](
+                            baseSymbolicArgs.Length + segmentTypeArgs.Length
+                        )
+                        combined.AddRange(baseSymbolicArgs)
                         combined.AddRange(segmentTypeArgs)
                         closeArgs = combined.MoveToImmutable()
                     }
@@ -2401,6 +2403,11 @@ internal partial class ExpressionBinder {
         return result
     }
 
+    private func IsSourceNestedArityBlocked(container TypeSymbol, name string, arity int32) bool {
+        let _ = $scope.TryLookupNestedTypeAliasInHierarchy(container, name, arity, out _, out _, out var blocked)
+        return blocked
+    }
+
     private func BindUserTypeStaticAccessorStepCore(
         structSym StructSymbol,
         rightPart ExpressionSyntax
@@ -2415,6 +2422,7 @@ internal partial class ExpressionBinder {
                     out var innerEnum,
                     out var innerInterface,
                     out var nestedFailureHandled,
+                    out var nestedBlockedByHiding,
                     exactArityOnly: importedBaseType?.ClrType != nil
                 ) {
                     if innerEnum != nil {
@@ -2433,27 +2441,33 @@ internal partial class ExpressionBinder {
                     return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
                 }
                 if importedBaseType?.ClrType is Type importedBase {
-                    let importedBaseSymbol = CreateInheritedImportedClassSymbol(importedBaseType, nested.LeftPart)
-                    if TryResolveNestedTypeFromAccessorLeft(
-                        importedBaseSymbol,
-                        nested.LeftPart,
-                        out var importedNested,
-                        out var importedNestedFailureHandled
-                    ) {
-                        importedNested = CloseImportedNestedType(
-                            importedBase,
-                            importedNested,
+                    if !nestedBlockedByHiding {
+                        let importedBaseSymbol = CreateInheritedImportedClassSymbol(importedBaseType, nested.LeftPart)
+                        if TryResolveNestedTypeFromAccessorLeft(
+                            importedBaseSymbol,
                             nested.LeftPart,
-                            importedBaseSymbol.SymbolicReceiver,
-                            importedBaseSymbol.ConstructedReceiver
-                        )
-                        return BindAccessorStep(receiver: nil, importedNested, nested.RightPart)
+                            out var importedNested,
+                            out var importedNestedFailureHandled,
+                            isArityBlockedBySource: (
+                                nestedName string,
+                                candidateArity int32
+                            ) -> IsSourceNestedArityBlocked(structSym, nestedName, candidateArity)
+                        ) {
+                            importedNested = CloseImportedNestedType(
+                                importedBase,
+                                importedNested,
+                                nested.LeftPart,
+                                importedBaseSymbol.SymbolicReceiver,
+                                importedBaseSymbol.ConstructedReceiver
+                            )
+                            return BindAccessorStep(receiver: nil, importedNested, nested.RightPart)
+                        }
+                        if importedNestedFailureHandled {
+                            return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
+                        }
                     }
-                    if importedNestedFailureHandled {
-                        return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
-                    }
-                    // No matching imported CLR nested type: re-run source lookup with full
-                    // fallback and wrong-arity/not-generic diagnostics (#6289).
+                    // No matching imported CLR nested type (or blocked by source hiding): re-run
+                    // source lookup with full fallback and wrong-arity/not-generic diagnostics (#6289).
                     if TryResolveNestedTypeChainUnderReceiver(
                         structSym,
                         nested.LeftPart,
@@ -2505,6 +2519,7 @@ internal partial class ExpressionBinder {
                         out var exactSourceEnum,
                         out _,
                         out _,
+                        out var callBlockedByHiding,
                         exactArity,
                         exactArityOnly: true
                     ) {
@@ -2524,54 +2539,61 @@ internal partial class ExpressionBinder {
                             return overloads.BindCallExpression(ce, exactSourceEnum)
                         }
                     }
-                    let importedBaseSymbol = CreateInheritedImportedClassSymbol(
-                        importedBaseType,
-                        NameExpressionSyntax(ce.SyntaxTree, ce.Identifier)
-                    )
-                    if TryResolveClosedNestedClrType(
-                        importedBaseSymbol,
-                        ce.Identifier.ValueText,
-                        ce.TypeArgumentList,
-                        ce.Identifier.Location,
-                        out _,
-                        out _,
-                        out _,
-                        out var importedCtorConstraintFailed,
-                        out var importedCtorTypeArgsFailed
-                    ) {
-                        if TryBindNestedTypeConstructorCall(importedBaseSymbol, ce, out var importedNestedCtor) {
-                            return importedNestedCtor
-                        }
-                    } else if importedCtorConstraintFailed || importedCtorTypeArgsFailed {
-                        BindCallArgumentsForErrorRecovery(ce.Arguments)
-                        let error = BoundErrorExpression(ce)
-                        binderCtx.CompleteCall(error, ce.Arguments)
-                        return error
-                    } else if ce.TypeArgumentList is {} suppliedCallTypeArgs &&
-                        TryFindNestedClrTypeExpectedArity(
-                        importedBaseSymbol,
-                        ce.Identifier.ValueText,
-                        suppliedCallTypeArgs.Arguments.Count,
-                        out var clrExpectedArity
-                    ) &&
-                        clrExpectedArity > 0 {
-                        let sourceGenericArity = $scope.GetNestedGenericTypeArityInHierarchy(
-                            structSym,
-                            ce.Identifier.ValueText,
-                            suppliedCallTypeArgs.Arguments.Count
+                    if !callBlockedByHiding {
+                        let importedBaseSymbol = CreateInheritedImportedClassSymbol(
+                            importedBaseType,
+                            NameExpressionSyntax(ce.SyntaxTree, ce.Identifier)
                         )
-                        if sourceGenericArity == 0 || clrExpectedArity < sourceGenericArity {
-                            BindTypeArgumentsForRejectionRecovery(ce)
+                        if TryResolveClosedNestedClrType(
+                            importedBaseSymbol,
+                            ce.Identifier.ValueText,
+                            ce.TypeArgumentList,
+                            ce.Identifier.Location,
+                            out _,
+                            out _,
+                            out _,
+                            out var importedCtorConstraintFailed,
+                            out var importedCtorTypeArgsFailed
+                        ) {
+                            if TryBindNestedTypeConstructorCall(importedBaseSymbol, ce, out var importedNestedCtor) {
+                                return importedNestedCtor
+                            }
+                        } else if importedCtorConstraintFailed || importedCtorTypeArgsFailed {
                             BindCallArgumentsForErrorRecovery(ce.Arguments)
-                            Diagnostics.ReportWrongTypeArgumentCount(
-                                suppliedCallTypeArgs.Location,
-                                ce.Identifier.ValueText,
-                                clrExpectedArity,
-                                suppliedCallTypeArgs.Arguments.Count
-                            )
                             let error = BoundErrorExpression(ce)
                             binderCtx.CompleteCall(error, ce.Arguments)
                             return error
+                        } else if ce.TypeArgumentList is {} suppliedCallTypeArgs &&
+                            TryFindNestedClrTypeExpectedArity(
+                            importedBaseSymbol,
+                            ce.Identifier.ValueText,
+                            suppliedCallTypeArgs.Arguments.Count,
+                            out var clrExpectedArity,
+                            isArityBlocked: (candidateArity int32) -> IsSourceNestedArityBlocked(
+                                structSym,
+                                ce.Identifier.ValueText,
+                                candidateArity
+                            )
+                        ) &&
+                            clrExpectedArity > 0 {
+                            let sourceGenericArity = $scope.GetNestedGenericTypeArityInHierarchy(
+                                structSym,
+                                ce.Identifier.ValueText,
+                                suppliedCallTypeArgs.Arguments.Count
+                            )
+                            if sourceGenericArity == 0 || clrExpectedArity < sourceGenericArity {
+                                BindTypeArgumentsForRejectionRecovery(ce)
+                                BindCallArgumentsForErrorRecovery(ce.Arguments)
+                                Diagnostics.ReportWrongTypeArgumentCount(
+                                    suppliedCallTypeArgs.Location,
+                                    ce.Identifier.ValueText,
+                                    clrExpectedArity,
+                                    suppliedCallTypeArgs.Arguments.Count
+                                )
+                                let error = BoundErrorExpression(ce)
+                                binderCtx.CompleteCall(error, ce.Arguments)
+                                return error
+                            }
                         }
                     }
                 }
@@ -2671,23 +2693,32 @@ internal partial class ExpressionBinder {
         structLiteral StructLiteralExpressionSyntax
     ) BoundExpression {
         let typeName = structLiteral.TypeIdentifier.ValueText
-        let literalArity = if structLiteral.TypeArgumentList != nil {
+        let explicitArity = if structLiteral.TypeArgumentList != nil {
             structLiteral.TypeArgumentList!!.Arguments.Count
         } else {
             -1
         }
-        if !$scope.TryLookupNestedTypeAliasInHierarchy(
+        let exactProbeArity = if explicitArity >= 0 {
+            explicitArity
+        } else {
+            0
+        }
+        var nestedType TypeSymbol? = nil
+        var declaringContainer TypeSymbol? = nil
+        // Try exact arity (including arity 0 for unannotated literals) across source and imported
+        // bases before permitting generic inference or falling back to a different-arity namesake (#6289).
+        var foundSource = $scope.TryLookupNestedTypeAliasInHierarchy(
             outerConstructed,
             typeName,
-            literalArity,
-            out var nestedType,
-            out var declaringContainer
-        ) {
-            // Continue exact-arity lookup into an inherited imported CLR base before rejecting
-            // against a different-arity source namesake (#6289).
-            if outerConstructed is StructSymbol outerStruct && TypeMemberModel.GetNearestImportedBase(outerStruct) is {
-                ClrType: not nil
-            } importedBaseType {
+            exactProbeArity,
+            out nestedType,
+            out declaringContainer,
+            out var blockedByHiding
+        )
+        if !foundSource {
+            if !blockedByHiding &&
+                outerConstructed is StructSymbol outerStruct &&
+                TypeMemberModel.GetNearestImportedBase(outerStruct) is {ClrType: not nil} importedBaseType {
                 let importedBaseSymbol = CreateInheritedImportedClassSymbol(importedBaseType, structLiteral)
                 if TryResolveClosedNestedClrType(
                     importedBaseSymbol,
@@ -2724,7 +2755,12 @@ internal partial class ExpressionBinder {
                     importedBaseSymbol,
                     typeName,
                     suppliedImportedTypeArguments.Arguments.Count,
-                    out var clrExpectedArity
+                    out var clrExpectedArity,
+                    isArityBlocked: (candidateArity int32) -> IsSourceNestedArityBlocked(
+                        outerConstructed,
+                        typeName,
+                        candidateArity
+                    )
                 ) {
                     let sourceExpectedArity = $scope.GetNestedGenericTypeArityInHierarchy(
                         outerConstructed,
@@ -2745,6 +2781,17 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
+            if explicitArity < 0 {
+                foundSource = $scope.TryLookupNestedTypeAliasInHierarchy(
+                    outerConstructed,
+                    typeName,
+                    -1,
+                    out nestedType,
+                    out declaringContainer
+                )
+            }
+        }
+        if !foundSource {
             if structLiteral.TypeArgumentList is {} suppliedTypeArguments && $scope.TryLookupNestedTypeAliasInHierarchy(
                 outerConstructed,
                 typeName,
@@ -2769,7 +2816,7 @@ internal partial class ExpressionBinder {
         // The enclosing construction already flattens its own enclosing chain in
         // EnclosingTypeArguments; append its own TypeArguments so the nested
         // type sees the full outermost-first vector.
-        let enclosingArgs = FlattenConstructedEnclosingArguments(declaringContainer)
+        let enclosingArgs = FlattenConstructedEnclosingArguments(declaringContainer!!)
         return BindStructLiteralExpression(structLiteral, nestedStructDef.Definition ?? nestedStructDef, enclosingArgs)
     }
 
@@ -2815,11 +2862,34 @@ internal partial class ExpressionBinder {
         out failureHandled bool,
         preferredArity int32 = -1,
         exactArityOnly bool = false
+    ) bool -> TryResolveNestedTypeChainUnderReceiver(
+        receiver,
+        typeExpr,
+        out constructedStruct,
+        out constructedEnum,
+        out constructedInterface,
+        out failureHandled,
+        out _,
+        preferredArity,
+        exactArityOnly
+    )
+
+    private func TryResolveNestedTypeChainUnderReceiver(
+        receiver TypeSymbol,
+        typeExpr ExpressionSyntax,
+        out constructedStruct StructSymbol?,
+        out constructedEnum EnumSymbol?,
+        out constructedInterface InterfaceSymbol?,
+        out failureHandled bool,
+        out blockedByHiding bool,
+        preferredArity int32 = -1,
+        exactArityOnly bool = false
     ) bool {
         constructedStruct = nil
         constructedEnum = nil
         constructedInterface = nil
         failureHandled = false
+        blockedByHiding = false
         let shapes = List[(Name string, ExplicitArity int32, Syntax ExpressionSyntax)]()
         if !TryFlattenUserTypeExpressionShapes(typeExpr, shapes) || shapes.Count == 0 {
             return false
@@ -2847,9 +2917,17 @@ internal partial class ExpressionBinder {
                 preferredArity >= 0
             var nested TypeSymbol? = nil
             var resolvedOwner TypeSymbol? = nil
-            if $scope.TryLookupNestedTypeAliasInHierarchy(container, shape.Name, arity, out nested, out resolvedOwner) {
+            if $scope.TryLookupNestedTypeAliasInHierarchy(
+                container,
+                shape.Name,
+                arity,
+                out nested,
+                out resolvedOwner,
+                out var stepBlockedByHiding
+            ) {
                 enclosingArgs = FlattenConstructedEnclosingArguments(resolvedOwner)
             } else if exactArityOnly {
+                blockedByHiding = stepBlockedByHiding
                 return false
             } else if constructorArity {
                 // Filter by arity across the hierarchy first (#6289). When no exact arity exists,

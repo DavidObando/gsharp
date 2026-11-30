@@ -1137,11 +1137,14 @@ internal partial class ExpressionBinder {
             if nestedType == nil || declaringContainer == nil {
                 continue
             }
-            let enclosingClrArgs = if declaringContainer.IsConstructedGenericType {
-                declaringContainer.GetGenericArguments()
-            } else {
-                Array.Empty[Type]()
-            }
+            GetEffectiveClrNestedEnclosingArguments(
+                current,
+                outerReceiver: nil,
+                declaringContainer,
+                out var enclosingClrArgs,
+                out var enclosingSymbolicArgs,
+                out var enclosingHasSymbolic
+            )
             // Close the generic if type arguments or enclosing generic-base arguments apply.
             if arity > 0 {
                 if !nestedType.IsGenericTypeDefinition {
@@ -1167,12 +1170,7 @@ internal partial class ExpressionBinder {
                 let combinedSymbolicBuilder = ImmutableArray.CreateBuilder[TypeSymbol](totalArity)
                 for var k = 0; k < enclosingClrArgs.Length; k++ {
                     combinedClrArgs[k] = enclosingClrArgs[k]
-                    combinedSymbolicBuilder.Add(
-                        TypeSymbol.FromClrTypeWithoutNullability(
-                            enclosingClrArgs[k],
-                            NullabilityFreeReason.TypeStructure
-                        )
-                    )
+                    combinedSymbolicBuilder.Add(enclosingSymbolicArgs[k])
                 }
                 for var k = 0; k < arity; k++ {
                     combinedClrArgs[enclosingClrArgs.Length + k] = ownClrArgs[k]
@@ -1197,7 +1195,7 @@ internal partial class ExpressionBinder {
                 }
                 try {
                     clrType = nestedType.MakeGenericType(combinedClrArgs)
-                    if hasSymbolicArg {
+                    if hasSymbolicArg || enclosingHasSymbolic {
                         openGenericDefinition = nestedType
                         symbolicTypeArgs = combinedSymbolic
                     }
@@ -1211,6 +1209,10 @@ internal partial class ExpressionBinder {
                 }
                 try {
                     clrType = nestedType.MakeGenericType(enclosingClrArgs)
+                    if enclosingHasSymbolic {
+                        openGenericDefinition = nestedType
+                        symbolicTypeArgs = enclosingSymbolicArgs
+                    }
                     return true
                 } catch (ArgumentException) {
                     continue

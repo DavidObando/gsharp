@@ -3058,7 +3058,8 @@ internal partial class ExpressionBinder {
         nestedName string,
         @NotNullWhen(true) out nestedType Type?,
         @NotNullWhen(true) out declaringContainer Type?
-    ) bool -> $scope.References!!.TryResolveNestedType(
+    ) bool -> $scope
+        .TryResolveNestedClrType(
         containingType,
         nestedName,
         out nestedType,
@@ -3074,76 +3075,43 @@ internal partial class ExpressionBinder {
         out enclosingSymbolicArgs ImmutableArray[TypeSymbol],
         out enclosingHasSymbolic bool
     ) {
-        enclosingHasSymbolic = false
-        if !declaringContainer.IsConstructedGenericType {
-            enclosingClrArgs = Array.Empty[Type]()
-            enclosingSymbolicArgs = ImmutableArray[TypeSymbol].Empty
-            return
-        }
-        let rawClrArgs = declaringContainer.GetGenericArguments()
-        if outerReceiver != nil && !outerReceiver.TypeArguments.IsDefaultOrEmpty && object.ReferenceEquals(
-            declaringContainer,
-            containingType
-        ) &&
-            outerReceiver.TypeArguments.Length == rawClrArgs.Length {
-            enclosingClrArgs = rawClrArgs
-            enclosingSymbolicArgs = outerReceiver.TypeArguments
-            for arg in enclosingSymbolicArgs {
-                if arg.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(arg) ||
-                    arg is TupleTypeSymbol ||
-                    TypeSymbol.ContainsNamedTupleElements(arg) || TypeSymbol.ContainsSourceArrayShape(arg) {
-                    enclosingHasSymbolic = true
-                    break
-                }
-            }
-            return
-        }
-        if outerReceiver != nil && MemberLookup.TryGetSymbolicDeclaringContext(
+        MemberLookup.TryGetEffectiveClrNestedEnclosingArguments(
+            containingType,
             outerReceiver,
             declaringContainer,
-            out _,
-            out var projectedBaseArgs
-        ) &&
-            projectedBaseArgs.Length == rawClrArgs.Length {
-            enclosingSymbolicArgs = projectedBaseArgs
-            let projectedClr = [rawClrArgs.Length]Type
-            for var i = 0; i < projectedBaseArgs.Length; i++ {
-                let arg = projectedBaseArgs[i]
-                if arg.ClrType == nil {
-                    enclosingHasSymbolic = true
-                    if ((arg is TupleTypeSymbol or NullableTypeSymbol and {UnderlyingType: TupleTypeSymbol})) &&
-                        MemberLookup.TryProjectErasedClrType(arg, out var projectedTuple) {
-                        projectedClr[i] = $scope.References!!.MapClrTypeToReferences(projectedTuple)!!
-                    } else {
-                        projectedClr[i] = $scope.References!!.GetCoreType("System.Object")
-                    }
-                } else {
-                    if TypeSymbol.RequiresSymbolicProjection(arg) ||
-                        arg is TupleTypeSymbol ||
-                        TypeSymbol.ContainsNamedTupleElements(arg) || TypeSymbol.ContainsSourceArrayShape(arg) {
-                        enclosingHasSymbolic = true
-                    }
-                    projectedClr[i] = (
-                        resolveClrTypeForGenericArg(arg) ?? $scope.References!!.MapClrTypeToReferences(arg.ClrType)
-                    )!!
-                }
-            }
-            enclosingClrArgs = projectedClr
+            out enclosingSymbolicArgs,
+            out enclosingHasSymbolic
+        )
+        if enclosingSymbolicArgs.IsDefaultOrEmpty {
+            enclosingClrArgs = Array.Empty[Type]()
             return
         }
-        enclosingClrArgs = rawClrArgs
-        let builder = ImmutableArray.CreateBuilder[TypeSymbol](rawClrArgs.Length)
-        for arg in rawClrArgs {
-            builder.Add(TypeSymbol.FromClrTypeWithoutNullability(arg, NullabilityFreeReason.TypeStructure))
+        let projectedClr = [enclosingSymbolicArgs.Length]Type
+        for var i = 0; i < enclosingSymbolicArgs.Length; i++ {
+            let arg = enclosingSymbolicArgs[i]
+            if arg.ClrType == nil {
+                enclosingHasSymbolic = true
+                if ((arg is TupleTypeSymbol or NullableTypeSymbol and {UnderlyingType: TupleTypeSymbol})) &&
+                    MemberLookup.TryProjectErasedClrType(arg, out var projectedTuple) {
+                    projectedClr[i] = $scope.References!!.MapClrTypeToReferences(projectedTuple)!!
+                } else {
+                    projectedClr[i] = $scope.References!!.GetCoreType("System.Object")
+                }
+            } else {
+                projectedClr[i] = (
+                    resolveClrTypeForGenericArg(arg) ?? $scope.References!!.MapClrTypeToReferences(arg.ClrType)
+                )!!
+            }
         }
-        enclosingSymbolicArgs = builder.MoveToImmutable()
+        enclosingClrArgs = projectedClr
     }
 
     private func TryFindNestedClrTypeExpectedArity(
         classSymbol ImportedClassSymbol,
         nestedName string,
         explicitArity int32,
-        out expectedArity int32
+        out expectedArity int32,
+        isArityBlocked((int32) -> bool)? = nil
     ) bool {
         let containingType = classSymbol.ClassType
         if explicitArity > 0 &&
@@ -3159,7 +3127,7 @@ internal partial class ExpressionBinder {
                 0
             }
             let ownArity = matchingNested.GetGenericArguments().Length - outerArity
-            if ownArity >= 0 {
+            if ownArity >= 0 && (isArityBlocked == nil || !isArityBlocked(ownArity)) {
                 expectedArity = ownArity
                 return true
             }
@@ -3180,7 +3148,7 @@ internal partial class ExpressionBinder {
                     0
                 }
                 let ownArity = otherNested.GetGenericArguments().Length - outerArity
-                if ownArity >= 0 {
+                if ownArity >= 0 && (isArityBlocked == nil || !isArityBlocked(ownArity)) {
                     expectedArity = ownArity
                     return true
                 }
@@ -3197,7 +3165,7 @@ internal partial class ExpressionBinder {
             } else {
                 0
             }
-            if ownArity >= 0 {
+            if ownArity >= 0 && (isArityBlocked == nil || !isArityBlocked(ownArity)) {
                 expectedArity = ownArity
                 return true
             }

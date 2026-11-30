@@ -841,7 +841,7 @@ internal partial class DeclarationBinder {
                     currentFunction: nil
                 )
                 if containingType != nil && arity > 0 {
-                    let _ = $scope.References!!.TryResolveNestedType(
+                    let _ = $scope.TryResolveNestedClrType(
                         containingType,
                         segments[i] + "`" + arity.ToString(),
                         out nestedClrType,
@@ -851,7 +851,7 @@ internal partial class DeclarationBinder {
                 }
                 if containingType == nil ||
                     (
-                    nestedClrType == nil && !$scope.References!!.TryResolveNestedType(
+                    nestedClrType == nil && !$scope.TryResolveNestedClrType(
                         containingType,
                         segments[i],
                         out nestedClrType,

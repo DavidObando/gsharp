@@ -1824,6 +1824,36 @@ partial class BoundScope {
         return TryGetTypeAliasInChain(name, out _) && TryGetAliasDeclaringPackageInChain(name, out _)
     }
 
+    /// Resolves a nested CLR type using this scope's consumer assembly identity (#6289).
+    /// @param containingType The enclosing CLR type.
+    /// @param nestedName The metadata simple name (including `` `N `` for generic arity).
+    /// @param nestedType The resolved nested type on success.
+    /// @param declaringContainer The declaring type in the inheritance chain.
+    /// @param canAccessProtected Predicate answering whether the lexical use site has family access.
+    /// @returns Whether an accessible matching nested type exists.
+    internal func TryResolveNestedClrType(
+        containingType Type?,
+        nestedName string,
+        @NotNullWhen(true) out nestedType Type?,
+        @NotNullWhen(true) out declaringContainer Type?,
+        canAccessProtected((Type) -> bool)? = nil
+    ) bool {
+        if References == nil {
+            nestedType = nil
+            declaringContainer = nil
+            return false
+        }
+        return References.TryResolveNestedType(
+            containingType,
+            nestedName,
+            out nestedType,
+            out declaringContainer,
+            canAccessProtected,
+            ConsumerAssemblyName,
+            HasExplicitConsumerAssemblyName
+        )
+    }
+
     /// Resolves a nested type in [`container`](paramref) or its base-class chain, filtering by
     /// generic arity before hiding (#6289). When [`preferredArity`](paramref) is negative, arity 0
     /// across the hierarchy takes precedence over generic variants.
@@ -1839,27 +1869,85 @@ partial class BoundScope {
         preferredArity int32,
         @NotNullWhen(true) out type TypeSymbol?,
         @NotNullWhen(true) out declaringContainer TypeSymbol?
+    ) bool -> TryLookupNestedTypeAliasInHierarchy(
+        container,
+        simpleName,
+        preferredArity,
+        out type,
+        out declaringContainer,
+        out _
+    )
+
+    internal func TryLookupNestedTypeAliasInHierarchy(
+        container TypeSymbol,
+        simpleName string,
+        preferredArity int32,
+        @NotNullWhen(true) out type TypeSymbol?,
+        @NotNullWhen(true) out declaringContainer TypeSymbol?,
+        out blockedByHiding bool
     ) bool {
+        blockedByHiding = false
         if preferredArity < 0 {
-            if TryLookupNestedTypeAliasInHierarchy(container, simpleName, 0, out type, out declaringContainer) {
+            if TryLookupNestedTypeAliasInHierarchy(
+                container,
+                simpleName,
+                0,
+                out type,
+                out declaringContainer,
+                out var zeroBlocked
+            ) {
                 return true
             }
+            let containerDefinition = TypeDefinition(container)
+            if TryLookupNestedTypeAlias(containerDefinition, simpleName, -1, out type) {
+                declaringContainer = container
+                return true
+            }
+            if zeroBlocked {
+                type = nil
+                declaringContainer = nil
+                blockedByHiding = true
+                return false
+            }
+            if container is StructSymbol containerStruct &&
+                TryLookupNestedTypeAliasIncludingInherited(
+                containerStruct,
+                simpleName,
+                -1,
+                out type,
+                out var inheritedOwner,
+                out blockedByHiding
+            ) {
+                declaringContainer = inheritedOwner
+                return true
+            }
+            type = nil
+            declaringContainer = nil
+            return false
         }
         let containerDefinition = TypeDefinition(container)
         if TryLookupNestedTypeAlias(containerDefinition, simpleName, preferredArity, out type) {
             declaringContainer = container
             return true
         }
-        if container is StructSymbol containerStruct &&
-            TryLookupNestedTypeAliasIncludingInherited(
-            containerStruct,
-            simpleName,
-            preferredArity,
-            out type,
-            out var inheritedOwner
-        ) {
-            declaringContainer = inheritedOwner
-            return true
+        if container is StructSymbol containerStruct {
+            if TypeMemberModel.DeclaresAnyStaticMember(containerStruct, simpleName) {
+                type = nil
+                declaringContainer = nil
+                blockedByHiding = true
+                return false
+            }
+            if TryLookupNestedTypeAliasIncludingInherited(
+                containerStruct,
+                simpleName,
+                preferredArity,
+                out type,
+                out var inheritedOwner,
+                out blockedByHiding
+            ) {
+                declaringContainer = inheritedOwner
+                return true
+            }
         }
         type = nil
         declaringContainer = nil
@@ -2037,36 +2125,45 @@ partial class BoundScope {
         preferredArity int32,
         @NotNullWhen(true) out type TypeSymbol?,
         @NotNullWhen(true) out declaringContainer StructSymbol?
+    ) bool -> TryLookupNestedTypeAliasIncludingInherited(
+        container,
+        simpleName,
+        preferredArity,
+        out type,
+        out declaringContainer,
+        out _
+    )
+
+    internal func TryLookupNestedTypeAliasIncludingInherited(
+        container StructSymbol,
+        simpleName string,
+        preferredArity int32,
+        @NotNullWhen(true) out type TypeSymbol?,
+        @NotNullWhen(true) out declaringContainer StructSymbol?,
+        out blockedByHiding bool
     ) bool {
-        // Without candidates for this name, ancestry cannot contribute a matching source type.
+        blockedByHiding = false
+        let baseChain = container.GetHierarchy()
         if !HasNestedTypeAliasCandidates(simpleName) {
+            // Even when no source nested type with this name exists, a nearer source static member
+            // still hides inherited CLR nested types (#6289).
+            for var level = 1; level < baseChain.Count; level++ {
+                if TypeMemberModel.DeclaresAnyStaticMember(baseChain[level], simpleName) {
+                    blockedByHiding = true
+                    break
+                }
+            }
             type = nil
             declaringContainer = nil
             return false
         }
-        // Issue #4164: a genuine base-class cycle (e.g. `class B : C` / `class
-        // C : B`) is normally caught by the post-bind cycle detector (#973),
-        // but this walk runs earlier — during declaration binding, while
-        // binding an explicit `init(...)` constructor parameter's type clause
-        // (Binder.LookupType -> BinderContext.TryLookupSourceType ->
-        // TryLookupLexicalNestedTypeAlias -> here), before that detector has
-        // run. Without a guard, a cyclic BaseClass chain made this loop
-        // forever (B -> C -> B -> C -> ...); unlike #4162's
-        // StructSymbol.GetHierarchy() (which grew an unbounded List and OOMed
-        // the process), this loop allocated nothing per iteration, so
-        // unguarded it spun the CPU indefinitely at roughly stable RSS rather
-        // than growing memory — measured ~80 MB RSS, no growth, over a 30s
-        // hang. `container.GetHierarchy()` is the single guarded walk (fixed
-        // by #4162, and the one every other #4164 call site now goes
-        // through too); skip the first entry (`container` itself) to match
-        // this loop's original `container.BaseClass` starting point.
         CompilationMeasurements.Count("alias.inherited-hierarchy-walks")
-        let baseChain = container.GetHierarchy()
         for var level = 1; level < baseChain.Count; level++ {
             let c = baseChain[level]
             let definition = c.Definition ?? c
             if !TryLookupNestedTypeAlias(definition, simpleName, preferredArity, out type) {
                 if TypeMemberModel.DeclaresAnyStaticMember(c, simpleName) {
+                    blockedByHiding = true
                     break
                 }
                 continue
@@ -2074,6 +2171,7 @@ partial class BoundScope {
             if !AccessibilityChecker.IsAccessibleFromType(NestedTypeAccessibility(type!!), definition, container) {
                 type = nil
                 declaringContainer = nil
+                blockedByHiding = true
                 return false
             }
             declaringContainer = TypeMemberModel.ResolveStaticMemberOwner(container, c)
