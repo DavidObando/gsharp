@@ -231,6 +231,7 @@ internal class TypeDefEmitter {
         this.EmitStructInstanceFields(structSym, &firstField)
         this.EmitStructAutoPropertyBackingFields(structSym, &firstField)
         this.EmitStructEventBackingFields(structSym, &firstField)
+        let hasInstanceFields = !firstField.IsNil
         this.EmitStructStaticFields(structSym, &firstField)
         this.EmitStructConstFields(structSym, &firstField)
         this.EmitStructStaticPropertyBackingFields(structSym, &firstField)
@@ -247,7 +248,7 @@ internal class TypeDefEmitter {
             firstField,
             methodListRow
         )
-        this.EmitStructClassLayout(handle2, structSym)
+        this.EmitStructClassLayout(handle2, structSym, hasInstanceFields)
         this.EmitStructTypeAttributes(handle2, structSym)
     }
 
@@ -639,10 +640,18 @@ internal class TypeDefEmitter {
         return handle2
     }
 
-    private func EmitStructClassLayout(handle2 TypeDefinitionHandle, structSym StructSymbol) {
+    private func EmitStructClassLayout(handle2 TypeDefinitionHandle, structSym StructSymbol, hasInstanceFields bool) {
         // ADR-0093 §5: when @StructLayout supplies Pack or Size, write the
         // matching ClassLayout row. A null/0 pack with a 0 size results in
         // no ClassLayout row at all — the runtime defaults apply.
+        // Issue #5765: for an ordinary value type with no instance fields and
+        // no explicit @StructLayout, emit ClassLayout(PackingSize=0, Size=1)
+        // matching Roslyn/C# (and avoiding a .NET 11 RyuJIT crash in
+        // GenTreeFieldList::SoleFieldOrThis on zero-size unannotated structs).
+        if !structSym.IsClass && !hasInstanceFields && structSym.LayoutMetadata == nil {
+            this.emitCtx.Metadata.AddTypeLayout(type: handle2, packingSize: uint16(0), size: uint32(1))
+            return
+        }
         EmitClassLayout(this.emitCtx, handle2, structSym.LayoutMetadata)
     }
 
@@ -691,6 +700,7 @@ internal class TypeDefEmitter {
             // rows on the nested FieldDef as well.
             this.emitUserAttributes(handle, field, AttributeTargetKind.Field)
         }
+        let hasInstanceFields = !firstField.IsNil
         if firstField.IsNil {
             firstField = MetadataTokens.FieldDefinitionHandle(firstFieldRow)
         }
@@ -752,6 +762,9 @@ internal class TypeDefEmitter {
         if structSym.IsRefStruct {
             // Issue #367: nested user-declared `ref struct` types are by-ref-like too.
             this.EmitIsByRefLikeAttribute(handle2)
+        }
+        if !structSym.IsClass && !hasInstanceFields && structSym.LayoutMetadata == nil {
+            this.emitCtx.Metadata.AddTypeLayout(type: handle2, packingSize: uint16(0), size: uint32(1))
         }
     }
 

@@ -2387,7 +2387,7 @@ System.Console.WriteLine(viaAlias.Value)
             "/pdb:" + pdb
         )
         Assert.Equal(1, code)
-        Assert.True(output.Contains("AliasRejected5528.gs(3,10,3,17): error GS0148", StringComparison.Ordinal), output)
+        Assert.True(output.Contains("AliasRejected5528.gs(3,10,3,17): error GS0643", StringComparison.Ordinal), output)
         Assert.False(System.IO.File.Exists(System.IO.Path.Combine(fixture.Directory, "AliasRejected5528.dll")))
         Assert.False(System.IO.File.Exists(rejectedReference))
         Assert.False(System.IO.File.Exists(pdb))

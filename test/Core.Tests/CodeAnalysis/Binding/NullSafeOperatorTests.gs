@@ -61,7 +61,12 @@ x!!
         let result = Evaluate(source)
         Assert.NotEmpty(result.Diagnostics)
         Assert.IsType[InvalidOperationException](result.UnhandledException)
-        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Message.Contains("Nullable object must have a value"))
+        Assert.Contains(
+            result.Diagnostics,
+            (d Diagnostic) -> d.Message.Contains("Nullable object must have a value") || d.Message.Contains(
+                "Nullable object that has no value"
+            )
+        )
     }
 
     @Fact

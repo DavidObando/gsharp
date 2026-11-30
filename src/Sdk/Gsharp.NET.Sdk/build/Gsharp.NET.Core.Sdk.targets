@@ -34,7 +34,7 @@
     <GsharpHotReloadManifestPath Condition=" '$(GsharpHotReloadManifestPath)' == '' ">$(IntermediateOutputPath)gsharp-hotreload\$(MSBuildProjectName).manifest</GsharpHotReloadManifestPath>
     <GsharpHotReloadBootstrapPath Condition=" '$(GsharpHotReloadBootstrapPath)' == '' ">$(IntermediateOutputPath)gsharp-hotreload\Gsharp.HotReload.Bootstrap.g.gs</GsharpHotReloadBootstrapPath>
     <GsharpHotReloadOutputDirectory Condition=" '$(GsharpHotReloadOutputDirectory)' == '' ">$(IntermediateOutputPath)gsharp-hotreload\updates\</GsharpHotReloadOutputDirectory>
-    <CustomCollectWatchItems Condition=" '$(GsharpEnableHotReload)' == 'true' ">$(CustomCollectWatchItems);_GsharpFilterHotReloadWatchItems</CustomCollectWatchItems>
+    <CustomCollectWatchItems Condition=" '$(GsharpEnableHotReload)' != 'false' and '$(_GsharpHotReloadSupported)' == 'true' ">$(CustomCollectWatchItems);_GsharpFilterHotReloadWatchItems</CustomCollectWatchItems>
   </PropertyGroup>
 
   <ItemGroup Condition=" '$(GsharpEnableHotReload)' == 'true' and '$(_GsharpHotReloadSupported)' == 'true' ">
@@ -70,7 +70,7 @@
   </Target>
 
   <Target Name="_GsharpFilterHotReloadWatchItems"
-          Condition=" '$(GsharpEnableHotReload)' == 'true' ">
+          Condition=" '$(GsharpEnableHotReload)' != 'false' and '$(_GsharpHotReloadSupported)' == 'true' ">
     <ItemGroup>
       <_GsharpAgentOwnedWatch Include="@(Compile->'%(FullPath)');
                                       @(AdditionalFiles->'%(FullPath)');
@@ -105,14 +105,17 @@
           Command="dotnet &quot;$(GsharpFormatterFullPath)&quot; --check @(_GsharpFormatSource->'&quot;%(FullPath)&quot;', ' ')" />
   </Target>
 
-  <!-- dotnet-watch's first ordinary `dotnet build` does not carry its
-       DotNetWatchBuild marker. The following design-time build does. Rebuild
-       this TFM once with the runtime bootstrap before watch launches it. -->
+  <!-- dotnet-watch's first ordinary `dotnet build` does not carry a watch
+       marker. Its design-time build invokes CollectWatchItems (which runs
+       _GsharpFilterHotReloadWatchItems on both .NET 10 and .NET 11). Anchor
+       the baseline rebuild exclusively after _GsharpFilterHotReloadWatchItems
+       so non-watch CompileDesignTime builds never delete or rebuild outputs,
+       and honor an explicit GsharpEnableHotReload=false opt-out (#5765). -->
   <Target Name="_GsharpBuildHotReloadBaseline"
-          BeforeTargets="CompileDesignTime"
-          Condition=" '$(DotNetWatchBuild)' == 'true' and
-                      '$(DesignTimeBuild)' == 'true' and
+          AfterTargets="_GsharpFilterHotReloadWatchItems"
+          Condition=" '$(DesignTimeBuild)' == 'true' and
                       '$(SkipCompilerExecution)' == 'true' and
+                      '$(GsharpEnableHotReload)' != 'false' and
                       '$(_GsharpHotReloadSupported)' == 'true' ">
     <Delete Files="@(IntermediateAssembly);
                    $(IntermediateOutputPath)$(AssemblyName)$(TargetExt);

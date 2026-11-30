@@ -25,8 +25,7 @@ internal class FixedArrayAbi {
     private let branch Type
 
     internal init(owner Assembly) {
-        if owner.GetName().Name != NativeSliceTypes.AssemblyName ||
-            owner.GetName().Version?.ToString() != "0.5.0.0" ||
+        if owner.GetName().Name != NativeSliceTypes.AssemblyName || owner.GetName().Version != ExpectedOwnerVersion ||
             !string.IsNullOrEmpty(owner.GetName().CultureName) ||
             (owner.GetName().GetPublicKeyToken()?.Length ?? 0) != 0 ||
             ReadMarker(owner, OwnerKey) != Revision {
@@ -160,6 +159,10 @@ internal class FixedArrayAbi {
             return (type.ClrType is {} shape && ContainsCandidateCore(shape, depth)) || TypeSymbol.GetWrappedTypes(type)
                 .Any((position TypeSymbol) -> ContainsCandidateCore(position, depth + 1))
         }
+
+        internal prop ExpectedOwnerVersion Version ->
+        typeof(FixedArrayAbi).Assembly.GetName().Version ??
+            throw InvalidDataException("missing canonical fixed-array ABI owner version")
 
         internal func ContainsCandidate(type Type) bool -> ContainsCandidateCore(type, 0)
 

@@ -234,7 +234,12 @@ public class Tags(name string, tags ...string) { }`, csSiblingSource: sibling, c
             var compileExit int32
             try {
                 compileExit = Program.Main(
-                    []string{"/out:" + gsDll, "/target:library", "/targetframework:net10.0", gsSrc}
+                    []string{
+                        "/out:" + gsDll,
+                        "/target:library",
+                        "/targetframework:net${Environment.Version.Major}.0",
+                        gsSrc
+                    }
                 )
             } finally {
                 Console.SetOut(prevOut)
@@ -322,10 +327,11 @@ stderr:
                 let csDir = Path.Combine(tempDir, "csref")
                 Directory.CreateDirectory(csDir)
                 File.WriteAllText(Path.Combine(csDir, "Lib.cs"), csSiblingSource)
+                let targetFramework = "net${Environment.Version.Major}.0"
                 DefaultInterfaceMethodsEmitTests.WriteIsolatedCsProject(Path.Combine(csDir, "Lib.csproj"), (`<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>` + "$targetFramework" + `</TargetFramework>
     <Nullable>enable</Nullable>
     <AssemblyName>` + "$csSiblingName" + `</AssemblyName>
     <Nullable>enable</Nullable>
@@ -342,7 +348,7 @@ stderr:
 </Project>`))
                 RunDotnet(csDir, "restore")
                 RunDotnet(csDir, "build", "-c", "Release", "--nologo", "--no-restore")
-                let csDll = Path.Combine(csDir, "bin", "Release", "net10.0", csSiblingName + ".dll")
+                let csDll = Path.Combine(csDir, "bin", "Release", targetFramework, csSiblingName + ".dll")
                 Assert.True(File.Exists(csDll), "sibling assembly not found at $csDll")
                 // (3) Compile a G# executable that references both libraries.
                 let srcPath = Path.Combine(tempDir, "test.gs")
@@ -351,7 +357,7 @@ stderr:
                 let gscArgs = List[string]{
                     "/out:" + outPath,
                     "/target:exe",
-                    "/targetframework:net10.0",
+                    "/targetframework:" + targetFramework,
                     "/reference:" + csDll,
                     "/reference:" + gsLibDll
                 }

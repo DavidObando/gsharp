@@ -545,7 +545,8 @@ internal shared class IlVerifier {
             ) ||
                 string.Equals(name, "Microsoft.VisualBasic.Core.dll", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "Microsoft.Win32.Primitives.dll", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "Microsoft.Win32.Registry.dll", StringComparison.OrdinalIgnoreCase) {
+                string.Equals(name, "Microsoft.Win32.Registry.dll", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith("Microsoft.Extensions.", StringComparison.OrdinalIgnoreCase) {
                 refs.Add(path)
             }
         }

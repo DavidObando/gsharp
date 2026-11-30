@@ -15,22 +15,30 @@ import System.Linq
 import Xunit
 
 /// Issue #6201: type arguments on a non-generic (or wrong-arity generic) imported CLR method or
-/// constructor report GS0148 instead of GS0159, keep call arguments in SemanticModel, and preserve
-/// GS0159 when no method of that name exists.
+/// constructor report GS0643 (GS0148 for a wrong-arity generic, #6203) instead of GS0159, keep call
+/// arguments in SemanticModel, and preserve GS0159 when no method of that name exists.
 open class Issue6201ImportedClrTypeArgumentsTests {
     @Theory
-    @InlineData("Console.WriteLine[int32](x)", "GS0148", "requires 0 type arguments but was given 1")
-    @InlineData("Console.WriteLine[int32, string](x)", "GS0148", "requires 0 type arguments but was given 2")
-    @InlineData("let s = \"a\".Trim[int32]()", "GS0148", "requires 0 type arguments but was given 1")
-    @InlineData("xs.Add[int32](x)", "GS0148", "requires 0 type arguments but was given 1")
-    @InlineData("let s = d.ToString[int32]()", "GS0148", "requires 0 type arguments but was given 1")
-    @InlineData("d.Dispose[int32]()", "GS0148", "requires 0 type arguments but was given 1")
-    @InlineData("let s = user.ToString[int32]()", "GS0148", "requires 0 type arguments but was given 1")
-    @InlineData("let b = e.HasFlag[int32](e)", "GS0148", "requires 0 type arguments but was given 1")
+    @InlineData("Console.WriteLine[int32](x)", "GS0643", "is not generic and cannot be used with type arguments")
+    @InlineData(
+        "Console.WriteLine[int32, string](x)",
+        "GS0643",
+        "is not generic and cannot be used with type arguments"
+    )
+    @InlineData("let s = \"a\".Trim[int32]()", "GS0643", "is not generic and cannot be used with type arguments")
+    @InlineData("xs.Add[int32](x)", "GS0643", "is not generic and cannot be used with type arguments")
+    @InlineData("let s = d.ToString[int32]()", "GS0643", "is not generic and cannot be used with type arguments")
+    @InlineData("d.Dispose[int32]()", "GS0643", "is not generic and cannot be used with type arguments")
+    @InlineData("let s = user.ToString[int32]()", "GS0643", "is not generic and cannot be used with type arguments")
+    @InlineData("let b = e.HasFlag[int32](e)", "GS0643", "is not generic and cannot be used with type arguments")
     @InlineData("let ys = xs.ToList[int32, string]()", "GS0148", "requires 1 type arguments but was given 2")
-    @InlineData("let span = \"a\".AsSpan[int32]()", "GS0148", "requires 0 type arguments but was given 1")
-    @InlineData("let sb = StringBuilder[int32](x)", "GS0148", "requires 0 type arguments but was given 1")
-    @InlineData("let sb = System.Text.StringBuilder[int32](x)", "GS0148", "requires 0 type arguments but was given 1")
+    @InlineData("let span = \"a\".AsSpan[int32]()", "GS0643", "is not generic and cannot be used with type arguments")
+    @InlineData("let sb = StringBuilder[int32](x)", "GS0643", "is not generic and cannot be used with type arguments")
+    @InlineData(
+        "let sb = System.Text.StringBuilder[int32](x)",
+        "GS0643",
+        "is not generic and cannot be used with type arguments"
+    )
     @InlineData("let ys = List[int32, string](x)", "GS0148", "requires 1 type arguments but was given 2")
     @InlineData(
         "let ys = System.Collections.Generic.List[int32, string](x)",
@@ -39,8 +47,8 @@ open class Issue6201ImportedClrTypeArgumentsTests {
     )
     @InlineData(
         "let ce = System.Text.StringBuilder.ChunkEnumerator[int32]()",
-        "GS0148",
-        "requires 0 type arguments but was given 1"
+        "GS0643",
+        "is not generic and cannot be used with type arguments"
     )
     @InlineData("Console.MissingMethod[int32](x)", "GS0159", "Cannot find function MissingMethod.")
     @InlineData("let s = \"a\".MissingMethod[int32](x)", "GS0159", "Cannot find function MissingMethod.")
@@ -69,7 +77,7 @@ open class Issue6201ImportedClrTypeArgumentsTests {
     }
 
     @Fact
-    func TypeParameterConstrainedImportedClrMethodsWithTypeArguments_ReportGS0148() {
+    func TypeParameterConstrainedImportedClrMethodsWithTypeArguments_ReportGS0643() {
         let source = `package P
 import System
 
@@ -87,14 +95,18 @@ func TpDispose[T IDisposable](v T) {
         Assert.All(
             errors,
             (d Diagnostic) -> {
-                Assert.Equal("GS0148", d.Id)
-                Assert.Contains("requires 0 type arguments but was given 1", d.Message, StringComparison.Ordinal)
+                Assert.Equal("GS0643", d.Id)
+                Assert.Contains(
+                    "is not generic and cannot be used with type arguments",
+                    d.Message,
+                    StringComparison.Ordinal
+                )
             }
         )
     }
 
     @Fact
-    func UsingStaticNonGenericClrMethodWithTypeArguments_ReportsGS0148() {
+    func UsingStaticNonGenericClrMethodWithTypeArguments_ReportsGS0643() {
         let source = `package P
 import System.Console
 
@@ -106,8 +118,12 @@ func F(x int32) {
         let error = Assert.Single(
             compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
         )
-        Assert.Equal("GS0148", error.Id)
-        Assert.Contains("requires 0 type arguments but was given 1", error.Message, StringComparison.Ordinal)
+        Assert.Equal("GS0643", error.Id)
+        Assert.Contains(
+            "is not generic and cannot be used with type arguments",
+            error.Message,
+            StringComparison.Ordinal
+        )
         let arg = Assert.Single(
             tree
                 .Root
