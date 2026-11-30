@@ -154,7 +154,7 @@ partial class SemanticModel {
 
     private func FindReferencedNode(token SyntaxToken) BoundExpression? {
         // A delegate callee's token names its variable, while its call names Invoke.
-        if this.GetBoundNode(token) is BoundExpression named {
+        if this.GetDirectBoundNode(token) is BoundExpression named {
             return named
         }
         let expression = ExpressionNamedBy(token)
@@ -163,6 +163,118 @@ partial class SemanticModel {
         } else {
             FindBoundExpression(expression)
         }
+    }
+
+    /// Reports whether [`expression`](paramref) is a non-head segment of a member-access chain (#6276).
+    private func IsMemberChainSegment(expression ExpressionSyntax) bool {
+        if expression is AccessorExpressionSyntax accessor && IsInnerAccessor(accessor) {
+            return true
+        }
+        var current SyntaxNode = expression
+        while true {
+            if current.Parent is IndexExpressionSyntax idx && object.ReferenceEquals(idx.Target, current) {
+                current = idx
+            } else if current.Parent is UnaryExpressionSyntax unary &&
+                unary.OperatorToken.Kind == SyntaxKind.BangBangToken &&
+                object.ReferenceEquals(unary.Operand, current) {
+                current = unary
+            } else {
+                break
+            }
+        }
+        if current.Parent is not AccessorExpressionSyntax parent {
+            return false
+        }
+        return object.ReferenceEquals(parent.RightPart, current) ||
+            (object.ReferenceEquals(parent.LeftPart, current) && IsInnerAccessor(parent))
+    }
+
+    private func FindMemberChainBoundNode(expression ExpressionSyntax) BoundNode? {
+        if !object.ReferenceEquals(expression.SyntaxTree, syntaxTree) {
+            return nil
+        }
+        if InnerAccessorTerminal(expression) is {} terminal {
+            return if GetDirectBoundNode(terminal) is BoundExpression outer && outer is not BoundErrorExpression {
+                outer
+            } else {
+                default(BoundNode?)
+            }
+        }
+        if (expression is NameExpressionSyntax or GenericNameExpressionSyntax) &&
+            index.Value.StaticQualifierTypes.ContainsKey(expression) {
+            return nil
+        }
+        let found = FindBoundExpression(expression)
+        if found == nil || found is BoundErrorExpression || !MatchesMemberChainSegment(expression, found) {
+            return nil
+        }
+        return PublicCompletionView(found)
+    }
+
+    private func MatchesMemberChainSegment(expression ExpressionSyntax, found BoundExpression) bool {
+        switch expression {
+            case name is NameExpressionSyntax {
+                return MatchesNamedSegment(name.IdentifierToken.ValueText, found)
+            }
+            case generic is GenericNameExpressionSyntax {
+                return MatchesNamedSegment(generic.Identifier.ValueText, found)
+            }
+            case call is CallExpressionSyntax {
+                let unwrapped = Unwrap(found)
+                if unwrapped == nil {
+                    return false
+                }
+                if unwrapped is BoundIndirectCallExpression or
+                    BoundFunctionPointerInvocationExpression or
+                    BoundConstructorCallExpression or
+                    BoundClrConstructorCallExpression {
+                    return true
+                }
+                let symbol = ReferencedSourceSymbol(unwrapped) ??
+                    ReferencedImportedSymbol(unwrapped) ??
+                    ReferencedSymbol(unwrapped)
+                return symbol != nil && SpellsName(symbol, call.Identifier.ValueText)
+            }
+            case IndexExpressionSyntax {
+                return Unwrap(found) != nil
+            }
+            case UnaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.BangBangToken}} {
+                return true
+            }
+            default {
+                return false
+            }
+        }
+    }
+
+    private func MatchesNamedSegment(name string, found BoundExpression) bool {
+        let unwrapped = Unwrap(found)
+        if unwrapped == nil {
+            return false
+        }
+        if unwrapped is BoundTupleElementAccessExpression tuple {
+            return MatchesTupleElementName(tuple, name)
+        }
+        if unwrapped is BoundMethodReferenceOperationExpression methodRef {
+            return methodRef.Method is {} method && SpellsName(method, name)
+        }
+        let symbol = ReferencedSourceSymbol(unwrapped) ??
+            ReferencedImportedSymbol(unwrapped) ??
+            ReferencedSymbol(unwrapped)
+        return symbol != nil && SpellsName(symbol, name)
+    }
+
+    private func MatchesTupleElementName(tuple BoundTupleElementAccessExpression, name string) bool {
+        let elementIndex = tuple.Index
+        if elementIndex < 0 || elementIndex >= tuple.TupleType.ElementTypes.Length {
+            return false
+        }
+        if name == elementIndex.ToString() || name == "Item" + (elementIndex + 1).ToString() {
+            return true
+        }
+        return !tuple.TupleType.ElementNames.IsDefaultOrEmpty &&
+            elementIndex < tuple.TupleType.ElementNames.Length &&
+            tuple.TupleType.ElementNames[elementIndex] == name
     }
 
     /// Keeps the original query as provenance while normalizing receiver steps.
@@ -187,6 +299,28 @@ partial class SemanticModel {
                 return PeelConversions(found, expression)
             }
         }
+        // #6276: when the tail of a chain failed to bind, the outermost accessor has no anchor of
+        // its own, while the last bound segment before the failure is anchored on its segment node.
+        let segments = List[ExpressionSyntax]()
+        AddReceiverSegments(root, segments)
+        let terminal = TerminalSegment(expression)
+        var idx = -1
+        for var i = 0; i < segments.Count; i++ {
+            if object.ReferenceEquals(segments[i], terminal) {
+                idx = i
+                break
+            }
+        }
+        if idx < 0 {
+            return nil
+        }
+        for var s = segments.Count - 1; s > idx; s-- {
+            if GetBoundAnchor(segments[s]) is {} segmentAnchor &&
+                segmentAnchor is not BoundErrorExpression &&
+                ReadReceiverSegments(segments, segmentAnchor, idx, expression, startIdx: s) is {} found {
+                return PeelConversions(found, expression)
+            }
+        }
         return nil
     }
 
@@ -194,6 +328,8 @@ partial class SemanticModel {
         case accessor is AccessorExpressionSyntax when object.ReferenceEquals(accessor.LeftPart, expression) ||
             object.ReferenceEquals(accessor.RightPart, expression): accessor
         case idx is IndexExpressionSyntax when object.ReferenceEquals(idx.Target, expression): idx
+        case unary is UnaryExpressionSyntax when unary.OperatorToken.Kind == SyntaxKind.BangBangToken &&
+            object.ReferenceEquals(unary.Operand, expression): unary
         default: default(ExpressionSyntax?)
     }
 
@@ -218,6 +354,24 @@ partial class SemanticModel {
         if idx < 0 {
             return nil
         }
+        if anchored is BoundErrorExpression error {
+            if error.FailedReceiver is not{} failedReceiver ||
+                error.FailedReceiverSyntax is not ExpressionSyntax failedSyntax {
+                return nil
+            }
+            let failedTerminal = TerminalSegment(failedSyntax)
+            var failedIdx = -1
+            for var i = 0; i < segments.Count; i++ {
+                if object.ReferenceEquals(segments[i], failedTerminal) {
+                    failedIdx = i
+                    break
+                }
+            }
+            if failedIdx < idx {
+                return nil
+            }
+            return ReadReceiverSegments(segments, failedReceiver, idx, expression, startIdx: failedIdx)
+        }
         return ReadReceiverSegments(segments, anchored, idx, expression)
     }
 
@@ -226,35 +380,52 @@ partial class SemanticModel {
         anchored BoundExpression,
         idx int32,
         expression ExpressionSyntax,
-        captureEnvironment Dictionary[VariableSymbol, BoundExpression]? = nil
+        captureEnvironment Dictionary[VariableSymbol, BoundExpression]? = nil,
+        startIdx int32 = -1
     ) BoundExpression? {
-        let lastSyntax = if idx == segments.Count - 1 {
+        let top = if startIdx >= 0 {
+            startIdx
+        } else {
+            segments.Count - 1
+        }
+        let lastSyntax = if idx == top {
             expression
         } else {
-            segments[segments.Count - 1]
+            segments[top]
         }
         var node BoundExpression? = PeelConversions(anchored, lastSyntax)
         // A `?.` hop binds its access over a synthetic capture of the receiver;
         // the walk maps each capture back to the receiver it stands for.
         let captures = captureEnvironment ?? Dictionary[VariableSymbol, BoundExpression]()
-        for var depth = segments.Count - 1; depth > idx && node != nil; depth-- {
+        for var depth = top; depth > idx && node != nil; depth-- {
             var member = PeelConversions(node, segments[depth])
             while member is BoundNullConditionalAccessExpression hop {
                 captures[hop.Capture] = hop.Receiver
                 member = PeelConversions(hop.WhenNotNull, segments[depth])
             }
-            member = Unwrap(member, captures)
             let receiverSyntax = if depth - 1 == idx {
                 expression
             } else {
                 segments[depth - 1]
             }
-            node = if member == nil {
-                default(BoundExpression?)
-            } else if segments[depth] is IndexExpressionSyntax {
-                PeelConversions(IndexTargetOf(member), receiverSyntax)
+            if segments[depth] is UnaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.BangBangToken}} {
+                let operand = if member is BoundUnaryExpression{
+                    Op: {Kind: BoundUnaryOperatorKind.NullAssertion}
+                } assertion {
+                    assertion.Operand
+                } else {
+                    member
+                }
+                node = PeelConversions(operand, receiverSyntax)
             } else {
-                PeelConversions(ReceiverOf(member, captures), receiverSyntax)
+                member = Unwrap(member, captures)
+                node = if member == nil {
+                    default(BoundExpression?)
+                } else if segments[depth] is IndexExpressionSyntax {
+                    PeelConversions(IndexTargetOf(member), receiverSyntax)
+                } else {
+                    PeelConversions(ReceiverOf(member, captures), receiverSyntax)
+                }
             }
             if node is BoundVariableExpression read && captures.TryGetValue(read.Variable, out var captured) {
                 node = PeelConversions(captured, receiverSyntax)
@@ -264,7 +435,7 @@ partial class SemanticModel {
     }
 
     private func GetBoundAnchor(expression ExpressionSyntax) BoundExpression? {
-        if this.GetBoundNode(expression) is BoundExpression anchored &&
+        if this.GetDirectBoundNode(expression) is BoundExpression anchored &&
             OwnedIndexAnchor(expression, anchored) is {} owned {
             return owned
         }
@@ -272,7 +443,7 @@ partial class SemanticModel {
         // An ordinary argument requires capture provenance, unlike a range that
         // can directly anchor a CLR idx read.
         if TerminalSegment(expression) is IndexExpressionSyntax idx && idx.Indices.Count == 1 {
-            let argumentAnchor = this.GetBoundNode(idx.Index) as BoundExpression
+            let argumentAnchor = this.GetDirectBoundNode(idx.Index) as BoundExpression
             if argumentAnchor != nil &&
                 Unwrap(argumentAnchor) is {} read &&
                 IndexTargetOf(read, capturedOnly: idx.Index is not RangeExpressionSyntax) != nil &&
@@ -328,7 +499,7 @@ partial class SemanticModel {
             let member = Unwrap(ReadReceiverSegments(segments, source, depth, syntax, captures), captures)
             if member != nil && object.ReferenceEquals(member.Syntax, syntax) && object.ReferenceEquals(
                 member,
-                Unwrap(this.GetBoundNode(syntax) as BoundExpression)
+                Unwrap(this.GetDirectBoundNode(syntax) as BoundExpression)
             ) {
                 return true
             }
@@ -680,6 +851,10 @@ partial class SemanticModel {
                 AddReceiverSegments(idx.Target, segments)
                 segments.Add(idx)
             }
+            case unary is UnaryExpressionSyntax when unary.OperatorToken.Kind == SyntaxKind.BangBangToken {
+                AddReceiverSegments(unary.Operand, segments)
+                segments.Add(unary)
+            }
             default {
                 segments.Add(expression)
             }
@@ -720,6 +895,7 @@ partial class SemanticModel {
             UnwrapCalleeTarget(fnPtr.Pointer, captures, out _)
         }
         case property is BoundPropertyReferenceOperationExpression: property.Instance
+        case methodGroup is BoundMethodReferenceOperationExpression: methodGroup.Instance
         case field is BoundFieldAccessExpression: field.Receiver
         case tuple is BoundTupleElementAccessExpression: tuple.Receiver
         case BoundIndirectAssignmentExpression{
@@ -727,18 +903,23 @@ partial class SemanticModel {
         }: tuple.Receiver
         case call is BoundCallExpression when call.Function.IsExtension &&
             call.StaticQualifierType == nil &&
-            call.Arguments.Length > 0: call.Arguments[0]
+            call.Arguments.Length > 0: UnwrapExtensionReceiver(call.Arguments[0], call.Syntax, implicitOnly: true)
         case call is BoundImportedCallExpression when call.StaticQualifierType == nil &&
             call.Arguments.Length > 0 &&
             IsExtensionMethod(call.Function?.Method): UnwrapExtensionReceiver(call.Arguments[0], call.Syntax)
         default: default(BoundExpression?)
     }
 
-    private func UnwrapExtensionReceiver(receiver BoundExpression, callSyntax SyntaxNode?) BoundExpression {
+    private func UnwrapExtensionReceiver(
+        receiver BoundExpression,
+        callSyntax SyntaxNode?,
+        implicitOnly bool = false
+    ) BoundExpression {
         var current = receiver
         while current is BoundConversionExpression conversion &&
             callSyntax is CallExpressionSyntax &&
-            object.ReferenceEquals(conversion.Syntax, callSyntax) {
+            object.ReferenceEquals(conversion.Syntax, callSyntax) &&
+            (!implicitOnly || object.ReferenceEquals(conversion.ImplicitConversionOperand, conversion.Expression)) {
             current = conversion.Expression
         }
         return current
