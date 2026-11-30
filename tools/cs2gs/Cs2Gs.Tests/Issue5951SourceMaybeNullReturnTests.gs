@@ -2433,6 +2433,30 @@ public sealed class BoxedNullableLocalAssignedNullImpl : ITaskInt
         return (Task<int>)(object)value;
     }
 }
+public sealed class BoxedSyncAwaiterNullableValueImpl : ITaskInt
+{
+    static Task<int?> Missing() => Task.FromResult<int?>(null);
+    public Task<int> Read() => (Task<int>)(object)Missing().GetAwaiter().GetResult();
+}
+public sealed class BoxedSyncAwaiterConfigureAwaitNullableValueImpl : ITaskInt
+{
+    static Task<int?> Missing() => Task.FromResult<int?>(null);
+    public Task<int> Read() => (Task<int>)(object)Missing().ConfigureAwait(false).GetAwaiter().GetResult();
+}
+public sealed class BoxedHasValueGuardMutatedImpl : ITaskInt
+{
+    static Task<int?> Missing() => Task.FromResult<int?>(null);
+    public Task<int> Read()
+    {
+        int? v = Missing().GetAwaiter().GetResult();
+        if (v.HasValue)
+        {
+            v = null;
+            return (Task<int>)(object)v;
+        }
+        return Task.FromResult(1);
+    }
+}
 `
         let positive = TranslateConsumer(positiveSource)
         Assert.NotEmpty(positive)
@@ -2480,7 +2504,19 @@ public sealed class BoxedNullableLocalAssignedNullImpl : ITaskInt
             positive,
             (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedNullableLocalAssignedNullImpl.Read")
         )
-        Assert.Equal(14, positive.Count)
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedSyncAwaiterNullableValueImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedSyncAwaiterConfigureAwaitNullableValueImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedHasValueGuardMutatedImpl.Read")
+        )
+        Assert.Equal(17, positive.Count)
         Assert.All(
             positive,
             (d TranslationDiagnostic) -> {
@@ -2712,6 +2748,51 @@ public sealed class BoxedInitializedPresentLocalClean : ITaskInt
     {
         int? present = 1;
         return (Task<int>)(object)present;
+    }
+}
+public sealed class BoxedSyncAwaiterNonNullIntClean : ITaskInt
+{
+    static Task<int> Present() => Task.FromResult(1);
+    public Task<int> Read() => (Task<int>)(object)Present().GetAwaiter().GetResult();
+}
+public sealed class BoxedSyncAwaiterCoalescedNullableValueClean : ITaskInt
+{
+    static Task<int?> Missing() => Task.FromResult<int?>(null);
+    public Task<int> Read() => (Task<int>)(object)(Missing().GetAwaiter().GetResult() ?? 1);
+}
+public sealed class BoxedSyncAwaiterHasValueGuardedClean : ITaskInt
+{
+    static Task<int?> Missing() => Task.FromResult<int?>(null);
+    public Task<int> Read()
+    {
+        int? v = Missing().GetAwaiter().GetResult();
+        if (v.HasValue)
+        {
+            return (Task<int>)(object)v;
+        }
+        return Task.FromResult(1);
+    }
+}
+public sealed class BoxedSyncAwaiterEarlyExitHasValueGuardedClean : ITaskInt
+{
+    static Task<int?> Missing() => Task.FromResult<int?>(null);
+    public Task<int> Read()
+    {
+        int? v = Missing().GetAwaiter().GetResult();
+        if (!v.HasValue)
+        {
+            return Task.FromResult(1);
+        }
+        return (Task<int>)(object)v;
+    }
+}
+public sealed class BoxedSyncAwaiterValuePropertyClean : ITaskInt
+{
+    static Task<int?> Missing() => Task.FromResult<int?>(null);
+    public Task<int> Read()
+    {
+        int? v = Missing().GetAwaiter().GetResult();
+        return v.HasValue ? (Task<int>)(object)v.Value : Task.FromResult(1);
     }
 }
 `
@@ -3434,6 +3515,28 @@ class Value : I
 }
 class P { static void Main() { _ = new Value(); } }
 `, "Value.Read")
+            await AssertDriverFailsAtTranslate("boxed-sync-awaiter-nullable-value-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : I
+{
+    static Task<int?> Missing() => Task.FromResult<int?>(null);
+    public Task<int> Read() => (Task<int>)(object)Missing().GetAwaiter().GetResult();
+}
+class P { static void Main() { _ = new Value(); } }
+`, "Value.Read")
+            await AssertDriverFailsAtTranslate("boxed-sync-awaiter-configureawait-nullable-value-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : I
+{
+    static Task<int?> Missing() => Task.FromResult<int?>(null);
+    public Task<int> Read() => (Task<int>)(object)Missing().ConfigureAwait(false).GetAwaiter().GetResult();
+}
+class P { static void Main() { _ = new Value(); } }
+`, "Value.Read")
 
             // 2-file partial consumer through real cs2gs migrate driver (Consumer.cs has no base list; Z.cs adds : Parent, I).
             await AssertDriverFailsAtTranslate("partial-merged-inherited-null", extendedLib, `
@@ -3489,6 +3592,24 @@ class GuardedNullableValueClean : I
         return Task.FromResult(Holder.NonNull + 13);
     }
 }
+class SyncAwaiterHasValueClean : I
+{
+    static Task<int?> Missing() => Task.FromResult<int?>(null);
+    public Task<int> Read()
+    {
+        int? v = Missing().GetAwaiter().GetResult();
+        if (v.HasValue)
+        {
+            return (Task<int>)(object)v;
+        }
+        return Task.FromResult(v ?? 15);
+    }
+}
+class SyncAwaiterPresentProjectedClean : I
+{
+    static Task<int> Present() => Task.FromResult(16);
+    public Task<int> Read() => Task.FromResult(Present().ConfigureAwait(false).GetAwaiter().GetResult());
+}
 class P
 {
     static void Main()
@@ -3503,6 +3624,8 @@ class P
         CleanExplicitUnchanged explicitDirect = new CleanExplicitUnchanged();
         I explicitIface = explicitDirect;
         I guardedBox = new GuardedNullableValueClean();
+        I hasValueClean = new SyncAwaiterHasValueClean();
+        I presentProjected = new SyncAwaiterPresentProjectedClean();
         Console.WriteLine(inherited.Read().Result);
         Console.WriteLine(awaited.Read().Result);
         Console.WriteLine(withArg.Read().Result);
@@ -3513,6 +3636,8 @@ class P
         Console.WriteLine(explicitIface.Read().Result);
         Console.WriteLine(explicitDirect.Read() == null);
         Console.WriteLine(guardedBox.Read().Result);
+        Console.WriteLine(hasValueClean.Read().Result);
+        Console.WriteLine(presentProjected.Read().Result);
     }
 }
 `)
@@ -3523,7 +3648,7 @@ class P
                 Encoding.UTF8.GetBytes(
                     string.Join(
                         Environment.NewLine,
-                        []string{"7", "8", "9", "10", "True", "11", "12", "13", "True", "14"}
+                        []string{"7", "8", "9", "10", "True", "11", "12", "13", "True", "14", "15", "16"}
                     ) +
                         Environment.NewLine
                 ),

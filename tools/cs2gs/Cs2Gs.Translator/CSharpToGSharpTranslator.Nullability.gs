@@ -4721,6 +4721,168 @@ partial class CSharpToGSharpTranslator {
                 property.DeclaringSyntaxReferences.All(
                 (reference SyntaxReference) -> reference.GetSyntax() is ParameterSyntax
             )
+
+            private func IsNullableHasValueGuardDominatedRead(expression ExpressionSyntax, model SemanticModel) bool {
+                var stripped ExpressionSyntax = expression
+                while stripped is ParenthesizedExpressionSyntax paren {
+                    stripped = paren.Expression
+                }
+                if stripped is not IdentifierNameSyntax {
+                    return false
+                }
+                let symbol = model.GetSymbolInfo(stripped).Symbol
+                if symbol is not ILocalSymbol && symbol is not IParameterSymbol {
+                    return false
+                }
+                if !IsNullableValueType(ObliviousNullabilityAnalyzer.SymbolDeclaredType(symbol)) {
+                    return false
+                }
+                let HasValueCondition = func (condition ExpressionSyntax, whenTrueHasValue bool) bool {
+                    var stack = Stack[(Expr ExpressionSyntax, ExpectTrue bool)]()
+                    stack.Push((condition, whenTrueHasValue))
+                    while stack.Count != 0 {
+                        let (raw, expectTrue) = stack.Pop()
+                        var current = raw
+                        while current is ParenthesizedExpressionSyntax paren {
+                            current = paren.Expression
+                        }
+                        if current is PrefixUnaryExpressionSyntax unary && unary.IsKind(
+                            SyntaxKind.LogicalNotExpression
+                        ) {
+                            stack.Push((unary.Operand, !expectTrue))
+                            continue
+                        }
+                        if expectTrue && current is BinaryExpressionSyntax bin && bin.IsKind(
+                            SyntaxKind.LogicalAndExpression
+                        ) {
+                            stack.Push((bin.Left, true))
+                            stack.Push((bin.Right, true))
+                            continue
+                        }
+                        if !expectTrue && current is BinaryExpressionSyntax binOr && binOr.IsKind(
+                            SyntaxKind.LogicalOrExpression
+                        ) {
+                            stack.Push((binOr.Left, false))
+                            stack.Push((binOr.Right, false))
+                            continue
+                        }
+                        if expectTrue && current is MemberAccessExpressionSyntax access && access.IsKind(
+                            SyntaxKind.SimpleMemberAccessExpression
+                        ) &&
+                            access.Name.Identifier.ValueText == "HasValue" {
+                            var recv = access.Expression
+                            while recv is ParenthesizedExpressionSyntax parenRecv {
+                                recv = parenRecv.Expression
+                            }
+                            if recv is IdentifierNameSyntax && SymbolEqualityComparer.Default.Equals(
+                                model.GetSymbolInfo(recv).Symbol,
+                                symbol
+                            ) {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                let IsTargetWriteOrRef = (node SyntaxNode) -> switch node {
+                    case assign is AssignmentExpressionSyntax: SymbolEqualityComparer.Default.Equals(
+                        model.GetSymbolInfo(assign.Left).Symbol,
+                        symbol
+                    )
+                    case prefix is PrefixUnaryExpressionSyntax when
+                    prefix.IsKind(SyntaxKind.PreIncrementExpression) || prefix.IsKind(
+                        SyntaxKind.PreDecrementExpression
+                    ): SymbolEqualityComparer
+                        .Default
+                        .Equals(model.GetSymbolInfo(prefix.Operand).Symbol, symbol)
+                    case postfix is PostfixUnaryExpressionSyntax when
+                    postfix.IsKind(SyntaxKind.PostIncrementExpression) || postfix.IsKind(
+                        SyntaxKind.PostDecrementExpression
+                    ): SymbolEqualityComparer
+                        .Default
+                        .Equals(model.GetSymbolInfo(postfix.Operand).Symbol, symbol)
+                    case arg is ArgumentSyntax when !arg.RefKindKeyword.IsKind(SyntaxKind.None): SymbolEqualityComparer
+                        .Default
+                        .Equals(model.GetSymbolInfo(arg.Expression).Symbol, symbol)
+                    default: false
+                }
+                let GuardRemainsUnchanged = (scope_ SyntaxNode, guardEnd int32) -> {
+                    for candidate in scope_.DescendantNodes() {
+                        if candidate.SpanStart >= guardEnd &&
+                            candidate.SpanStart < stripped.SpanStart &&
+                            IsTargetWriteOrRef(candidate) {
+                            return false
+                        }
+                    }
+                    for var loopNode SyntaxNode? = stripped.Parent; loopNode != nil && loopNode != scope_; loopNode =
+                    loopNode!!.Parent {
+                        if loopNode is ForStatementSyntax ||
+                            loopNode is ForEachStatementSyntax ||
+                            loopNode is WhileStatementSyntax ||
+                            loopNode is DoStatementSyntax {
+                            if loopNode.DescendantNodes().Any(IsTargetWriteOrRef) {
+                                return false
+                            }
+                        }
+                    }
+                    return true
+                }
+                let AlwaysExits = (stmt StatementSyntax) -> switch stmt {
+                    case ReturnStatementSyntax: true
+                    case ThrowStatementSyntax: true
+                    case BreakStatementSyntax: true
+                    case ContinueStatementSyntax: true
+                    case block is BlockSyntax when block.Statements.Count > 0: block.Statements[^1] is
+                    ReturnStatementSyntax or ThrowStatementSyntax or BreakStatementSyntax or ContinueStatementSyntax
+                    default: false
+                }
+                for var node SyntaxNode? = stripped; node != nil; node = node!!.Parent {
+                    switch node.Parent {
+                        case ifStmt is IfStatementSyntax when node == ifStmt.Statement &&
+                            HasValueCondition(ifStmt.Condition, true) &&
+                            GuardRemainsUnchanged(ifStmt.Statement, ifStmt.Condition.Span.End) {
+                            return true
+                        }
+                        case elseClause is ElseClauseSyntax when elseClause.Parent is IfStatementSyntax elseIf &&
+                            node == elseClause.Statement &&
+                            HasValueCondition(elseIf.Condition, false) &&
+                            GuardRemainsUnchanged(elseClause.Statement, elseIf.Condition.Span.End) {
+                            return true
+                        }
+                        case cond is ConditionalExpressionSyntax when node == cond.WhenTrue &&
+                            HasValueCondition(cond.Condition, true) &&
+                            GuardRemainsUnchanged(cond.WhenTrue, cond.Condition.Span.End) {
+                            return true
+                        }
+                        case cond is ConditionalExpressionSyntax when node == cond.WhenFalse &&
+                            HasValueCondition(cond.Condition, false) &&
+                            GuardRemainsUnchanged(cond.WhenFalse, cond.Condition.Span.End) {
+                            return true
+                        }
+                        case bin is BinaryExpressionSyntax when node == bin.Right &&
+                            (
+                            bin.IsKind(SyntaxKind.LogicalAndExpression) || bin.IsKind(SyntaxKind.LogicalOrExpression)
+                        ) &&
+                            HasValueCondition(bin.Left, bin.IsKind(SyntaxKind.LogicalAndExpression)) &&
+                            GuardRemainsUnchanged(bin.Right, bin.Left.Span.End) {
+                            return true
+                        }
+                        case block is BlockSyntax when node is StatementSyntax stmt {
+                            let idx = block.Statements.IndexOf(stmt)
+                            for var i = idx - 1; i >= 0; i-- {
+                                if block.Statements[i] is IfStatementSyntax prevIf &&
+                                    prevIf.Else == nil &&
+                                    AlwaysExits(prevIf.Statement) &&
+                                    HasValueCondition(prevIf.Condition, false) &&
+                                    GuardRemainsUnchanged(block, prevIf.Span.End) {
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                }
+                return false
+            }
         }
 
         private class EnvelopeImplContractKeyComparer : IEqualityComparer[(Impl ISymbol, Contract ISymbol)] {
@@ -5276,19 +5438,11 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
                 case awaitOperation is IAwaitOperation {
-                    return ObliviousNullabilityAnalyzer.IsDirectlyNullable(
+                    return this.AwaitedResultMayBeNull(
+                        awaitOperation.Type,
+                        awaitOperation.Operation.Syntax as ExpressionSyntax,
                         awaitOperation,
-                        model,
-                        respectNullGuards: true
-                    ) ||
-                        (
-                        awaitOperation.Operation.Syntax is ExpressionSyntax awaitedSyntax &&
-                            ObliviousNullabilityAnalyzer.AwaitedExpressionResultIsNullable(
-                            model.Compilation as CSharpCompilation ?? this.context.Compilation,
-                            awaitedSyntax,
-                            model,
-                            this.context.SiblingCompilations
-                        )
+                        model
                     )
                 }
             }
@@ -5306,12 +5460,7 @@ partial class CSharpToGSharpTranslator {
                         out var awaitedTask
                     ) &&
                         awaitedTask != nil {
-                        return ObliviousNullabilityAnalyzer.AwaitedExpressionResultIsNullable(
-                            model.Compilation as CSharpCompilation ?? this.context.Compilation,
-                            awaitedTask,
-                            model,
-                            this.context.SiblingCompilations
-                        )
+                        return this.AwaitedResultMayBeNull(invocation.Type, awaitedTask, invocation, model)
                     }
                     // NotNullIfNotNull proves non-null return from a non-null argument,
                     // never the converse; fall through to the method contract when the
@@ -5451,8 +5600,31 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        // Shared projected-result nullability query for both `await expr` and
+        // synchronous `expr.GetAwaiter().GetResult()` (including `.ConfigureAwait(...)`).
+        // Preserves `Nullable<T>` boxing semantics alongside reference awaited taint (#5964).
+        private func AwaitedResultMayBeNull(
+            resultType ITypeSymbol?,
+            awaitedTask ExpressionSyntax?,
+            operation IOperation,
+            model SemanticModel
+        ) bool {
+            if IsNullableValueType(resultType) ||
+                resultType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                ObliviousNullabilityAnalyzer.IsDirectlyNullable(operation, model, respectNullGuards: true) {
+                return true
+            }
+            return awaitedTask != nil && ObliviousNullabilityAnalyzer.AwaitedExpressionResultIsNullable(
+                model.Compilation as CSharpCompilation ?? this.context.Compilation,
+                awaitedTask,
+                model,
+                this.context.SiblingCompilations
+            )
+        }
+
         private func IsProvenNonNullLeafRead(expression ExpressionSyntax, model SemanticModel) bool {
-            if ObliviousNullabilityAnalyzer.IsNullGuardDominatedRead(expression, model) {
+            if ObliviousNullabilityAnalyzer.IsNullGuardDominatedRead(expression, model) ||
+                IsNullableHasValueGuardDominatedRead(expression, model) {
                 return true
             }
             return model.SyntaxTree == this.context.SemanticModel.SyntaxTree &&
