@@ -173,9 +173,18 @@ partial class CSharpToGSharpTranslator {
                             this.state.PatternBindings[entryPoint!!.Parameters[0]] = IdentifierExpression("args")
                         }
                         let body = this.TranslateBody(method, "entry point '${entryPoint!!.Name}'")
-                        statements.AddRange(body.Statements)
                         if renamedArgs {
                             this.state.PatternBindings.Remove(entryPoint!!.Parameters[0])
+                        }
+                        if body.Statements.Count == 0 {
+                            // An empty Main() hoisted to zero top-level statements leaves an
+                            // Exe with no entry point (GS0634); emit an explicit empty func Main.
+                            let (entryFunc, _) = this.TranslateMethod(method, TypeDeclarationKind.Class)
+                            if entryFunc != nil {
+                                funcs.Add(entryFunc)
+                            }
+                        } else {
+                            statements.AddRange(body.Statements)
                         }
                     }
                     case method is MethodDeclarationSyntax {
