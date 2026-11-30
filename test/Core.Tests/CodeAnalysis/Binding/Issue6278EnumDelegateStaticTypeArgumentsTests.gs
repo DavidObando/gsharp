@@ -542,6 +542,47 @@ func F(arr[]int32) {
         Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(argRef).Type)
     }
 
+    @Theory
+    @InlineData("let x = Plain[MissingA, MissingB].Make()", "GS0149", "Plain")
+    @InlineData("let x = Box[MissingA, MissingB].Make()", "GS0148", "[MissingA, MissingB]")
+    @InlineData("let x = Host.Inner[MissingA, MissingB].Make()", "GS0149", "Inner")
+    @InlineData("let x = Host.Twin[MissingA, MissingB].Make()", "GS0148", "[MissingA, MissingB]")
+    @InlineData("let x = System.String[MissingA, MissingB].IsNullOrEmpty(\"a\")", "GS0149", "String")
+    @InlineData(
+        "let x = System.Threading.Tasks.Task[MissingA, MissingB].CompletedTask",
+        "GS0148",
+        "[MissingA, MissingB]"
+    )
+    @InlineData("let c = Color[MissingA, MissingB](0)", "GS0643", "[MissingA, MissingB]")
+    @InlineData("let a = D[MissingA, MissingB](Id)", "GS0643", "[MissingA, MissingB]")
+    func MultipleUnresolvedTypeArgumentsOnRejectedReceivers_DiagnoseEveryTypeArgument(
+        statement string,
+        expectedErrorId string,
+        expectedErrorSpan string
+    ) {
+        let source = Declarations + "\nfunc F(arr[]int32) {\n    " + statement + "\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6279_multi_missing_ta.gs"))
+        let errors = Compilation(tree)
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        let missingErrors = errors.Where((d Diagnostic) -> d.Id == "GS0113").ToArray()
+        Assert.Equal(2, missingErrors.Length)
+        Assert.Equal(
+            "MissingA",
+            source.Substring(missingErrors[0].Location.Span.Start, missingErrors[0].Location.Span.Length)
+        )
+        Assert.Equal(
+            "MissingB",
+            source.Substring(missingErrors[1].Location.Span.Start, missingErrors[1].Location.Span.Length)
+        )
+        let primaryError = Assert.Single(errors, (d Diagnostic) -> d.Id == expectedErrorId)
+        Assert.Equal(
+            expectedErrorSpan,
+            source.Substring(primaryError.Location.Span.Start, primaryError.Location.Span.Length)
+        )
+    }
+
     shared {
         private func WrongCountMessage(name string, expectedCount int32, span string) string {
             let givenCount = span.Split(',').Length

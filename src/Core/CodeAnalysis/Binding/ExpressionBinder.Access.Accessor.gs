@@ -618,11 +618,7 @@ internal partial class ExpressionBinder {
                 }
                 if invalidQualifiedGenericType != nil {
                     if invalidQualifiedGenericSegment != nil {
-                        let _ = TryBindGenericImportSegmentTypeArguments(
-                            invalidQualifiedGenericSegment,
-                            invalidQualifiedGenericActualArity,
-                            out _
-                        )
+                        BindTypeArgumentsForRejectionRecovery(invalidQualifiedGenericSegment)
                     }
                     if invalidQualifiedGenericExpectedArity > 0 {
                         Diagnostics.ReportWrongTypeArgumentCount(
@@ -2688,7 +2684,7 @@ internal partial class ExpressionBinder {
                             )
                         }
                         if fallbackNested != nil {
-                            let _ = TryBindGenericImportSegmentTypeArguments(shape.Syntax, shape.ExplicitArity, out _)
+                            BindTypeArgumentsForRejectionRecovery(shape.Syntax)
                             let openArity = GetOpenGenericArity(fallbackNested)
                             let expectedArity = if openArity > 0 && openArity != arity {
                                 openArity
@@ -3666,8 +3662,8 @@ internal partial class ExpressionBinder {
                 }
             }
         }
-        // Bind bracket type arguments once after confirming the receiver names a type (#6279).
-        let _ = TryBindGenericImportSegmentTypeArguments(receiverSyntax, arity, out _)
+        // Bind every supplied bracket type argument once after confirming the receiver names a type (#6279).
+        BindTypeArgumentsForRejectionRecovery(receiverSyntax)
         if expectedArity == 0 {
             Diagnostics.ReportTypeNotGeneric(identifier.Location, name)
         } else {
@@ -3680,6 +3676,33 @@ internal partial class ExpressionBinder {
         }
         failureHandled = true
         return true
+    }
+
+    /// Binds every supplied type argument on a rejected receiver segment without short-circuiting
+    /// at the first unresolved type (#6279). Speculative lookup helpers keep short-circuiting.
+    /// @param segment The rejected receiver segment.
+    private func BindTypeArgumentsForRejectionRecovery(segment ExpressionSyntax) {
+        switch segment {
+            case generic is GenericNameExpressionSyntax {
+                for clause in generic.TypeArgumentList.Arguments {
+                    let _ = bindTypeClause(clause)
+                }
+            }
+            case index is IndexExpressionSyntax {
+                for argumentSyntax in index.Indices {
+                    for argExpr in FlattenCommaList(argumentSyntax) {
+                        if TryBuildTypeClauseFromExpression(argExpr, out var typeClause) {
+                            let _ = bindTypeClause(typeClause)
+                        }
+                    }
+                }
+            }
+            case CallExpressionSyntax{TypeArgumentList: {} typeArgumentList} {
+                for clause in typeArgumentList.Arguments {
+                    let _ = bindTypeClause(clause)
+                }
+            }
+        }
     }
 
     /// Binds call arguments and dependent member expressions after a failed type receiver so
