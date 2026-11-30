@@ -490,6 +490,20 @@ internal partial class ExpressionBinder {
             staticFn.Method,
             symbolicMethodTypeArgs
         )
+        let symbolicStaticReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text)
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: ce.Location.Text,
+                callSpan: ce.Location.Span,
+                calleeName: staticFn.Method.Name,
+                calleeMethod: staticFn.Method,
+                receiverSpan: symbolicStaticReceiverSpan,
+                receiverType: classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver,
+                clrReceiverType: classSymbol.ClassType,
+                symbolicDeclaringType: classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver,
+                symbolicMethodTypeArguments: effectiveMethodTypeArgs
+            )
+        )
         if !ClrOverloadResolution.SatisfiesMethodConstraintsWithReceiver(
             openDef,
             symbolicArgs,
@@ -2306,30 +2320,61 @@ internal partial class ExpressionBinder {
                 // object boxing fires for fixed-arity CLR static calls (e.g.
                 // `String.Format("{0}", 42)` selecting the fixed `(string,
                 // object)` overload).
-                let staticConvertedArgs = BuildResolvedClrCallArguments(
-                    arguments,
-                    ce.Arguments,
-                    staticParameters,
-                    staticMapping,
-                    receiver: nil,
-                    ce.Location,
-                    ce,
-                    ClrCallDelegateRebindMode.Full,
-                    out var staticHandlerPrelude,
-                    out _,
-                    method: staticFn.Method,
-                    receiverType: classSymbol.ConstructedReceiver ?? receiver?.Type,
-                    symbolicMethodTypeArgs: staticTypeArgSymbolsForCall,
-                    isExpanded: staticIsExpanded
-                )
-                let staticArguments = OverloadResolver.BuildOrderedCallArguments(
-                    staticConvertedArgs,
-                    staticDownstreamMapping,
-                    staticParameters,
-                    method: staticFn.Method,
-                    receiverType: classSymbol.ConstructedReceiver ?? receiver?.Type,
-                    symbolicMethodTypeArgs: staticTypeArgSymbolsForCall
-                )
+                var staticConvertedArgs ImmutableArray[BoundExpression]
+                var staticHandlerPrelude ImmutableArray[BoundStatement]
+                var staticArguments ImmutableArray[BoundExpression]
+                {
+                    let staticCallReceiverType = classSymbol.ConstructedReceiver ??
+                        classSymbol.SymbolicReceiver ??
+                        receiver?.Type
+                    let staticCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+                        ce,
+                        receiverSyntax,
+                        receiverStart,
+                        ce.Location.Text
+                    )
+                    using let _ = Diagnostics.PushCallDiagnosticContext(
+                        DiagnosticBag.CallDiagnosticContext(
+                            callText: ce.Location.Text,
+                            callSpan: ce.Location.Span,
+                            calleeName: methodName,
+                            calleeMethod: staticFn.Method,
+                            receiverSpan: staticCallReceiverSpan,
+                            receiverType: staticCallReceiverType,
+                            clrReceiverType: if staticCallReceiverType == nil {
+                                classSymbol.ClassType
+                            } else {
+                                default(Type?)
+                            },
+                            symbolicDeclaringType: staticCallReceiverType,
+                            symbolicMethodTypeArguments: staticTypeArgSymbolsForCall
+                        )
+                    )
+                    staticConvertedArgs = BuildResolvedClrCallArguments(
+                        arguments,
+                        ce.Arguments,
+                        staticParameters,
+                        staticMapping,
+                        receiver: nil,
+                        ce.Location,
+                        ce,
+                        ClrCallDelegateRebindMode.Full,
+                        out staticHandlerPrelude,
+                        out _,
+                        method: staticFn.Method,
+                        receiverType: classSymbol.ConstructedReceiver ?? receiver?.Type,
+                        symbolicMethodTypeArgs: staticTypeArgSymbolsForCall,
+                        isExpanded: staticIsExpanded
+                    )
+                    staticArguments = OverloadResolver.BuildOrderedCallArguments(
+                        staticConvertedArgs,
+                        staticDownstreamMapping,
+                        staticParameters,
+                        method: staticFn.Method,
+                        receiverType: classSymbol.ConstructedReceiver ?? receiver?.Type,
+                        symbolicMethodTypeArgs: staticTypeArgSymbolsForCall
+                    )
+                }
                 let refKinds = ComputeArgumentRefKinds(staticParameters)
                 overloads.ValidateRefArguments(staticArguments, refKinds, methodName, ce.Location, staticParameters)
                 // Issue #3868: the narrow #1330 path above declines params-
@@ -2488,7 +2533,27 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(nil)
             }
-            Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
+            let staticReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+                ce,
+                receiverSyntax,
+                receiverStart,
+                ce.Location.Text
+            )
+            let staticReceiverType = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver ?? receiver?.Type
+            Diagnostics.ReportUnableToFindFunction(
+                ce.Location,
+                methodName,
+                DiagnosticPayloads.ForMissingFunction(
+                    methodName,
+                    staticReceiverSpan,
+                    staticReceiverType,
+                    clrReceiverType: if staticReceiverType == nil {
+                        classSymbol.ClassType
+                    } else {
+                        default(Type?)
+                    }
+                )
+            )
             return BoundErrorExpression(nil)
         }
         // Issue #1320: normalize a sequence[T]/asyncsequence[T] or user-element
@@ -2561,6 +2626,7 @@ internal partial class ExpressionBinder {
                         ce,
                         methodName,
                         argumentNames,
+                        ifaceRecv,
                         typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
                     )
                     if ifaceMethod == nil {
@@ -2594,6 +2660,7 @@ internal partial class ExpressionBinder {
                         ce,
                         methodName,
                         argumentNames,
+                        receiver.Type,
                         typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
                     )
                     if tpIfaceMethod == nil {
@@ -2960,6 +3027,17 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
             let effectiveReceiverSyntax SyntaxNode? = receiverSyntax ?? receiver?.Syntax
+            let callReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+                ce,
+                effectiveReceiverSyntax,
+                receiverStart,
+                ce.Location.Text
+            )
+            let callMissingProperties = DiagnosticPayloads.ForMissingFunction(
+                methodName,
+                callReceiverSpan,
+                receiver?.Type ?? effectiveReceiverType
+            )
             if (
                 receiver?.Type is NullableTypeSymbol nullableRecvType &&
                     IsApplicableNullableUnderlyingCall(
@@ -2989,7 +3067,8 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportNilableReceiverCall(
                     ce.Location,
                     methodName,
-                    DescribeCallReceiver(receiver, effectiveReceiverSyntax, receiverStart)
+                    DescribeCallReceiver(receiver, effectiveReceiverSyntax, receiverStart),
+                    callMissingProperties
                 )
             } else if !TryReportValueNullableByRefArgument(
                 ce,
@@ -2999,7 +3078,7 @@ internal partial class ExpressionBinder {
                 effectiveReceiverType,
                 typeArgSymbols
             ) {
-                Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
+                Diagnostics.ReportUnableToFindFunction(ce.Location, methodName, callMissingProperties)
             }
             return BoundErrorExpression(nil)
         }
@@ -3608,32 +3687,62 @@ internal partial class ExpressionBinder {
                         } else {
                             receiver?.Type
                         }
-                        let instConvertedArgs = BuildResolvedClrCallArguments(
-                            arguments,
-                            ce.Arguments,
-                            instParameters,
-                            instMapping,
-                            receiver,
-                            ce.Location,
-                            ce,
-                            ClrCallDelegateRebindMode.Full,
-                            out var instHandlerPrelude,
-                            out var instUpdatedReceiver,
-                            method: method,
-                            symbolicMethodTypeArgs: instTypeArgSymbolsForCall,
-                            receiverType: effectiveReceiverType,
-                            hasConversionReceiverTypeOverride: true,
-                            conversionReceiverType: instConversionReceiverType,
-                            isExpanded: resolution.IsExpanded
-                        )
-                        let instArguments = OverloadResolver.BuildOrderedCallArguments(
-                            instConvertedArgs,
-                            instDownstreamMapping,
-                            instParameters,
-                            method: method,
-                            receiverType: effectiveReceiverType,
-                            symbolicMethodTypeArgs: instTypeArgSymbolsForCall
-                        )
+                        var instConvertedArgs ImmutableArray[BoundExpression]
+                        var instHandlerPrelude ImmutableArray[BoundStatement]
+                        var instUpdatedReceiver BoundExpression?
+                        var instArguments ImmutableArray[BoundExpression]
+                        {
+                            let instCandidates = List[MethodBase](candidates.Count)
+                            for candidate in candidates {
+                                instCandidates.Add(candidate)
+                            }
+                            let instCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+                                ce,
+                                receiverSyntax ?? receiver?.Syntax,
+                                receiverStart,
+                                ce.Location.Text
+                            )
+                            using let _ = Diagnostics.PushCallDiagnosticContext(
+                                DiagnosticBag.CallDiagnosticContext(
+                                    callText: ce.Location.Text,
+                                    callSpan: ce.Location.Span,
+                                    calleeName: methodName,
+                                    calleeMethod: method,
+                                    methodCandidates: instCandidates,
+                                    receiverSpan: instCallReceiverSpan,
+                                    receiverType: receiver?.Type ?? effectiveReceiverType,
+                                    clrReceiverType: clrType,
+                                    symbolicDeclaringType: effectiveReceiverType,
+                                    symbolicMethodTypeArguments: instTypeArgSymbolsForCall
+                                )
+                            )
+                            instConvertedArgs = BuildResolvedClrCallArguments(
+                                arguments,
+                                ce.Arguments,
+                                instParameters,
+                                instMapping,
+                                receiver,
+                                ce.Location,
+                                ce,
+                                ClrCallDelegateRebindMode.Full,
+                                out instHandlerPrelude,
+                                out instUpdatedReceiver,
+                                method: method,
+                                symbolicMethodTypeArgs: instTypeArgSymbolsForCall,
+                                receiverType: effectiveReceiverType,
+                                hasConversionReceiverTypeOverride: true,
+                                conversionReceiverType: instConversionReceiverType,
+                                isExpanded: resolution.IsExpanded
+                            )
+                            instArguments = OverloadResolver.BuildOrderedCallArguments(
+                                instConvertedArgs,
+                                instDownstreamMapping,
+                                instParameters,
+                                method: method,
+                                receiverType: effectiveReceiverType,
+                                symbolicMethodTypeArgs: instTypeArgSymbolsForCall
+                            )
+                        }
                         let instRefKinds = ComputeArgumentRefKinds(instParameters)
                         overloads.ValidateRefArguments(
                             instArguments,
@@ -3876,7 +3985,22 @@ internal partial class ExpressionBinder {
         ) {
             return BoundErrorExpression(nil)
         }
-        Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
+        let clrCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+            ce,
+            receiverSyntax ?? receiver?.Syntax,
+            receiverStart,
+            ce.Location.Text
+        )
+        Diagnostics.ReportUnableToFindFunction(
+            ce.Location,
+            methodName,
+            DiagnosticPayloads.ForMissingFunction(
+                methodName,
+                clrCallReceiverSpan,
+                receiver?.Type ?? effectiveReceiverType,
+                clrReceiverType: clrType
+            )
+        )
         return BoundErrorExpression(nil)
     }
 
@@ -4066,6 +4190,34 @@ internal partial class ExpressionBinder {
                 } else {
                     ce.Location
                 }
+                let methodCandidates = List[MethodBase]()
+                for candidate in methods {
+                    if string.Equals(candidate.Name, methodName, StringComparison.Ordinal) {
+                        methodCandidates.Add(candidate)
+                    }
+                }
+                let symbolicMethodArgs = if !explicitMethodTypeArguments.IsDefaultOrEmpty {
+                    let builder = ImmutableArray.CreateBuilder[TypeSymbol?](explicitMethodTypeArguments.Length)
+                    for typeArg in explicitMethodTypeArguments {
+                        builder.Add(typeArg)
+                    }
+                    builder.MoveToImmutable()
+                } else {
+                    inferredMethodTypeArgs
+                }
+                using let _ = Diagnostics.PushCallDiagnosticContext(
+                    DiagnosticBag.CallDiagnosticContext(
+                        callText: ce.Location.Text,
+                        callSpan: ce.Location.Span,
+                        calleeName: methodName,
+                        calleeMethod: method,
+                        methodCandidates: methodCandidates,
+                        receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                        receiverType: receiverType,
+                        symbolicDeclaringType: receiverType,
+                        symbolicMethodTypeArguments: symbolicMethodArgs
+                    )
+                )
                 Diagnostics.ReportWrongValueNullableByRefArgument(
                     location,
                     parameters[paramIndex].Name ?? "value",
@@ -4117,6 +4269,34 @@ internal partial class ExpressionBinder {
                 } else {
                     ce.Location
                 }
+                let methodCandidates = List[MethodBase]()
+                for candidate in methods {
+                    if string.Equals(candidate.Name, methodName, StringComparison.Ordinal) {
+                        methodCandidates.Add(candidate)
+                    }
+                }
+                let symbolicMethodArgs = if !explicitMethodTypeArguments.IsDefaultOrEmpty {
+                    let builder = ImmutableArray.CreateBuilder[TypeSymbol?](explicitMethodTypeArguments.Length)
+                    for typeArg in explicitMethodTypeArguments {
+                        builder.Add(typeArg)
+                    }
+                    builder.MoveToImmutable()
+                } else {
+                    inferredMethodTypeArgs
+                }
+                using let _ = Diagnostics.PushCallDiagnosticContext(
+                    DiagnosticBag.CallDiagnosticContext(
+                        callText: ce.Location.Text,
+                        callSpan: ce.Location.Span,
+                        calleeName: methodName,
+                        calleeMethod: method,
+                        methodCandidates: methodCandidates,
+                        receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                        receiverType: receiverType,
+                        symbolicDeclaringType: receiverType,
+                        symbolicMethodTypeArguments: symbolicMethodArgs
+                    )
+                )
                 conversions.ReportByRefStorageMismatch(
                     location,
                     parameters[paramIndex].Name ?? "value",
@@ -4227,10 +4407,17 @@ internal partial class ExpressionBinder {
         if rollbackDiagnosticMark >= 0 {
             Diagnostics.TruncateTo(rollbackDiagnosticMark)
         }
+        let receiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+            ce,
+            receiverSyntax ?? receiver.Syntax,
+            receiverStart,
+            ce.Location.Text
+        )
         Diagnostics.ReportNilableReceiverCall(
             ce.Location,
             ce.Identifier.ValueText,
-            DescribeCallReceiver(receiver, receiverSyntax, receiverStart)
+            DescribeCallReceiver(receiver, receiverSyntax, receiverStart),
+            DiagnosticPayloads.ForMissingFunction(ce.Identifier.ValueText, receiverSpan, receiver.Type)
         )
         return true
     }

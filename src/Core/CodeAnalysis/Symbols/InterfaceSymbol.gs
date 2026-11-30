@@ -1101,6 +1101,7 @@ class InterfaceSymbol : TypeSymbol {
             if !m.TypeParameters.IsDefaultOrEmpty {
                 substMethod.TypeParameters = m.TypeParameters
             }
+            substMethod.OriginalDefinition = m.OriginalDefinition ?? m
             substMethod.AnchorContainingType(instance)
             return substMethod
         }

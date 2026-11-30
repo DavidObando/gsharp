@@ -2083,7 +2083,7 @@ internal partial class ExpressionBinder {
                 if binderCtx.PatternVariableNames.Contains(name) {
                     Diagnostics.ReportPatternVariableNotDefinitelyAssigned(syntax.IdentifierToken.Location, name)
                 } else {
-                    Diagnostics.ReportUndefinedVariable(syntax.IdentifierToken.Location, name)
+                    Diagnostics.ReportUndefinedVariable(syntax.IdentifierToken.Location, name, $scope, this.function)
                 }
             } else if !($scope.TryLookupSymbol(name) is VariableSymbol) {
                 Diagnostics.ReportNotAVariable(syntax.IdentifierToken.Location, name)
@@ -3024,7 +3024,7 @@ internal partial class ExpressionBinder {
             }
             case nil {
                 if !suppressUndefinedVariable {
-                    Diagnostics.ReportUndefinedVariable(location, name)
+                    Diagnostics.ReportUndefinedVariable(location, name, $scope, this.function)
                 }
                 return nil
             }

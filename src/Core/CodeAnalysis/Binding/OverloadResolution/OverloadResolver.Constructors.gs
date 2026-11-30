@@ -306,6 +306,14 @@ internal partial class OverloadResolver {
             ApplySubExpressionNarrowingEffects(unwrapped, boundArg)
             boundArguments.Add(boundArg)
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: classType.Name,
+                calleeType: classType
+            )
+        )
         // ADR-0101 follow-up / issue #819: a primary constructor may declare a
         // trailing variadic parameter (`name ...T`). When present, the
         // matching auto-field has type `[]T`; at the call site we pack any
@@ -1039,8 +1047,9 @@ internal partial class OverloadResolver {
                 ctorFunctions.Add(candidate)
                 constructorByFunction.Add(candidate, c)
             }
+            let ctorCandidateFunctions = ctorFunctions.MoveToImmutable()
             let selectedFn FunctionSymbol? = SelectBestInstanceOverload(
-                ctorFunctions.MoveToImmutable(),
+                ctorCandidateFunctions,
                 syntax.Arguments.Count,
                 argumentNames,
                 boundArgumentsBuilder.ToImmutable(),
@@ -1055,11 +1064,25 @@ internal partial class OverloadResolver {
                     } else {
                         syntax.Identifier.Location
                     }
+                    let failedCtor = if nullSafetyFailure.Candidate is {} failedCandidate &&
+                        constructorByFunction.TryGetValue(failedCandidate, out var matchedCtor) {
+                        matchedCtor
+                    } else {
+                        default(ConstructorSymbol?)
+                    }
                     Diagnostics.ReportWrongArgumentType(
                         argLoc,
                         nullSafetyFailure.ParamName,
                         nullSafetyFailure.ParamType,
-                        nullSafetyFailure.ArgType
+                        nullSafetyFailure.ArgType,
+                        DiagnosticBag.CallDiagnosticContext(
+                            callText: syntax.Location.Text,
+                            callSpan: syntax.Location.Span,
+                            calleeName: classType.Name,
+                            calleeFunction: nullSafetyFailure.Candidate,
+                            calleeIdentityFunction: failedCtor?.Function,
+                            functionCandidates: ctorCandidateFunctions
+                        )
                     )
                 } else if ambiguous {
                     Diagnostics.ReportAmbiguousOverloadResolution(syntax.Identifier.Location, classType.Name)
@@ -1075,6 +1098,20 @@ internal partial class OverloadResolver {
             selectedCtor,
             "an applicable explicit constructor has a selected constructor symbol",
             expression: "selectedCtor"
+        )
+        let ctorOverloadFunctions = ImmutableArray.CreateBuilder[FunctionSymbol](ctorOverloads.Length)
+        for c in ctorOverloads {
+            ctorOverloadFunctions.Add(CreateConstructedConstructorCandidate(c, classType))
+        }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: classType.Name,
+                calleeFunction: CreateConstructedConstructorCandidate(selectedCtor, classType),
+                calleeIdentityFunction: selectedCtor.Function,
+                functionCandidates: ctorOverloadFunctions.MoveToImmutable()
+            )
         )
         let parameters = selectedCtor.Parameters
         let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameters[parameterIndex].Name
@@ -2175,8 +2212,9 @@ internal partial class OverloadResolver {
             for c in siblingBuilder {
                 ctorFunctions.Add(c.Function)
             }
+            let chainingCandidateFunctions = ctorFunctions.MoveToImmutable()
             let selectedFn FunctionSymbol? = SelectBestInstanceOverload(
-                ctorFunctions.MoveToImmutable(),
+                chainingCandidateFunctions,
                 syntax.Arguments.Count,
                 argumentNames,
                 boundArgsBuilder.ToImmutable(),
@@ -2195,7 +2233,14 @@ internal partial class OverloadResolver {
                         argLoc,
                         nullSafetyFailure.ParamName,
                         nullSafetyFailure.ParamType,
-                        nullSafetyFailure.ArgType
+                        nullSafetyFailure.ArgType,
+                        DiagnosticBag.CallDiagnosticContext(
+                            callText: syntax.Location.Text,
+                            callSpan: syntax.Location.Span,
+                            calleeName: owningClass.Name,
+                            calleeFunction: nullSafetyFailure.Candidate,
+                            functionCandidates: chainingCandidateFunctions
+                        )
                     )
                 } else if ambiguous {
                     Diagnostics.ReportAmbiguousOverloadResolution(syntax.Identifier.Location, "init")
@@ -2220,6 +2265,19 @@ internal partial class OverloadResolver {
             selectedCtor,
             "an applicable constructor-chain overload has a selected constructor symbol",
             expression: "selectedCtor"
+        )
+        let siblingFunctions = ImmutableArray.CreateBuilder[FunctionSymbol](siblingBuilder.Count)
+        for c in siblingBuilder {
+            siblingFunctions.Add(c.Function)
+        }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: owningClass.Name,
+                calleeFunction: selectedCtor.Function,
+                functionCandidates: siblingFunctions.MoveToImmutable()
+            )
         )
         let parameters = selectedCtor.Parameters
         let requestedArgCount = syntax.Arguments.Count
@@ -2819,7 +2877,7 @@ internal partial class OverloadResolver {
                 function.Package,
                 function.Accessibility,
                 constructedType
-            )
+            ){OriginalDefinition = function.OriginalDefinition ?? function}
         }
 
         private func ConstructorAcceptsTypedInlineOutArguments(

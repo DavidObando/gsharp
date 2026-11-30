@@ -12104,7 +12104,11 @@ internal partial class StatementBinder {
                 out var field,
                 out var declaringType
             ) {
-                Diagnostics.ReportUnableToFindMember(fieldSyntax.FieldIdentifier.Location, fieldName)
+                Diagnostics.ReportUnableToFindMember(
+                    fieldSyntax.FieldIdentifier.Location,
+                    fieldName,
+                    DiagnosticPayloads.ForMissingMember(fieldName, syntax.Initializer.Span, receiverType)
+                )
                 continue
             }
             if IsDiscard(fieldSyntax.LocalIdentifier) {

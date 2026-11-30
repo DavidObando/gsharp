@@ -356,7 +356,8 @@ internal partial class ExpressionBinder {
         substitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
         convert(int32, TypeSymbol) -> BoundExpression,
         targetLocation TextLocation,
-        writtenArgumentCount int32? = nil
+        writtenArgumentCount int32? = nil,
+        receiverTypeOverride TypeSymbol? = nil
     ) BoundExpression {
         let argumentCount = writtenArgumentCount ?? indexer.Parameters.Length
         if indexer.GetterSymbol == nil {
@@ -364,16 +365,37 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](indexer.Parameters.Length)
-        for var i = 0; i < indexer.Parameters.Length; i++ {
-            let parameter = indexer.Parameters[i]
-            let parameterType = SubstituteIndexerType(parameter.Type, substitution)
-            arguments.Add(
-                if i < argumentCount {
-                    convert(i, parameterType)
+        {
+            let receiverSpan = DiagnosticPayloads.ResolveReceiverSpan(nil, target.Syntax, nil, targetLocation.Text) ??
+                (
+                if targetLocation.Span.Length > 0 {
+                    targetLocation.Span
                 } else {
-                    BindUserIndexerDefaultArgument(parameter, parameterType)
+                    default(TextSpan?)
                 }
             )
+            using let _ = Diagnostics.PushCallDiagnosticContext(
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: targetLocation.Text,
+                    callSpan: TextSpan(0, targetLocation.Text?.Length ?? 0),
+                    calleeName: "this[]",
+                    calleeProperty: indexer,
+                    calleePropertyOwner: target.Type,
+                    receiverSpan: receiverSpan,
+                    receiverType: receiverTypeOverride ?? target.Type
+                )
+            )
+            for var i = 0; i < indexer.Parameters.Length; i++ {
+                let parameter = indexer.Parameters[i]
+                let parameterType = SubstituteIndexerType(parameter.Type, substitution)
+                arguments.Add(
+                    if i < argumentCount {
+                        convert(i, parameterType)
+                    } else {
+                        BindUserIndexerDefaultArgument(parameter, parameterType)
+                    }
+                )
+            }
         }
         if !CheckUserIndexerAccessibility(indexer, requireGetter: true, requireSetter: false, targetLocation) {
             return BoundErrorExpression(nil)
@@ -686,15 +708,36 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         let rawConvertedArguments = ImmutableArray.CreateBuilder[BoundExpression](indexer.Parameters.Length)
-        for var i = 0; i < indexer.Parameters.Length; i++ {
-            let parameter = indexer.Parameters[i]
-            let parameterType = SubstituteIndexerType(parameter.Type, substitution)
-            let converted = if i >= indexSyntaxes.Count {
-                BindUserIndexerDefaultArgument(parameter, parameterType)
-            } else {
-                BindUserIndexerArgument(indexSyntaxes[i], preBound, nil, parameter, parameterType, i)
+        {
+            let writeReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(nil, target.Syntax, nil, location.Text) ??
+                (
+                if location.Span.Length > 0 {
+                    location.Span
+                } else {
+                    default(TextSpan?)
+                }
+            )
+            using let _ = Diagnostics.PushCallDiagnosticContext(
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: location.Text,
+                    callSpan: TextSpan(0, location.Text?.Length ?? 0),
+                    calleeName: "this[]",
+                    calleeProperty: indexer,
+                    calleePropertyOwner: target.Type,
+                    receiverSpan: writeReceiverSpan,
+                    receiverType: originalTarget.Type
+                )
+            )
+            for var i = 0; i < indexer.Parameters.Length; i++ {
+                let parameter = indexer.Parameters[i]
+                let parameterType = SubstituteIndexerType(parameter.Type, substitution)
+                let converted = if i >= indexSyntaxes.Count {
+                    BindUserIndexerDefaultArgument(parameter, parameterType)
+                } else {
+                    BindUserIndexerArgument(indexSyntaxes[i], preBound, nil, parameter, parameterType, i)
+                }
+                rawConvertedArguments.Add(converted)
             }
-            rawConvertedArguments.Add(converted)
         }
         var elementType = SubstituteIndexerType(storedType, substitution)
         var verifiedConvertedArguments = rawConvertedArguments.MoveToImmutable()
@@ -746,16 +789,42 @@ internal partial class ExpressionBinder {
                         reselectedView = review
                         let reElementType = SubstituteIndexerType(reStoredType, resubstitution)
                         let rebuiltArgs = ImmutableArray.CreateBuilder[BoundExpression](reselected.Parameters.Length)
-                        for var k = 0; k < reselected.Parameters.Length; k++ {
-                            let param = reselected.Parameters[k]
-                            let paramType = SubstituteIndexerType(param.Type, resubstitution)
-                            rebuiltArgs.Add(
-                                if k >= indexSyntaxes.Count {
-                                    BindUserIndexerDefaultArgument(param, paramType)
+                        {
+                            let reselectedReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+                                nil,
+                                originalTarget.Syntax,
+                                nil,
+                                location.Text
+                            ) ??
+                                (
+                                if location.Span.Length > 0 {
+                                    location.Span
                                 } else {
-                                    BindUserIndexerArgument(indexSyntaxes[k], repreBound, nil, param, paramType, k)
+                                    default(TextSpan?)
                                 }
                             )
+                            using let _ = Diagnostics.PushCallDiagnosticContext(
+                                DiagnosticBag.CallDiagnosticContext(
+                                    callText: location.Text,
+                                    callSpan: TextSpan(0, location.Text?.Length ?? 0),
+                                    calleeName: "this[]",
+                                    calleeProperty: reselected,
+                                    calleePropertyOwner: review ?? originalTarget.Type,
+                                    receiverSpan: reselectedReceiverSpan,
+                                    receiverType: originalTarget.Type
+                                )
+                            )
+                            for var k = 0; k < reselected.Parameters.Length; k++ {
+                                let param = reselected.Parameters[k]
+                                let paramType = SubstituteIndexerType(param.Type, resubstitution)
+                                rebuiltArgs.Add(
+                                    if k >= indexSyntaxes.Count {
+                                        BindUserIndexerDefaultArgument(param, paramType)
+                                    } else {
+                                        BindUserIndexerArgument(indexSyntaxes[k], repreBound, nil, param, paramType, k)
+                                    }
+                                )
+                            }
                         }
                         return cast[BoundExpression](
                             BoundUserInstanceCallExpression(
