@@ -654,12 +654,18 @@ class ReferenceResolver : IDisposable {
     /// @returns `true` when a public or non-public nested type with the requested name exists; otherwise
     /// `false`.
     func TryResolveNestedType(containingType Type?, nestedName string, @NotNullWhen(true) out nestedType Type?) bool {
-        if TryResolveNestedType(containingType, nestedName, out nestedType, out var declaringContainer) &&
-            (object.ReferenceEquals(declaringContainer, containingType) || !declaringContainer.IsGenericType) {
-            return true
-        }
         nestedType = nil
-        return false
+        if containingType == nil || string.IsNullOrEmpty(nestedName) {
+            return false
+        }
+        try {
+            nestedType = containingType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
+        } catch (FileNotFoundException) {
+            return false
+        } catch (BadImageFormatException) {
+            return false
+        }
+        return nestedType != nil
     }
 
     /// Resolves a nested CLR type on [`containingType`](paramref) or an accessible base type,

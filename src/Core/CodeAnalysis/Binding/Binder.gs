@@ -5198,6 +5198,40 @@ partial class Binder {
         return false
     }
 
+    private func TryFindInheritedImportedClrNestedGenericArity(
+        container StructSymbol,
+        nestedName string,
+        excludedArity int32,
+        out expectedArity int32
+    ) bool {
+        expectedArity = 0
+        let importedBase = TypeMemberModel.GetNearestImportedBase(container)?.ClrType
+        if importedBase == nil {
+            return false
+        }
+        for var arity = 1; arity <= 16; arity++ {
+            if arity != excludedArity &&
+                TryResolveNestedClrTypeInBinder(
+                importedBase,
+                nestedName + "`" + arity.ToString(),
+                out var candidate,
+                out var declaring
+            ) {
+                let enclosingArity = if declaring.IsGenericType {
+                    declaring.GetGenericArguments().Length
+                } else {
+                    0
+                }
+                let ownArity = candidate.GetGenericArguments().Length - enclosingArity
+                if ownArity > 0 && ownArity != excludedArity {
+                    expectedArity = ownArity
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private func TryResolveUserNestedTypeChain(
         syntax TypeClauseSyntax,
         segmentTexts[]string,
@@ -5228,6 +5262,7 @@ partial class Binder {
         let definitions = [segmentTexts.Length]TypeSymbol?
         let inheritedDeclaringContainers = [segmentTexts.Length]StructSymbol?
         var headIndex = -1
+        var importedTailIndex = -1
         var headPackageQualifiedName string? = nil
         for var candidateHead = 0; candidateHead < segmentTexts.Length - 1; candidateHead++ {
             if candidateHead > 0 && syntax.SegmentHasTypeArguments(candidateHead - 1) {
@@ -5274,12 +5309,13 @@ partial class Binder {
             Array.Clear(definitions, 0, definitions.Length)
             Array.Clear(inheritedDeclaringContainers, 0, inheritedDeclaringContainers.Length)
             definitions[candidateHead] = headDef
+            var candidateImportedTailIndex = -1
             var allResolved = true
             for var i = candidateHead + 1; i < segmentTexts.Length; i++ {
                 // Issue #1174 / #1506 / #6289: resolve each non-head segment as a nested
                 // type of the previously-resolved container, filtering by arity before hiding.
-                // On an arity miss, fall back to any matching nested name so #6280/#6285 report
-                // GS0149/GS0148 instead of falling through to GS0113.
+                // Continue exact-arity lookup into an inherited imported CLR base before falling
+                // back to a different-arity source namesake (#6289).
                 let requestedArity = if syntax.SegmentHasTypeArguments(i) {
                     SegmentTypeArguments(i).Count
                 } else {
@@ -5294,16 +5330,31 @@ partial class Binder {
                     requestedArity,
                     out nested,
                     out resolvedOwner
-                ) &&
-                    !$scope.TryLookupNestedTypeAliasInHierarchy(
-                    previousDefinition,
-                    segmentTexts[i],
-                    preferredArity: -1,
-                    out nested,
-                    out resolvedOwner
                 ) {
-                    allResolved = false
-                    break
+                    if previousDefinition is StructSymbol prevStruct && TypeMemberModel.GetNearestImportedBase(
+                        prevStruct
+                    )
+                        ?.ClrType is {} importedBaseClr {
+                        let metaName = if requestedArity > 0 {
+                            segmentTexts[i] + "`" + requestedArity.ToString()
+                        } else {
+                            segmentTexts[i]
+                        }
+                        if TryResolveNestedClrTypeInBinder(importedBaseClr, metaName, out _, out _) {
+                            candidateImportedTailIndex = i
+                            break
+                        }
+                    }
+                    if !$scope.TryLookupNestedTypeAliasInHierarchy(
+                        previousDefinition,
+                        segmentTexts[i],
+                        preferredArity: -1,
+                        out nested,
+                        out resolvedOwner
+                    ) {
+                        allResolved = false
+                        break
+                    }
                 }
                 if !object.ReferenceEquals(resolvedOwner, previousDefinition) &&
                     resolvedOwner is StructSymbol inheritedOwner {
@@ -5313,6 +5364,7 @@ partial class Binder {
             }
             if allResolved {
                 headIndex = candidateHead
+                importedTailIndex = candidateImportedTailIndex
                 headPackageQualifiedName = candidateQualifiedName
                 break
             }
@@ -5332,9 +5384,14 @@ partial class Binder {
         // closed type; every earlier (outer) generic segment is bound and
         // validated so a malformed `Outer[bad].Inner` is diagnosed here rather
         // than falling through to a confusing CLR-path error.
-        var deepest = ResolvedDefinition(segmentTexts.Length - 1)
+        let sourceEnd = if importedTailIndex >= 0 {
+            importedTailIndex
+        } else {
+            segmentTexts.Length
+        }
+        var deepest = ResolvedDefinition(sourceEnd - 1)
         let constructedSegments = [segmentTexts.Length]TypeSymbol
-        for var i = headIndex; i < segmentTexts.Length; i++ {
+        for var i = headIndex; i < sourceEnd; i++ {
             constructedSegments[i] = ResolvedDefinition(i)
             let precedingEnclosingArgs = if i > headIndex {
                 CollectConstructedEnclosingArguments(constructedSegments, inheritedDeclaringContainers, headIndex, i)
@@ -5350,7 +5407,7 @@ partial class Binder {
                 }
                 let segmentArgs = SegmentTypeArguments(i)
                 let segmentDef = ResolvedDefinition(i)
-                let expectedArity = if GetOpenGenericTypeArity(segmentDef) == segmentArgs.Count {
+                var expectedArity = if GetOpenGenericTypeArity(segmentDef) == segmentArgs.Count {
                     segmentArgs.Count
                 } else if i == headIndex {
                     if headIndex == 0 {
@@ -5369,6 +5426,18 @@ partial class Binder {
                         segmentTexts[i],
                         segmentArgs.Count
                     )
+                }
+                if i > headIndex &&
+                    GetOpenGenericTypeArity(segmentDef) != segmentArgs.Count &&
+                    ResolvedDefinition(i - 1) is StructSymbol prevStruct &&
+                    TryFindInheritedImportedClrNestedGenericArity(
+                    prevStruct,
+                    segmentTexts[i],
+                    segmentArgs.Count,
+                    out var inheritedClrExpectedArity
+                ) &&
+                    (expectedArity == 0 || inheritedClrExpectedArity < expectedArity) {
+                    expectedArity = inheritedClrExpectedArity
                 }
                 let constructed TypeSymbol? = BindAndConstructUserGenericSegment(
                     syntax,
@@ -5389,7 +5458,7 @@ partial class Binder {
                     return nil
                 }
                 constructedSegments[i] = constructed
-                if i == segmentTexts.Length - 1 {
+                if i == sourceEnd - 1 {
                     deepest = constructed
                 }
             }
@@ -5415,6 +5484,49 @@ partial class Binder {
                 }
                 constructedSegments[i] = TypeMemberModel.ResolveStaticMemberOwner(resolvedContainer, declaredOwner)
             }
+        }
+        if importedTailIndex >= 0 {
+            let sourceEnclosingArgs = CollectConstructedEnclosingArguments(
+                constructedSegments,
+                inheritedDeclaringContainers,
+                headIndex,
+                sourceEnd - 1
+            )
+            var ownerStruct = constructedSegments[sourceEnd - 1] as StructSymbol
+            if ownerStruct != nil && !sourceEnclosingArgs.IsDefaultOrEmpty {
+                let ownArgs = ownerStruct.TypeArguments
+                ownerStruct = if ownArgs.IsDefaultOrEmpty {
+                    StructSymbol.ConstructNested(
+                        ownerStruct.Definition ?? ownerStruct,
+                        sourceEnclosingArgs,
+                        $scope.References!!.MapClrTypeToReferences
+                    )
+                } else {
+                    StructSymbol.ConstructNestedGeneric(
+                        ownerStruct.Definition ?? ownerStruct,
+                        sourceEnclosingArgs,
+                        ownArgs,
+                        $scope.References!!.MapClrTypeToReferences
+                    )
+                }
+            }
+            let importedBaseSymbol = if ownerStruct != nil {
+                TypeMemberModel.GetNearestImportedBase(ownerStruct)
+            } else {
+                default(TypeSymbol?)
+            }
+            if importedBaseSymbol?.ClrType is not{} importedBaseClr {
+                return nil
+            }
+            return TryConstructClrNestedTail(
+                syntax,
+                segmentTexts,
+                importedBaseClr,
+                MemberLookup.GetProjectionReceiverImportedType(importedBaseSymbol),
+                importedTailIndex,
+                segmentTexts.Length,
+                out failureHandled
+            )
         }
         // Issue #1521 / #1537: thread enclosing construction arguments onto the deepest segment.
         let enclosingArgs = CollectConstructedEnclosingArguments(
@@ -6199,7 +6311,30 @@ partial class Binder {
                 currentSymbolic = ImportedTypeSymbol.GetConstructed(currentClr, outerClrType, outerSymbolic)
             }
         }
-        for var i = firstArgSegment + 1; i < segmentCount; i++ {
+        return TryConstructClrNestedTail(
+            syntax,
+            segmentTexts,
+            currentClr,
+            currentSymbolic,
+            firstArgSegment + 1,
+            segmentCount,
+            out failureHandled
+        )
+    }
+
+    private func TryConstructClrNestedTail(
+        syntax TypeClauseSyntax,
+        segmentTexts[]string,
+        initialClr Type,
+        initialSymbolic ImportedTypeSymbol?,
+        startSegment int32,
+        segmentCount int32,
+        out failureHandled bool
+    ) TypeSymbol? {
+        failureHandled = false
+        var currentClr = initialClr
+        var currentSymbolic = initialSymbolic
+        for var i = startSegment; i < segmentCount; i++ {
             let name = segmentTexts[i]
             let segLocation = syntax.QualifierIdentifierTokens[i - 1].Location
             let ownArgsList = if syntax.SegmentHasTypeArguments(i) {
@@ -6226,6 +6361,41 @@ partial class Binder {
                 let _ = TryResolveNestedClrTypeInBinder(currentClr, name, out nestedDef, out declaringContainer)
             }
             if nestedDef == nil || declaringContainer == nil {
+                if ownArgsList is {} missingArityArgs {
+                    for var candidateArity = 1; candidateArity <= 16; candidateArity++ {
+                        if candidateArity != ownArity &&
+                            TryResolveNestedClrTypeInBinder(
+                            currentClr,
+                            name + "`" + candidateArity.ToString(),
+                            out var otherDef,
+                            out var otherDeclaring
+                        ) {
+                            let otherEnclosing = if otherDeclaring.IsGenericType {
+                                otherDeclaring.GetGenericArguments().Length
+                            } else {
+                                0
+                            }
+                            let otherOwn = otherDef.GetGenericArguments().Length - otherEnclosing
+                            if otherOwn > 0 && otherOwn != ownArity {
+                                BindTypeClauseArgumentsForRejectionRecovery(missingArityArgs)
+                                for var j = i + 1; j < segmentCount; j++ {
+                                    if syntax.SegmentHasTypeArguments(j) {
+                                        BindTypeClauseArgumentsForRejectionRecovery(
+                                            Invariant.Required(
+                                                syntax.GetSegmentTypeArguments(j),
+                                                "SegmentHasTypeArguments(j) was true",
+                                                expression: "syntax.GetSegmentTypeArguments(j)"
+                                            )
+                                        )
+                                    }
+                                }
+                                ReportInvalidTypeClauseTypeArguments(segLocation, name, otherOwn, ownArity)
+                                failureHandled = true
+                                return nil
+                            }
+                        }
+                    }
+                }
                 return nil
             }
             var enclosingClrArgs = if declaringContainer.IsConstructedGenericType {

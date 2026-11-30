@@ -536,6 +536,242 @@ func F() {
         )
     }
 
+    @Fact
+    func PerSegmentClrNestedWrongArity_ReportsGS0148AndDiagnosesUnresolvedArguments() {
+        let librarySource = `namespace Issue6289PerSegLib
+{
+    public class OuterLib<U>
+    {
+        public struct NestedPt<T>
+        {
+            public T X;
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let wrongCountSource = `package App
+import Issue6289PerSegLib
+
+func F(x OuterLib[int32].NestedPt[int32, int32]) {}
+`
+        let singleError = Assert.Single(ErrorsOfWithResolver(wrongCountSource, resolver))
+        Assert.Equal("GS0148", singleError.Id)
+        Assert.Equal(
+            "NestedPt",
+            wrongCountSource.Substring(singleError.Location.Span.Start, singleError.Location.Span.Length)
+        )
+        Assert.Equal("Generic function 'NestedPt' requires 1 type arguments but was given 2.", singleError.Message)
+
+        let unresolvedSource = `package App
+import Issue6289PerSegLib
+
+func F(x OuterLib[int32].NestedPt[Nope, MissingB]) {}
+`
+        let unresolvedErrors = ErrorsOfWithResolver(unresolvedSource, resolver)
+        Assert.Equal(3, unresolvedErrors.Length)
+        let missingErrors = unresolvedErrors.Where((d Diagnostic) -> d.Id == "GS0113").ToArray()
+        Assert.Equal(2, missingErrors.Length)
+        Assert.Equal(
+            "Nope",
+            unresolvedSource.Substring(missingErrors[0].Location.Span.Start, missingErrors[0].Location.Span.Length)
+        )
+        Assert.Equal(
+            "MissingB",
+            unresolvedSource.Substring(missingErrors[1].Location.Span.Start, missingErrors[1].Location.Span.Length)
+        )
+        let arityError = Assert.Single(unresolvedErrors, (d Diagnostic) -> d.Id == "GS0148")
+        Assert.Equal(
+            "NestedPt",
+            unresolvedSource.Substring(arityError.Location.Span.Start, arityError.Location.Span.Length)
+        )
+    }
+
+    @Fact
+    func SourceDerivedFromImportedClrBase_FiltersInheritedClrNestedTypesByArityBeforeHiding() {
+        let librarySource = `namespace Issue6289MixedBaseLib
+{
+    public class BaseLib
+    {
+        public class Item<T>
+        {
+            public Item() { }
+            public static int Make() => 1;
+        }
+        public struct Pt<T>
+        {
+            public T X;
+        }
+        public class Rev
+        {
+            public Rev() { }
+            public static int Make() => 2;
+        }
+        protected class Secret<T>
+        {
+            public Secret() { }
+            public static int Make() => 3;
+        }
+    }
+
+    public class GenBaseLib<U>
+    {
+        public class Item<T>
+        {
+            public U Outer;
+            public T Inner;
+            public Item(U outer, T inner) { Outer = outer; Inner = inner; }
+            public static int Make() => 4;
+        }
+        public struct Pt<T>
+        {
+            public U Outer;
+            public T Inner;
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let header = `package App
+import Issue6289MixedBaseLib
+
+class MyTag {
+    init() {}
+}
+
+open class SourceDerived : BaseLib {
+    class Item {
+        init() {}
+        shared {
+            func Make() int32 -> 10
+        }
+    }
+    struct Pt {
+        var X int32
+    }
+    class Rev[T] {
+        init() {}
+        shared {
+            func Make() int32 -> 20
+        }
+    }
+    class Secret {
+        init() {}
+        shared {
+            func Make() int32 -> 30
+        }
+    }
+}
+
+class SourceGenDerived : GenBaseLib[MyTag] {
+    class Item {
+        init() {}
+    }
+    struct Pt {
+        var X int32
+    }
+}
+`
+        let validSource = header + `
+class SubOfSourceDerived : SourceDerived {
+    func DerivedAccess() {
+        let s = SourceDerived.Secret[int32]()
+        var st SourceDerived.Secret[int32]? = s
+        let sm = SourceDerived.Secret[int32].Make()
+    }
+}
+
+func F() {
+    let a = SourceDerived.Item[int32]()
+    var at SourceDerived.Item[int32]? = a
+    let am = SourceDerived.Item[int32].Make()
+    let b = SourceDerived.Item()
+    let p = SourceDerived.Pt[int32]{X: 1}
+    let pVal int32 = p.X
+    let r = SourceDerived.Rev()
+    var rt SourceDerived.Rev? = r
+    let rm = SourceDerived.Rev.Make()
+
+    let ga = SourceGenDerived.Item[int32](MyTag(), 5)
+    let gOuter MyTag = ga.Outer
+    let gInner int32 = ga.Inner
+    var gt SourceGenDerived.Item[int32]? = ga
+    let gm = SourceGenDerived.Item[int32].Make()
+    let gp = SourceGenDerived.Pt[int32]{Outer: MyTag(), Inner: 9}
+    let gpOuter MyTag = gp.Outer
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(validSource, resolver))
+
+        let rejectedSource = header + `
+func RejectUnrelatedAndWrongArity() {
+    let s1 = SourceDerived.Secret[int32]()
+    var s2 SourceDerived.Secret[int32]? = nil
+    let s3 = SourceDerived.Secret[int32].Make()
+    let w1 = SourceDerived.Item[int32, int32]()
+    var w2 SourceDerived.Item[int32, int32]? = nil
+    let w3 = SourceDerived.Item[int32, int32].Make()
+    let w4 = SourceDerived.Pt[int32, int32]{X: 1}
+}
+`
+        let errors = ErrorsOfWithResolver(rejectedSource, resolver)
+        Assert.Equal(7, errors.Length)
+        Assert.Equal("GS0643", errors[0].Id)
+        Assert.Equal("GS0149", errors[1].Id)
+        Assert.Equal("GS0149", errors[2].Id)
+        Assert.Equal("GS0148", errors[3].Id)
+        Assert.Contains("requires 1 type arguments but was given 2", errors[3].Message, StringComparison.Ordinal)
+        Assert.Equal("GS0148", errors[4].Id)
+        Assert.Contains("requires 1 type arguments but was given 2", errors[4].Message, StringComparison.Ordinal)
+        Assert.Equal("GS0148", errors[5].Id)
+        Assert.Contains("requires 1 type arguments but was given 2", errors[5].Message, StringComparison.Ordinal)
+        Assert.Equal("GS0148", errors[6].Id)
+        Assert.Contains("requires 1 type arguments but was given 2", errors[6].Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func NestedGenericInterfaceStructLiteralWithMatchingArity_ReportsInvalidLiteralTargetNotArityError() {
+        let singleArityError = Assert.Single(
+            ErrorsOf(Declarations + "\nfunc F() {\n    let a = Host.IGen[int32]{}\n}\n")
+        )
+        Assert.Equal("GS0157", singleArityError.Id)
+
+        let multiArityError = Assert.Single(
+            ErrorsOf(Declarations + "\nfunc F() {\n    let a = Host.IMulti[int32]{}\n}\n")
+        )
+        Assert.Equal("GS0157", multiArityError.Id)
+
+        let wrongArityError = Assert.Single(
+            ErrorsOf(Declarations + "\nfunc F() {\n    let a = Host.IMulti[int32, int32, int32]{}\n}\n")
+        )
+        Assert.Equal("GS0148", wrongArityError.Id)
+        Assert.Equal("Generic function 'IMulti' requires 1 type arguments but was given 3.", wrongArityError.Message)
+    }
+
+    @Fact
+    func PublicReferenceResolverTryResolveNestedType_PreservesNonPublicDirectLookupContract() {
+        let librarySource = `namespace Issue6289PublicApiLib
+{
+    public class Container
+    {
+        private class PrivateInner { }
+        protected class ProtectedInner { }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+        Assert.True(resolver.TryResolveType("Issue6289PublicApiLib.Container", out var containerType))
+        Assert.True(resolver.TryResolveNestedType(containerType, "PrivateInner", out var privateInner))
+        Assert.Equal("PrivateInner", privateInner.Name)
+        Assert.True(resolver.TryResolveNestedType(containerType, "ProtectedInner", out var protectedInner))
+        Assert.Equal("ProtectedInner", protectedInner.Name)
+    }
+
     // ── Issue #6280: non-generic nested type clauses report GS0149 ─────────
 
     @Theory
@@ -1140,6 +1376,9 @@ class Host {
         var X int32
     }
     interface IInner {}
+    interface IGen[T] {}
+    interface IMulti[T] {}
+    interface IMulti[T, U] {}
     class Twin {}
     class Twin[T] {}
 }
