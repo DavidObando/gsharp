@@ -846,14 +846,17 @@ partial class CSharpToGSharpTranslator {
                 return type
             }
             let targetTypeParam = definition.TypeParameters[index]
+            let model = this.context.SemanticModel
+            let flow = this.ObliviousContainerFlowState()
             let bindings = TypeParameterMap()
+            this.SeedReceiverTypeArgumentBindings(invocation, operation.TargetMethod, model, flow, bindings)
             this.InferObliviousTypeArguments(
                 invocation,
                 definition.TypeParameters,
                 operation.Arguments,
                 true,
-                this.context.SemanticModel,
-                this.ObliviousContainerFlowState(),
+                model,
+                flow,
                 bindings
             )
             // Issue #6113 / #4321: when an unconstrained C# type parameter lowered `T?`
@@ -861,27 +864,20 @@ partial class CSharpToGSharpTranslator {
             // element type is already annotated nullable (`string?[]`, `List<string?>`)
             // requires the explicit type argument to carry `string?` so invariant
             // container parameters bind.
-            if !NullableTypeArgumentViolatesTranslatedConstraints(targetTypeParam) {
-                for argument in operation.Arguments {
-                    if argument.Parameter is {} parameter &&
-                        MentionsTypeParameter(parameter.OriginalDefinition.Type) &&
-                        argument.Value.Type is {} argType &&
-                        this.TryProjectErasedGenericType(parameter, argType) == nil {
-                        let annotated = ObliviousPositionSet()
-                        CollectAnnotatedPositions(argType, "", annotated.Nullable)
-                        if !annotated.IsEmpty {
-                            Unify(parameter.OriginalDefinition.Type, argType, annotated, bindings)
-                        }
+            for argument in operation.Arguments {
+                if argument.Parameter is {} parameter &&
+                    MentionsTypeParameter(parameter.OriginalDefinition.Type) &&
+                    argument.Value.Type is {} argType &&
+                    this.TryProjectErasedGenericType(parameter, argType) == nil {
+                    let annotated = ObliviousPositionSet()
+                    CollectAnnotatedPositions(argType, "", annotated.Nullable)
+                    if !annotated.IsEmpty {
+                        Unify(parameter.OriginalDefinition.Type, argType, annotated, bindings)
                     }
                 }
             }
-            this.UnifyReturnSinkTypeArguments(
-                invocation,
-                operation,
-                this.context.SemanticModel,
-                this.ObliviousContainerFlowState(),
-                bindings
-            )
+            this.UnifyReturnSinkTypeArguments(invocation, operation, model, flow, bindings)
+            RefineMethodTypeArgumentBindings(operation.TargetMethod, bindings)
             if !bindings.TryGetValue(targetTypeParam, out var bound) {
                 return type
             }
@@ -902,6 +898,32 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        private func SeedReceiverTypeArgumentBindings(
+            call ExpressionSyntax,
+            symbol ISymbol,
+            model SemanticModel,
+            flow ObliviousContainerFlow,
+            bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet]
+        ) {
+            let receiver ExpressionSyntax? = MemberReceiver(call)
+            let reduced = symbol is IMethodSymbol method && method.ReducedFrom != nil
+            if receiver != nil &&
+                !symbol.IsStatic &&
+                !reduced &&
+                symbol.ContainingType != nil &&
+                !(receiver is BaseExpressionSyntax || receiver is ThisExpressionSyntax) {
+                let receiverPositions = this.ObliviousPositionsOf(receiver, model, flow)
+                if receiverPositions != nil {
+                    Unify(
+                        symbol.ContainingType.OriginalDefinition,
+                        model.GetTypeInfo(receiver).Type,
+                        receiverPositions,
+                        bindings
+                    )
+                }
+            }
+        }
+
         private func UnifyReturnSinkTypeArguments(
             invocation InvocationExpressionSyntax,
             operation IInvocationOperation,
@@ -917,16 +939,14 @@ partial class CSharpToGSharpTranslator {
             if sinkPositions.Count == 0 {
                 return
             }
+            let byRefTypeParams = CollectByRefTypeParameters(operation)
             let carried = ObliviousPositionSet()
             carried.Nullable.UnionWith(sinkPositions)
             let sinkBindings = TypeParameterMap()
             Unify(definition.ReturnType, operation.TargetMethod.ReturnType, carried, sinkBindings)
             for entry in sinkBindings {
                 let tp = entry.Key
-                if operation.Arguments.Any(
-                    (arg IArgumentOperation) -> arg.Parameter is {RefKind: not RefKind.None} rp &&
-                        MentionsTypeParameter(rp.OriginalDefinition.Type, tp)
-                ) {
+                if byRefTypeParams.Contains(tp) {
                     continue
                 }
                 if !bindings.TryGetValue(tp, out var target) {
@@ -940,6 +960,7 @@ partial class CSharpToGSharpTranslator {
                     target.Nullable.Add(position)
                 }
             }
+            RefineMethodTypeArgumentBindings(operation.TargetMethod, bindings, byRefTypeParams)
         }
 
         private func PromoteInferredGenericCallTypeArguments(invocation InvocationExpressionSyntax) IReadOnlyList[
@@ -955,16 +976,9 @@ partial class CSharpToGSharpTranslator {
                 return nil
             }
             let definition = method.OriginalDefinition
-            if !MentionsTypeParameter(definition.ReturnType) ||
-                (
-                definition.ReturnType is INamedTypeSymbol{TypeKind: TypeKind.Interface} returnIface &&
-                    !returnIface.OriginalDefinition.TypeParameters.IsDefaultOrEmpty &&
-                    returnIface
-                    .OriginalDefinition
-                    .TypeParameters
-                    .All((tp ITypeParameterSymbol) -> tp.Variance == VarianceKind.Out)
-            ) ||
-                method.TypeArguments.Any((t ITypeSymbol) -> t.TypeKind == TypeKind.Error) {
+            if !MentionsTypeParameter(definition.ReturnType) || method.TypeArguments.Any(
+                (t ITypeSymbol) -> t.TypeKind == TypeKind.Error
+            ) {
                 return nil
             }
             let sinkPositions = this.SinkNullablePositions(invocation, method.ReturnType)
@@ -997,35 +1011,36 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
+            // Only skip return-sink positions reachable strictly through covariant (`out`)
+            // interface slots; nested mutable containers (`IEnumerable<List<T>>`,
+            // `IEnumerable<T[]>`) remain invariant and still require promotion.
+            sinkPositions.RemoveWhere(
+                (position string) -> PositionIsStrictlyCovariantToRoot(definition.ReturnType, position)
+            )
             if sinkPositions.Count == 0 {
                 return nil
             }
+            let model = this.context.SemanticModel
+            let flow = this.ObliviousContainerFlowState()
             let carried = ObliviousPositionSet()
             carried.Nullable.UnionWith(sinkPositions)
             let bindings = TypeParameterMap()
+            this.SeedReceiverTypeArgumentBindings(invocation, method, model, flow, bindings)
             this.InferObliviousTypeArguments(
                 invocation,
                 definition.TypeParameters,
                 operation.Arguments,
                 true,
-                this.context.SemanticModel,
-                this.ObliviousContainerFlowState(),
+                model,
+                flow,
                 bindings
             )
             Unify(definition.ReturnType, method.ReturnType, carried, bindings)
             if bindings.Count == 0 {
                 return nil
             }
-            let byRefTypeParams = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
-            for argument in operation.Arguments {
-                if argument.Parameter is {RefKind: not RefKind.None} refParam {
-                    for tp in definition.TypeParameters {
-                        if MentionsTypeParameter(refParam.OriginalDefinition.Type, tp) {
-                            byRefTypeParams.Add(tp)
-                        }
-                    }
-                }
-            }
+            let byRefTypeParams = CollectByRefTypeParameters(operation)
+            RefineMethodTypeArgumentBindings(method, bindings, byRefTypeParams)
             var anyPromoted = false
             let result = List[GTypeReference](method.TypeArguments.Length)
             for var i = 0; i < method.TypeArguments.Length; i++ {
@@ -2335,24 +2350,7 @@ partial class CSharpToGSharpTranslator {
             flow ObliviousContainerFlow
         ) Dictionary[ITypeParameterSymbol, ObliviousPositionSet] {
             let bindings = TypeParameterMap()
-            let receiver ExpressionSyntax? = MemberReceiver(value)
-            // An extension call reads its receiver as its first argument.
-            let reduced = symbol is IMethodSymbol method && method.ReducedFrom != nil
-            if receiver != nil &&
-                !symbol.IsStatic &&
-                !reduced &&
-                symbol.ContainingType != nil &&
-                !(receiver is BaseExpressionSyntax || receiver is ThisExpressionSyntax) {
-                let receiverPositions = this.ObliviousPositionsOf(receiver, model, flow)
-                if receiverPositions != nil {
-                    Unify(
-                        symbol.ContainingType.OriginalDefinition,
-                        model.GetTypeInfo(receiver).Type,
-                        receiverPositions,
-                        bindings
-                    )
-                }
-            }
+            this.SeedReceiverTypeArgumentBindings(value, symbol, model, flow, bindings)
             if value is InvocationExpressionSyntax call && model.GetOperation(call) is IInvocationOperation operation &&
                 operation.TargetMethod.IsGenericMethod {
                 this.InferObliviousTypeArguments(
@@ -2571,6 +2569,13 @@ partial class CSharpToGSharpTranslator {
                     }
                     AddTypeParameterPositions(bindings, parameter, positions)
                 }
+            }
+            let callOperation = model.GetOperation(call)
+            if callOperation is IInvocationOperation invocationOp && invocationOp.TargetMethod.IsGenericMethod {
+                RefineMethodTypeArgumentBindings(invocationOp.TargetMethod, bindings)
+            } else if callOperation is IObjectCreationOperation creationOp &&
+                creationOp.Type is INamedTypeSymbol created {
+                RefineNamedTypeArgumentBindings(created, bindings)
             }
         }
 
@@ -3188,14 +3193,9 @@ partial class CSharpToGSharpTranslator {
                 let carried = ObliviousPositionSet()
                 carried.Nullable.UnionWith(positions)
                 let bindings = TypeParameterMap()
+                this.SeedReceiverTypeArgumentBindings(call, operation.TargetMethod, model, flow, bindings)
                 Unify(definition.ReturnType, operation.TargetMethod.ReturnType, carried, bindings)
-                for parameter in definition.TypeParameters {
-                    if bindings.TryGetValue(parameter, out var bound) &&
-                        NullableTypeArgumentViolatesTranslatedConstraints(parameter) {
-                        bound.Nullable.Remove("")
-                        bound.Platform.Remove("")
-                    }
-                }
+                RefineMethodTypeArgumentBindings(operation.TargetMethod, bindings)
                 if bindings.Count > 0 {
                     var callChanged = false
                     for argument in operation.Arguments {
@@ -3341,15 +3341,12 @@ partial class CSharpToGSharpTranslator {
                 for var i = 0; i < parameters.Count; i++ {
                     if parameters[i] is ITypeParameterSymbol parameter {
                         let bound = Subtree(stated, IndexPosition(i))
-                        if NullableTypeArgumentViolatesTranslatedConstraints(parameter) {
-                            bound.Nullable.Remove("")
-                            bound.Platform.Remove("")
-                        }
                         if !bound.IsEmpty {
                             AddTypeParameterPositions(bindings, parameter, bound)
                         }
                     }
                 }
+                RefineNamedTypeArgumentBindings(created, bindings)
             }
             if bindings.Count == 0 {
                 return false
@@ -4685,7 +4682,7 @@ partial class CSharpToGSharpTranslator {
                 return !(
                     index < parameters.Count &&
                         parameters[index] is ITypeParameterSymbol parameter &&
-                        NullableTypeArgumentViolatesTranslatedConstraints(parameter)
+                        NullableTypeArgumentViolatesTranslatedConstraints(parameter, named)
                 )
             }
 
@@ -4992,46 +4989,56 @@ partial class CSharpToGSharpTranslator {
                     let offset = FlatTypeArguments(namedSymbol).Count - namedSymbol.TypeArguments.Length
                     let arguments = List[GTypeReference](named.TypeArguments.Count)
                     var changed = !object.ReferenceEquals(containingType, named.ContainingType)
-                    let typeParameters = namedSymbol.OriginalDefinition.TypeParameters
-                    let canPromote = [named.TypeArguments.Count]bool
-                    for var i = 0; i < named.TypeArguments.Count; i++ {
-                        let positionKey = prefix + IndexPosition(offset + i)
-                        canPromote[i] = positions.Contains(positionKey) &&
-                            !(
-                            i < typeParameters.Length &&
-                                NullableTypeArgumentViolatesTranslatedConstraints(typeParameters[i], namedSymbol)
-                        )
+                    let flatParamSymbols = FlatTypeArguments(namedSymbol.OriginalDefinition)
+                    let flatArgSymbols = FlatTypeArguments(namedSymbol)
+                    let flatArgRefs = FlattenNamedTypeArgumentRefs(containingType, named.TypeArguments)
+                    let candidateParams = List[ITypeParameterSymbol](flatParamSymbols.Count)
+                    let ownCandidateIndices = [named.TypeArguments.Count]int32
+                    for var i = 0; i < ownCandidateIndices.Length; i++ {
+                        ownCandidateIndices[i] = -1
                     }
-                    // Evaluate dependent type-parameter constraints against the substituted candidate vector:
-                    // if `TOperation : TBase`, `TOperation` may only promote when `TBase` is also nullable.
-                    var refined = true
-                    while refined {
-                        refined = false
-                        for var i = 0; i < named.TypeArguments.Count && i < typeParameters.Length; i++ {
-                            if !canPromote[i] {
-                                continue
+                    for var i = 0; i < flatParamSymbols.Count && i < flatArgSymbols.Count; i++ {
+                        if flatParamSymbols[i] is ITypeParameterSymbol tp {
+                            if i >= offset && i - offset < ownCandidateIndices.Length {
+                                ownCandidateIndices[i - offset] = candidateParams.Count
                             }
-                            for constraintType in typeParameters[i].ConstraintTypes {
-                                if constraintType is ITypeParameterSymbol boundTp &&
-                                    boundTp.Ordinal >= 0 &&
-                                    boundTp.Ordinal < named.TypeArguments.Count &&
-                                    SymbolEqualityComparer.Default.Equals(typeParameters[boundTp.Ordinal], boundTp) &&
-                                    !canPromote[boundTp.Ordinal] &&
-                                    !named.TypeArguments[boundTp.Ordinal].IsNullable {
-                                    canPromote[i] = false
-                                    refined = true
-                                    break
-                                }
-                            }
+                            candidateParams.Add(tp)
                         }
                     }
+                    let alreadyNullable = [candidateParams.Count]bool
+                    let canPromote = [candidateParams.Count]bool
+                    let refOffset = flatArgSymbols.Count - flatArgRefs.Count
+                    var candidateIndex = 0
+                    for var i = 0; i < flatParamSymbols.Count && i < flatArgSymbols.Count; i++ {
+                        if flatParamSymbols[i] is not ITypeParameterSymbol tp {
+                            continue
+                        }
+                        let argSym = flatArgSymbols[i]
+                        let refIndex = i - refOffset
+                        let refNullable = refIndex >= 0 &&
+                            refIndex < flatArgRefs.Count &&
+                            flatArgRefs[refIndex].IsNullable
+                        alreadyNullable[candidateIndex] = argSym.IsReferenceType &&
+                            (
+                            refNullable ||
+                                argSym.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        )
+                        if i >= offset {
+                            let positionKey = prefix + IndexPosition(i)
+                            canPromote[candidateIndex] = positions.Contains(positionKey) &&
+                                !NullableTypeArgumentViolatesTranslatedConstraints(tp, namedSymbol)
+                        }
+                        candidateIndex++
+                    }
+                    RefineDependentTypeParameterPromotions(candidateParams, alreadyNullable, canPromote)
                     for var i = 0; i < named.TypeArguments.Count; i++ {
+                        let allow = ownCandidateIndices[i] >= 0 && canPromote[ownCandidateIndices[i]]
                         let argument = PromoteNestedPosition(
                             named.TypeArguments[i],
                             namedSymbol.TypeArguments[i],
                             positions,
                             prefix + IndexPosition(offset + i),
-                            allowNullable: canPromote[i]
+                            allowNullable: allow
                         )
                         changed |= !object.ReferenceEquals(argument, named.TypeArguments[i])
                         arguments.Add(argument)
@@ -5045,6 +5052,186 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 return type
+            }
+
+            private func FlattenNamedTypeArgumentRefs(
+                containingType GTypeReference?,
+                ownArguments IReadOnlyList[GTypeReference]
+            ) List[GTypeReference] {
+                let result = if containingType is NamedTypeReference parentNamed {
+                    FlattenNamedTypeArgumentRefs(parentNamed.ContainingType, parentNamed.TypeArguments)
+                } else {
+                    List[GTypeReference]()
+                }
+                for arg in ownArguments {
+                    result.Add(arg)
+                }
+                return result
+            }
+
+            private func CollectByRefTypeParameters(operation IInvocationOperation) HashSet[ITypeParameterSymbol] {
+                let definition = operation.TargetMethod.OriginalDefinition
+                let result = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
+                for argument in operation.Arguments {
+                    if argument.Parameter is {RefKind: not RefKind.None} refParam {
+                        for tp in definition.TypeParameters {
+                            if MentionsTypeParameter(refParam.OriginalDefinition.Type, tp) {
+                                result.Add(tp)
+                            }
+                        }
+                    }
+                }
+                return result
+            }
+
+            private func PositionIsStrictlyCovariantToRoot(openType ITypeSymbol, position string) bool {
+                if position.Length == 0 {
+                    return false
+                }
+                var current ITypeSymbol = openType
+                for part in position.Split('.') {
+                    if current is not INamedTypeSymbol{TypeKind: TypeKind.Interface} named {
+                        return false
+                    }
+                    let index = int32.Parse(part, System.Globalization.CultureInfo.InvariantCulture)
+                    let parameters = FlatTypeArguments(named.OriginalDefinition)
+                    let arguments = FlatTypeArguments(named)
+                    if index < 0 ||
+                        index >= parameters.Count ||
+                        index >= arguments.Count ||
+                        parameters[index] is not ITypeParameterSymbol{Variance: VarianceKind.Out} {
+                        return false
+                    }
+                    current = arguments[index]
+                }
+                return true
+            }
+
+            private func RefineDependentTypeParameterPromotions(
+                parameters IReadOnlyList[ITypeParameterSymbol],
+                alreadyNullable[]bool,
+                canPromote[]bool
+            ) {
+                let indexByParam = Dictionary[ITypeParameterSymbol, int32](SymbolEqualityComparer.Default)
+                for var i = 0; i < parameters.Count; i++ {
+                    indexByParam[parameters[i].OriginalDefinition] = i
+                }
+                var refined = true
+                while refined {
+                    refined = false
+                    for var i = 0; i < parameters.Count; i++ {
+                        if !canPromote[i] {
+                            continue
+                        }
+                        let tp = parameters[i]
+                        let isSourceDeclared = tp.Locations.Any((location Location) -> location.IsInSource)
+                        for var c = 0; c < tp.ConstraintTypes.Length; c++ {
+                            if tp.ConstraintTypes[c] is not ITypeParameterSymbol boundTp {
+                                continue
+                            }
+                            if !isSourceDeclared &&
+                                c < tp.ConstraintNullableAnnotations.Length &&
+                                tp.ConstraintNullableAnnotations[c] == Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .Annotated {
+                                continue
+                            }
+                            if indexByParam.TryGetValue(boundTp.OriginalDefinition, out var boundIndex) &&
+                                !canPromote[boundIndex] &&
+                                !alreadyNullable[boundIndex] {
+                                canPromote[i] = false
+                                refined = true
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
+            private func RefineMethodTypeArgumentBindings(
+                method IMethodSymbol,
+                bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet],
+                excluded HashSet[ITypeParameterSymbol]? = nil
+            ) {
+                if bindings.Count == 0 {
+                    return
+                }
+                let definition = method.OriginalDefinition
+                let parameters = List[ITypeParameterSymbol]()
+                let typeArguments = List[ITypeSymbol]()
+                if method.ContainingType is {} containingType {
+                    let containingParams = FlatTypeArguments(containingType.OriginalDefinition)
+                    let containingArgs = FlatTypeArguments(containingType)
+                    let count = Math.Min(containingParams.Count, containingArgs.Count)
+                    for var i = 0; i < count; i++ {
+                        if containingParams[i] is ITypeParameterSymbol tp {
+                            parameters.Add(tp)
+                            typeArguments.Add(containingArgs[i])
+                        }
+                    }
+                }
+                let methodCount = Math.Min(definition.TypeParameters.Length, method.TypeArguments.Length)
+                for var i = 0; i < methodCount; i++ {
+                    parameters.Add(definition.TypeParameters[i])
+                    typeArguments.Add(method.TypeArguments[i])
+                }
+                RefineTypeArgumentBindings(parameters, typeArguments, nil, bindings, excluded)
+            }
+
+            private func RefineNamedTypeArgumentBindings(
+                named INamedTypeSymbol,
+                bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet]
+            ) {
+                if bindings.Count == 0 {
+                    return
+                }
+                let flatParams = FlatTypeArguments(named.OriginalDefinition)
+                let flatArgs = FlatTypeArguments(named)
+                let parameters = List[ITypeParameterSymbol]()
+                let typeArguments = List[ITypeSymbol]()
+                let count = Math.Min(flatParams.Count, flatArgs.Count)
+                for var i = 0; i < count; i++ {
+                    if flatParams[i] is ITypeParameterSymbol tp {
+                        parameters.Add(tp)
+                        typeArguments.Add(flatArgs[i])
+                    }
+                }
+                RefineTypeArgumentBindings(parameters, typeArguments, named, bindings, nil)
+            }
+
+            private func RefineTypeArgumentBindings(
+                parameters IReadOnlyList[ITypeParameterSymbol],
+                typeArguments IReadOnlyList[ITypeSymbol],
+                owner INamedTypeSymbol?,
+                bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet],
+                excluded HashSet[ITypeParameterSymbol]?
+            ) {
+                if parameters.Count == 0 {
+                    return
+                }
+                let alreadyNullable = [parameters.Count]bool
+                let canPromote = [parameters.Count]bool
+                for var i = 0; i < parameters.Count; i++ {
+                    let tp = parameters[i]
+                    let arg = typeArguments[i]
+                    alreadyNullable[i] = arg.IsReferenceType &&
+                        arg.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                    let hasTopLevel = bindings.TryGetValue(tp, out var bound) &&
+                        (bound.Nullable.Contains("") || bound.Platform.Contains(""))
+                    let isExcluded = excluded != nil && excluded.Contains(tp)
+                    canPromote[i] = hasTopLevel &&
+                        !isExcluded &&
+                        IsNonNullReferencePosition(arg, includeOblivious: true) &&
+                        !NullableTypeArgumentViolatesTranslatedConstraints(tp, owner)
+                }
+                RefineDependentTypeParameterPromotions(parameters, alreadyNullable, canPromote)
+                for var i = 0; i < parameters.Count; i++ {
+                    if !canPromote[i] && bindings.TryGetValue(parameters[i], out var bound) {
+                        bound.Nullable.Remove("")
+                        bound.Platform.Remove("")
+                    }
+                }
             }
 
             private func PromoteNestedPosition(

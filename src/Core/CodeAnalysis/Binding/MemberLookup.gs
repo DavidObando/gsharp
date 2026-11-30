@@ -7748,6 +7748,9 @@ internal class MemberLookup {
                     return false
                 }
             }
+            if returnType is ByRefTypeSymbol byRefReturn {
+                returnType = byRefReturn.PointeeType
+            }
             let variadicFlags = if anyVariadic {
                 variadicBuilder.ToImmutable()
             } else {

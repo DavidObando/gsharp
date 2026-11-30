@@ -4195,13 +4195,10 @@ class CSharpTypeMapper {
                 return true
             }
             if parameter.HasReferenceTypeConstraint &&
-                (
-                (owner != nil && isSourceDeclared) ||
-                    parameter.ReferenceTypeConstraintNullableAnnotation != Microsoft
-                    .CodeAnalysis
-                    .NullableAnnotation
-                    .Annotated
-            ) {
+                parameter.ReferenceTypeConstraintNullableAnnotation != Microsoft
+                .CodeAnalysis
+                .NullableAnnotation
+                .Annotated {
                 return true
             }
             var seen = visited

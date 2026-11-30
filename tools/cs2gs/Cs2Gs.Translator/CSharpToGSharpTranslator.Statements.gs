@@ -181,7 +181,8 @@ partial class CSharpToGSharpTranslator {
                     }
                     if IsImplicitlyTypedLocal(localTarget) && this.GetManagedReferenceArrayProjectedExpressionType(
                         initializerSyntax
-                    ) is {} projectedType {
+                    ) is {} projectedType &&
+                        !SymbolEqualityComparer.IncludeNullability.Equals(localTarget.Type, projectedType) {
                         let unparenthesizedInitializer ExpressionSyntax? = Unparenthesize(initializerSyntax)
                         let compositeInitializer = unparenthesizedInitializer is ConditionalExpressionSyntax ||
                             unparenthesizedInitializer is SwitchExpressionSyntax

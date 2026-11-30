@@ -1836,14 +1836,13 @@ partial class CSharpToGSharpTranslator {
         private func ManagedReferenceArrayWidenedExpressionMayBeNull(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
         ) bool {
+            if this.IsGSharpFlowNarrowedLocal(expression) {
+                return false
+            }
             let effectiveType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(expression)
             return effectiveType != nil &&
                 effectiveType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                this.IsReferenceLikeOrManagedReference(effectiveType) &&
-                CSharpToGSharpTranslator.TypeContainsRecognizedManagedReferenceConsumer(
-                effectiveType,
-                this.context.Compilation
-            )
+                this.IsReferenceLikeOrManagedReference(effectiveType)
         }
 
         private let projectedInitializerAliases Dictionary[
@@ -2126,13 +2125,17 @@ partial class CSharpToGSharpTranslator {
                         ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} {
                         if local.Type is IArrayTypeSymbol {
                             projectedLocalType = this.GetManagedReferenceArrayProjectedInitializerType(initializer)
-                            if projectedLocalType != nil {
+                            if projectedLocalType != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
+                                local.Type,
+                                projectedLocalType
+                            ) {
                                 this
                                     .state
                                     .ManagedReferenceArrayNullable
                                     .ManagedReferenceArrayProjectedLocalType[local] = projectedLocalType
+                                return projectedLocalType
                             }
-                            return projectedLocalType
+                            return nil
                         }
                         if IsImplicitlyTypedLocal(local) || Unparenthesize(initializer) is CollectionExpressionSyntax {
                             projectedLocalType = this.GetManagedReferenceArrayProjectedInitializerType(initializer)
