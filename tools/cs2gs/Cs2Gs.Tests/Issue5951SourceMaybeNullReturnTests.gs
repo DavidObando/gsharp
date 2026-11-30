@@ -1992,6 +1992,7 @@ namespace Library
             let compilationNodes = measurements.GetCounter(
                 "translation.cross_project_envelope_compilation_index_node_visits"
             )
+            let ownerSteps = measurements.GetCounter("translation.cross_project_envelope_array_owner_steps")
             let diagnostics = context
                 .Diagnostics
                 .Where(
@@ -2005,7 +2006,8 @@ namespace Library
                 Scans: scans,
                 NodeVisits: nodeVisits,
                 CompilationBuilds: compilationBuilds,
-                CompilationNodes: compilationNodes
+                CompilationNodes: compilationNodes,
+                OwnerSteps: ownerSteps
             )
         }
 
@@ -2317,6 +2319,119 @@ public sealed class ExternalArrayPropReadImpl : ITaskInt
 {
     public Task<int> Read() => ExternalArrayPropHolder.Tasks[0];
 }
+public sealed class TupleLeafNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        (Task<int>, int) pair = (null, 0);
+        return pair.Item1;
+    }
+}
+public sealed class RefWriteNullableValueImpl : ITaskInt
+{
+    static void Reset(ref int? value) { value = null; }
+    public Task<int> Read()
+    {
+        int? v = 1;
+        Reset(ref v);
+        return (Task<int>)(object)v;
+    }
+}
+public sealed class OutWriteNullableValueImpl : ITaskInt
+{
+    static void ResetOut(out int? value) { value = null; }
+    public Task<int> Read()
+    {
+        int? v = 1;
+        ResetOut(out v);
+        return (Task<int>)(object)v;
+    }
+}
+public sealed class RefAliasWriteNullableValueImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        int? v = 1;
+        ref int? alias = ref v;
+        alias = null;
+        return (Task<int>)(object)v;
+    }
+}
+public sealed class ConditionalArrayClearEscapeImpl : ITaskInt
+{
+    static bool Flag;
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        var other = new Task<int>[] { Task.FromResult(2) };
+        System.Array.Clear(Flag ? tasks : other, 0, 1);
+        return tasks[0];
+    }
+}
+public sealed class CoalesceArrayClearEscapeImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        Task<int>[] missing = null;
+        System.Array.Clear(missing ?? tasks, 0, 1);
+        return tasks[0];
+    }
+}
+public sealed class SwitchArrayClearEscapeImpl : ITaskInt
+{
+    static int N;
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        var other = new Task<int>[] { Task.FromResult(2) };
+        System.Array.Clear(N switch { 0 => tasks, _ => other }, 0, 1);
+        return tasks[0];
+    }
+}
+public sealed class AssignedArrayAliasClearImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        System.Array alias;
+        alias = tasks;
+        System.Array.Clear(alias, 0, 1);
+        return tasks[0];
+    }
+}
+public sealed class SizedArrayClearedNegativeImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(1);
+        System.Array.Clear(tasks, 0, 1);
+        return tasks[0];
+    }
+}
+public sealed class SizedArrayMutableSpanViewImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(1);
+        var span = System.MemoryExtensions.AsSpan(tasks);
+        span[0] = null;
+        return tasks[0];
+    }
+}
+public sealed class ConditionalElementWriteNullImpl : ITaskInt
+{
+    static bool Flag;
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        var other = new Task<int>[] { Task.FromResult(2) };
+        (Flag ? tasks : other)[0] = null;
+        return tasks[0];
+    }
+}
 `
         let positive = TranslateConsumer(positiveSource).Diagnostics
         Assert.NotEmpty(positive)
@@ -2431,7 +2546,36 @@ public sealed class ExternalArrayPropReadImpl : ITaskInt
         )
         Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("ExternalArrayFieldReadImpl.Read"))
         Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("ExternalArrayPropReadImpl.Read"))
-        Assert.Equal(36, positive.Count)
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("TupleLeafNullImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("RefWriteNullableValueImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("OutWriteNullableValueImpl.Read"))
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("RefAliasWriteNullableValueImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ConditionalArrayClearEscapeImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("CoalesceArrayClearEscapeImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("SwitchArrayClearEscapeImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("AssignedArrayAliasClearImpl.Read"))
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("SizedArrayClearedNegativeImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("SizedArrayMutableSpanViewImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ConditionalElementWriteNullImpl.Read")
+        )
+        Assert.Equal(47, positive.Count)
         Assert.All(
             positive,
             (d TranslationDiagnostic) -> {
@@ -2551,6 +2695,81 @@ public sealed class SwitchNonNullArraysClean : ITaskInt
     static int N;
     public Task<int> Read() => (N switch { 0 => new Task<int>[] { Task.FromResult(1) }, _ => new Task<int>[] { Task.FromResult(2) } })[0];
 }
+public sealed class TupleLeafPresentClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        (Task<int>, int) pair = (Task.FromResult(1), 0);
+        return pair.Item1;
+    }
+}
+public sealed class ReplacedRefilledArrayAfterClearClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        System.Array.Clear(tasks, 0, 1);
+        tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(2);
+        return tasks[0];
+    }
+}
+public sealed class SizedArrayReferenceEqualsClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(1);
+        _ = object.ReferenceEquals(tasks, tasks);
+        return tasks[0];
+    }
+}
+public sealed class PresentNullableValueReadOnlyInClean : ITaskInt
+{
+    static int ReadIn(in int? value) => value ?? 0;
+    public Task<int> Read()
+    {
+        int? v = 1;
+        _ = ReadIn(in v);
+        return (Task<int>)(object)v;
+    }
+}
+public sealed class ConditionalArrayReferenceEqualsClean : ITaskInt
+{
+    static bool Flag;
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(1);
+        var other = new Task<int>[] { Task.FromResult(2) };
+        _ = object.ReferenceEquals(Flag ? tasks : other, tasks);
+        return tasks[0];
+    }
+}
+public sealed class AssignedArrayAliasReferenceEqualsClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        System.Array alias;
+        alias = tasks;
+        _ = object.ReferenceEquals(alias, tasks);
+        return tasks[0];
+    }
+}
+public sealed class AssignedArrayAliasReplacedClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        System.Array alias;
+        alias = tasks;
+        System.Array.Clear(alias, 0, 1);
+        tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(2);
+        return tasks[0];
+    }
+}
 `
         Assert.Empty(TranslateConsumer(cleanSource).Diagnostics)
 
@@ -2629,6 +2848,10 @@ public sealed class SwitchNonNullArraysClean : ITaskInt
             nonNullArrayDag.NodeVisits > 0 && nonNullArrayDag.NodeVisits <= 40,
             "Expected O(N) candidate-node visits for 17-alias DAG (not O(N^2)), got ${nonNullArrayDag.NodeVisits}."
         )
+        Assert.True(
+            nonNullArrayDag.OwnerSteps > 0 && nonNullArrayDag.OwnerSteps <= 20,
+            "Expected O(N) cached array storage owner steps for 17-alias DAG (not O(N^2)), got ${nonNullArrayDag.OwnerSteps}."
+        )
         let largerArrayDag = TranslateConsumer(BuildArrayAliasDag(31, false))
         Assert.Empty(largerArrayDag.Diagnostics)
         Assert.True(
@@ -2638,6 +2861,10 @@ public sealed class SwitchNonNullArraysClean : ITaskInt
         Assert.True(
             largerArrayDag.NodeVisits > 0 && largerArrayDag.NodeVisits <= 72,
             "Expected O(N) candidate-node visits for 32-alias DAG (not O(N^2)), got ${largerArrayDag.NodeVisits}."
+        )
+        Assert.True(
+            largerArrayDag.OwnerSteps > 0 && largerArrayDag.OwnerSteps <= 35,
+            "Expected O(N) cached array storage owner steps for 32-alias DAG (not O(N^2)), got ${largerArrayDag.OwnerSteps}."
         )
         let nullableArrayDag = TranslateConsumer(BuildArrayAliasDag(16, true))
         let arrayDagDiag = Assert.Single(nullableArrayDag.Diagnostics)
@@ -2649,6 +2876,10 @@ public sealed class SwitchNonNullArraysClean : ITaskInt
         Assert.True(
             nullableArrayDag.NodeVisits > 0 && nullableArrayDag.NodeVisits <= 40,
             "Expected O(N) candidate-node visits for nullable 17-alias DAG, got ${nullableArrayDag.NodeVisits}."
+        )
+        Assert.True(
+            nullableArrayDag.OwnerSteps > 0 && nullableArrayDag.OwnerSteps <= 20,
+            "Expected O(N) cached array storage owner steps for nullable 17-alias DAG, got ${nullableArrayDag.OwnerSteps}."
         )
 
         let arrayCycleAndDomainSource = `
@@ -3773,6 +4004,124 @@ public struct InitializedStructPropertyStandaloneImpl : ITaskProp
 `
         let standaloneStructPropDiag = Assert.Single(TranslateConsumer(standaloneStructPropDefault))
         Assert.Contains("InitializedStructPropertyStandaloneImpl.Current", standaloneStructPropDiag.Message!!)
+
+        let standaloneRequiredStructField = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public struct RequiredStructFieldNullStandaloneImpl : ITaskInt
+{
+    public required Task<int> Current;
+    public Task<int> Read() => Current;
+}
+`
+        let requiredStructFieldDiag = Assert.Single(TranslateConsumer(standaloneRequiredStructField))
+        Assert.Contains("RequiredStructFieldNullStandaloneImpl.Read", requiredStructFieldDiag.Message!!)
+
+        let standaloneRequiredStructProp = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public struct RequiredStructPropNullStandaloneImpl : ITaskProp
+{
+    public required Task<int> Current { get; set; }
+}
+`
+        let requiredStructPropDiag = Assert.Single(TranslateConsumer(standaloneRequiredStructProp))
+        Assert.Contains("RequiredStructPropNullStandaloneImpl.Current", requiredStructPropDiag.Message!!)
+
+        let standaloneRequiredClassClean = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredClassFieldClean : ITaskInt
+{
+    public required Task<int> Current;
+    public Task<int> Read() => Current;
+}
+public sealed class RequiredClassPropClean : ITaskProp
+{
+    public required Task<int> Current { get; set; }
+}
+`
+        Assert.Empty(TranslateConsumer(standaloneRequiredClassClean))
+
+        let standaloneNoOpSetterBacking = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NoOpSetterBackingFieldStandaloneImpl : ITaskProp
+{
+    public NoOpSetterBackingFieldStandaloneImpl() { Current = Task.FromResult(1); }
+    public Task<int> Current { get => field; set { } }
+}
+`
+        let noOpSetterDiag = Assert.Single(TranslateConsumer(standaloneNoOpSetterBacking))
+        Assert.Contains("NoOpSetterBackingFieldStandaloneImpl.Current", noOpSetterDiag.Message!!)
+
+        let standaloneConditionalSetterBacking = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ConditionalSetterBackingFieldStandaloneImpl : ITaskProp
+{
+    static bool Flag;
+    public ConditionalSetterBackingFieldStandaloneImpl() { Current = Task.FromResult(1); }
+    public Task<int> Current { get => field; set { if (Flag) field = value; } }
+}
+`
+        let conditionalSetterDiag = Assert.Single(TranslateConsumer(standaloneConditionalSetterBacking))
+        Assert.Contains("ConditionalSetterBackingFieldStandaloneImpl.Current", conditionalSetterDiag.Message!!)
+
+        let standaloneRealSetterBackingClean = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorAssignedRealSetterBackingFieldClean : ITaskProp
+{
+    public CtorAssignedRealSetterBackingFieldClean() { Current = Task.FromResult(1); }
+    public Task<int> Current { get => field; set => field = value; }
+}
+`
+        Assert.Empty(TranslateConsumer(standaloneRealSetterBackingClean))
+
+        let standaloneIgnoringSetterBacking = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class IgnoringSetterBackingFieldStandaloneImpl : ITaskProp
+{
+    public IgnoringSetterBackingFieldStandaloneImpl() { Current = Task.FromResult(1); }
+    public Task<int> Current { get => field; set { field = null; } }
+}
+`
+        let ignoringSetterDiag = Assert.Single(TranslateConsumer(standaloneIgnoringSetterBacking))
+        Assert.Contains("IgnoringSetterBackingFieldStandaloneImpl.Current", ignoringSetterDiag.Message!!)
+
+        let standaloneNullInitSetterBacking = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NullInitSetterBackingFieldStandaloneImpl : ITaskProp
+{
+    public Task<int> Current { get => field; set { } } = null;
+}
+`
+        let nullInitSetterDiag = Assert.Single(TranslateConsumer(standaloneNullInitSetterBacking))
+        Assert.Contains("NullInitSetterBackingFieldStandaloneImpl.Current", nullInitSetterDiag.Message!!)
+
+        let standaloneVirtualSetterBacking = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class VirtualSetterBackingFieldStandaloneImpl : ITaskProp
+{
+    public VirtualSetterBackingFieldStandaloneImpl() { Current = Task.FromResult(1); }
+    public virtual Task<int> Current { get => field; set => field = value; }
+}
+`
+        let virtualSetterDiag = Assert.Single(TranslateConsumer(standaloneVirtualSetterBacking))
+        Assert.Contains("VirtualSetterBackingFieldStandaloneImpl.Current", virtualSetterDiag.Message!!)
     }
 
     @Fact
@@ -4358,11 +4707,11 @@ class P
                 Assert.True(buildProc.ExitCode == 0, "Fixture C# build failed:\n" + buildOut)
                 return (CorpusRoot: corpusRoot, ConsumerDir: consumerDir)
             }
-            let AssertDriverFailsAtTranslate = async (
+            let AssertDriverFailsAtTranslateBatch = async (
                 fixtureName string,
                 libSource string,
                 consumerSource string,
-                expectedMember string,
+                expectedMembers[]string,
                 extraName string? = nil,
                 extraSource string? = nil
             ) -> {
@@ -4403,8 +4752,13 @@ class P
                         ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                     .ToList()
-                let diag = Assert.Single(diags)
-                Assert.Contains(expectedMember, diag.Diagnostic!!.Message, StringComparison.Ordinal)
+                Assert.Equal(expectedMembers.Length, diags.Count)
+                for expectedMember in expectedMembers {
+                    Assert.Contains(
+                        diags,
+                        (d TriageArtifact) -> d.Diagnostic!!.Message.Contains(expectedMember, StringComparison.Ordinal)
+                    )
+                }
             }
 
             let extendedLib = `
@@ -4426,48 +4780,25 @@ namespace Library
     }
 }
 `
-            await AssertDriverFailsAtTranslate("inherited-null", extendedLib, `
+            await AssertDriverFailsAtTranslateBatch("extended-negatives", extendedLib, `
 #nullable disable
+using System;
 using System.Threading.Tasks;
 using Library;
-class Parent { public Task<int> Read() => null; }
-class Value : Parent, I { }
-class P { static void Main() { _ = new Value(); } }
-`, "Parent.Read")
-            await AssertDriverFailsAtTranslate("sync-awaiter-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class InheritedNullParent { public Task<int> Read() => null; }
+class InheritedNullValue : InheritedNullParent, I { } // [------]
+class SyncAwaiterNullValue : I
 {
     static async Task<Task<int>> Missing() { await Task.Yield(); return null; }
-    public Task<int> Read() => Missing().GetAwaiter().GetResult();
+    public Task<int> Read() => Missing().GetAwaiter().GetResult(); // [-----+]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("param-default-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : IWithArg
+class ParamDefaultNullValue : IWithArg
 {
-    public Task<int> Read(Task<int> task = null) => task;
+    public Task<int> Read(Task<int> task = null) => task; // [----+-]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("reimpl-changed-binding-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
 class ReimplBase : I { public Task<int> Read() => Task.FromResult(1); }
 class ReimplMid : ReimplBase { public new Task<int> Read() => null; }
-class Value : ReimplMid, I { }
-class P { static void Main() { _ = new Value(); } }
-`, "ReimplMid.Read")
-            await AssertDriverFailsAtTranslate("explicit-base-reimpl-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
+class ReimplChangedBindingNullValue : ReimplMid, I { } // [----++]
 class ExplicitBase : I
 {
     Task<int> I.Read() => Task.FromResult(1);
@@ -4476,102 +4807,47 @@ class ExplicitMid : ExplicitBase
 {
     public Task<int> Read() => null;
 }
-class Value : ExplicitMid, I { }
-class P { static void Main() { _ = new Value(); } }
-`, "ExplicitMid.Read")
-            await AssertDriverFailsAtTranslate("positional-record-null", extendedLib, `
-#nullable enable
-using System.Threading.Tasks;
-using Library;
-record Value(Task<int>? Current) : IProp;
-class P { static void Main() { _ = new Value(null); } }
-`, "Value.Current")
-            await AssertDriverFailsAtTranslate("boxed-nullable-value-prop-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class ExplicitBaseReimplNullValue : ExplicitMid, I { } // [---+--]
+class BoxedNullableValuePropNullValue : I
 {
-    public Task<int> Read() => (Task<int>)(object)Holder.Value;
+    public Task<int> Read() => (Task<int>)(object)Holder.Value; // [---+-+]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("boxed-sync-awaiter-nullable-value-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class BoxedSyncAwaiterNullableValueNullValue : I
 {
     static Task<int?> Missing() => Task.FromResult<int?>(null);
-    public Task<int> Read() => (Task<int>)(object)Missing().GetAwaiter().GetResult();
+    public Task<int> Read() => (Task<int>)(object)Missing().GetAwaiter().GetResult(); // [---++-]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("boxed-sync-awaiter-configureawait-nullable-value-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class BoxedSyncAwaiterConfigureAwaitNullableValueNullValue : I
 {
     static Task<int?> Missing() => Task.FromResult<int?>(null);
-    public Task<int> Read() => (Task<int>)(object)Missing().ConfigureAwait(false).GetAwaiter().GetResult();
+    public Task<int> Read() => (Task<int>)(object)Missing().ConfigureAwait(false).GetAwaiter().GetResult(); // [---+++]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("sized-array-default-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class SizedArrayDefaultNullValue : I
 {
-    public Task<int> Read()
+    public Task<int> Read() // [--+---]
     {
         var tasks = new Task<int>[1];
         return tasks[0];
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("conditional-array-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class ConditionalArrayNullValue : I
 {
     static bool Flag;
-    public Task<int> Read() => (Flag ? new Task<int>[] { null } : new Task<int>[] { Task.FromResult(1) })[0];
+    public Task<int> Read() => (Flag ? new Task<int>[] { null } : new Task<int>[] { Task.FromResult(1) })[0]; // [--+--+]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("default-null-readonly-field", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class DefaultNullReadonlyFieldValue : I
 {
     readonly Task<int> _current;
-    public Task<int> Read() => _current;
+    public Task<int> Read() => _current; // [--+-+-]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("external-object-initializer-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : IProp
+class ExternalObjectInitializerNullValue : IProp
 {
-    public Task<int> Current { get; set; } = Task.FromResult(1);
+    public Task<int> Current { get; set; } = Task.FromResult(1); // [--+-++]
 }
-class P { static void Main() { _ = new Value { Current = null }; } }
-`, "Value.Current")
-            await AssertDriverFailsAtTranslate("hasvalue-tuple-write-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class HasValueTupleWriteNullValue : I
 {
     static Task<int?> Missing() => Task.FromResult<int?>(null);
-    public Task<int> Read()
+    public Task<int> Read() // [--++--]
     {
         int? v = Missing().GetAwaiter().GetResult();
         if (v.HasValue)
@@ -4582,16 +4858,10 @@ class Value : I
         return Task.FromResult(1);
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("hasvalue-ref-alias-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class HasValueRefAliasNullValue : I
 {
     static Task<int?> Missing() => Task.FromResult<int?>(null);
-    public Task<int> Read()
+    public Task<int> Read() // [--++-+]
     {
         int? v = Missing().GetAwaiter().GetResult();
         if (v.HasValue)
@@ -4603,16 +4873,10 @@ class Value : I
         return Task.FromResult(1);
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("hasvalue-callable-boundary-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class HasValueCallableBoundaryNullValue : I
 {
     static Task<int?> Missing() => Task.FromResult<int?>(null);
-    public Task<int> Read()
+    public Task<int> Read() // [--+++-]
     {
         int? v = Missing().GetAwaiter().GetResult();
         if (v.HasValue)
@@ -4624,17 +4888,11 @@ class Value : I
         return Task.FromResult(1);
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("hasvalue-condition-write-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class HasValueConditionWriteNullValue : I
 {
     static Task<int?> Missing() => Task.FromResult<int?>(null);
     static bool Reset(ref int? x) { x = null; return true; }
-    public Task<int> Read()
+    public Task<int> Read() // [--++++]
     {
         int? v = Missing().GetAwaiter().GetResult();
         if (v.HasValue && Reset(ref v))
@@ -4644,28 +4902,15 @@ class Value : I
         return Task.FromResult(1);
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("ctor-coalesce-null-field", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class CtorCoalesceNullFieldValue : I
 {
     readonly Task<int> _current;
-    public Value() { _current ??= null; }
-    public Task<int> Read() => _current;
+    public CtorCoalesceNullFieldValue() { _current ??= null; }
+    public Task<int> Read() => _current; // [-+----]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("sized-array-clear-after-init", extendedLib, `
-#nullable disable
-using System;
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class SizedArrayClearAfterInitValue : I
 {
-    public Task<int> Read()
+    public Task<int> Read() // [-+---+]
     {
         var tasks = new Task<int>[1];
         tasks[0] = Task.FromResult(1);
@@ -4673,16 +4918,10 @@ class Value : I
         return tasks[0];
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("sized-array-helper-mutate-after-init", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class SizedArrayHelperMutateAfterInitValue : I
 {
     static void Wipe(Task<int>[] items) { items[0] = null; }
-    public Task<int> Read()
+    public Task<int> Read() // [-+--+-]
     {
         var tasks = new Task<int>[1];
         tasks[0] = Task.FromResult(1);
@@ -4690,104 +4929,55 @@ class Value : I
         return tasks[0];
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("tuple-deconstruct-local-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class TupleDeconstructLocalNullValue : I
 {
-    public Task<int> Read()
+    public Task<int> Read() // [-+--++]
     {
         int? v = 1;
         (v, _) = ((int?)null, 0);
         return (Task<int>)(object)v;
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("record-struct-default-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-record struct Value(Task<int> Current) : IProp;
-class P { static void Main() { _ = default(Value); } }
-`, "Value.Current")
-            await AssertDriverFailsAtTranslate("ctor-goto-bypass-field", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+record struct RecordStructDefaultNullValue(Task<int> Current) : IProp; // [-+-+--]
+class CtorGotoBypassFieldValue : I
 {
     readonly Task<int> _current;
-    public Value(bool flag)
+    public CtorGotoBypassFieldValue(bool flag)
     {
         if (flag) goto done;
         _current = Task.FromResult(1);
     done:
         return;
     }
-    public Task<int> Read() => _current;
+    public Task<int> Read() => _current; // [-+-+-+]
 }
-class P { static void Main() { _ = new Value(true); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("method-returned-sized-array-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class MethodReturnedSizedArrayNullValue : I
 {
     static Task<int>[] Make() => new Task<int>[1];
-    public Task<int> Read() => Make()[0];
+    public Task<int> Read() => Make()[0]; // [-+-++-]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("external-array-element-write-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
 static class ArrayHolder { public static Task<int>[] Tasks = new Task<int>[] { Task.FromResult(1) }; }
-class Value : I
+class ExternalArrayElementWriteNullValue : I
 {
-    public Task<int> Read() => ArrayHolder.Tasks[0];
+    public Task<int> Read() => ArrayHolder.Tasks[0]; // [-+-+++]
 }
-class P { static void Main() { ArrayHolder.Tasks[0] = null; _ = new Value(); } }
-`, "Value.Read")
-
-            await AssertDriverFailsAtTranslate("parenthesized-helper-null", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class ParenthesizedHelperNullValue : I
 {
     static Task<int> Empty() => null;
-    public Task<int> Read() => ((Empty()));
+    public Task<int> Read() => ((Empty())); // [-++---]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("initializer-array-cleared", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class InitializerArrayClearedValue : I
 {
-    public Task<int> Read()
+    public Task<int> Read() // [-++--+]
     {
         var tasks = new Task<int>[] { Task.FromResult(1) };
         System.Array.Clear(tasks, 0, 1);
         return tasks[0];
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("captured-array-reallocated", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class CapturedArrayReallocatedValue : I
 {
-    public Task<int> Read()
+    public Task<int> Read() // [-++-+-]
     {
         Task<int>[] tasks = null;
         System.Action clear = () => { var alias = tasks; System.Array.Clear(alias, 0, 1); };
@@ -4797,25 +4987,13 @@ class Value : I
         return tasks[0];
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("implicit-backing-field-default", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : IProp
+class ImplicitBackingFieldDefaultValue : IProp
 {
-    public Task<int> Current { get => field; set => field = value; }
+    public Task<int> Current { get => field; set => field = value; } // [-++-++]
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Current")
-            await AssertDriverFailsAtTranslate("array-base-alias-cleared", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class ArrayBaseAliasClearedValue : I
 {
-    public Task<int> Read()
+    public Task<int> Read() // [-+++--]
     {
         var tasks = new Task<int>[] { Task.FromResult(1) };
         System.Array alias = tasks;
@@ -4823,15 +5001,9 @@ class Value : I
         return tasks[0];
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("object-array-alias-cleared", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class ObjectArrayAliasClearedValue : I
 {
-    public Task<int> Read()
+    public Task<int> Read() // [-+++-+]
     {
         var tasks = new Task<int>[] { Task.FromResult(1) };
         object alias = tasks;
@@ -4839,15 +5011,9 @@ class Value : I
         return tasks[0];
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("interface-array-alias-cleared", extendedLib, `
-#nullable disable
-using System.Threading.Tasks;
-using Library;
-class Value : I
+class InterfaceArrayAliasClearedValue : I
 {
-    public Task<int> Read()
+    public Task<int> Read() // [-++++-]
     {
         var tasks = new Task<int>[] { Task.FromResult(1) };
         System.ICloneable alias = tasks;
@@ -4855,26 +5021,125 @@ class Value : I
         return tasks[0];
     }
 }
-class P { static void Main() { _ = new Value(); } }
-`, "Value.Read")
-            await AssertDriverFailsAtTranslate("initialized-struct-default", extendedLib, `
-#nullable disable
+class TupleLeafNullValue : I
+{
+    public Task<int> Read() // [-+++++]
+    {
+        (Task<int>, int) pair = (null, 0);
+        return pair.Item1;
+    }
+}
+class RefWriteNullableValueDriverValue : I
+{
+    static void Reset(ref int? x) { x = null; }
+    public Task<int> Read() // [+-----]
+    {
+        int? v = 1;
+        Reset(ref v);
+        return (Task<int>)(object)v;
+    }
+}
+class ConditionalArrayClearEscapeDriverValue : I
+{
+    static bool Flag;
+    public Task<int> Read() // [+----+]
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        var other = new Task<int>[] { Task.FromResult(2) };
+        System.Array.Clear(Flag ? tasks : other, 0, 1);
+        return tasks[0];
+    }
+}
+class AssignedArrayAliasClearDriverValue : I
+{
+    public Task<int> Read() // [+---+-]
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        System.Array alias;
+        alias = tasks;
+        System.Array.Clear(alias, 0, 1);
+        return tasks[0];
+    }
+}
+struct RequiredStructFieldDefaultDriverValue : I
+{
+    public required Task<int> Current;
+    public Task<int> Read() => Current; // [+---++]
+}
+class NoOpSetterBackingFieldDriverValue : IProp
+{
+    public NoOpSetterBackingFieldDriverValue() { Current = Task.FromResult(1); }
+    public Task<int> Current { get => field; set { } } // [+--+--]
+}
+struct InitializedStructDefaultDriverValue : IProp
+{
+    public Task<int> Current { get; set; } = Task.FromResult(1); // [+--+-+]
+    public InitializedStructDefaultDriverValue() { }
+}
+class P
+{
+    static void Main()
+    {
+        _ = new ExternalObjectInitializerNullValue { Current = null };
+        ArrayHolder.Tasks[0] = null;
+        _ = ((I)default(RequiredStructFieldDefaultDriverValue)).Read();
+        _ = default(InitializedStructDefaultDriverValue);
+        _ = new PositionalRecordNullValue(null);
+    }
+}
+`, []string{
+                    "InheritedNullParent.Read",
+                    "SyncAwaiterNullValue.Read",
+                    "ParamDefaultNullValue.Read",
+                    "ReimplMid.Read",
+                    "ExplicitMid.Read",
+                    "PositionalRecordNullValue.Current",
+                    "BoxedNullableValuePropNullValue.Read",
+                    "BoxedSyncAwaiterNullableValueNullValue.Read",
+                    "BoxedSyncAwaiterConfigureAwaitNullableValueNullValue.Read",
+                    "SizedArrayDefaultNullValue.Read",
+                    "ConditionalArrayNullValue.Read",
+                    "DefaultNullReadonlyFieldValue.Read",
+                    "ExternalObjectInitializerNullValue.Current",
+                    "HasValueTupleWriteNullValue.Read",
+                    "HasValueRefAliasNullValue.Read",
+                    "HasValueCallableBoundaryNullValue.Read",
+                    "HasValueConditionWriteNullValue.Read",
+                    "CtorCoalesceNullFieldValue.Read",
+                    "SizedArrayClearAfterInitValue.Read",
+                    "SizedArrayHelperMutateAfterInitValue.Read",
+                    "TupleDeconstructLocalNullValue.Read",
+                    "RecordStructDefaultNullValue.Current",
+                    "CtorGotoBypassFieldValue.Read",
+                    "MethodReturnedSizedArrayNullValue.Read",
+                    "ExternalArrayElementWriteNullValue.Read",
+                    "ParenthesizedHelperNullValue.Read",
+                    "InitializerArrayClearedValue.Read",
+                    "CapturedArrayReallocatedValue.Read",
+                    "ImplicitBackingFieldDefaultValue.Current",
+                    "ArrayBaseAliasClearedValue.Read",
+                    "ObjectArrayAliasClearedValue.Read",
+                    "InterfaceArrayAliasClearedValue.Read",
+                    "TupleLeafNullValue.Read",
+                    "RefWriteNullableValueDriverValue.Read",
+                    "ConditionalArrayClearEscapeDriverValue.Read",
+                    "AssignedArrayAliasClearDriverValue.Read",
+                    "RequiredStructFieldDefaultDriverValue.Read",
+                    "NoOpSetterBackingFieldDriverValue.Current",
+                    "InitializedStructDefaultDriverValue.Current"
+                }, "NullableEnabled.cs", `
+#nullable enable
 using System.Threading.Tasks;
 using Library;
-struct Value : IProp
-{
-    public Task<int> Current { get; set; } = Task.FromResult(1);
-    public Value() { }
-}
-class P { static void Main() { _ = default(Value); } }
-`, "Value.Current")
+record PositionalRecordNullValue(Task<int>? Current) : IProp;
+`)
 
             // 2-file partial consumer through real cs2gs migrate driver (Consumer.cs has no base list; Z.cs adds : Parent, I).
-            await AssertDriverFailsAtTranslate("partial-merged-inherited-null", extendedLib, `
+            await AssertDriverFailsAtTranslateBatch("partial-merged-inherited-null", extendedLib, `
 #nullable disable
 partial class Value { }
 class P { static void Main() { _ = new Value(); } }
-`, "Parent.Read", "Z.cs", `
+`, []string{"Parent.Read"}, "Z.cs", `
 #nullable disable
 using System.Threading.Tasks;
 using Library;
@@ -5070,6 +5335,62 @@ class ReadOnlyInterfaceUpcastArrayDriverClean : I
         return tasks[0];
     }
 }
+class TupleLeafDriverClean : I
+{
+    public Task<int> Read()
+    {
+        (Task<int>, int) pair = (Task.FromResult(35), 0);
+        return pair.Item1;
+    }
+}
+class ReplacedRefilledArrayDriverClean : I
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        System.Array.Clear(tasks, 0, 1);
+        tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(36);
+        return tasks[0];
+    }
+}
+class SizedArrayReferenceEqualsDriverClean : I
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(37);
+        _ = object.ReferenceEquals(tasks, tasks);
+        return tasks[0];
+    }
+}
+class ReadOnlyInTaskDriverClean : I
+{
+    static int ReadIn(in Task<int> value) => value.Result;
+    public Task<int> Read()
+    {
+        Task<int> t = Task.FromResult(38);
+        _ = ReadIn(in t);
+        return t;
+    }
+}
+class ConditionalArrayReferenceEqualsDriverClean : I
+{
+    static bool Flag;
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(39);
+        var other = new Task<int>[] { Task.FromResult(1) };
+        _ = object.ReferenceEquals(Flag ? tasks : other, tasks);
+        return tasks[0];
+    }
+}
+class CtorRealSetterBackingFieldDriverClean : IProp
+{
+    public CtorRealSetterBackingFieldDriverClean() { Current = Task.FromResult(40); }
+    public Task<int> Current { get => field; set => field = value; }
+}
 class P
 {
     static void Main()
@@ -5126,6 +5447,12 @@ class P
         Console.WriteLine(new ReadOnlyArrayDriverClean().Read().Result);
         Console.WriteLine(new ReadOnlyUpcastArrayDriverClean().Read().Result);
         Console.WriteLine(new ReadOnlyInterfaceUpcastArrayDriverClean().Read().Result);
+        Console.WriteLine(new TupleLeafDriverClean().Read().Result);
+        Console.WriteLine(new ReplacedRefilledArrayDriverClean().Read().Result);
+        Console.WriteLine(new SizedArrayReferenceEqualsDriverClean().Read().Result);
+        Console.WriteLine(new ReadOnlyInTaskDriverClean().Read().Result);
+        Console.WriteLine(new ConditionalArrayReferenceEqualsDriverClean().Read().Result);
+        Console.WriteLine(new CtorRealSetterBackingFieldDriverClean().Current.Result);
     }
 }
 `)
@@ -5166,7 +5493,13 @@ class P
                             "31",
                             "32",
                             "33",
-                            "34"
+                            "34",
+                            "35",
+                            "36",
+                            "37",
+                            "38",
+                            "39",
+                            "40"
                         }
                     ) +
                         Environment.NewLine

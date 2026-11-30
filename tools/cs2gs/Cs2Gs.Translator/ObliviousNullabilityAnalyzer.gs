@@ -7400,10 +7400,40 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         visited HashSet[ISymbol],
         preserveSubstitution bool = false,
-        allowReferenceUpcasts bool = false
+        allowReferenceUpcasts bool = false,
+        resolvedCache Dictionary[ISymbol, ISymbol?]? = nil
+    ) ISymbol? {
+        var hitCycle = false
+        return GetArrayStorageOwnerCore(
+            symbol,
+            model,
+            visited,
+            preserveSubstitution,
+            allowReferenceUpcasts,
+            resolvedCache,
+            ref hitCycle
+        )
+    }
+
+    private func GetArrayStorageOwnerCore(
+        symbol ISymbol?,
+        model SemanticModel,
+        visited HashSet[ISymbol],
+        preserveSubstitution bool,
+        allowReferenceUpcasts bool,
+        resolvedCache Dictionary[ISymbol, ISymbol?]?,
+        ref hitCycle bool
     ) ISymbol? {
         if symbol == nil {
             return nil
+        }
+        let cacheKey = if preserveSubstitution {
+            symbol
+        } else {
+            symbol.OriginalDefinition
+        }
+        if resolvedCache != nil && resolvedCache.TryGetValue(cacheKey, out var cached) {
+            return cached
         }
         let declaredType = SymbolValueType(symbol)
         let arrayType = declaredType as IArrayTypeSymbol
@@ -7414,97 +7444,125 @@ internal shared class ObliviousNullabilityAnalyzer {
                 !allowReferenceUpcasts &&
                 !arrayType.ElementType.IsReferenceType &&
                 !HasNestedTupleSlots(arrayType)
-        ) ||
-            !visited.Add(symbol) {
+        ) {
             return nil
         }
+        if !visited.Add(symbol) {
+            hitCycle = true
+            return nil
+        }
+        if resolvedCache != nil {
+            CompilationMeasurements.Count("translation.cross_project_envelope_array_owner_steps")
+        }
+        var result ISymbol? = nil
+        var localCycle = false
         if symbol is not ILocalSymbol local {
-            return if (symbol is IFieldSymbol field && !field.ContainingType.IsTupleType) ||
+            result = if (symbol is IFieldSymbol field && !field.ContainingType.IsTupleType) ||
                 symbol is IPropertySymbol or
                 IParameterSymbol or
                 IMethodSymbol {
-                if preserveSubstitution {
-                    symbol
-                } else {
-                    symbol.OriginalDefinition
-                }
+                cacheKey
             } else {
                 default(ISymbol?)
             }
-        }
-        for reference in local.DeclaringSyntaxReferences {
-            let declaration = reference.GetSyntax()
-            let declarationModel = TranslationContext.GetEffectiveSemanticModel(
-                model.Compilation,
-                declaration.SyntaxTree
-            )
-            if declaration is SingleVariableDesignationSyntax designation &&
-                GetDeconstructionAliasValue(designation) is {} value &&
-                declarationModel.GetSymbolInfo(value).Symbol is {} deconstructedSource {
-                return GetArrayStorageOwner(
-                    deconstructedSource,
-                    declarationModel,
-                    visited,
-                    preserveSubstitution,
-                    allowReferenceUpcasts
-                ) ??
-                    local
-            }
-            if declaration is VariableDeclaratorSyntax{
-                Initializer: {Value: {} initializer},
-                Parent: VariableDeclarationSyntax{Type: {} type}
-            } {
-                let value = if initializer is RefExpressionSyntax referenceExpression {
-                    referenceExpression.Expression
-                } else {
-                    initializer
-                }
-                let source = if allowReferenceUpcasts {
-                    var operation = declarationModel.GetOperation(Unwrap(value, unwrapSuppressions: true))
-                    while operation is IConversionOperation conversion && conversion.OperatorMethod == nil {
-                        operation = conversion.Operand
-                    }
-                    switch operation {
-                        case reference is ILocalReferenceOperation: cast[ISymbol](reference.Local)
-                        case reference is IFieldReferenceOperation: cast[ISymbol](reference.Field)
-                        case reference is IPropertyReferenceOperation: cast[ISymbol](reference.Property)
-                        case reference is IParameterReferenceOperation: cast[ISymbol](reference.Parameter)
-                        case invocation is IInvocationOperation: cast[ISymbol](invocation.TargetMethod)
-                        default: default(ISymbol?)
-                    }
-                } else {
-                    declarationModel.GetSymbolInfo(Unwrap(value)).Symbol
-                }
-                if (
-                    allowReferenceUpcasts ||
-                        type.IsVar ||
-                        initializer is RefExpressionSyntax ||
-                        (
-                        !declarationModel.GetNullableContext(declaration.SpanStart).HasFlag(
-                            NullableContext.AnnotationsEnabled
-                        ) &&
-                            SymbolEqualityComparer.Default.Equals(local.Type, declarationModel.GetTypeInfo(value).Type)
-                    )
-                ) &&
-                    source != nil &&
-                    source is not IFieldSymbol{ContainingType: {IsTupleType: true}} &&
-                    source is ILocalSymbol or
-                    IFieldSymbol or
-                    IPropertySymbol or
-                    IParameterSymbol or
-                    IMethodSymbol {
-                    return GetArrayStorageOwner(
-                        source,
+        } else {
+            result = local
+            for reference in local.DeclaringSyntaxReferences {
+                let declaration = reference.GetSyntax()
+                let declarationModel = TranslationContext.GetEffectiveSemanticModel(
+                    model.Compilation,
+                    declaration.SyntaxTree
+                )
+                if declaration is SingleVariableDesignationSyntax designation &&
+                    GetDeconstructionAliasValue(designation) is {} value &&
+                    declarationModel.GetSymbolInfo(value).Symbol is {} deconstructedSource {
+                    var childCycle = false
+                    result = GetArrayStorageOwnerCore(
+                        deconstructedSource,
                         declarationModel,
                         visited,
                         preserveSubstitution,
-                        allowReferenceUpcasts
+                        allowReferenceUpcasts,
+                        resolvedCache,
+                        ref childCycle
                     ) ??
                         local
+                    localCycle = childCycle
+                    break
+                }
+                if declaration is VariableDeclaratorSyntax{
+                    Initializer: {Value: {} initializer},
+                    Parent: VariableDeclarationSyntax{Type: {} type}
+                } {
+                    let value = if initializer is RefExpressionSyntax referenceExpression {
+                        referenceExpression.Expression
+                    } else {
+                        initializer
+                    }
+                    let source = if allowReferenceUpcasts {
+                        var operation = declarationModel.GetOperation(Unwrap(value, unwrapSuppressions: true))
+                        while operation is IConversionOperation conversion && conversion.OperatorMethod == nil {
+                            operation = conversion.Operand
+                        }
+                        switch operation {
+                            case reference is ILocalReferenceOperation: cast[ISymbol](reference.Local)
+                            case reference is IFieldReferenceOperation: cast[ISymbol](reference.Field)
+                            case reference is IPropertyReferenceOperation: cast[ISymbol](reference.Property)
+                            case reference is IParameterReferenceOperation: cast[ISymbol](reference.Parameter)
+                            case invocation is IInvocationOperation: cast[ISymbol](invocation.TargetMethod)
+                            default: default(ISymbol?)
+                        }
+                    } else {
+                        declarationModel.GetSymbolInfo(Unwrap(value)).Symbol
+                    }
+                    if (
+                        allowReferenceUpcasts ||
+                            type.IsVar ||
+                            initializer is RefExpressionSyntax ||
+                            (
+                            !declarationModel.GetNullableContext(declaration.SpanStart).HasFlag(
+                                NullableContext.AnnotationsEnabled
+                            ) &&
+                                SymbolEqualityComparer.Default.Equals(
+                                local.Type,
+                                declarationModel.GetTypeInfo(value).Type
+                            )
+                        )
+                    ) &&
+                        source != nil &&
+                        source is not IFieldSymbol{ContainingType: {IsTupleType: true}} &&
+                        source is ILocalSymbol or
+                        IFieldSymbol or
+                        IPropertySymbol or
+                        IParameterSymbol or
+                        IMethodSymbol {
+                        var childCycle = false
+                        result = GetArrayStorageOwnerCore(
+                            source,
+                            declarationModel,
+                            visited,
+                            preserveSubstitution,
+                            allowReferenceUpcasts,
+                            resolvedCache,
+                            ref childCycle
+                        ) ??
+                            local
+                        localCycle = childCycle
+                        break
+                    }
                 }
             }
         }
-        return local
+        if resolvedCache != nil {
+            visited.Remove(symbol)
+            if !localCycle {
+                resolvedCache[cacheKey] = result
+            }
+        }
+        if localCycle {
+            hitCycle = true
+        }
+        return result
     }
 
     private func SeedEfEntityPropertyTaint(compilation Compilation, tainted HashSet[ISymbol]) {
