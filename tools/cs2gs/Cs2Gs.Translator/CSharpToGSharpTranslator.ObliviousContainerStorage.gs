@@ -4987,93 +4987,44 @@ partial class CSharpToGSharpTranslator {
                         named.ContainingType
                     }
                     let offset = FlatTypeArguments(namedSymbol).Count - namedSymbol.TypeArguments.Length
-                    let arguments = List[GTypeReference](named.TypeArguments.Count)
-                    var changed = !object.ReferenceEquals(containingType, named.ContainingType)
-                    let flatParamSymbols = FlatTypeArguments(namedSymbol.OriginalDefinition)
-                    let flatArgSymbols = FlatTypeArguments(namedSymbol)
-                    let flatArgRefs = FlattenNamedTypeArgumentRefs(containingType, named.TypeArguments)
-                    let candidateParams = List[ITypeParameterSymbol](flatParamSymbols.Count)
-                    let candidateArgs = List[ITypeSymbol](flatArgSymbols.Count)
-                    let ownCandidateIndices = [named.TypeArguments.Count]int32
-                    for var i = 0; i < ownCandidateIndices.Length; i++ {
-                        ownCandidateIndices[i] = -1
-                    }
-                    for var i = 0; i < flatParamSymbols.Count && i < flatArgSymbols.Count; i++ {
-                        if flatParamSymbols[i] is ITypeParameterSymbol tp {
-                            if i >= offset && i - offset < ownCandidateIndices.Length {
-                                ownCandidateIndices[i - offset] = candidateParams.Count
-                            }
-                            candidateParams.Add(tp)
-                            candidateArgs.Add(flatArgSymbols[i])
-                        }
-                    }
-                    let alreadyNullable = [candidateParams.Count]bool
-                    let canPromote = [candidateParams.Count]bool
-                    let refOffset = flatArgSymbols.Count - flatArgRefs.Count
-                    var candidateIndex = 0
-                    for var i = 0; i < flatParamSymbols.Count && i < flatArgSymbols.Count; i++ {
-                        if flatParamSymbols[i] is not ITypeParameterSymbol tp {
-                            continue
-                        }
-                        let argSym = flatArgSymbols[i]
-                        let refIndex = i - refOffset
-                        let refNullable = refIndex >= 0 &&
-                            refIndex < flatArgRefs.Count &&
-                            flatArgRefs[refIndex].IsNullable
-                        alreadyNullable[candidateIndex] = argSym.IsReferenceType &&
-                            (
-                            refNullable ||
-                                argSym.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                        )
-                        if i >= offset {
-                            let positionKey = prefix + IndexPosition(i)
-                            canPromote[candidateIndex] = positions.Contains(positionKey) &&
-                                !NullableTypeArgumentViolatesTranslatedConstraints(tp, namedSymbol)
-                        }
-                        candidateIndex++
-                    }
-                    CSharpTypeMapper.RefineTypeParameterPromotions(
-                        candidateParams,
-                        candidateArgs,
-                        alreadyNullable,
-                        canPromote
-                    )
+                    let proposedArguments = List[GTypeReference](named.TypeArguments.Count)
                     for var i = 0; i < named.TypeArguments.Count; i++ {
-                        let allow = ownCandidateIndices[i] >= 0 && canPromote[ownCandidateIndices[i]]
-                        let argument = PromoteNestedPosition(
-                            named.TypeArguments[i],
-                            namedSymbol.TypeArguments[i],
-                            positions,
-                            prefix + IndexPosition(offset + i),
-                            allowNullable: allow
+                        let allow = i >= namedSymbol.OriginalDefinition.TypeParameters.Length ||
+                            !NullableTypeArgumentViolatesTranslatedConstraints(
+                            namedSymbol.OriginalDefinition.TypeParameters[i],
+                            namedSymbol
                         )
-                        changed |= !object.ReferenceEquals(argument, named.TypeArguments[i])
-                        arguments.Add(argument)
+                        proposedArguments.Add(
+                            PromoteNestedPosition(
+                                named.TypeArguments[i],
+                                namedSymbol.TypeArguments[i],
+                                positions,
+                                prefix + IndexPosition(offset + i),
+                                allowNullable: allow
+                            )
+                        )
+                    }
+                    let (refinedContaining, refinedArguments) = CSharpTypeMapper.RefineNamedTypeReferencePromotions(
+                        namedSymbol,
+                        named,
+                        containingType,
+                        proposedArguments
+                    )
+                    var changed = !object.ReferenceEquals(refinedContaining, named.ContainingType)
+                    for var i = 0; i < refinedArguments.Count; i++ {
+                        changed |= !object.ReferenceEquals(refinedArguments[i], named.TypeArguments[i])
                     }
                     return if changed {
                         cast[GTypeReference](
-                            NamedTypeReference(named.Name, arguments, containingType){IsNullable = named.IsNullable}
+                            NamedTypeReference(named.Name, refinedArguments, refinedContaining){
+                                IsNullable = named.IsNullable
+                            }
                         )
                     } else {
                         type
                     }
                 }
                 return type
-            }
-
-            private func FlattenNamedTypeArgumentRefs(
-                containingType GTypeReference?,
-                ownArguments IReadOnlyList[GTypeReference]
-            ) List[GTypeReference] {
-                let result = if containingType is NamedTypeReference parentNamed {
-                    FlattenNamedTypeArgumentRefs(parentNamed.ContainingType, parentNamed.TypeArguments)
-                } else {
-                    List[GTypeReference]()
-                }
-                for arg in ownArguments {
-                    result.Add(arg)
-                }
-                return result
             }
 
             private func CollectByRefTypeParameters(operation IInvocationOperation) HashSet[ITypeParameterSymbol] {
@@ -5136,12 +5087,13 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                 }
+                let containingCount = parameters.Count
                 let methodCount = Math.Min(definition.TypeParameters.Length, method.TypeArguments.Length)
                 for var i = 0; i < methodCount; i++ {
                     parameters.Add(definition.TypeParameters[i])
                     typeArguments.Add(method.TypeArguments[i])
                 }
-                RefineTypeArgumentBindings(parameters, typeArguments, nil, bindings, excluded)
+                RefineTypeArgumentBindings(parameters, typeArguments, nil, bindings, excluded, containingCount)
             }
 
             private func RefineNamedTypeArgumentBindings(
@@ -5162,7 +5114,7 @@ partial class CSharpToGSharpTranslator {
                         typeArguments.Add(flatArgs[i])
                     }
                 }
-                RefineTypeArgumentBindings(parameters, typeArguments, named, bindings, nil)
+                RefineTypeArgumentBindings(parameters, typeArguments, named, bindings, nil, 0)
             }
 
             private func RefineTypeArgumentBindings(
@@ -5170,31 +5122,77 @@ partial class CSharpToGSharpTranslator {
                 typeArguments IReadOnlyList[ITypeSymbol],
                 owner INamedTypeSymbol?,
                 bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet],
-                excluded HashSet[ITypeParameterSymbol]?
+                excluded HashSet[ITypeParameterSymbol]?,
+                firstMutableIndex int32
             ) {
                 if parameters.Count == 0 {
                     return
                 }
-                let alreadyNullable = [parameters.Count]bool
-                let canPromote = [parameters.Count]bool
+                let alreadyNullable = List[HashSet[string]](parameters.Count)
+                let freshPromotions = List[HashSet[string]](parameters.Count)
+                let initialFresh = List[HashSet[string]](parameters.Count)
                 for var i = 0; i < parameters.Count; i++ {
                     let tp = parameters[i]
                     let arg = typeArguments[i]
-                    alreadyNullable[i] = arg.IsReferenceType &&
-                        arg.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                    let hasTopLevel = bindings.TryGetValue(tp, out var bound) &&
-                        (bound.Nullable.Contains("") || bound.Platform.Contains(""))
+                    let already = HashSet[string](System.StringComparer.Ordinal)
+                    let fresh = HashSet[string](System.StringComparer.Ordinal)
+                    CSharpTypeMapper.CollectAnnotatedTypePositions(arg, "", already)
+                    let isReceiverFixed = i < firstMutableIndex
                     let isExcluded = excluded != nil && excluded.Contains(tp)
-                    canPromote[i] = hasTopLevel &&
-                        !isExcluded &&
-                        IsNonNullReferencePosition(arg, includeOblivious: true) &&
-                        !NullableTypeArgumentViolatesTranslatedConstraints(tp, owner)
+                    if bindings.TryGetValue(tp, out var bound) {
+                        let allowTopLevel = !isExcluded &&
+                            IsNonNullReferencePosition(arg, includeOblivious: true) &&
+                            !NullableTypeArgumentViolatesTranslatedConstraints(tp, owner)
+                        for pos in bound.Nullable {
+                            if isReceiverFixed {
+                                already.Add(pos)
+                            } else if !isExcluded && !already.Contains(pos) {
+                                if pos == "" {
+                                    if allowTopLevel {
+                                        fresh.Add(pos)
+                                    }
+                                } else if IsPromotablePosition(arg, pos, includeOblivious: true) {
+                                    fresh.Add(pos)
+                                }
+                            }
+                        }
+                        for pos in bound.Platform {
+                            if isReceiverFixed {
+                                already.Add(pos)
+                            } else if !isExcluded && !already.Contains(pos) {
+                                if pos == "" {
+                                    if allowTopLevel {
+                                        fresh.Add(pos)
+                                    }
+                                } else if IsPromotablePosition(arg, pos, includeOblivious: true) {
+                                    fresh.Add(pos)
+                                }
+                            }
+                        }
+                    }
+                    alreadyNullable.Add(already)
+                    freshPromotions.Add(fresh)
+                    initialFresh.Add(HashSet[string](fresh, System.StringComparer.Ordinal))
                 }
-                CSharpTypeMapper.RefineTypeParameterPromotions(parameters, typeArguments, alreadyNullable, canPromote)
-                for var i = 0; i < parameters.Count; i++ {
-                    if !canPromote[i] && bindings.TryGetValue(parameters[i], out var bound) {
+                CSharpTypeMapper.RefineTypeParameterPromotions(
+                    parameters,
+                    typeArguments,
+                    alreadyNullable,
+                    freshPromotions
+                )
+                for var i = firstMutableIndex; i < parameters.Count; i++ {
+                    if !bindings.TryGetValue(parameters[i], out var bound) {
+                        continue
+                    }
+                    if !alreadyNullable[i].Contains("") && !freshPromotions[i].Contains("") {
                         bound.Nullable.Remove("")
                         bound.Platform.Remove("")
+                    }
+                    for pos in initialFresh[i] {
+                        if !freshPromotions[i].Contains(pos) {
+                            bound.Nullable.Remove(pos)
+                            bound.Platform.Remove(pos)
+                        }
                     }
                 }
             }

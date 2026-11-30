@@ -3027,6 +3027,64 @@ class CSharpTypeMapper {
         return true
     }
 
+    private class ConstraintTypeShape {
+        init(
+            symbol ITypeSymbol,
+            ownerIndex int32,
+            path string,
+            fixedNullable bool,
+            children IReadOnlyList[ConstraintTypeShape]?
+        ) {
+            this.Symbol = symbol
+            this.OwnerIndex = ownerIndex
+            this.Path = path
+            this.FixedNullable = fixedNullable
+            this.Children = children
+        }
+
+        prop Symbol ITypeSymbol {
+            get;
+        }
+
+        prop OwnerIndex int32 {
+            get;
+        }
+
+        prop Path string {
+            get;
+        }
+
+        prop FixedNullable bool {
+            get;
+        }
+
+        prop Children IReadOnlyList[ConstraintTypeShape]? {
+            get;
+        }
+    }
+
+    private class ConstraintPairComparer : IEqualityComparer[
+        (Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)
+    ] {
+        func Equals(
+            x(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind),
+            y(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)
+        ) bool -> SymbolEqualityComparer
+            .Default
+            .Equals(x.Actual, y.Actual) && SymbolEqualityComparer.Default.Equals(x.Bound, y.Bound) &&
+            x.Variance == y.Variance
+
+        func GetHashCode(obj(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)) int32 -> HashCode.Combine(
+            SymbolEqualityComparer.Default.GetHashCode(obj.Actual),
+            SymbolEqualityComparer.Default.GetHashCode(obj.Bound),
+            cast[int32](obj.Variance)
+        )
+
+        shared {
+            let Instance ConstraintPairComparer = ConstraintPairComparer()
+        }
+    }
+
     shared {
         /// ADR-0224: returns `true` when [`typeParameter`](paramref) has a
         /// proven reference or non-nullable value kind for source `T?`.
@@ -4172,65 +4230,31 @@ class CSharpTypeMapper {
                 } else {
                     named.ContainingType
                 }
-                let normalizedArguments = List[GTypeReference](named.TypeArguments.Count)
+                let proposedArguments = List[GTypeReference](named.TypeArguments.Count)
                 for var index = 0; index < named.TypeArguments.Count; index++ {
-                    normalizedArguments.Add(
-                        NormalizeAnonymousProjectedStorage(namedSymbol.TypeArguments[index], named.TypeArguments[index])
+                    var normalized = NormalizeAnonymousProjectedStorage(
+                        namedSymbol.TypeArguments[index],
+                        named.TypeArguments[index]
                     )
-                }
-                let flatParamSymbols = FlatNamedTypeArguments(namedSymbol.OriginalDefinition)
-                let flatArgSymbols = FlatNamedTypeArguments(namedSymbol)
-                let flatArgRefs = FlattenNamedTypeReferences(containingType, normalizedArguments)
-                let offset = flatArgSymbols.Count - namedSymbol.TypeArguments.Length
-                let refOffset = flatArgSymbols.Count - flatArgRefs.Count
-                let candidateParams = List[ITypeParameterSymbol](flatParamSymbols.Count)
-                let candidateArgs = List[ITypeSymbol](flatArgSymbols.Count)
-                let ownCandidateIndices = [named.TypeArguments.Count]int32
-                for var i = 0; i < ownCandidateIndices.Length; i++ {
-                    ownCandidateIndices[i] = -1
-                }
-                for var i = 0; i < flatParamSymbols.Count && i < flatArgSymbols.Count; i++ {
-                    if flatParamSymbols[i] is ITypeParameterSymbol tp {
-                        if i >= offset && i - offset < ownCandidateIndices.Length {
-                            ownCandidateIndices[i - offset] = candidateParams.Count
-                        }
-                        candidateParams.Add(tp)
-                        candidateArgs.Add(flatArgSymbols[i])
+                    if index < namedSymbol.OriginalDefinition.TypeParameters.Length &&
+                        ShouldWidenObliviousAnonymousStoragePosition(namedSymbol.TypeArguments[index]) &&
+                        !TypeParameterForbidsNullableReferenceArgument(
+                        namedSymbol.OriginalDefinition.TypeParameters[index],
+                        namedSymbol
+                    ) {
+                        normalized = WithNullable(normalized, true)!!
                     }
+                    proposedArguments.Add(normalized)
                 }
-                let alreadyNullable = [candidateParams.Count]bool
-                let canPromote = [candidateParams.Count]bool
-                var candidateIndex = 0
-                for var i = 0; i < flatParamSymbols.Count && i < flatArgSymbols.Count; i++ {
-                    if flatParamSymbols[i] is not ITypeParameterSymbol tp {
-                        continue
-                    }
-                    let argSym = flatArgSymbols[i]
-                    let refIndex = i - refOffset
-                    let refNullable = refIndex >= 0 && refIndex < flatArgRefs.Count && flatArgRefs[refIndex].IsNullable
-                    alreadyNullable[candidateIndex] = argSym.IsReferenceType &&
-                        (
-                        refNullable || argSym.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                    )
-                    if i >= offset {
-                        canPromote[candidateIndex] = ShouldWidenObliviousAnonymousStoragePosition(argSym) &&
-                            !TypeParameterForbidsNullableReferenceArgument(tp, namedSymbol)
-                    }
-                    candidateIndex++
+                let (refinedContaining, refinedArguments) = RefineNamedTypeReferencePromotions(
+                    namedSymbol,
+                    named,
+                    containingType,
+                    proposedArguments
+                )
+                return NamedTypeReference(named.Name, refinedArguments, refinedContaining){
+                    IsNullable = named.IsNullable
                 }
-                RefineTypeParameterPromotions(candidateParams, candidateArgs, alreadyNullable, canPromote)
-                let finalArguments = List[GTypeReference](named.TypeArguments.Count)
-                for var index = 0; index < normalizedArguments.Count; index++ {
-                    let normalized = normalizedArguments[index]
-                    finalArguments.Add(
-                        if ownCandidateIndices[index] >= 0 && canPromote[ownCandidateIndices[index]] {
-                            WithNullable(normalized, true)!!
-                        } else {
-                            normalized
-                        }
-                    )
-                }
-                return NamedTypeReference(named.Name, finalArguments, containingType){IsNullable = named.IsNullable}
             }
             if symbol is INamedTypeSymbol{DelegateInvokeMethod: {} invoke} &&
                 mapped is ArrowTypeReference arrow &&
@@ -4303,62 +4327,759 @@ class CSharpTypeMapper {
             }
         }
 
+        /// Validates all fresh top-level and nested promotions across a named type
+        /// reference against its enclosing and own generic constraints, rolling back
+        /// incompatible promotions while keeping original nullability intact.
+        internal func RefineNamedTypeReferencePromotions(
+            namedSymbol INamedTypeSymbol,
+            original NamedTypeReference,
+            proposedContaining GTypeReference?,
+            proposedArguments List[GTypeReference]
+        )(ContainingType GTypeReference?, TypeArguments List[GTypeReference]) {
+            let flatParamSymbols = FlatNamedTypeArguments(namedSymbol.OriginalDefinition)
+            let flatArgSymbols = FlatNamedTypeArguments(namedSymbol)
+            let origFlatRefs = FlattenNamedTypeReferences(original.ContainingType, original.TypeArguments)
+            let propFlatRefs = FlattenNamedTypeReferences(proposedContaining, proposedArguments)
+            if origFlatRefs.Count != propFlatRefs.Count {
+                return (proposedContaining, proposedArguments)
+            }
+            let offset = flatArgSymbols.Count - namedSymbol.TypeArguments.Length
+            let refOffset = flatArgSymbols.Count - propFlatRefs.Count
+            let candidateParams = List[ITypeParameterSymbol](flatParamSymbols.Count)
+            let candidateArgs = List[ITypeSymbol](flatArgSymbols.Count)
+            let alreadyNullable = List[HashSet[string]](flatParamSymbols.Count)
+            let freshPromotions = List[HashSet[string]](flatParamSymbols.Count)
+            let initialFreshCounts = List[int32](flatParamSymbols.Count)
+            let candidateIndexByFlat = [flatParamSymbols.Count]int32
+            for var i = 0; i < candidateIndexByFlat.Length; i++ {
+                candidateIndexByFlat[i] = -1
+            }
+            for var i = 0; i < flatParamSymbols.Count && i < flatArgSymbols.Count; i++ {
+                if flatParamSymbols[i] is not ITypeParameterSymbol tp {
+                    continue
+                }
+                let candidateIndex = candidateParams.Count
+                candidateIndexByFlat[i] = candidateIndex
+                candidateParams.Add(tp)
+                candidateArgs.Add(flatArgSymbols[i])
+                let already = HashSet[string](StringComparer.Ordinal)
+                let fresh = HashSet[string](StringComparer.Ordinal)
+                CollectAnnotatedTypePositions(flatArgSymbols[i], "", already)
+                let refIndex = i - refOffset
+                if refIndex >= 0 && refIndex < propFlatRefs.Count {
+                    CollectTypeReferencePromotionPositions(
+                        origFlatRefs[refIndex],
+                        propFlatRefs[refIndex],
+                        flatArgSymbols[i],
+                        "",
+                        already,
+                        fresh
+                    )
+                }
+                alreadyNullable.Add(already)
+                freshPromotions.Add(fresh)
+                initialFreshCounts.Add(fresh.Count)
+            }
+            RefineTypeParameterPromotions(candidateParams, candidateArgs, alreadyNullable, freshPromotions)
+            var anyOwnRolledBack = false
+            var anyEnclosingRolledBack = false
+            for var i = 0; i < candidateIndexByFlat.Length; i++ {
+                let candidateIndex = candidateIndexByFlat[i]
+                if candidateIndex >= 0 && freshPromotions[candidateIndex].Count < initialFreshCounts[candidateIndex] {
+                    if i >= offset {
+                        anyOwnRolledBack = true
+                    } else {
+                        anyEnclosingRolledBack = true
+                    }
+                }
+            }
+            if !anyOwnRolledBack && !anyEnclosingRolledBack {
+                return (proposedContaining, proposedArguments)
+            }
+            let finalContaining GTypeReference? = if anyEnclosingRolledBack &&
+                original.ContainingType != nil &&
+                proposedContaining != nil &&
+                namedSymbol.ContainingType != nil {
+                RebuildContainingTypeWithSurvivingPromotions(
+                    original.ContainingType,
+                    proposedContaining,
+                    namedSymbol.ContainingType,
+                    candidateIndexByFlat,
+                    alreadyNullable,
+                    freshPromotions
+                )
+            } else {
+                proposedContaining
+            }
+            let finalArguments = if anyOwnRolledBack {
+                let updated = List[GTypeReference](proposedArguments.Count)
+                for var i = 0; i < proposedArguments.Count; i++ {
+                    let flatIndex = offset + i
+                    let candidateIndex = if flatIndex >= 0 && flatIndex < candidateIndexByFlat.Length {
+                        candidateIndexByFlat[flatIndex]
+                    } else {
+                        -1
+                    }
+                    if candidateIndex >= 0 &&
+                        freshPromotions[candidateIndex].Count < initialFreshCounts[candidateIndex] {
+                        updated.Add(
+                            RevertRolledBackPromotions(
+                                original.TypeArguments[i],
+                                proposedArguments[i],
+                                namedSymbol.TypeArguments[i],
+                                "",
+                                alreadyNullable[candidateIndex],
+                                freshPromotions[candidateIndex]
+                            )
+                        )
+                    } else {
+                        updated.Add(proposedArguments[i])
+                    }
+                }
+                updated
+            } else {
+                proposedArguments
+            }
+            return (finalContaining, finalArguments)
+        }
+
+        internal func CollectAnnotatedTypePositions(symbol ITypeSymbol?, prefix string, positions HashSet[string]) {
+            if symbol == nil {
+                return
+            }
+            if symbol.IsReferenceType &&
+                symbol.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                positions.Add(prefix)
+            }
+            if symbol is IArrayTypeSymbol array {
+                CollectAnnotatedTypePositions(array.ElementType, JoinPositionPath(prefix, "0"), positions)
+                return
+            }
+            if symbol is INamedTypeSymbol named {
+                let flat = FlatNamedTypeArguments(named)
+                for var i = 0; i < flat.Count; i++ {
+                    CollectAnnotatedTypePositions(flat[i], JoinPositionPath(prefix, PositionIndex(i)), positions)
+                }
+            }
+        }
+
         internal func RefineTypeParameterPromotions(
             parameters IReadOnlyList[ITypeParameterSymbol],
             typeArguments IReadOnlyList[ITypeSymbol],
-            alreadyNullable[]bool,
-            canPromote[]bool
+            alreadyNullable IReadOnlyList[HashSet[string]],
+            freshPromotions IReadOnlyList[HashSet[string]]
         ) {
             let count = Math.Min(parameters.Count, typeArguments.Count)
             if count == 0 {
                 return
             }
-            let indexByParam = Dictionary[ITypeParameterSymbol, int32](SymbolEqualityComparer.Default)
+            let candidateEnv = Dictionary[ITypeParameterSymbol, ConstraintTypeShape](SymbolEqualityComparer.Default)
             for var i = 0; i < count; i++ {
-                indexByParam[parameters[i].OriginalDefinition] = i
+                candidateEnv[parameters[i].OriginalDefinition] = ConstraintTypeShape(
+                    typeArguments[i],
+                    i,
+                    "",
+                    false,
+                    nil
+                )
             }
             var refined = true
             while refined {
                 refined = false
+                let startTotal = CountTotalPromotions(freshPromotions, count)
                 for var i = 0; i < count; i++ {
                     let tp = parameters[i]
                     let isSourceDeclared = tp.Locations.Any((location Location) -> location.IsInSource)
+                    let actualShape = ConstraintTypeShape(typeArguments[i], i, "", false, nil)
                     for var c = 0; c < tp.ConstraintTypes.Length; c++ {
                         let constraintType = tp.ConstraintTypes[c]
-                        if constraintType is ITypeParameterSymbol boundTp {
-                            if !canPromote[i] {
-                                continue
-                            }
-                            if !isSourceDeclared &&
-                                c < tp.ConstraintNullableAnnotations.Length &&
-                                tp.ConstraintNullableAnnotations[c] == Microsoft
-                                .CodeAnalysis
-                                .NullableAnnotation
-                                .Annotated {
-                                continue
-                            }
-                            if indexByParam.TryGetValue(boundTp.OriginalDefinition, out var boundIndex) &&
-                                !canPromote[boundIndex] &&
-                                !alreadyNullable[boundIndex] {
-                                canPromote[i] = false
-                                refined = true
-                                break
-                            }
-                            continue
-                        }
-                        if constraintType is INamedTypeSymbol{IsGenericType: true} boundNamed &&
-                            ConstraintMentionsCandidateParameter(boundNamed, indexByParam) &&
-                            ValidateConstructedConstraintBound(
-                            boundNamed,
-                            typeArguments[i],
+                        let forceTopLevelNullable = !isSourceDeclared &&
+                            c < tp.ConstraintNullableAnnotations.Length &&
+                            tp.ConstraintNullableAnnotations[c] == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        let boundShape = SubstituteConstraintShape(constraintType, candidateEnv, forceTopLevelNullable)
+                        let activePairs = HashSet[(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)](
+                            ConstraintPairComparer.Instance
+                        )
+                        TrySatisfyConstraintShape(
+                            actualShape,
+                            boundShape,
                             VarianceKind.Out,
-                            indexByParam,
+                            isTopLevelConstraint: true,
                             alreadyNullable,
-                            canPromote
-                        ) {
-                            refined = true
-                        }
+                            freshPromotions,
+                            activePairs,
+                            depth: 0,
+                            out _
+                        )
                     }
+                    if HasNestedFreshPromotions(freshPromotions[i]) {
+                        ValidateNestedTypeArgumentConstraints(typeArguments[i], i, "", alreadyNullable, freshPromotions)
+                    }
+                }
+                if CountTotalPromotions(freshPromotions, count) < startTotal {
+                    refined = true
+                }
+            }
+        }
+
+        private func JoinPositionPath(prefix string, part string) string -> if prefix == "" {
+            part
+        } else {
+            "$prefix.$part"
+        }
+
+        private func PositionIndex(index int32) string -> index.ToString(
+            System.Globalization.CultureInfo.InvariantCulture
+        )
+
+        private func TupleElementPositionPath(index int32) string {
+            if index < 7 {
+                return PositionIndex(index)
+            }
+            var prefix = ""
+            var current = index
+            while current >= 7 {
+                prefix = JoinPositionPath(prefix, "7")
+                current -= 7
+            }
+            return JoinPositionPath(prefix, PositionIndex(current))
+        }
+
+        private func CountTotalPromotions(promotions IReadOnlyList[HashSet[string]], count int32) int32 {
+            var total = 0
+            for var i = 0; i < count; i++ {
+                total += promotions[i].Count
+            }
+            return total
+        }
+
+        private func HasNestedFreshPromotions(fresh HashSet[string]) bool -> fresh.Count > 1 ||
+            (fresh.Count == 1 && !fresh.Contains(""))
+
+        private func HasFreshPromotionsUnder(fresh HashSet[string], prefix string) bool {
+            if fresh.Count == 0 {
+                return false
+            }
+            let dotPrefix = prefix + "."
+            for path in fresh {
+                if path.StartsWith(dotPrefix, StringComparison.Ordinal) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func CollectTypeReferencePromotionPositions(
+            original GTypeReference,
+            proposed GTypeReference,
+            symbol ITypeSymbol?,
+            prefix string,
+            alreadyNullable HashSet[string],
+            freshPromotions HashSet[string]
+        ) {
+            if symbol is INamedTypeSymbol{
+                OriginalDefinition: {SpecialType: SpecialType.System_Nullable_T},
+                TypeArguments: {Length: 1}
+            } nullableValue &&
+                !(
+                proposed is NamedTypeReference proposedNamedNullable &&
+                    proposedNamedNullable.TypeArguments.Count == 1 &&
+                    proposedNamedNullable.Name == "Nullable"
+            ) {
+                CollectTypeReferencePromotionPositions(
+                    original,
+                    proposed,
+                    nullableValue.TypeArguments[0],
+                    JoinPositionPath(prefix, "0"),
+                    alreadyNullable,
+                    freshPromotions
+                )
+                return
+            }
+            if symbol == nil || symbol.IsReferenceType {
+                if original.IsNullable {
+                    alreadyNullable.Add(prefix)
+                } else if proposed.IsNullable && !alreadyNullable.Contains(prefix) {
+                    freshPromotions.Add(prefix)
+                }
+            }
+            if original is ArrayTypeReference origArray &&
+                proposed is ArrayTypeReference propArray &&
+                symbol is IArrayTypeSymbol arraySymbol {
+                CollectTypeReferencePromotionPositions(
+                    origArray.ElementType,
+                    propArray.ElementType,
+                    arraySymbol.ElementType,
+                    JoinPositionPath(prefix, "0"),
+                    alreadyNullable,
+                    freshPromotions
+                )
+                return
+            }
+            if original is NativeSliceTypeReference origSlice &&
+                proposed is NativeSliceTypeReference propSlice &&
+                symbol is INamedTypeSymbol{TypeArguments: {Length: 1}} sliceSymbol {
+                CollectTypeReferencePromotionPositions(
+                    origSlice.ElementType,
+                    propSlice.ElementType,
+                    sliceSymbol.TypeArguments[0],
+                    JoinPositionPath(prefix, "0"),
+                    alreadyNullable,
+                    freshPromotions
+                )
+                return
+            }
+            if original is ManagedReferenceTypeReference origManaged &&
+                proposed is ManagedReferenceTypeReference propManaged &&
+                symbol is INamedTypeSymbol{TypeArguments: {Length: 1}} managedSymbol {
+                CollectTypeReferencePromotionPositions(
+                    origManaged.ElementType,
+                    propManaged.ElementType,
+                    managedSymbol.TypeArguments[0],
+                    JoinPositionPath(prefix, "0"),
+                    alreadyNullable,
+                    freshPromotions
+                )
+                return
+            }
+            if original is TupleTypeReference origTuple &&
+                proposed is TupleTypeReference propTuple &&
+                origTuple.ElementTypes.Count == propTuple.ElementTypes.Count &&
+                symbol is INamedTypeSymbol{IsTupleType: true} tupleSymbol &&
+                tupleSymbol.TupleElements.Length == propTuple.ElementTypes.Count {
+                for var i = 0; i < propTuple.ElementTypes.Count; i++ {
+                    CollectTypeReferencePromotionPositions(
+                        origTuple.ElementTypes[i],
+                        propTuple.ElementTypes[i],
+                        tupleSymbol.TupleElements[i].Type,
+                        JoinPositionPath(prefix, TupleElementPositionPath(i)),
+                        alreadyNullable,
+                        freshPromotions
+                    )
+                }
+                return
+            }
+            if original is NamedTypeReference origNamed &&
+                proposed is NamedTypeReference propNamed &&
+                origNamed.TypeArguments.Count == propNamed.TypeArguments.Count &&
+                symbol is INamedTypeSymbol namedSymbol &&
+                namedSymbol.TypeArguments.Length == propNamed.TypeArguments.Count {
+                if origNamed.ContainingType is {} origContaining &&
+                    propNamed.ContainingType is {} propContaining &&
+                    namedSymbol.ContainingType != nil {
+                    CollectNamedContainingPromotionPositions(
+                        origContaining,
+                        propContaining,
+                        namedSymbol.ContainingType,
+                        prefix,
+                        alreadyNullable,
+                        freshPromotions
+                    )
+                }
+                let offset = FlatNamedTypeArguments(namedSymbol).Count - namedSymbol.TypeArguments.Length
+                for var i = 0; i < propNamed.TypeArguments.Count; i++ {
+                    CollectTypeReferencePromotionPositions(
+                        origNamed.TypeArguments[i],
+                        propNamed.TypeArguments[i],
+                        namedSymbol.TypeArguments[i],
+                        JoinPositionPath(prefix, PositionIndex(offset + i)),
+                        alreadyNullable,
+                        freshPromotions
+                    )
+                }
+            }
+        }
+
+        private func CollectNamedContainingPromotionPositions(
+            original GTypeReference,
+            proposed GTypeReference,
+            namedSymbol INamedTypeSymbol,
+            prefix string,
+            alreadyNullable HashSet[string],
+            freshPromotions HashSet[string]
+        ) {
+            if original is not NamedTypeReference origNamed ||
+                proposed is not NamedTypeReference propNamed ||
+                origNamed.TypeArguments.Count != propNamed.TypeArguments.Count ||
+                namedSymbol.TypeArguments.Length != propNamed.TypeArguments.Count {
+                return
+            }
+            if origNamed.ContainingType is {} origContaining &&
+                propNamed.ContainingType is {} propContaining &&
+                namedSymbol.ContainingType != nil {
+                CollectNamedContainingPromotionPositions(
+                    origContaining,
+                    propContaining,
+                    namedSymbol.ContainingType,
+                    prefix,
+                    alreadyNullable,
+                    freshPromotions
+                )
+            }
+            let offset = FlatNamedTypeArguments(namedSymbol).Count - namedSymbol.TypeArguments.Length
+            for var i = 0; i < propNamed.TypeArguments.Count; i++ {
+                CollectTypeReferencePromotionPositions(
+                    origNamed.TypeArguments[i],
+                    propNamed.TypeArguments[i],
+                    namedSymbol.TypeArguments[i],
+                    JoinPositionPath(prefix, PositionIndex(offset + i)),
+                    alreadyNullable,
+                    freshPromotions
+                )
+            }
+        }
+
+        private func RebuildContainingTypeWithSurvivingPromotions(
+            original GTypeReference,
+            proposed GTypeReference,
+            namedSymbol INamedTypeSymbol,
+            candidateIndexByFlat[]int32,
+            alreadyNullable IReadOnlyList[HashSet[string]],
+            freshPromotions IReadOnlyList[HashSet[string]]
+        ) GTypeReference {
+            if original is not NamedTypeReference origNamed ||
+                proposed is not NamedTypeReference propNamed ||
+                origNamed.TypeArguments.Count != propNamed.TypeArguments.Count ||
+                namedSymbol.TypeArguments.Length != propNamed.TypeArguments.Count {
+                return proposed
+            }
+            let updatedContaining GTypeReference? = if origNamed.ContainingType is {} origContaining &&
+                propNamed.ContainingType is {} propContaining &&
+                namedSymbol.ContainingType != nil {
+                RebuildContainingTypeWithSurvivingPromotions(
+                    origContaining,
+                    propContaining,
+                    namedSymbol.ContainingType,
+                    candidateIndexByFlat,
+                    alreadyNullable,
+                    freshPromotions
+                )
+            } else {
+                propNamed.ContainingType
+            }
+            let offset = FlatNamedTypeArguments(namedSymbol).Count - namedSymbol.TypeArguments.Length
+            let updatedArgs = List[GTypeReference](propNamed.TypeArguments.Count)
+            var changed = !object.ReferenceEquals(updatedContaining, propNamed.ContainingType)
+            for var i = 0; i < propNamed.TypeArguments.Count; i++ {
+                let flatIndex = offset + i
+                let candidateIndex = if flatIndex >= 0 && flatIndex < candidateIndexByFlat.Length {
+                    candidateIndexByFlat[flatIndex]
+                } else {
+                    -1
+                }
+                let updated = if candidateIndex >= 0 {
+                    RevertRolledBackPromotions(
+                        origNamed.TypeArguments[i],
+                        propNamed.TypeArguments[i],
+                        namedSymbol.TypeArguments[i],
+                        "",
+                        alreadyNullable[candidateIndex],
+                        freshPromotions[candidateIndex]
+                    )
+                } else {
+                    propNamed.TypeArguments[i]
+                }
+                changed |= !object.ReferenceEquals(updated, propNamed.TypeArguments[i])
+                updatedArgs.Add(updated)
+            }
+            return if changed {
+                NamedTypeReference(propNamed.Name, updatedArgs, updatedContaining){IsNullable = propNamed.IsNullable}
+            } else {
+                proposed
+            }
+        }
+
+        private func RevertRolledBackPromotions(
+            original GTypeReference,
+            proposed GTypeReference,
+            symbol ITypeSymbol?,
+            prefix string,
+            alreadyNullable HashSet[string],
+            survivingFresh HashSet[string]
+        ) GTypeReference {
+            if prefix == "" && survivingFresh.Count == 0 {
+                return original
+            }
+            if symbol is INamedTypeSymbol{
+                OriginalDefinition: {SpecialType: SpecialType.System_Nullable_T},
+                TypeArguments: {Length: 1}
+            } nullableValue &&
+                !(
+                proposed is NamedTypeReference proposedNamedNullable &&
+                    proposedNamedNullable.TypeArguments.Count == 1 &&
+                    proposedNamedNullable.Name == "Nullable"
+            ) {
+                return RevertRolledBackPromotions(
+                    original,
+                    proposed,
+                    nullableValue.TypeArguments[0],
+                    JoinPositionPath(prefix, "0"),
+                    alreadyNullable,
+                    survivingFresh
+                )
+            }
+            let keepNullable = proposed.IsNullable &&
+                (original.IsNullable || alreadyNullable.Contains(prefix) || survivingFresh.Contains(prefix))
+            if original is ArrayTypeReference origArray &&
+                proposed is ArrayTypeReference propArray &&
+                symbol is IArrayTypeSymbol arraySymbol {
+                let element = RevertRolledBackPromotions(
+                    origArray.ElementType,
+                    propArray.ElementType,
+                    arraySymbol.ElementType,
+                    JoinPositionPath(prefix, "0"),
+                    alreadyNullable,
+                    survivingFresh
+                )
+                return if keepNullable == propArray.IsNullable && object.ReferenceEquals(
+                    element,
+                    propArray.ElementType
+                ) {
+                    proposed
+                } else {
+                    ArrayTypeReference(element, propArray.Rank){IsNullable = keepNullable}
+                }
+            }
+            if original is NativeSliceTypeReference origSlice &&
+                proposed is NativeSliceTypeReference propSlice &&
+                symbol is INamedTypeSymbol{TypeArguments: {Length: 1}} sliceSymbol {
+                let element = RevertRolledBackPromotions(
+                    origSlice.ElementType,
+                    propSlice.ElementType,
+                    sliceSymbol.TypeArguments[0],
+                    JoinPositionPath(prefix, "0"),
+                    alreadyNullable,
+                    survivingFresh
+                )
+                return if keepNullable == propSlice.IsNullable && object.ReferenceEquals(
+                    element,
+                    propSlice.ElementType
+                ) {
+                    proposed
+                } else {
+                    NativeSliceTypeReference(element, propSlice.IsReadOnly){IsNullable = keepNullable}
+                }
+            }
+            if original is ManagedReferenceTypeReference origManaged &&
+                proposed is ManagedReferenceTypeReference propManaged &&
+                symbol is INamedTypeSymbol{TypeArguments: {Length: 1}} managedSymbol {
+                let element = RevertRolledBackPromotions(
+                    origManaged.ElementType,
+                    propManaged.ElementType,
+                    managedSymbol.TypeArguments[0],
+                    JoinPositionPath(prefix, "0"),
+                    alreadyNullable,
+                    survivingFresh
+                )
+                return if keepNullable == propManaged.IsNullable && object.ReferenceEquals(
+                    element,
+                    propManaged.ElementType
+                ) {
+                    proposed
+                } else {
+                    ManagedReferenceTypeReference(element, propManaged.IsReadOnly){IsNullable = keepNullable}
+                }
+            }
+            if original is TupleTypeReference origTuple &&
+                proposed is TupleTypeReference propTuple &&
+                origTuple.ElementTypes.Count == propTuple.ElementTypes.Count &&
+                symbol is INamedTypeSymbol{IsTupleType: true} tupleSymbol &&
+                tupleSymbol.TupleElements.Length == propTuple.ElementTypes.Count {
+                let elements = List[GTypeReference](propTuple.ElementTypes.Count)
+                var changed = keepNullable != propTuple.IsNullable
+                for var i = 0; i < propTuple.ElementTypes.Count; i++ {
+                    let element = RevertRolledBackPromotions(
+                        origTuple.ElementTypes[i],
+                        propTuple.ElementTypes[i],
+                        tupleSymbol.TupleElements[i].Type,
+                        JoinPositionPath(prefix, TupleElementPositionPath(i)),
+                        alreadyNullable,
+                        survivingFresh
+                    )
+                    changed |= !object.ReferenceEquals(element, propTuple.ElementTypes[i])
+                    elements.Add(element)
+                }
+                return if changed {
+                    TupleTypeReference(elements, propTuple.ElementNames){IsNullable = keepNullable}
+                } else {
+                    proposed
+                }
+            }
+            if original is NamedTypeReference origNamed &&
+                proposed is NamedTypeReference propNamed &&
+                origNamed.TypeArguments.Count == propNamed.TypeArguments.Count &&
+                symbol is INamedTypeSymbol namedSymbol &&
+                namedSymbol.TypeArguments.Length == propNamed.TypeArguments.Count {
+                let containingType GTypeReference? = if origNamed.ContainingType is {} origContaining &&
+                    propNamed.ContainingType is {} propContaining &&
+                    namedSymbol.ContainingType != nil {
+                    RevertNamedContainingPromotions(
+                        origContaining,
+                        propContaining,
+                        namedSymbol.ContainingType,
+                        prefix,
+                        alreadyNullable,
+                        survivingFresh
+                    )
+                } else {
+                    propNamed.ContainingType
+                }
+                let offset = FlatNamedTypeArguments(namedSymbol).Count - namedSymbol.TypeArguments.Length
+                let args = List[GTypeReference](propNamed.TypeArguments.Count)
+                var changed = keepNullable != propNamed.IsNullable || !object.ReferenceEquals(
+                    containingType,
+                    propNamed.ContainingType
+                )
+                for var i = 0; i < propNamed.TypeArguments.Count; i++ {
+                    let arg = RevertRolledBackPromotions(
+                        origNamed.TypeArguments[i],
+                        propNamed.TypeArguments[i],
+                        namedSymbol.TypeArguments[i],
+                        JoinPositionPath(prefix, PositionIndex(offset + i)),
+                        alreadyNullable,
+                        survivingFresh
+                    )
+                    changed |= !object.ReferenceEquals(arg, propNamed.TypeArguments[i])
+                    args.Add(arg)
+                }
+                return if changed {
+                    NamedTypeReference(propNamed.Name, args, containingType){IsNullable = keepNullable}
+                } else {
+                    proposed
+                }
+            }
+            return if keepNullable == proposed.IsNullable {
+                proposed
+            } else {
+                WithNullable(proposed, keepNullable)!!
+            }
+        }
+
+        private func RevertNamedContainingPromotions(
+            original GTypeReference,
+            proposed GTypeReference,
+            namedSymbol INamedTypeSymbol,
+            prefix string,
+            alreadyNullable HashSet[string],
+            survivingFresh HashSet[string]
+        ) GTypeReference {
+            if original is not NamedTypeReference origNamed ||
+                proposed is not NamedTypeReference propNamed ||
+                origNamed.TypeArguments.Count != propNamed.TypeArguments.Count ||
+                namedSymbol.TypeArguments.Length != propNamed.TypeArguments.Count {
+                return proposed
+            }
+            let containingType GTypeReference? = if origNamed.ContainingType is {} origContaining &&
+                propNamed.ContainingType is {} propContaining &&
+                namedSymbol.ContainingType != nil {
+                RevertNamedContainingPromotions(
+                    origContaining,
+                    propContaining,
+                    namedSymbol.ContainingType,
+                    prefix,
+                    alreadyNullable,
+                    survivingFresh
+                )
+            } else {
+                propNamed.ContainingType
+            }
+            let offset = FlatNamedTypeArguments(namedSymbol).Count - namedSymbol.TypeArguments.Length
+            let args = List[GTypeReference](propNamed.TypeArguments.Count)
+            var changed = !object.ReferenceEquals(containingType, propNamed.ContainingType)
+            for var i = 0; i < propNamed.TypeArguments.Count; i++ {
+                let arg = RevertRolledBackPromotions(
+                    origNamed.TypeArguments[i],
+                    propNamed.TypeArguments[i],
+                    namedSymbol.TypeArguments[i],
+                    JoinPositionPath(prefix, PositionIndex(offset + i)),
+                    alreadyNullable,
+                    survivingFresh
+                )
+                changed |= !object.ReferenceEquals(arg, propNamed.TypeArguments[i])
+                args.Add(arg)
+            }
+            return if changed {
+                NamedTypeReference(propNamed.Name, args, containingType){IsNullable = propNamed.IsNullable}
+            } else {
+                proposed
+            }
+        }
+
+        private func ValidateNestedTypeArgumentConstraints(
+            symbol ITypeSymbol,
+            ownerIndex int32,
+            path string,
+            alreadyNullable IReadOnlyList[HashSet[string]],
+            freshPromotions IReadOnlyList[HashSet[string]]
+        ) {
+            if symbol is IArrayTypeSymbol array {
+                let elementPath = JoinPositionPath(path, "0")
+                if HasFreshPromotionsUnder(freshPromotions[ownerIndex], elementPath) {
+                    ValidateNestedTypeArgumentConstraints(
+                        array.ElementType,
+                        ownerIndex,
+                        elementPath,
+                        alreadyNullable,
+                        freshPromotions
+                    )
+                }
+                return
+            }
+            if symbol is not INamedTypeSymbol named {
+                return
+            }
+            let flatParams = FlatNamedTypeArguments(named.OriginalDefinition)
+            let flatArgs = FlatNamedTypeArguments(named)
+            if flatParams.Count == 0 || flatParams.Count != flatArgs.Count {
+                return
+            }
+            let nestedEnv = Dictionary[ITypeParameterSymbol, ConstraintTypeShape](SymbolEqualityComparer.Default)
+            let nestedShapes = List[ConstraintTypeShape](flatArgs.Count)
+            for var k = 0; k < flatArgs.Count; k++ {
+                let childPath = JoinPositionPath(path, PositionIndex(k))
+                let childShape = ConstraintTypeShape(flatArgs[k], ownerIndex, childPath, false, nil)
+                nestedShapes.Add(childShape)
+                if flatParams[k] is ITypeParameterSymbol nestedTp {
+                    nestedEnv[nestedTp.OriginalDefinition] = childShape
+                }
+            }
+            for var k = 0; k < flatParams.Count; k++ {
+                if flatParams[k] is not ITypeParameterSymbol nestedTp {
+                    continue
+                }
+                let isSourceDeclared = nestedTp.Locations.Any((location Location) -> location.IsInSource)
+                for var c = 0; c < nestedTp.ConstraintTypes.Length; c++ {
+                    let constraintType = nestedTp.ConstraintTypes[c]
+                    let forceTopLevelNullable = !isSourceDeclared &&
+                        c < nestedTp.ConstraintNullableAnnotations.Length &&
+                        nestedTp.ConstraintNullableAnnotations[c] == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                    let boundShape = SubstituteConstraintShape(constraintType, nestedEnv, forceTopLevelNullable)
+                    let activePairs = HashSet[(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)](
+                        ConstraintPairComparer.Instance
+                    )
+                    TrySatisfyConstraintShape(
+                        nestedShapes[k],
+                        boundShape,
+                        VarianceKind.Out,
+                        isTopLevelConstraint: true,
+                        alreadyNullable,
+                        freshPromotions,
+                        activePairs,
+                        depth: 0,
+                        out _
+                    )
+                }
+            }
+            for var k = 0; k < flatArgs.Count; k++ {
+                let childPath = JoinPositionPath(path, PositionIndex(k))
+                if HasFreshPromotionsUnder(freshPromotions[ownerIndex], childPath) {
+                    ValidateNestedTypeArgumentConstraints(
+                        flatArgs[k],
+                        ownerIndex,
+                        childPath,
+                        alreadyNullable,
+                        freshPromotions
+                    )
                 }
             }
         }
@@ -4398,143 +5119,531 @@ class CSharpTypeMapper {
             default: VarianceKind.None
         }
 
-        private func ConstraintMentionsCandidateParameter(
-            type ITypeSymbol?,
-            indexByParam Dictionary[ITypeParameterSymbol, int32]
-        ) bool {
-            if type == nil {
-                return false
+        private func GetConstraintShapeChildren(shape ConstraintTypeShape) IReadOnlyList[ConstraintTypeShape] {
+            if shape.Children != nil {
+                return shape.Children
             }
-            if type is ITypeParameterSymbol tp {
-                return indexByParam.ContainsKey(tp.OriginalDefinition)
-            }
-            if type is IArrayTypeSymbol array {
-                return ConstraintMentionsCandidateParameter(array.ElementType, indexByParam)
-            }
-            if type is INamedTypeSymbol named {
-                for arg in FlatNamedTypeArguments(named) {
-                    if ConstraintMentionsCandidateParameter(arg, indexByParam) {
-                        return true
-                    }
-                }
-            }
-            return false
-        }
-
-        private func TryProjectActualTypeArgumentsOntoBound(
-            actual ITypeSymbol?,
-            boundDefinition INamedTypeSymbol
-        ) IReadOnlyList[ITypeSymbol]? {
-            if actual == nil {
-                return nil
-            }
-            if actual is IArrayTypeSymbol array &&
-                array.Rank == 1 &&
-                boundDefinition.TypeKind == TypeKind.Interface &&
-                boundDefinition.TypeArguments.Length == 1 &&
-                boundDefinition.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
-                (
-                boundDefinition.Name is "IEnumerable" or
-                    "IList" or
-                    "ICollection" or
-                    "IReadOnlyList" or
-                    "IReadOnlyCollection"
-            ) {
-                return List[ITypeSymbol]{array.ElementType}
-            }
-            if actual is INamedTypeSymbol named {
-                if boundDefinition.TypeKind == TypeKind.Interface {
-                    if SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, boundDefinition) {
-                        return FlatNamedTypeArguments(named)
-                    }
-                    for iface in named.AllInterfaces {
-                        if SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, boundDefinition) {
-                            return FlatNamedTypeArguments(iface)
-                        }
-                    }
+            if shape.Symbol is IArrayTypeSymbol array {
+                let child = if shape.OwnerIndex >= 0 {
+                    ConstraintTypeShape(
+                        array.ElementType,
+                        shape.OwnerIndex,
+                        JoinPositionPath(shape.Path, "0"),
+                        false,
+                        nil
+                    )
                 } else {
-                    for var current INamedTypeSymbol? = named; current != nil; current = current?.BaseType {
-                        if SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, boundDefinition) {
-                            return FlatNamedTypeArguments(current)
-                        }
-                    }
-                }
-            }
-            return nil
-        }
-
-        private func ValidateConstructedConstraintBound(
-            bound ITypeSymbol,
-            actual ITypeSymbol?,
-            outerVariance VarianceKind,
-            indexByParam Dictionary[ITypeParameterSymbol, int32],
-            alreadyNullable[]bool,
-            canPromote[]bool
-        ) bool {
-            if actual == nil {
-                return false
-            }
-            if bound is ITypeParameterSymbol refTp {
-                if !indexByParam.TryGetValue(refTp.OriginalDefinition, out var refIdx) || !canPromote[refIdx] {
-                    return false
-                }
-                let actualNullable = if actual is ITypeParameterSymbol actualTp && indexByParam.TryGetValue(
-                    actualTp.OriginalDefinition,
-                    out var actualIdx
-                ) {
-                    alreadyNullable[actualIdx] || canPromote[actualIdx]
-                } else {
-                    actual.IsReferenceType &&
-                        actual.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                }
-                if !actualNullable && outerVariance != VarianceKind.Out {
-                    canPromote[refIdx] = false
-                    return true
-                }
-                return false
-            }
-            if bound is IArrayTypeSymbol boundArray &&
-                actual is IArrayTypeSymbol actualArray &&
-                boundArray.Rank == actualArray.Rank {
-                return ValidateConstructedConstraintBound(
-                    boundArray.ElementType,
-                    actualArray.ElementType,
-                    VarianceKind.None,
-                    indexByParam,
-                    alreadyNullable,
-                    canPromote
-                )
-            }
-            if bound is INamedTypeSymbol{IsGenericType: true} boundNamed &&
-                TryProjectActualTypeArgumentsOntoBound(actual, boundNamed.OriginalDefinition) is {} actualFlatArgs {
-                let boundFlatArgs = FlatNamedTypeArguments(boundNamed)
-                let boundFlatParams = FlatNamedTypeArguments(boundNamed.OriginalDefinition)
-                let isInterface = boundNamed.TypeKind == TypeKind.Interface || boundNamed.TypeKind == TypeKind.Delegate
-                let argCount = Math.Min(boundFlatArgs.Count, actualFlatArgs.Count)
-                var changed = false
-                for var k = 0; k < argCount; k++ {
-                    if !ConstraintMentionsCandidateParameter(boundFlatArgs[k], indexByParam) {
-                        continue
-                    }
-                    let slotVariance = if isInterface &&
-                        k < boundFlatParams.Count &&
-                        boundFlatParams[k] is ITypeParameterSymbol boundParam {
-                        boundParam.Variance
-                    } else {
-                        VarianceKind.None
-                    }
-                    changed |= ValidateConstructedConstraintBound(
-                        boundFlatArgs[k],
-                        actualFlatArgs[k],
-                        ComposeRoslynVariance(outerVariance, slotVariance),
-                        indexByParam,
-                        alreadyNullable,
-                        canPromote
+                    ConstraintTypeShape(
+                        array.ElementType,
+                        -1,
+                        "",
+                        array.ElementType.IsReferenceType &&
+                            array.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated,
+                        nil
                     )
                 }
-                return changed
+                return List[ConstraintTypeShape]{child}
+            }
+            if shape.Symbol is INamedTypeSymbol named {
+                let flatArgs = FlatNamedTypeArguments(named)
+                if flatArgs.Count == 0 {
+                    return Array.Empty[ConstraintTypeShape]()
+                }
+                let children = List[ConstraintTypeShape](flatArgs.Count)
+                for var i = 0; i < flatArgs.Count; i++ {
+                    let arg = flatArgs[i]
+                    if shape.OwnerIndex >= 0 {
+                        children.Add(
+                            ConstraintTypeShape(
+                                arg,
+                                shape.OwnerIndex,
+                                JoinPositionPath(shape.Path, PositionIndex(i)),
+                                false,
+                                nil
+                            )
+                        )
+                    } else {
+                        children.Add(
+                            ConstraintTypeShape(
+                                arg,
+                                -1,
+                                "",
+                                arg.IsReferenceType &&
+                                    arg.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated,
+                                nil
+                            )
+                        )
+                    }
+                }
+                return children
+            }
+            return Array.Empty[ConstraintTypeShape]()
+        }
+
+        private func SubstituteConstraintShape(
+            symbol ITypeSymbol,
+            env Dictionary[ITypeParameterSymbol, ConstraintTypeShape],
+            forceTopLevelNullable bool
+        ) ConstraintTypeShape {
+            let annotated = forceTopLevelNullable ||
+                symbol.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            if symbol is ITypeParameterSymbol tp && env.TryGetValue(tp.OriginalDefinition, out var replacement) {
+                if annotated && replacement.Symbol.IsReferenceType {
+                    return ConstraintTypeShape(
+                        replacement.Symbol,
+                        -1,
+                        "",
+                        true,
+                        GetConstraintShapeChildren(replacement)
+                    )
+                }
+                return replacement
+            }
+            let fixedNull = symbol.IsReferenceType && annotated
+            if symbol is IArrayTypeSymbol array {
+                let element = SubstituteConstraintShape(array.ElementType, env, false)
+                return ConstraintTypeShape(symbol, -1, "", fixedNull, List[ConstraintTypeShape]{element})
+            }
+            if symbol is INamedTypeSymbol named {
+                let flatArgs = FlatNamedTypeArguments(named)
+                if flatArgs.Count == 0 {
+                    return ConstraintTypeShape(symbol, -1, "", fixedNull, nil)
+                }
+                let children = List[ConstraintTypeShape](flatArgs.Count)
+                for arg in flatArgs {
+                    children.Add(SubstituteConstraintShape(arg, env, false))
+                }
+                return ConstraintTypeShape(symbol, -1, "", fixedNull, children)
+            }
+            return ConstraintTypeShape(symbol, -1, "", fixedNull, nil)
+        }
+
+        private func BuildNamedShapeEnvironment(
+            definition INamedTypeSymbol,
+            children IReadOnlyList[ConstraintTypeShape]
+        ) Dictionary[ITypeParameterSymbol, ConstraintTypeShape] {
+            let env = Dictionary[ITypeParameterSymbol, ConstraintTypeShape](SymbolEqualityComparer.Default)
+            let flatParams = FlatNamedTypeArguments(definition)
+            let count = Math.Min(flatParams.Count, children.Count)
+            for var i = 0; i < count; i++ {
+                if flatParams[i] is ITypeParameterSymbol tp {
+                    env[tp.OriginalDefinition] = children[i]
+                }
+            }
+            return env
+        }
+
+        private func ProjectShapeOntoBound(actual ConstraintTypeShape, boundDefinition INamedTypeSymbol) IReadOnlyList[
+            IReadOnlyList[ConstraintTypeShape]
+        ] {
+            let result = List[IReadOnlyList[ConstraintTypeShape]]()
+            let pending = Stack[ConstraintTypeShape]()
+            let visitedTypeParams = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
+            let visitedFixed = HashSet[ITypeSymbol](SymbolEqualityComparer.IncludeNullability)
+            pending.Push(actual)
+            while pending.Count != 0 {
+                let current = pending.Pop()
+                if current.Symbol is ITypeParameterSymbol parameter {
+                    if !visitedTypeParams.Add(parameter) {
+                        continue
+                    }
+                    for var i = parameter.ConstraintTypes.Length - 1; i >= 0; i-- {
+                        let constraintType = parameter.ConstraintTypes[i]
+                        pending.Push(
+                            ConstraintTypeShape(
+                                constraintType,
+                                -1,
+                                "",
+                                constraintType.IsReferenceType &&
+                                    constraintType.NullableAnnotation == Microsoft
+                                    .CodeAnalysis
+                                    .NullableAnnotation
+                                    .Annotated,
+                                nil
+                            )
+                        )
+                    }
+                    continue
+                }
+                if current.OwnerIndex < 0 && current.Children == nil && !visitedFixed.Add(current.Symbol) {
+                    continue
+                }
+                if current.Symbol is IArrayTypeSymbol array {
+                    if array.IsSZArray &&
+                        boundDefinition.TypeKind == TypeKind.Interface &&
+                        boundDefinition.TypeArguments.Length == 1 &&
+                        boundDefinition.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
+                        (
+                        boundDefinition.Name is "IEnumerable" or
+                            "IList" or
+                            "ICollection" or
+                            "IReadOnlyList" or
+                            "IReadOnlyCollection"
+                    ) {
+                        let arrayChildren = GetConstraintShapeChildren(current)
+                        if arrayChildren.Count == 1 {
+                            result.Add(List[ConstraintTypeShape]{arrayChildren[0]})
+                        }
+                    } else if boundDefinition.TypeKind == TypeKind.Interface {
+                        for iface in array.AllInterfaces {
+                            if SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, boundDefinition) {
+                                result.Add(Array.Empty[ConstraintTypeShape]())
+                            }
+                        }
+                    } else if array.BaseType is {} arrayBase {
+                        pending.Push(ConstraintTypeShape(arrayBase, -1, "", false, nil))
+                    }
+                    continue
+                }
+                if current.Symbol is INamedTypeSymbol named {
+                    if boundDefinition.TypeKind == TypeKind.Interface {
+                        let currentChildren = GetConstraintShapeChildren(current)
+                        if SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, boundDefinition) {
+                            result.Add(currentChildren)
+                        }
+                        let env = BuildNamedShapeEnvironment(named.OriginalDefinition, currentChildren)
+                        for iface in named.OriginalDefinition.AllInterfaces {
+                            if SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, boundDefinition) {
+                                let projected = SubstituteConstraintShape(iface, env, false)
+                                result.Add(GetConstraintShapeChildren(projected))
+                            }
+                        }
+                    } else {
+                        var curShape = current
+                        var curNamed = named
+                        var depth = 0
+                        while depth < 64 {
+                            depth++
+                            if SymbolEqualityComparer.Default.Equals(curNamed.OriginalDefinition, boundDefinition) {
+                                result.Add(GetConstraintShapeChildren(curShape))
+                            }
+                            let openBase = curNamed.OriginalDefinition.BaseType
+                            if openBase == nil {
+                                break
+                            }
+                            let env = BuildNamedShapeEnvironment(
+                                curNamed.OriginalDefinition,
+                                GetConstraintShapeChildren(curShape)
+                            )
+                            curShape = SubstituteConstraintShape(openBase, env, false)
+                            if curShape.Symbol is not INamedTypeSymbol nextNamed {
+                                break
+                            }
+                            curNamed = nextNamed
+                        }
+                    }
+                }
+            }
+            return result
+        }
+
+        private func IsConstraintShapeNullable(
+            shape ConstraintTypeShape,
+            alreadyNullable IReadOnlyList[HashSet[string]],
+            freshPromotions IReadOnlyList[HashSet[string]]
+        ) bool {
+            if !shape.Symbol.IsReferenceType {
+                return false
+            }
+            if shape.OwnerIndex >= 0 {
+                return alreadyNullable[shape.OwnerIndex].Contains(shape.Path) ||
+                    freshPromotions[shape.OwnerIndex].Contains(shape.Path)
+            }
+            return shape.FixedNullable
+        }
+
+        private func TryRollbackConstraintShape(
+            shape ConstraintTypeShape,
+            freshPromotions IReadOnlyList[HashSet[string]]
+        ) bool -> shape.OwnerIndex >= 0 &&
+            freshPromotions[shape.OwnerIndex].Remove(shape.Path)
+
+        private func ClonePromotionSets(source IReadOnlyList[HashSet[string]]) List[HashSet[string]] {
+            let clone = List[HashSet[string]](source.Count)
+            for set in source {
+                clone.Add(HashSet[string](set, StringComparer.Ordinal))
+            }
+            return clone
+        }
+
+        private func ApplyPromotionSets(target IReadOnlyList[HashSet[string]], source IReadOnlyList[HashSet[string]]) {
+            for var i = 0; i < target.Count && i < source.Count; i++ {
+                target[i].Clear()
+                target[i].UnionWith(source[i])
+            }
+        }
+
+        private func CountRemovedPromotions(
+            before IReadOnlyList[HashSet[string]],
+            after IReadOnlyList[HashSet[string]]
+        ) int32 {
+            var removed = 0
+            for var i = 0; i < before.Count && i < after.Count; i++ {
+                let diff = before[i].Count - after[i].Count
+                if diff > 0 {
+                    removed += diff
+                }
+            }
+            return removed
+        }
+
+        private func TypeParameterInheritsTypeParameter(actual ITypeParameterSymbol, bound ITypeParameterSymbol) bool {
+            let pending = Stack[ITypeParameterSymbol]()
+            let visited = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
+            pending.Push(actual)
+            while pending.Count != 0 {
+                let current = pending.Pop()
+                if !visited.Add(current) {
+                    continue
+                }
+                if SymbolEqualityComparer.Default.Equals(current, bound) {
+                    return true
+                }
+                for constraint in current.ConstraintTypes {
+                    if constraint is ITypeParameterSymbol next {
+                        pending.Push(next)
+                    }
+                }
             }
             return false
+        }
+
+        private func TrySatisfyConstraintShape(
+            actual ConstraintTypeShape,
+            bound ConstraintTypeShape,
+            variance VarianceKind,
+            isTopLevelConstraint bool,
+            alreadyNullable IReadOnlyList[HashSet[string]],
+            freshPromotions IReadOnlyList[HashSet[string]],
+            activePairs HashSet[(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)],
+            depth int32,
+            out nominallyMatched bool
+        ) bool {
+            nominallyMatched = true
+            if depth > 32 {
+                return true
+            }
+            if variance == VarianceKind.In {
+                return TrySatisfyConstraintShape(
+                    bound,
+                    actual,
+                    VarianceKind.Out,
+                    isTopLevelConstraint: false,
+                    alreadyNullable,
+                    freshPromotions,
+                    activePairs,
+                    depth + 1,
+                    out nominallyMatched
+                )
+            }
+            let pair = (Actual: actual.Symbol, Bound: bound.Symbol, Variance: variance)
+            if !activePairs.Add(pair) {
+                return true
+            }
+            try {
+                if actual.Symbol.IsValueType && bound.Symbol.IsReferenceType && !isTopLevelConstraint {
+                    nominallyMatched = false
+                    return false
+                }
+                if actual.Symbol.IsReferenceType && bound.Symbol.IsValueType {
+                    nominallyMatched = false
+                    return false
+                }
+                var unfixable = false
+                if actual.Symbol.IsReferenceType && bound.Symbol.IsReferenceType {
+                    var aNull = IsConstraintShapeNullable(actual, alreadyNullable, freshPromotions)
+                    var bNull = IsConstraintShapeNullable(bound, alreadyNullable, freshPromotions)
+                    if aNull && !bNull {
+                        if TryRollbackConstraintShape(actual, freshPromotions) {
+                            aNull = false
+                        } else {
+                            unfixable = true
+                        }
+                    }
+                    if variance == VarianceKind.None && !aNull && bNull {
+                        if TryRollbackConstraintShape(bound, freshPromotions) {
+                            bNull = false
+                        } else {
+                            unfixable = true
+                        }
+                    }
+                }
+                if bound.Symbol.SpecialType == SpecialType.System_Object {
+                    if actual.Symbol.SpecialType == SpecialType.System_Object ||
+                        (variance == VarianceKind.Out && (actual.Symbol.IsReferenceType || isTopLevelConstraint)) {
+                        return !unfixable
+                    }
+                    nominallyMatched = false
+                    return false
+                }
+                if bound.Symbol is IArrayTypeSymbol boundArray {
+                    if actual.Symbol is not IArrayTypeSymbol actualArray ||
+                        actualArray.Rank != boundArray.Rank ||
+                        actualArray.IsSZArray != boundArray.IsSZArray {
+                        nominallyMatched = false
+                        return false
+                    }
+                    let actualElem = GetConstraintShapeChildren(actual)[0]
+                    let boundElem = GetConstraintShapeChildren(bound)[0]
+                    if variance == VarianceKind.Out &&
+                        actualElem.Symbol.IsReferenceType &&
+                        boundElem.Symbol.IsReferenceType &&
+                        !SymbolEqualityComparer.Default.Equals(actualElem.Symbol, boundElem.Symbol) {
+                        var aElemNull = IsConstraintShapeNullable(actualElem, alreadyNullable, freshPromotions)
+                        var bElemNull = IsConstraintShapeNullable(boundElem, alreadyNullable, freshPromotions)
+                        if aElemNull && !bElemNull {
+                            if TryRollbackConstraintShape(actualElem, freshPromotions) {
+                                aElemNull = false
+                            } else {
+                                unfixable = true
+                            }
+                        } else if !aElemNull && bElemNull {
+                            if TryRollbackConstraintShape(boundElem, freshPromotions) {
+                                bElemNull = false
+                            } else {
+                                unfixable = true
+                            }
+                        }
+                        let elemMatched = TrySatisfyConstraintShape(
+                            actualElem,
+                            boundElem,
+                            VarianceKind.Out,
+                            isTopLevelConstraint: false,
+                            alreadyNullable,
+                            freshPromotions,
+                            activePairs,
+                            depth + 1,
+                            out nominallyMatched
+                        )
+                        return !unfixable && elemMatched
+                    }
+                    let elemMatched = TrySatisfyConstraintShape(
+                        actualElem,
+                        boundElem,
+                        VarianceKind.None,
+                        isTopLevelConstraint: false,
+                        alreadyNullable,
+                        freshPromotions,
+                        activePairs,
+                        depth + 1,
+                        out nominallyMatched
+                    )
+                    return !unfixable && elemMatched
+                }
+                if bound.Symbol is ITypeParameterSymbol boundTp {
+                    if SymbolEqualityComparer.Default.Equals(actual.Symbol, boundTp) {
+                        return !unfixable
+                    }
+                    if variance == VarianceKind.Out &&
+                        actual.Symbol is ITypeParameterSymbol actualTp &&
+                        TypeParameterInheritsTypeParameter(actualTp, boundTp) {
+                        return !unfixable
+                    }
+                    nominallyMatched = false
+                    return false
+                }
+                if bound.Symbol is INamedTypeSymbol boundNamed {
+                    let sameDefinition = actual.Symbol is INamedTypeSymbol actualNamed &&
+                        SymbolEqualityComparer.Default.Equals(
+                        boundNamed.OriginalDefinition,
+                        actualNamed.OriginalDefinition
+                    )
+                    if !sameDefinition {
+                        if variance != VarianceKind.Out {
+                            nominallyMatched = false
+                            return false
+                        }
+                        if !isTopLevelConstraint && (!bound.Symbol.IsReferenceType || !actual.Symbol.IsReferenceType) {
+                            nominallyMatched = false
+                            return false
+                        }
+                    }
+                    let projections = ProjectShapeOntoBound(actual, boundNamed.OriginalDefinition)
+                    if projections.Count == 0 {
+                        nominallyMatched = false
+                        return false
+                    }
+                    let boundChildren = GetConstraintShapeChildren(bound)
+                    if boundChildren.Count == 0 {
+                        return !unfixable
+                    }
+                    let boundParams = FlatNamedTypeArguments(boundNamed.OriginalDefinition)
+                    let isVariantKind = boundNamed.TypeKind == TypeKind.Interface ||
+                        boundNamed.TypeKind == TypeKind.Delegate
+                    var bestMatched List[HashSet[string]]? = nil
+                    var bestMatchedCost = int32.MaxValue
+                    var bestFallback List[HashSet[string]]? = nil
+                    var bestFallbackCost = int32.MaxValue
+                    for projectedArgs in projections {
+                        if projectedArgs.Count != boundChildren.Count {
+                            continue
+                        }
+                        let candidateFresh = ClonePromotionSets(freshPromotions)
+                        var allMatched = true
+                        var projectionNominal = true
+                        for var k = 0; k < boundChildren.Count; k++ {
+                            let argVariance = if isVariantKind &&
+                                k < boundParams.Count &&
+                                boundParams[k] is ITypeParameterSymbol slot {
+                                ComposeRoslynVariance(variance, slot.Variance)
+                            } else {
+                                VarianceKind.None
+                            }
+                            let slotMatched = TrySatisfyConstraintShape(
+                                projectedArgs[k],
+                                boundChildren[k],
+                                argVariance,
+                                isTopLevelConstraint: false,
+                                alreadyNullable,
+                                candidateFresh,
+                                activePairs,
+                                depth + 1,
+                                out var slotNominal
+                            )
+                            if !slotNominal {
+                                projectionNominal = false
+                                break
+                            }
+                            if !slotMatched {
+                                allMatched = false
+                            }
+                        }
+                        if !projectionNominal {
+                            continue
+                        }
+                        let cost = CountRemovedPromotions(freshPromotions, candidateFresh)
+                        if allMatched {
+                            if cost == 0 {
+                                return !unfixable
+                            }
+                            if cost < bestMatchedCost {
+                                bestMatched = candidateFresh
+                                bestMatchedCost = cost
+                            }
+                        } else if cost < bestFallbackCost {
+                            bestFallback = candidateFresh
+                            bestFallbackCost = cost
+                        }
+                    }
+                    if bestMatched != nil {
+                        ApplyPromotionSets(freshPromotions, bestMatched)
+                        return !unfixable
+                    }
+                    if bestFallback != nil {
+                        ApplyPromotionSets(freshPromotions, bestFallback)
+                        return false
+                    }
+                    nominallyMatched = false
+                    return false
+                }
+                if SymbolEqualityComparer.Default.Equals(actual.Symbol, bound.Symbol) {
+                    return !unfixable
+                }
+                nominallyMatched = false
+                return false
+            } finally {
+                activePairs.Remove(pair)
+            }
         }
 
         private func AnonymousShapeKey(properties IReadOnlyList[IPropertySymbol]) string -> string.Join(

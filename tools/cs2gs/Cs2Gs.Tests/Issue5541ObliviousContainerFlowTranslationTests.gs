@@ -1766,6 +1766,8 @@ public class Derived : Base<string> { }
 public class DerivedNullable : Base<string?> { }
 public interface IOutBase<out T> { }
 public class DerivedOut : IOutBase<string> { }
+public interface IPair<A, B> { }
+public class BothPairs : IPair<int, string>, IPair<string, string?> { }
 
 public class Holder<T, U>
     where T : class?
@@ -1800,6 +1802,10 @@ public static class SiblingApi
     public static System.Collections.Generic.IEnumerable<T> ViewNested<T, U>(T value, U items)
         where U : System.Collections.Generic.IEnumerable<System.Collections.Generic.IList<T>>
         => new[] { value };
+
+    public static System.Collections.Generic.IEnumerable<T> PairView<T, U>(T value, U pair)
+        where U : IPair<int, T>
+        => new[] { value };
 }
 `
         let producerPath = Path.Combine(this.directory, "ConstructedBoundApi5541.dll")
@@ -1830,6 +1836,14 @@ public static class Use
 
     static IEnumerable<string?> RunViewNullable(string value, List<string?> items) =>
         SiblingApi.View<string, List<string?>>(value, items);
+
+    static IEnumerable<string?> RunViewForwarded<V>(string value, V items)
+        where V : IList<string> =>
+        SiblingApi.View<string, V>(value, items);
+
+    static IEnumerable<string?> RunPairView(string value, BothPairs pair) =>
+        SiblingApi.PairView<string, BothPairs>(value, pair);
+
 #nullable disable
 
     public static int Run(string p)
@@ -1837,6 +1851,7 @@ public static class Use
         var d = new Derived();
         var dn = new DerivedNullable();
         var dout = new DerivedOut();
+        var both = new BothPairs();
         var shape = new
         {
 Item = new Holder<string, Derived> { Key = p, Value = d },
@@ -1850,13 +1865,17 @@ OutItem = new OutHolder<string, DerivedOut> { Key = p, Value = dout }
         var v1 = RunView(p, items).First();
         var v2 = RunViewNested(p, nestedItems).First();
         var v3 = RunViewNullable(p, nullableItems).First();
+        var v4 = RunViewForwarded(p, items).First();
+        var v5 = RunPairView(p, both).First();
         int same = (object.ReferenceEquals(shape.Item.Value, d) ? 1 : 0)
 + (object.ReferenceEquals(shape.Strict.Value, d) ? 1 : 0)
 + (object.ReferenceEquals(shape.NullableBase.Value, dn) ? 1 : 0)
 + (object.ReferenceEquals(shape.OutItem.Value, dout) ? 1 : 0)
 + (object.ReferenceEquals(v1, p) ? 1 : 0)
 + (object.ReferenceEquals(v2, p) ? 1 : 0)
-+ (object.ReferenceEquals(v3, p) ? 1 : 0);
++ (object.ReferenceEquals(v3, p) ? 1 : 0)
++ (object.ReferenceEquals(v4, p) ? 1 : 0)
++ (object.ReferenceEquals(v5, p) ? 1 : 0);
         return same * 10 + shape.Item.Key.Length;
     }
 }
@@ -1900,11 +1919,303 @@ OutItem = new OutHolder<string, DerivedOut> { Key = p, Value = dout }
         )
         Assert.DoesNotContain("SiblingApi.ViewNested[string?, List[List[string]]]", printed, StringComparison.Ordinal)
         Assert.Contains("SiblingApi.View[string?, List[string?]](value, items)", printed, StringComparison.Ordinal)
+        Assert.Contains("SiblingApi.View[string, V](value, items)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("SiblingApi.View[string?, V]", printed, StringComparison.Ordinal)
+        Assert.Contains("SiblingApi.PairView[string, BothPairs](value, pair)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("SiblingApi.PairView[string?, BothPairs]", printed, StringComparison.Ordinal)
         let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseConstructedBoundGSharp")
         let oracle = EmittedFixture.Load(oraclePath)
         let expected = Invoke(oracle, "Run")
-        Assert.Equal("72", expected)
+        Assert.Equal("92", expected)
         Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
+    /// PR #6265 review (PRRT_kwDOCzQNb869WQQY, PRRT_kwDOCzQNb869rNBG): validates full
+    /// proposed nested argument shapes on both sides of generic constraints, rolling back
+    /// incompatible nested promotions across anonymous storage, container promotions,
+    /// enclosing type arguments, fixed nominal bounds, arrays, and nested generics while
+    /// preserving legal joint nullable promotions and covariant outer / invariant inner splits.
+    @Fact
+    func Full_Projected_Shape_Constraint_Validation_Rolls_Back_Incompatible_Nested_Promotions() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+using System.Collections.Generic;
+namespace FullShapeBoundApi;
+
+public class Base<T> { }
+public class DerivedList : Base<List<string>> { }
+public class DerivedArray : Base<string[]> { }
+public class DerivedNullableListElem : Base<List<string?>> { }
+public interface IOutBase<out T> { }
+public class DerivedOutList : IOutBase<List<string>> { }
+
+public class Holder<T, U>
+    where T : class?
+    where U : Base<T>?
+{
+    public T? Key;
+    public U? Value;
+}
+
+public class OutHolder<T, U>
+    where T : class?
+    where U : IOutBase<T>?
+{
+    public T? Key;
+    public U? Value;
+}
+
+public class ListHolder<T, U>
+    where T : class?
+    where U : IList<T>?
+{
+    public T Key = default!;
+    public U? Items;
+}
+
+public class StrictKeyListHolder<T, U>
+    where T : class
+    where U : IList<T>?
+{
+    public T? Key;
+    public U? Items;
+}
+
+public class DirectListBound<U>
+    where U : IList<string>?
+{
+    public U? Items;
+}
+
+public class OuterBound<T>
+    where T : class?
+{
+    public class Inner<U>
+        where U : Base<T>?
+    {
+        public T? Key;
+        public U? Value;
+    }
+}
+
+public interface IReadOnlyOuter<T> { }
+
+public class OuterPair<A, B> : IReadOnlyOuter<A>
+    where A : class?
+    where B : IList<A>?
+{
+    public A? Key;
+    public B? Items;
+}
+
+public class FixedOuterWrapper<X>
+    where X : IReadOnlyOuter<string>?
+{
+    public X? Value;
+}
+
+public static class MethodApi
+{
+    public static IEnumerable<T> HoldBase<T, U>(T value, U box)
+        where T : class?
+        where U : Base<T>
+        => new[] { value };
+}
+
+#nullable disable
+public class ObliviousTextBox
+{
+    public List<string> Lines;
+    public ObliviousTextBox(string text) { Lines = new List<string> { text }; }
+}
+`
+        let producerPath = Path.Combine(this.directory, "FullShapeBoundApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "FullShapeBoundApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable disable
+using System.Collections.Generic;
+using System.Linq;
+using FullShapeBoundApi;
+
+public static class Use
+{
+#nullable enable
+    static IEnumerable<List<string>?> RunHoldBase(List<string> items, DerivedList box) =>
+        MethodApi.HoldBase<List<string>, DerivedList>(items, box);
+
+    static ListHolder<string, List<string>> MakeJointHolder(ObliviousTextBox box) =>
+        new ListHolder<string, List<string>> { Key = box.Lines[0], Items = box.Lines };
+#nullable disable
+
+    public static int Run(string p)
+    {
+        var items = new List<string> { p };
+        var arr = new string[] { p };
+        var dList = new DerivedList();
+        var dArr = new DerivedArray();
+        var dNullElem = new DerivedNullableListElem();
+        var dOutList = new DerivedOutList();
+        var shape = new
+        {
+JointList = new ListHolder<string, List<string>> { Key = p, Items = new List<string> { p } },
+StrictList = new StrictKeyListHolder<string, List<string>> { Key = p, Items = items },
+NestedBase = new Holder<List<string>, DerivedList> { Key = items, Value = dList },
+NestedArray = new Holder<string[], DerivedArray> { Key = arr, Value = dArr },
+NullableElemBase = new Holder<List<string>, DerivedNullableListElem>
+{
+    Key = new List<string> { p },
+    Value = dNullElem
+},
+OutList = new OutHolder<List<string>, DerivedOutList> { Key = items, Value = dOutList },
+FixedBound = new DirectListBound<List<string>> { Items = items },
+Enclosing = new OuterBound<List<string>>.Inner<DerivedList> { Key = items, Value = dList },
+NestedReval = new FixedOuterWrapper<OuterPair<string, List<string>>>
+{
+    Value = new OuterPair<string, List<string>> { Key = p, Items = items }
+}
+        };
+        var jointLocal = MakeJointHolder(new ObliviousTextBox(p));
+        var held = RunHoldBase(items, dList).First();
+        int same = (object.ReferenceEquals(shape.JointList.Items[0], p) ? 1 : 0)
++ (object.ReferenceEquals(shape.StrictList.Items, items) ? 1 : 0)
++ (object.ReferenceEquals(shape.NestedBase.Key, items) ? 1 : 0)
++ (object.ReferenceEquals(shape.NestedArray.Key, arr) ? 1 : 0)
++ (object.ReferenceEquals(shape.NullableElemBase.Key[0], p) ? 1 : 0)
++ (object.ReferenceEquals(shape.OutList.Key, items) ? 1 : 0)
++ (object.ReferenceEquals(shape.FixedBound.Items, items) ? 1 : 0)
++ (object.ReferenceEquals(shape.Enclosing.Key, items) ? 1 : 0)
++ (object.ReferenceEquals(shape.NestedReval.Value.Items, items) ? 1 : 0)
++ (object.ReferenceEquals(held, items) ? 1 : 0)
++ (object.ReferenceEquals(jointLocal.Key, p) && object.ReferenceEquals(jointLocal.Items[0], p) ? 1 : 0);
+        return same * 10 + shape.StrictList.Key.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseFullShapeBoundCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseFullShapeBoundCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("ListHolder[string?, List[string?]?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("ListHolder[string, List[string?]?]", printed, StringComparison.Ordinal)
+        Assert.Contains("StrictKeyListHolder[string, List[string]?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("StrictKeyListHolder[string, List[string?]?]", printed, StringComparison.Ordinal)
+        Assert.Contains("Holder[List[string], DerivedList?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Holder[List[string?], DerivedList?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Holder[List[string?]?, DerivedList?]", printed, StringComparison.Ordinal)
+        Assert.Contains("Holder[[]string, DerivedArray?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Holder[[]string?, DerivedArray?]", printed, StringComparison.Ordinal)
+        Assert.Contains("Holder[List[string?], DerivedNullableListElem?]", printed, StringComparison.Ordinal)
+        Assert.Contains("OutHolder[List[string]?, DerivedOutList?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("OutHolder[List[string?]?, DerivedOutList?]", printed, StringComparison.Ordinal)
+        Assert.Contains("DirectListBound[List[string]?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("DirectListBound[List[string?]?]", printed, StringComparison.Ordinal)
+        Assert.Contains("OuterBound[List[string]].Inner[DerivedList?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("OuterBound[List[string?]].Inner[DerivedList?]", printed, StringComparison.Ordinal)
+        Assert.Contains("FixedOuterWrapper[OuterPair[string, List[string]?]?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(
+            "FixedOuterWrapper[OuterPair[string, List[string?]?]?]",
+            printed,
+            StringComparison.Ordinal
+        )
+        Assert.True(printed.Contains("ListHolder[string?, List[string?]]", StringComparison.Ordinal), printed)
+        Assert.Contains("MethodApi.HoldBase[List[string], DerivedList](items, box)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("MethodApi.HoldBase[List[string]?, DerivedList]", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseFullShapeBoundGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("112", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
+    @Fact
+    func Transitive_Constructed_Constraint_Preserves_Arguments_With_Compiler_Gap_6296() {
+        Directory.CreateDirectory(this.directory)
+        let producerPath = Path.Combine(this.directory, "TransitiveBound5541.dll")
+        let references = CSharpProjectLoader.RuntimeReferences()
+        let producer = CSharpCompilation.Create("TransitiveBound5541", []SyntaxTree{CSharpSyntaxTree.ParseText(`
+#nullable enable
+using System.Collections.Generic;
+namespace TransitiveBound;
+public static class Api
+{
+    public static IEnumerable<T> View<T, U>(T value, U items)
+        where U : IList<T> => new[] { value };
+}
+`)}, references, CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+        let producerEmit = producer.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+        let tree = CSharpSyntaxTree.ParseText(`
+#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+using TransitiveBound;
+public static class Use
+{
+    static IEnumerable<string?> Forward<V, W>(string value, W items)
+        where V : IList<string>
+        where W : V => Api.View<string, W>(value, items);
+    public static int Run(string value)
+    {
+        var items = new List<string> { value };
+        return object.ReferenceEquals(Forward<List<string>, List<string>>(value, items).First(), value)
+            ? value.Length : 0;
+    }
+}
+`, path: "Consumer.cs")
+        let consumer = CSharpCompilation.Create(
+            "TransitiveBoundConsumer5541",
+            []SyntaxTree{tree},
+            references.Append(MetadataReference.CreateFromFile(producerPath)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        let oraclePath = Path.Combine(this.directory, "TransitiveBoundConsumer5541.dll")
+        let oracleEmit = consumer.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumer.GetSemanticModel(tree)
+        let context = TranslationContext(consumer, model, "Consumer.cs")
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(LoadedDocument("Consumer.cs", tree, model), context)
+        )
+        Assert.Empty(
+            context.Diagnostics.Where(
+                (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info
+            )
+        )
+        Assert.Contains("Api.View[string, W](value, items)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Api.View[string?, W]", printed, StringComparison.Ordinal)
+        Assert.Equal("2", Invoke(EmittedFixture.Load(oraclePath), "Run"))
+        // G# execution remains blocked by #6296, reproduced with the published compiler and this PR.
+
     }
 
     /// Issue #5567: a coalesce whose right operand is a platform-typed element
@@ -1986,7 +2297,9 @@ public static class Use
         {
             using let peStream = File.Create(path)
             let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
-            Assert.True(emit.Success && emit.Diagnostics.IsEmpty, printed + "\n" + string.Join("\n", emit.Diagnostics))
+            using let diagnostics = StringWriter()
+            GSharp.Core.IO.DiagnosticWriter.WriteDiagnostics(diagnostics, emit.Diagnostics)
+            Assert.True(emit.Success && emit.Diagnostics.IsEmpty, printed + "\n" + diagnostics.ToString())
         }
         let verification = IlVerifyRunner().Verify(path, []string{libraryPath})
         Assert.True(verification.Status == IlVerifyStatus.Passed, verification.Output)
