@@ -724,7 +724,7 @@ internal partial class ExpressionBinder {
                         return BindAccessorStep(nil, nestedClassSymbol, nested.RightPart)
                     }
                     if nestedFailureHandled {
-                        return BoundErrorExpression(nil)
+                        return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
                     }
                 }
                 let head = BindAccessorStep(receiver, classSymbol, nested.LeftPart, receiverSyntax, receiverStart)
@@ -804,22 +804,38 @@ internal partial class ExpressionBinder {
                 return BindCollectionInitializerSuffix(collection, collectionReceiver)
             }
             case structLiteral is StructLiteralExpressionSyntax when classSymbol != nil {
+                let nestedName = structLiteral.TypeIdentifier.ValueText
                 if !TryResolveClosedNestedClrType(
                     classSymbol,
-                    structLiteral.TypeIdentifier.ValueText,
+                    nestedName,
                     structLiteral.TypeArgumentList,
                     structLiteral.TypeIdentifier.Location,
                     out var nestedLiteralClrType,
                     out var nestedLiteralOpenDef,
                     out var nestedLiteralSymbolicArgs,
-                    out var nestedLiteralConstraintFailed
+                    out var nestedLiteralConstraintFailed,
+                    out var nestedLiteralTypeArgsFailed
                 ) {
-                    if !nestedLiteralConstraintFailed {
-                        Diagnostics.ReportUnableToFindType(
-                            structLiteral.TypeIdentifier.Location,
-                            structLiteral.TypeIdentifier.ValueText
+                    if nestedLiteralConstraintFailed || nestedLiteralTypeArgsFailed {
+                        let error = BoundErrorExpression(structLiteral)
+                        CollectFailedStructLiteralBody(structLiteral, error)
+                        return error
+                    }
+                    if structLiteral.TypeArgumentList is {} suppliedTypeArguments &&
+                        TryFindNestedClrTypeExpectedArity(
+                        classSymbol,
+                        nestedName,
+                        suppliedTypeArguments.Arguments.Count,
+                        out var expectedArity
+                    ) {
+                        return RejectStructLiteralInvalidTypeArguments(
+                            structLiteral,
+                            structLiteral,
+                            nestedName,
+                            expectedArity
                         )
                     }
+                    Diagnostics.ReportUnableToFindType(structLiteral.TypeIdentifier.Location, nestedName)
                     return BoundErrorExpression(structLiteral)
                 }
                 return BindImportedTypeLiteralExpression(
@@ -2098,12 +2114,28 @@ internal partial class ExpressionBinder {
             TryGetGenericSegmentNameAndArity(leftPart, out var genericIdentifier, out var genericArity) {
             let genericName = genericIdentifier.ValueText
             if classSymbol.TryLookupMember(genericName, nil, out _) || !classSymbol.GetStaticMethodGroup(genericName)
-                .IsEmpty ||
-                !$scope.References!!.TryResolveNestedType(
+                .IsEmpty {
+                return false
+            }
+            if !$scope.References!!.TryResolveNestedType(
                 classSymbol.ClassType,
                 genericName + "`" + genericArity.ToString(),
                 out var nestedGenericType
             ) {
+                if TryFindNestedClrTypeExpectedArity(classSymbol, genericName, genericArity, out var expectedArity) {
+                    BindTypeArgumentsForRejectionRecovery(leftPart)
+                    if expectedArity == 0 {
+                        Diagnostics.ReportTypeNotGeneric(genericIdentifier.Location, genericName)
+                    } else {
+                        Diagnostics.ReportWrongTypeArgumentCount(
+                            GetTypeReceiverTypeArgumentsLocation(leftPart),
+                            genericName,
+                            expectedArity,
+                            genericArity
+                        )
+                    }
+                    failureHandled = true
+                }
                 return false
             }
             let diagMark = Diagnostics.Count

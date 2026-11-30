@@ -654,18 +654,73 @@ class ReferenceResolver : IDisposable {
     /// @returns `true` when a public or non-public nested type with the requested name exists; otherwise
     /// `false`.
     func TryResolveNestedType(containingType Type?, nestedName string, @NotNullWhen(true) out nestedType Type?) bool {
+        if TryResolveNestedType(containingType, nestedName, out nestedType, out var declaringContainer) &&
+            (object.ReferenceEquals(declaringContainer, containingType) || !declaringContainer.IsGenericType) {
+            return true
+        }
         nestedType = nil
+        return false
+    }
+
+    /// Resolves a nested CLR type on [`containingType`](paramref) or an accessible base type,
+    /// filtering by metadata name (which includes arity) before hiding (#6289).
+    /// @param containingType The enclosing CLR type.
+    /// @param nestedName The metadata simple name (including `` `N `` for generic arity).
+    /// @param nestedType The resolved nested type on success.
+    /// @param declaringContainer The declaring type in the inheritance chain.
+    /// @returns Whether a matching nested type exists.
+    internal func TryResolveNestedType(
+        containingType Type?,
+        nestedName string,
+        @NotNullWhen(true) out nestedType Type?,
+        @NotNullWhen(true) out declaringContainer Type?
+    ) bool {
+        nestedType = nil
+        declaringContainer = nil
         if containingType == nil || string.IsNullOrEmpty(nestedName) {
             return false
         }
         try {
-            nestedType = containingType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
+            let direct = containingType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
+            if direct != nil {
+                nestedType = direct
+                declaringContainer = containingType
+                return true
+            }
+            var current Type? = containingType.BaseType
+            while current != nil {
+                let lookupType = if current.IsConstructedGenericType {
+                    current.GetGenericTypeDefinition()
+                } else {
+                    current
+                }
+                let inherited = lookupType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
+                if inherited != nil {
+                    let accessible = !inherited.IsNestedPrivate &&
+                        (
+                        inherited.IsNestedPublic ||
+                            inherited.IsNestedFamily ||
+                            inherited.IsNestedFamORAssem ||
+                            (
+                            (inherited.IsNestedAssembly || inherited.IsNestedFamANDAssem) &&
+                                CanAccessInternalMembers(inherited.Assembly)
+                        )
+                    )
+                    if accessible {
+                        nestedType = inherited
+                        declaringContainer = current
+                        return true
+                    }
+                    return false
+                }
+                current = current.BaseType
+            }
         } catch (FileNotFoundException) {
             return false
         } catch (BadImageFormatException) {
             return false
         }
-        return nestedType != nil
+        return false
     }
 
     /// Issue #4924: finds the type whose members binding may see for

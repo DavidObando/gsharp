@@ -450,10 +450,35 @@ internal partial class ExpressionBinder {
             out var clrType,
             out var openDefinition,
             out var symbolicArguments,
-            out var constraintFailed
+            out var constraintFailed,
+            out var typeArgumentsFailed
         ) {
-            if constraintFailed {
-                result = BoundErrorExpression(syntax)
+            if constraintFailed || typeArgumentsFailed {
+                let error = BoundErrorExpression(syntax)
+                CollectFailedStructLiteralBody(terminalLiteral, error)
+                if trailingAccess != nil {
+                    CollectFailedMemberTailExpressions(trailingAccess, error)
+                }
+                result = error
+                return true
+            }
+            if terminalLiteral.TypeArgumentList is {} terminalTypeArguments &&
+                TryFindQualifiedClrTypeExpectedArity(
+                namespacePrefix,
+                typeSimpleName,
+                terminalTypeArguments.Arguments.Count,
+                out var expectedArity
+            ) {
+                let error = RejectStructLiteralInvalidTypeArguments(
+                    syntax,
+                    terminalLiteral,
+                    typeSimpleName,
+                    expectedArity
+                )
+                if trailingAccess != nil && error is BoundErrorExpression errorNode {
+                    CollectFailedMemberTailExpressions(trailingAccess, errorNode)
+                }
+                result = error
                 return true
             }
             return false
@@ -614,11 +639,14 @@ internal partial class ExpressionBinder {
         }
         let segments = packageSegments.Append(simpleName).ToArray()
         let expandedName = $scope.ExpandQualifiedTypeName(segments, segments.Length)
-        let resolved = $scope.TryLookupQualifiedSourceType(expandedName, arity, out sourceType) ||
-            (
-            arity > 0 && !$scope.TryResolveType(expandedName + "`" + arity.ToString(), out _) &&
+        var resolved = $scope.TryLookupQualifiedSourceType(expandedName, arity, out sourceType)
+        if !resolved && arity > 0 && !$scope.TryResolveType(expandedName + "`" + arity.ToString(), out _) {
+            let expectedArity = $scope.GetQualifiedSourceGenericTypeArity(expandedName, arity)
+            resolved = (
+                expectedArity > 0 && $scope.TryLookupQualifiedSourceType(expandedName, expectedArity, out sourceType)
+            ) ||
                 $scope.TryLookupQualifiedSourceType(expandedName, preferredArity: -1, out sourceType)
-        )
+        }
         if !resolved || sourceType == nil {
             return false
         }
@@ -914,6 +942,7 @@ internal partial class ExpressionBinder {
         excludedArity int32,
         out expectedArity int32
     ) bool {
+        var foundNonGeneric = false
         let seenPrefixes = HashSet[string](StringComparer.Ordinal)
         for prefix in BuildQualifiedClrPrefixCandidates(namespacePrefix) {
             if !seenPrefixes.Add(prefix) {
@@ -929,8 +958,7 @@ internal partial class ExpressionBinder {
                 }
             }
             if $scope.TryResolveType(fullName, out var resolved) && !resolved.IsGenericTypeDefinition {
-                expectedArity = 0
-                return true
+                foundNonGeneric = true
             }
         }
         if !string.IsNullOrEmpty(namespacePrefix) {
@@ -973,13 +1001,12 @@ internal partial class ExpressionBinder {
                 }
                 if $scope.References!!.TryResolveNestedType(current, typeSimpleName, out var plainNested) &&
                     !plainNested.IsGenericTypeDefinition {
-                    expectedArity = 0
-                    return true
+                    foundNonGeneric = true
                 }
             }
         }
         expectedArity = 0
-        return false
+        return foundNonGeneric
     }
 
     /// Issue #569: resolves a dotted prefix + terminal name as an outer type

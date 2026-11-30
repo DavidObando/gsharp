@@ -3116,11 +3116,34 @@ internal partial class ExpressionBinder {
         out openGenericDefinition Type?,
         out symbolicTypeArgs ImmutableArray[TypeSymbol],
         out constraintFailed bool
+    ) bool -> TryResolveClosedNestedClrType(
+        classSymbol,
+        nestedName,
+        typeArgumentList,
+        diagnosticLocation,
+        out closedType,
+        out openGenericDefinition,
+        out symbolicTypeArgs,
+        out constraintFailed,
+        out _
+    )
+
+    private func TryResolveClosedNestedClrType(
+        classSymbol ImportedClassSymbol,
+        nestedName string,
+        typeArgumentList TypeArgumentListSyntax?,
+        diagnosticLocation TextLocation,
+        @NotNullWhen(true) out closedType Type?,
+        out openGenericDefinition Type?,
+        out symbolicTypeArgs ImmutableArray[TypeSymbol],
+        out constraintFailed bool,
+        out typeArgumentsFailed bool
     ) bool {
         closedType = nil
         openGenericDefinition = nil
         symbolicTypeArgs = default(ImmutableArray[TypeSymbol])
         constraintFailed = false
+        typeArgumentsFailed = false
         let containingType = classSymbol.ClassType
         let arity = typeArgumentList?.Arguments.Count ?? 0
         var nestedType Type? = nil
@@ -3164,6 +3187,7 @@ internal partial class ExpressionBinder {
                 out innerSymbolicArgs,
                 out innerHasSymbolic
             ) {
+                typeArgumentsFailed = true
                 return false
             }
         }

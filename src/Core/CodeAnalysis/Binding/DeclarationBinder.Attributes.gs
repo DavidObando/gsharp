@@ -829,17 +829,7 @@ internal partial class DeclarationBinder {
                 } else {
                     -1
                 }
-                if $scope.TryLookupNestedTypeAlias(current, segments[i], arity, out var nested) {
-                    current = nested
-                    continue
-                }
-                if current is StructSymbol container && $scope.TryLookupNestedTypeAliasIncludingInherited(
-                    container,
-                    segments[i],
-                    arity,
-                    out nested,
-                    out _
-                ) {
+                if $scope.TryLookupNestedTypeAliasInHierarchy(current!!, segments[i], arity, out var nested, out _) {
                     current = nested
                     continue
                 }
