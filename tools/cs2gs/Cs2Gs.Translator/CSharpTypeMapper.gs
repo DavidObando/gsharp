@@ -3064,24 +3064,97 @@ class CSharpTypeMapper {
     }
 
     private class ConstraintPairComparer : IEqualityComparer[
-        (Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)
+        (
+            Actual ITypeSymbol,
+            ActualOwner int32,
+            ActualPath string,
+            Bound ITypeSymbol,
+            BoundOwner int32,
+            BoundPath string,
+            Variance VarianceKind
+        )
     ] {
         func Equals(
-            x(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind),
-            y(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)
-        ) bool -> SymbolEqualityComparer
-            .Default
-            .Equals(x.Actual, y.Actual) && SymbolEqualityComparer.Default.Equals(x.Bound, y.Bound) &&
-            x.Variance == y.Variance
+            x(
+                Actual ITypeSymbol,
+                ActualOwner int32,
+                ActualPath string,
+                Bound ITypeSymbol,
+                BoundOwner int32,
+                BoundPath string,
+                Variance VarianceKind
+            ),
+            y(
+                Actual ITypeSymbol,
+                ActualOwner int32,
+                ActualPath string,
+                Bound ITypeSymbol,
+                BoundOwner int32,
+                BoundPath string,
+                Variance VarianceKind
+            )
+        ) bool -> x.ActualOwner == y.ActualOwner &&
+            x.BoundOwner == y.BoundOwner &&
+            x.Variance == y.Variance &&
+            string.Equals(x.ActualPath, y.ActualPath, StringComparison.Ordinal) && string.Equals(
+            x.BoundPath,
+            y.BoundPath,
+            StringComparison.Ordinal
+        ) &&
+            SymbolEqualityComparer.Default.Equals(x.Actual, y.Actual) && SymbolEqualityComparer.Default.Equals(
+            x.Bound,
+            y.Bound
+        )
 
-        func GetHashCode(obj(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)) int32 -> HashCode.Combine(
+        func GetHashCode(
+            obj(
+                Actual ITypeSymbol,
+                ActualOwner int32,
+                ActualPath string,
+                Bound ITypeSymbol,
+                BoundOwner int32,
+                BoundPath string,
+                Variance VarianceKind
+            )
+        ) int32 -> HashCode
+            .Combine(
             SymbolEqualityComparer.Default.GetHashCode(obj.Actual),
+            obj.ActualOwner,
+            obj.ActualPath,
             SymbolEqualityComparer.Default.GetHashCode(obj.Bound),
+            obj.BoundOwner,
+            obj.BoundPath,
             cast[int32](obj.Variance)
         )
 
         shared {
             let Instance ConstraintPairComparer = ConstraintPairComparer()
+        }
+    }
+
+    private class ConstraintProjectionDefComparer : IEqualityComparer[
+        (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+    ] {
+        func Equals(
+            x(ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
+            y(ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+        ) bool -> x.Variance == y.Variance &&
+            SymbolEqualityComparer.Default.Equals(x.ActualDef, y.ActualDef) && SymbolEqualityComparer.Default.Equals(
+            x.BoundDef,
+            y.BoundDef
+        )
+
+        func GetHashCode(
+            obj(ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+        ) int32 -> HashCode
+            .Combine(
+            SymbolEqualityComparer.Default.GetHashCode(obj.ActualDef),
+            SymbolEqualityComparer.Default.GetHashCode(obj.BoundDef),
+            cast[int32](obj.Variance)
+        )
+
+        shared {
+            let Instance ConstraintProjectionDefComparer = ConstraintProjectionDefComparer()
         }
     }
 
@@ -4497,20 +4570,36 @@ class CSharpTypeMapper {
                             c < tp.ConstraintNullableAnnotations.Length &&
                             tp.ConstraintNullableAnnotations[c] == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
                         let boundShape = SubstituteConstraintShape(constraintType, candidateEnv, forceTopLevelNullable)
-                        let activePairs = HashSet[(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)](
-                            ConstraintPairComparer.Instance
-                        )
+                        let activePairs = HashSet[
+                            (
+                                Actual ITypeSymbol,
+                                ActualOwner int32,
+                                ActualPath string,
+                                Bound ITypeSymbol,
+                                BoundOwner int32,
+                                BoundPath string,
+                                Variance VarianceKind
+                            )
+                        ](ConstraintPairComparer.Instance)
+                        let activeInProjectionDefs = HashSet[
+                            (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+                        ](ConstraintProjectionDefComparer.Instance)
                         TrySatisfyConstraintShape(
                             actualShape,
                             boundShape,
                             VarianceKind.Out,
                             isTopLevelConstraint: true,
+                            crossedContravariance: false,
                             alreadyNullable,
                             freshPromotions,
                             activePairs,
-                            depth: 0,
-                            out _
+                            activeInProjectionDefs,
+                            out var nominallySatisfied
                         )
+                        if !nominallySatisfied {
+                            RollbackUnverifiedConstraintPromotions(actualShape, freshPromotions)
+                            RollbackUnverifiedConstraintPromotions(boundShape, freshPromotions)
+                        }
                     }
                     if HasNestedFreshPromotions(freshPromotions[i]) {
                         ValidateNestedTypeArgumentConstraints(typeArguments[i], i, "", alreadyNullable, freshPromotions)
@@ -5054,20 +5143,36 @@ class CSharpTypeMapper {
                         c < nestedTp.ConstraintNullableAnnotations.Length &&
                         nestedTp.ConstraintNullableAnnotations[c] == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
                     let boundShape = SubstituteConstraintShape(constraintType, nestedEnv, forceTopLevelNullable)
-                    let activePairs = HashSet[(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)](
-                        ConstraintPairComparer.Instance
-                    )
+                    let activePairs = HashSet[
+                        (
+                            Actual ITypeSymbol,
+                            ActualOwner int32,
+                            ActualPath string,
+                            Bound ITypeSymbol,
+                            BoundOwner int32,
+                            BoundPath string,
+                            Variance VarianceKind
+                        )
+                    ](ConstraintPairComparer.Instance)
+                    let activeInProjectionDefs = HashSet[
+                        (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+                    ](ConstraintProjectionDefComparer.Instance)
                     TrySatisfyConstraintShape(
                         nestedShapes[k],
                         boundShape,
                         VarianceKind.Out,
                         isTopLevelConstraint: true,
+                        crossedContravariance: false,
                         alreadyNullable,
                         freshPromotions,
                         activePairs,
-                        depth: 0,
-                        out _
+                        activeInProjectionDefs,
+                        out var nominallySatisfied
                     )
+                    if !nominallySatisfied {
+                        RollbackUnverifiedConstraintPromotions(nestedShapes[k], freshPromotions)
+                        RollbackUnverifiedConstraintPromotions(boundShape, freshPromotions)
+                    }
                 }
             }
             for var k = 0; k < flatArgs.Count; k++ {
@@ -5311,9 +5416,8 @@ class CSharpTypeMapper {
                     } else {
                         var curShape = current
                         var curNamed = named
-                        var depth = 0
-                        while depth < 64 {
-                            depth++
+                        let visitedBaseDefs = HashSet[INamedTypeSymbol](SymbolEqualityComparer.Default)
+                        while visitedBaseDefs.Add(curNamed.OriginalDefinition) {
                             if SymbolEqualityComparer.Default.Equals(curNamed.OriginalDefinition, boundDefinition) {
                                 result.Add(GetConstraintShapeChildren(curShape))
                             }
@@ -5357,6 +5461,29 @@ class CSharpTypeMapper {
             freshPromotions IReadOnlyList[HashSet[string]]
         ) bool -> shape.OwnerIndex >= 0 &&
             freshPromotions[shape.OwnerIndex].Remove(shape.Path)
+
+        private func RollbackUnverifiedConstraintPromotions(
+            shape ConstraintTypeShape,
+            freshPromotions IReadOnlyList[HashSet[string]]
+        ) {
+            if shape.OwnerIndex >= 0 {
+                let target = freshPromotions[shape.OwnerIndex]
+                if shape.Path == "" {
+                    target.Clear()
+                } else if target.Count > 0 {
+                    let dotPrefix = shape.Path + "."
+                    target.RemoveWhere(
+                        (entry string) -> entry == shape.Path || entry.StartsWith(dotPrefix, StringComparison.Ordinal)
+                    )
+                }
+                return
+            }
+            if shape.Children != nil {
+                for child in shape.Children {
+                    RollbackUnverifiedConstraintPromotions(child, freshPromotions)
+                }
+            }
+        }
 
         private func ClonePromotionSets(source IReadOnlyList[HashSet[string]]) List[HashSet[string]] {
             let clone = List[HashSet[string]](source.Count)
@@ -5413,32 +5540,52 @@ class CSharpTypeMapper {
             bound ConstraintTypeShape,
             variance VarianceKind,
             isTopLevelConstraint bool,
+            crossedContravariance bool,
             alreadyNullable IReadOnlyList[HashSet[string]],
             freshPromotions IReadOnlyList[HashSet[string]],
-            activePairs HashSet[(Actual ITypeSymbol, Bound ITypeSymbol, Variance VarianceKind)],
-            depth int32,
+            activePairs HashSet[
+                (
+                    Actual ITypeSymbol,
+                    ActualOwner int32,
+                    ActualPath string,
+                    Bound ITypeSymbol,
+                    BoundOwner int32,
+                    BoundPath string,
+                    Variance VarianceKind
+                )
+            ],
+            activeInProjectionDefs HashSet[
+                (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+            ],
             out nominallyMatched bool
         ) bool {
             nominallyMatched = true
-            if depth > 32 {
-                return true
-            }
             if variance == VarianceKind.In {
                 return TrySatisfyConstraintShape(
                     bound,
                     actual,
                     VarianceKind.Out,
                     isTopLevelConstraint: false,
+                    crossedContravariance: true,
                     alreadyNullable,
                     freshPromotions,
                     activePairs,
-                    depth + 1,
+                    activeInProjectionDefs,
                     out nominallyMatched
                 )
             }
-            let pair = (Actual: actual.Symbol, Bound: bound.Symbol, Variance: variance)
+            let pair = (
+                Actual: actual.Symbol,
+                ActualOwner: actual.OwnerIndex,
+                ActualPath: actual.Path,
+                Bound: bound.Symbol,
+                BoundOwner: bound.OwnerIndex,
+                BoundPath: bound.Path,
+                Variance: variance
+            )
             if !activePairs.Add(pair) {
-                return true
+                nominallyMatched = false
+                return false
             }
             try {
                 if actual.Symbol.IsValueType && bound.Symbol.IsReferenceType && !isTopLevelConstraint {
@@ -5468,8 +5615,9 @@ class CSharpTypeMapper {
                         }
                     }
                 }
-                if bound.Symbol.SpecialType == SpecialType.System_Object {
+                if bound.Symbol.SpecialType == SpecialType.System_Object || bound.Symbol.TypeKind == TypeKind.Dynamic {
                     if actual.Symbol.SpecialType == SpecialType.System_Object ||
+                        actual.Symbol.TypeKind == TypeKind.Dynamic ||
                         (variance == VarianceKind.Out && (actual.Symbol.IsReferenceType || isTopLevelConstraint)) {
                         return !unfixable
                     }
@@ -5509,10 +5657,11 @@ class CSharpTypeMapper {
                             boundElem,
                             VarianceKind.Out,
                             isTopLevelConstraint: false,
+                            crossedContravariance,
                             alreadyNullable,
                             freshPromotions,
                             activePairs,
-                            depth + 1,
+                            activeInProjectionDefs,
                             out nominallyMatched
                         )
                         return !unfixable && elemMatched
@@ -5522,10 +5671,11 @@ class CSharpTypeMapper {
                         boundElem,
                         VarianceKind.None,
                         isTopLevelConstraint: false,
+                        crossedContravariance,
                         alreadyNullable,
                         freshPromotions,
                         activePairs,
-                        depth + 1,
+                        activeInProjectionDefs,
                         out nominallyMatched
                     )
                     return !unfixable && elemMatched
@@ -5558,83 +5708,113 @@ class CSharpTypeMapper {
                             return false
                         }
                     }
-                    let projections = ProjectShapeOntoBound(actual, boundNamed.OriginalDefinition)
-                    if projections.Count == 0 {
+                    var addedInProjectionDef = false
+                    let inProjectionKey = if crossedContravariance &&
+                        !sameDefinition &&
+                        actual.Symbol is INamedTypeSymbol actualDefNamed {
+                        (
+                            ActualDef: actualDefNamed.OriginalDefinition,
+                            BoundDef: boundNamed.OriginalDefinition,
+                            Variance: variance
+                        )
+                    } else {
+                        (
+                            ActualDef: boundNamed.OriginalDefinition,
+                            BoundDef: boundNamed.OriginalDefinition,
+                            Variance: variance
+                        )
+                    }
+                    if crossedContravariance && !sameDefinition && actual.Symbol is INamedTypeSymbol {
+                        if !activeInProjectionDefs.Add(inProjectionKey) {
+                            nominallyMatched = false
+                            return false
+                        }
+                        addedInProjectionDef = true
+                    }
+                    try {
+                        let projections = ProjectShapeOntoBound(actual, boundNamed.OriginalDefinition)
+                        if projections.Count == 0 {
+                            nominallyMatched = false
+                            return false
+                        }
+                        let boundChildren = GetConstraintShapeChildren(bound)
+                        if boundChildren.Count == 0 {
+                            return !unfixable
+                        }
+                        let boundParams = FlatNamedTypeArguments(boundNamed.OriginalDefinition)
+                        let isVariantKind = boundNamed.TypeKind == TypeKind.Interface ||
+                            boundNamed.TypeKind == TypeKind.Delegate
+                        var bestMatched List[HashSet[string]]? = nil
+                        var bestMatchedCost = int32.MaxValue
+                        var bestFallback List[HashSet[string]]? = nil
+                        var bestFallbackCost = int32.MaxValue
+                        for projectedArgs in projections {
+                            if projectedArgs.Count != boundChildren.Count {
+                                continue
+                            }
+                            let candidateFresh = ClonePromotionSets(freshPromotions)
+                            var allMatched = true
+                            var projectionNominal = true
+                            for var k = 0; k < boundChildren.Count; k++ {
+                                let argVariance = if isVariantKind &&
+                                    k < boundParams.Count &&
+                                    boundParams[k] is ITypeParameterSymbol slot {
+                                    ComposeRoslynVariance(variance, slot.Variance)
+                                } else {
+                                    VarianceKind.None
+                                }
+                                let slotMatched = TrySatisfyConstraintShape(
+                                    projectedArgs[k],
+                                    boundChildren[k],
+                                    argVariance,
+                                    isTopLevelConstraint: false,
+                                    crossedContravariance,
+                                    alreadyNullable,
+                                    candidateFresh,
+                                    activePairs,
+                                    activeInProjectionDefs,
+                                    out var slotNominal
+                                )
+                                if !slotNominal {
+                                    projectionNominal = false
+                                    break
+                                }
+                                if !slotMatched {
+                                    allMatched = false
+                                }
+                            }
+                            if !projectionNominal {
+                                continue
+                            }
+                            let cost = CountRemovedPromotions(freshPromotions, candidateFresh)
+                            if allMatched {
+                                if cost == 0 {
+                                    return !unfixable
+                                }
+                                if cost < bestMatchedCost {
+                                    bestMatched = candidateFresh
+                                    bestMatchedCost = cost
+                                }
+                            } else if cost < bestFallbackCost {
+                                bestFallback = candidateFresh
+                                bestFallbackCost = cost
+                            }
+                        }
+                        if bestMatched != nil {
+                            ApplyPromotionSets(freshPromotions, bestMatched)
+                            return !unfixable
+                        }
+                        if bestFallback != nil {
+                            ApplyPromotionSets(freshPromotions, bestFallback)
+                            return false
+                        }
                         nominallyMatched = false
                         return false
-                    }
-                    let boundChildren = GetConstraintShapeChildren(bound)
-                    if boundChildren.Count == 0 {
-                        return !unfixable
-                    }
-                    let boundParams = FlatNamedTypeArguments(boundNamed.OriginalDefinition)
-                    let isVariantKind = boundNamed.TypeKind == TypeKind.Interface ||
-                        boundNamed.TypeKind == TypeKind.Delegate
-                    var bestMatched List[HashSet[string]]? = nil
-                    var bestMatchedCost = int32.MaxValue
-                    var bestFallback List[HashSet[string]]? = nil
-                    var bestFallbackCost = int32.MaxValue
-                    for projectedArgs in projections {
-                        if projectedArgs.Count != boundChildren.Count {
-                            continue
-                        }
-                        let candidateFresh = ClonePromotionSets(freshPromotions)
-                        var allMatched = true
-                        var projectionNominal = true
-                        for var k = 0; k < boundChildren.Count; k++ {
-                            let argVariance = if isVariantKind &&
-                                k < boundParams.Count &&
-                                boundParams[k] is ITypeParameterSymbol slot {
-                                ComposeRoslynVariance(variance, slot.Variance)
-                            } else {
-                                VarianceKind.None
-                            }
-                            let slotMatched = TrySatisfyConstraintShape(
-                                projectedArgs[k],
-                                boundChildren[k],
-                                argVariance,
-                                isTopLevelConstraint: false,
-                                alreadyNullable,
-                                candidateFresh,
-                                activePairs,
-                                depth + 1,
-                                out var slotNominal
-                            )
-                            if !slotNominal {
-                                projectionNominal = false
-                                break
-                            }
-                            if !slotMatched {
-                                allMatched = false
-                            }
-                        }
-                        if !projectionNominal {
-                            continue
-                        }
-                        let cost = CountRemovedPromotions(freshPromotions, candidateFresh)
-                        if allMatched {
-                            if cost == 0 {
-                                return !unfixable
-                            }
-                            if cost < bestMatchedCost {
-                                bestMatched = candidateFresh
-                                bestMatchedCost = cost
-                            }
-                        } else if cost < bestFallbackCost {
-                            bestFallback = candidateFresh
-                            bestFallbackCost = cost
+                    } finally {
+                        if addedInProjectionDef {
+                            activeInProjectionDefs.Remove(inProjectionKey)
                         }
                     }
-                    if bestMatched != nil {
-                        ApplyPromotionSets(freshPromotions, bestMatched)
-                        return !unfixable
-                    }
-                    if bestFallback != nil {
-                        ApplyPromotionSets(freshPromotions, bestFallback)
-                        return false
-                    }
-                    nominallyMatched = false
-                    return false
                 }
                 if SymbolEqualityComparer.Default.Equals(actual.Symbol, bound.Symbol) {
                     return !unfixable

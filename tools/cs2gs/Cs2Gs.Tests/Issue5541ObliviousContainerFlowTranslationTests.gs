@@ -2157,6 +2157,157 @@ NestedReval = new FixedOuterWrapper<OuterPair<string, List<string>>>
         Assert.Equal(expected, Invoke(translated, "Run"))
     }
 
+    /// PR #6265 review (909ee1595): finite deep nested generic bounds (34 levels of
+    /// invariant `IBox<T>`) and long class inheritance chains (>64 base classes) must
+    /// traverse completely to the leaf without depth-cutoff false compatibility.
+    @Fact
+    func Deep_Nested_And_Long_Base_Chain_Constructed_Constraints_Roll_Back_Incompatible_Promotions() {
+        Directory.CreateDirectory(this.directory)
+        let wrapBox = (leaf string, levels int32) -> {
+            let sb = System.Text.StringBuilder()
+            for var i = 0; i < levels; i++ {
+                sb.Append("IBox<")
+            }
+            sb.Append(leaf)
+            for var i = 0; i < levels; i++ {
+                sb.Append('>')
+            }
+            return sb.ToString()
+        }
+        let deepString = wrapBox("string", 34)
+        let deepNullableString = wrapBox("string?", 34)
+        let deepParam = wrapBox("T", 34)
+        let producerBuilder = System.Text.StringBuilder()
+        producerBuilder.AppendLine("#nullable enable")
+        producerBuilder.AppendLine("using System.Collections.Generic;")
+        producerBuilder.AppendLine("namespace DeepBoundApi;")
+        producerBuilder.AppendLine("public interface IBox<T> { }")
+        producerBuilder.AppendLine("public class DeepBox : $deepString { }")
+        producerBuilder.AppendLine("public class DeepNullableBox : $deepNullableString { }")
+        producerBuilder.AppendLine("public class ChainBase<T> { }")
+        producerBuilder.AppendLine("public class DerivedDeepBox : ChainBase<$deepString> { }")
+        producerBuilder.AppendLine(
+            "public class DeepBoxHolder<T, U> where T : class? where U : ChainBase<$deepParam>? { public T? Key; public U? Value; }"
+        )
+        producerBuilder.AppendLine("public class Chain0 : ChainBase<string> { }")
+        for var i = 1; i < 70; i++ {
+            producerBuilder.AppendLine("public class Chain$i : Chain${i - 1} { }")
+        }
+        producerBuilder.AppendLine("public class ChainNullable0 : ChainBase<string?> { }")
+        for var i = 1; i < 70; i++ {
+            producerBuilder.AppendLine("public class ChainNullable$i : ChainNullable${i - 1} { }")
+        }
+        producerBuilder.AppendLine(
+            `public class ChainHolder<T, U> where T : class? where U : ChainBase<T>? { public T? Key; public U? Value; }`
+        )
+        producerBuilder.AppendLine("public static class DeepApi {")
+        producerBuilder.AppendLine(
+            "    public static IEnumerable<T> View<T, U>(T value, U box) where U : $deepParam => new[] { value };"
+        )
+        producerBuilder.AppendLine(
+            "    public static IEnumerable<T> ChainView<T, U>(T value, U item) where U : ChainBase<T> => new[] { value };"
+        )
+        producerBuilder.AppendLine("}")
+        let producerPath = Path.Combine(this.directory, "DeepBoundApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "DeepBoundApi5541",
+            []SyntaxTree{
+                CSharpSyntaxTree.ParseText(producerBuilder.ToString(), CSharpParseOptions(LanguageVersion.Latest))
+            },
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable disable
+using System.Collections.Generic;
+using System.Linq;
+using DeepBoundApi;
+
+public static class Use
+{
+#nullable enable
+    static IEnumerable<string?> RunDeep(string value, DeepBox box) =>
+        DeepApi.View<string, DeepBox>(value, box);
+
+    static IEnumerable<string?> RunDeepNullable(string value, DeepNullableBox box) =>
+        DeepApi.View<string, DeepNullableBox>(value, box);
+
+    static IEnumerable<string?> RunLongChain(string value, Chain69 item) =>
+        DeepApi.ChainView<string, Chain69>(value, item);
+#nullable disable
+
+    public static int Run(string p)
+    {
+        var deep = new DeepBox();
+        var deepNull = new DeepNullableBox();
+        var derivedDeep = new DerivedDeepBox();
+        var c69 = new Chain69();
+        var cn69 = new ChainNullable69();
+        var shape = new
+        {
+DeepAnon = new DeepBoxHolder<string, DerivedDeepBox> { Key = p, Value = derivedDeep },
+LongChain = new ChainHolder<string, Chain69> { Key = p, Value = c69 },
+LongChainNullable = new ChainHolder<string, ChainNullable69> { Key = p, Value = cn69 }
+        };
+        var v1 = RunDeep(p, deep).First();
+        var v2 = RunDeepNullable(p, deepNull).First();
+        var v3 = RunLongChain(p, c69).First();
+        int same = (object.ReferenceEquals(shape.DeepAnon.Value, derivedDeep) ? 1 : 0)
++ (object.ReferenceEquals(shape.LongChain.Value, c69) ? 1 : 0)
++ (object.ReferenceEquals(shape.LongChainNullable.Value, cn69) ? 1 : 0)
++ (object.ReferenceEquals(v1, p) ? 1 : 0)
++ (object.ReferenceEquals(v2, p) ? 1 : 0)
++ (object.ReferenceEquals(v3, p) ? 1 : 0);
+        return same * 10 + shape.LongChain.Key.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseDeepBoundCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseDeepBoundCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("DeepApi.View[string, DeepBox](value, box)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("DeepApi.View[string?, DeepBox]", printed, StringComparison.Ordinal)
+        Assert.Contains("DeepApi.View[string?, DeepNullableBox](value, box)", printed, StringComparison.Ordinal)
+        Assert.Contains("DeepApi.ChainView[string, Chain69](value, item)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("DeepApi.ChainView[string?, Chain69]", printed, StringComparison.Ordinal)
+        Assert.Contains("DeepBoxHolder[string, DerivedDeepBox?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("DeepBoxHolder[string?, DerivedDeepBox?]", printed, StringComparison.Ordinal)
+        Assert.Contains("ChainHolder[string, Chain69?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("ChainHolder[string?, Chain69?]", printed, StringComparison.Ordinal)
+        Assert.Contains("ChainHolder[string?, ChainNullable69?]", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseDeepBoundGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("62", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
     @Fact
     func Transitive_Constructed_Constraint_Preserves_Arguments_With_Compiler_Gap_6296() {
         Directory.CreateDirectory(this.directory)
