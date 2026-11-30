@@ -40,6 +40,8 @@ internal partial class ExpressionBinder {
         var invalidQualifiedGenericExpectedArity = 0
         var invalidQualifiedGenericActualArity = 0
         var invalidQualifiedGenericArgsLocation TextLocation? = nil
+        var invalidQualifiedGenericSegment ExpressionSyntax? = nil
+        var invalidQualifiedGenericMember ExpressionSyntax? = nil
         var invalidQualifiedTypeArgument ExpressionSyntax? = nil
         var resolvedPrefix string? = nil
         var resolvedPrefixIsPackage = false
@@ -89,6 +91,8 @@ internal partial class ExpressionBinder {
                 out invalidQualifiedGenericExpectedArity,
                 out invalidQualifiedGenericActualArity,
                 out invalidQualifiedGenericArgsLocation,
+                out invalidQualifiedGenericSegment,
+                out invalidQualifiedGenericMember,
                 out invalidQualifiedTypeArgument
             ) {
                 return BindAccessorStep(nil, qualifiedClrType, qualifiedClrMember)
@@ -191,7 +195,7 @@ internal partial class ExpressionBinder {
                 // naming a predefined type keyword. The construction already
                 // explained why it is invalid; stop here.
                 if indexedFailureHandled {
-                    return BoundErrorExpression(syntax)
+                    return BindFailedReceiverAccessRecovery(syntax, rightPart)
                 }
             }
             let genericTypeName GenericNameExpressionSyntax? = leftPart as GenericNameExpressionSyntax
@@ -215,7 +219,7 @@ internal partial class ExpressionBinder {
                 // `Handler[string?].Describe()` added `GS0124 Expression must
                 // have a value` and `GS0159 Cannot find function Describe`.
                 if namedFailureHandled {
-                    return BoundErrorExpression(syntax)
+                    return BindFailedReceiverAccessRecovery(syntax, rightPart)
                 }
             }
         }
@@ -613,6 +617,13 @@ internal partial class ExpressionBinder {
                     return BoundErrorExpression(syntax)
                 }
                 if invalidQualifiedGenericType != nil {
+                    if invalidQualifiedGenericSegment != nil {
+                        let _ = TryBindGenericImportSegmentTypeArguments(
+                            invalidQualifiedGenericSegment,
+                            invalidQualifiedGenericActualArity,
+                            out _
+                        )
+                    }
                     if invalidQualifiedGenericExpectedArity > 0 {
                         Diagnostics.ReportWrongTypeArgumentCount(
                             invalidQualifiedGenericArgsLocation ?? invalidQualifiedGenericType.Location,
@@ -626,7 +637,11 @@ internal partial class ExpressionBinder {
                             invalidQualifiedGenericType.ValueText
                         )
                     }
-                    return BoundErrorExpression(syntax)
+                    return if invalidQualifiedGenericMember != nil {
+                        BindFailedReceiverAccessRecovery(syntax, invalidQualifiedGenericMember)
+                    } else {
+                        BoundErrorExpression(syntax)
+                    }
                 }
                 if missingQualifiedType != nil && resolvedPrefix != nil {
                     // Issue #3842: report the deepest verified namespace/package
@@ -1673,6 +1688,8 @@ internal partial class ExpressionBinder {
         out invalidGenericExpectedArity int32,
         out invalidGenericActualArity int32,
         out invalidGenericArgsLocation TextLocation?,
+        out invalidGenericSegment ExpressionSyntax?,
+        out invalidGenericMember ExpressionSyntax?,
         out invalidTypeArgument ExpressionSyntax?
     ) bool -> TryWalkQualifiedClrTypePath(
         leftName.IdentifierToken.ValueText,
@@ -1686,6 +1703,8 @@ internal partial class ExpressionBinder {
         out invalidGenericExpectedArity,
         out invalidGenericActualArity,
         out invalidGenericArgsLocation,
+        out invalidGenericSegment,
+        out invalidGenericMember,
         out invalidTypeArgument
     )
 
@@ -1713,6 +1732,8 @@ internal partial class ExpressionBinder {
         out _,
         out _,
         out _,
+        out _,
+        out _,
         out _
     )
 
@@ -1728,6 +1749,8 @@ internal partial class ExpressionBinder {
         out invalidGenericExpectedArity int32,
         out invalidGenericActualArity int32,
         out invalidGenericArgsLocation TextLocation?,
+        out invalidGenericSegment ExpressionSyntax?,
+        out invalidGenericMember ExpressionSyntax?,
         out invalidTypeArgument ExpressionSyntax?
     ) bool {
         importedClass = nil
@@ -1739,6 +1762,8 @@ internal partial class ExpressionBinder {
         invalidGenericExpectedArity = 0
         invalidGenericActualArity = 0
         invalidGenericArgsLocation = nil
+        invalidGenericSegment = nil
+        invalidGenericMember = nil
         invalidTypeArgument = nil
         var currentPath = startPath
         var currentRight = rightPart
@@ -1814,6 +1839,8 @@ internal partial class ExpressionBinder {
                         out _
                     ) {
                         invalidGenericType = genericIdentifier
+                        invalidGenericActualArity = genericArity
+                        invalidGenericMember = genericSegment.RightPart
                     }
                     return false
                 }
@@ -1826,6 +1853,8 @@ internal partial class ExpressionBinder {
                         invalidGenericExpectedArity = otherArity
                         invalidGenericActualArity = genericArity
                         invalidGenericArgsLocation = GetTypeReceiverTypeArgumentsLocation(genericSegment.LeftPart)
+                        invalidGenericSegment = genericSegment.LeftPart
+                        invalidGenericMember = genericSegment.RightPart
                         return false
                     }
                 }
@@ -1837,6 +1866,9 @@ internal partial class ExpressionBinder {
                     out _
                 ) {
                     invalidGenericType = genericIdentifier
+                    invalidGenericActualArity = genericArity
+                    invalidGenericSegment = genericSegment.LeftPart
+                    invalidGenericMember = genericSegment.RightPart
                     return false
                 }
                 // A generic instantiation can never be a further namespace
@@ -2321,7 +2353,7 @@ internal partial class ExpressionBinder {
                     }
                 }
                 if nestedFailureHandled {
-                    return BoundErrorExpression(nil)
+                    return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
                 }
                 let importedBaseType = TypeMemberModel.GetNearestImportedBase(structSym)
                 if importedBaseType?.ClrType is Type importedBase {
@@ -2841,7 +2873,7 @@ internal partial class ExpressionBinder {
                     }
                 }
                 if nestedFailureHandled {
-                    return BoundErrorExpression(nil)
+                    return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
                 }
                 let head = BindInterfaceStaticAccessorStep(interfaceSym, nested.LeftPart)
                 if head is BoundErrorExpression {
@@ -3576,6 +3608,8 @@ internal partial class ExpressionBinder {
                 }
             }
         }
+        // Bind bracket type arguments once after confirming the receiver names a type (#6279).
+        let _ = TryBindGenericImportSegmentTypeArguments(receiverSyntax, arity, out _)
         if expectedArity == 0 {
             Diagnostics.ReportTypeNotGeneric(identifier.Location, name)
         } else {
@@ -3588,6 +3622,64 @@ internal partial class ExpressionBinder {
         }
         failureHandled = true
         return true
+    }
+
+    /// Binds call arguments and dependent member expressions after a failed type receiver so
+    /// argument diagnostics and semantic-model answers remain available without double-binding (#6279).
+    /// @param syntax The originating accessor expression.
+    /// @param memberPart The member tail after the failed receiver.
+    /// @returns The error expression keeping recovered operands and failed call arguments.
+    private func BindFailedReceiverAccessRecovery(
+        syntax ExpressionSyntax,
+        memberPart ExpressionSyntax
+    ) BoundExpression {
+        let error = BoundErrorExpression(syntax)
+        CollectFailedMemberTailExpressions(memberPart, error)
+        return error
+    }
+
+    private func CollectFailedMemberTailExpressions(memberPart ExpressionSyntax, error BoundErrorExpression) {
+        switch memberPart {
+            case call is CallExpressionSyntax {
+                if call.TypeArgumentList is {} callTypeArguments {
+                    for argument in callTypeArguments.Arguments {
+                        let _ = bindTypeClause(argument)
+                    }
+                }
+                if call.Arguments.Count > 0 {
+                    overloads.BindCallArgumentsForErrorRecovery(call.Arguments)
+                    let callError = BoundErrorExpression(call)
+                    binderCtx.CompleteCall(callError, call.Arguments)
+                    error.KeepOperands(callError)
+                }
+            }
+            case index is IndexExpressionSyntax {
+                CollectFailedMemberTailExpressions(index.Target, error)
+                for indexArgument in index.Indices {
+                    error.KeepOperands(BindExpression(indexArgument))
+                }
+            }
+            case creation is ObjectCreationExpressionSyntax {
+                if creation.Target != nil {
+                    CollectFailedMemberTailExpressions(creation.Target, error)
+                }
+                for initializer in creation.Initializers {
+                    error.KeepOperands(BindExpression(initializer.Value))
+                }
+            }
+            case collection is CollectionInitializerExpressionSyntax {
+                if collection.Target != nil {
+                    CollectFailedMemberTailExpressions(collection.Target, error)
+                }
+                for element in BindCollectionElementValues(collection) {
+                    error.KeepOperands(element)
+                }
+            }
+            case accessor is AccessorExpressionSyntax {
+                CollectFailedMemberTailExpressions(accessor.LeftPart, error)
+                CollectFailedMemberTailExpressions(accessor.RightPart, error)
+            }
+        }
     }
 
     private func IsNonLocalValueReceiverName(name string) bool -> SubmissionBinding.HasMember($scope, name) ||

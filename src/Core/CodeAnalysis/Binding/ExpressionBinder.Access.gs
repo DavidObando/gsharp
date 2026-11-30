@@ -648,7 +648,11 @@ internal partial class ExpressionBinder {
             out _,
             sourceType
         ) {
-            return BoundErrorExpression(remainder)
+            return if remainder is AccessorExpressionSyntax failedAccessor {
+                BindFailedReceiverAccessRecovery(remainder, failedAccessor.RightPart)
+            } else {
+                BoundErrorExpression(remainder)
+            }
         }
         switch remainder {
             case CallExpressionSyntax{Callee: {} callee} call {

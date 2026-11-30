@@ -4592,7 +4592,7 @@ internal partial class ExpressionBinder {
         // `GS0125 Variable 'X' doesn't exist`. The construction already
         // explained itself.
         if ctorFailureHandled {
-            return BoundErrorExpression(syntax)
+            return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
         }
         var receiver = BindExpression(syntax.Receiver)
         if receiver is BoundErrorExpression {

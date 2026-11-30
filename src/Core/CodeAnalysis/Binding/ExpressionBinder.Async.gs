@@ -618,7 +618,7 @@ internal partial class ExpressionBinder {
             // index expression and reports `Handler` and `string` as two
             // missing variables. The construction already explained itself.
             if constructedReceiverFailureHandled {
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
             }
             boundReceiver = BindExpression(accessor.LeftPart)
             if boundReceiver.Type == TypeSymbol.Error {
