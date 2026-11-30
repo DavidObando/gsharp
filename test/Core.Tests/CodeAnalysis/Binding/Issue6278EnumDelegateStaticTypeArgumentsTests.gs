@@ -6,6 +6,7 @@ package GSharp.Core.Tests.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
@@ -234,6 +235,85 @@ func Valid() {
         Assert.NotEmpty(errors)
         Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0149" || d.Id == "GS0643")
         Assert.Contains(errors, (d Diagnostic) -> d.Id == "GS0125")
+    }
+
+    @Theory
+    @InlineData("let c = Color[int32](missing)", "GS0643")
+    @InlineData("let a = D[int32](missing)", "GS0643")
+    @InlineData("let a = DelOp[int32, int32](missing)", "GS0148")
+    @InlineData("let c = Color[int32](0, missing)", "GS0643")
+    @InlineData("let a = D[int32](Id, missing)", "GS0643")
+    @InlineData("let c = Color[int32](value: missing)", "GS0643")
+    @InlineData("let c = Color[int32](ref missing)", "GS0643")
+    @InlineData("let a = D[int32](out missing)", "GS0643")
+    @InlineData("let a = D[int32]((v int32) -> missing)", "GS0643")
+    func RejectedEnumOrDelegateCall_StillDiagnosesArguments(statement string, expectedTypeArgErrorId string) {
+        let source = Declarations + "\nfunc F(arr[]int32) {\n    " + statement + "\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6278_recovery.gs"))
+        let errors = Compilation(tree)
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == expectedTypeArgErrorId)
+        let missingError = Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0125")
+        Assert.Equal("missing", source.Substring(missingError.Location.Span.Start, missingError.Location.Span.Length))
+    }
+
+    @Theory
+    @InlineData("let c = Color[int32](argValue)", "GS0643")
+    @InlineData("let c = Color[int32](value: argValue)", "GS0643")
+    @InlineData("let c = Color[int32](ref argValue)", "GS0643")
+    @InlineData("let c = Color[int32](out argValue)", "GS0643")
+    @InlineData("let c = Color[int32](0, argValue)", "GS0643")
+    @InlineData("let a = D[int32]((v int32) -> argValue)", "GS0643")
+    @InlineData("let a = D[int32]((v) -> argValue)", "GS0643")
+    @InlineData("let a = DelOp[int32, int32]((v int32) -> argValue)", "GS0148")
+    func RejectedEnumOrDelegateCall_PreservesArgumentSemanticsInSemanticModel(
+        statement string,
+        expectedTypeArgErrorId string
+    ) {
+        let source = Declarations + "\nfunc F(arr[]int32) {\n    var argValue = 1\n    " + statement + "\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6278_model.gs"))
+        let compilation = Compilation(tree)
+        let model = compilation.GetSemanticModel(tree)
+        let errors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == expectedTypeArgErrorId)
+        let fBody = tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().Last()
+        let argRef = Assert.Single(
+            fBody
+                .DescendantNodes()
+                .OfType[NameExpressionSyntax]()
+                .Where((n NameExpressionSyntax) -> n.IdentifierToken.Text == "argValue")
+        )
+        Assert.Equal("argValue", Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(argRef).Symbol).Name)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(argRef).Type)
+    }
+
+    @Fact
+    func RejectedEnumCallWithInlineOutDeclaration_PreservesOutVariableSemantics() {
+        let source = Declarations +
+            "\nfunc F(arr[]int32) {\n    let c = Color[int32](out var y int32)\n    let z = y\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6278_inline_out.gs"))
+        let compilation = Compilation(tree)
+        let model = compilation.GetSemanticModel(tree)
+        let errors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == "GS0643")
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0125")
+        let fBody = tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().Last()
+        let yRef = Assert.Single(
+            fBody
+                .DescendantNodes()
+                .OfType[NameExpressionSyntax]()
+                .Where((n NameExpressionSyntax) -> n.IdentifierToken.Text == "y")
+        )
+        Assert.Equal("y", Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(yRef).Symbol).Name)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(yRef).Type)
     }
 
     shared {

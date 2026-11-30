@@ -568,6 +568,27 @@ internal partial class OverloadResolver {
         return ok
     }
 
+    /// Binds call arguments after an early call rejection so argument diagnostics and
+    /// semantic-model answers remain available without double-binding (#6278, #6284).
+    /// @param arguments The call's argument list.
+    internal func BindCallArgumentsForErrorRecovery(
+        arguments GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ExpressionSyntax]
+    ) {
+        if arguments.Count == 0 {
+            return
+        }
+        binderCtx.ExpectCallArguments(arguments)
+        for argument in arguments {
+            let inner = UnwrapNamedArgumentValue(argument)
+            let boundArg = if inner is RefArgumentExpressionSyntax refArg {
+                bindRefArgumentExpression(refArg, nil)
+            } else {
+                bindExpression(inner)
+            }
+            ApplySubExpressionNarrowingEffects(inner, boundArg)
+        }
+    }
+
     /// Binds call arguments after an argument-layout failure so the semantic model keeps
     /// argument answers without emitting extra diagnostics or leaking state (#6221).
     internal func BindCallArgumentsForLayoutRecovery(

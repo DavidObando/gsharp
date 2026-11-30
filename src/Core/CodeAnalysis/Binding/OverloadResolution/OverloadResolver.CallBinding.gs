@@ -972,6 +972,7 @@ internal partial class OverloadResolver {
             conversionType is TypeSymbol {
             var explicitConversionType TypeSymbol? = TryConstructConversionTarget(syntax, conversionType)
             if explicitConversionType == nil {
+                BindCallArgumentsForErrorRecovery(syntax.Arguments)
                 return BoundErrorExpression(syntax)
             }
             // Issue #663: when the call carries a `?` token (e.g. `string?(x)`),
@@ -1051,6 +1052,7 @@ internal partial class OverloadResolver {
             syntax.TypeArgumentList != nil &&
             conversionType is TypeSymbol nonConstructibleType &&
             TryConstructConversionTarget(syntax, nonConstructibleType) == nil {
+            BindCallArgumentsForErrorRecovery(syntax.Arguments)
             return BoundErrorExpression(syntax)
         }
         // Issue #988: `T()` constructs the type parameter `T` when the enclosing
