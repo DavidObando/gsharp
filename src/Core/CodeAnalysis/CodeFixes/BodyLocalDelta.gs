@@ -16,6 +16,7 @@ import System
 import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Globalization
 import System.Linq
 import System.Threading
 
@@ -678,8 +679,58 @@ internal shared class BodyLocalDelta {
             }
             suggestions = builder.ToImmutable()
         }
+        var properties = d.Properties
+        if object.ReferenceEquals(d.Location.Text, oldText) && d.Properties.Count > 0 {
+            var propBuilder ImmutableDictionary[string, string?].Builder? = nil
+            if d.Properties.TryGetValue(DiagnosticPropertyKeys.ReceiverSpanStart, out var startText) &&
+                d.Properties.TryGetValue(DiagnosticPropertyKeys.ReceiverSpanLength, out var lengthText) &&
+                int32.TryParse(startText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var receiverStart) &&
+                int32.TryParse(
+                lengthText,
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out var receiverLength
+            ) &&
+                receiverStart >= 0 &&
+                receiverLength >= 0 {
+                if !spanMap.TryMapSpan(TextSpan(receiverStart, receiverLength), out var mappedReceiverSpan) {
+                    return false
+                }
+                if mappedReceiverSpan.Start != receiverStart || mappedReceiverSpan.Length != receiverLength {
+                    propBuilder ??= d.Properties.ToBuilder()
+                    propBuilder[DiagnosticPropertyKeys.ReceiverSpanStart] = mappedReceiverSpan.Start.ToString(
+                        CultureInfo.InvariantCulture
+                    )
+                    propBuilder[DiagnosticPropertyKeys.ReceiverSpanLength] = mappedReceiverSpan.Length.ToString(
+                        CultureInfo.InvariantCulture
+                    )
+                    changed = true
+                }
+            }
+            if d.Properties.TryGetValue(DiagnosticPropertyKeys.LookupPosition, out var positionText) && int32.TryParse(
+                positionText,
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out var lookupPos
+            ) &&
+                lookupPos >= 0 {
+                if !spanMap.TryMapSpan(TextSpan(lookupPos, 0), out var mappedLookupSpan) {
+                    return false
+                }
+                if mappedLookupSpan.Start != lookupPos {
+                    propBuilder ??= d.Properties.ToBuilder()
+                    propBuilder[DiagnosticPropertyKeys.LookupPosition] = mappedLookupSpan.Start.ToString(
+                        CultureInfo.InvariantCulture
+                    )
+                    changed = true
+                }
+            }
+            if propBuilder != nil {
+                properties = propBuilder.ToImmutable()
+            }
+        }
         if changed {
-            moved = d.WithLocations(location, additional.ToImmutable(), suggestions)
+            moved = d.WithLocations(location, additional.ToImmutable(), suggestions, properties)
         }
         return true
     }

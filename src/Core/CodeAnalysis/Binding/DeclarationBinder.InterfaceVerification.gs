@@ -2886,7 +2886,8 @@ internal partial class DeclarationBinder {
                 IsSpecialName = method.IsSpecialName,
                 IsInitOnlySetter = method.IsInitOnlySetter,
                 StateMachineType = method.StateMachineType,
-                TypeParameters = method.TypeParameters
+                TypeParameters = method.TypeParameters,
+                OriginalDefinition = method.OriginalDefinition ?? method
             }
             if method.HasUnscopedRef {
                 clone.MarkUnscopedRef()

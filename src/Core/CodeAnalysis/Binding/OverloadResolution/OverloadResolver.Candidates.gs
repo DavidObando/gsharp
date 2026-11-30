@@ -97,7 +97,21 @@ internal partial class OverloadResolver {
                 argLoc,
                 nullSafetyFailure.ParamName,
                 nullSafetyFailure.ParamType,
-                nullSafetyFailure.ArgType
+                nullSafetyFailure.ArgType,
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: ce.Location.Text,
+                    callSpan: ce.Location.Span,
+                    calleeName: methodName,
+                    calleeFunction: nullSafetyFailure.Candidate,
+                    functionCandidates: overloads,
+                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                    receiverType: receiverType,
+                    sourceTypeSubstitution: if receiverType != nil {
+                        TryBuildReceiverSubstitution(receiverType)
+                    } else {
+                        default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
+                    }
+                )
             )
         } else if ambiguous {
             if TryGetUnconstrainedNullableIteratorTypeParameter(
@@ -1683,11 +1697,12 @@ internal partial class OverloadResolver {
     /// overload can accept without dropping the `?`. Carries the argument
     /// and parameter types so the call site can emit GS0154 at the argument.
     internal class NullSafetyArgumentMismatch {
-        init(index int32, argType TypeSymbol, paramType TypeSymbol, paramName string) {
+        init(index int32, argType TypeSymbol, paramType TypeSymbol, paramName string, candidate FunctionSymbol? = nil) {
             Index = index
             ArgType = argType
             ParamType = paramType
             ParamName = paramName
+            Candidate = candidate
         }
 
         prop Index int32 {
@@ -1703,6 +1718,10 @@ internal partial class OverloadResolver {
         }
 
         prop ParamName string {
+            get;
+        }
+
+        prop Candidate FunctionSymbol? {
             get;
         }
     }
@@ -2770,7 +2789,7 @@ internal partial class OverloadResolver {
                         continue
                     }
                     if IsNullableReferenceGateRejected(argType, parameter.Type) {
-                        return NullSafetyArgumentMismatch(i, argType, parameter.Type, parameter.Name)
+                        return NullSafetyArgumentMismatch(i, argType, parameter.Type, parameter.Name, candidate)
                     }
                 }
             }

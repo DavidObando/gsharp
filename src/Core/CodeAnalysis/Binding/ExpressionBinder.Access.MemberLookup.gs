@@ -1644,8 +1644,15 @@ internal partial class ExpressionBinder {
         compoundSyntax EventSubscriptionExpressionSyntax? = nil
     ) {
         let memberName = memberNameSyntax.IdentifierToken.ValueText
+        let effectiveReceiverSyntax SyntaxNode? = receiverSyntax ?? receiver?.Syntax
+        let receiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+            memberNameSyntax,
+            effectiveReceiverSyntax,
+            receiverStart,
+            memberNameSyntax.Location.Text
+        )
+        let properties = DiagnosticPayloads.ForMissingMember(memberName, receiverSpan, receiver?.Type)
         if probingNullableUnderlyingMemberDepth == 0 && receiver != nil {
-            let effectiveReceiverSyntax SyntaxNode? = receiverSyntax ?? receiver.Syntax
             if (
                 receiver.Type is NullableTypeSymbol nullableRecvType &&
                     IsApplicableNullableUnderlyingMember(
@@ -1669,12 +1676,13 @@ internal partial class ExpressionBinder {
                     memberNameSyntax.Location,
                     memberName,
                     DescribeCallReceiver(receiver, effectiveReceiverSyntax, receiverStart),
-                    allowNullConditional: kind == NilableMemberAccessKind.Read
+                    allowNullConditional: kind == NilableMemberAccessKind.Read,
+                    properties
                 )
                 return
             }
         }
-        Diagnostics.ReportUnableToFindMember(memberNameSyntax.Location, memberName)
+        Diagnostics.ReportUnableToFindMember(memberNameSyntax.Location, memberName, properties)
     }
 
     private func IsSourceInstanceMemberAccessible(
@@ -2307,7 +2315,8 @@ internal partial class ExpressionBinder {
                         i
                     ),
                     targetLocation,
-                    indexSyntaxes.Count
+                    indexSyntaxes.Count,
+                    receiverTypeOverride: target.Type
                 )
                 if verifyCallArgumentsAfterConversions != nil {
                     read = verifyCallArgumentsAfterConversions(
@@ -2812,7 +2821,8 @@ internal partial class ExpressionBinder {
                         i
                     ),
                     targetLocation,
-                    writtenArgumentCount: 1
+                    writtenArgumentCount: 1,
+                    receiverTypeOverride: target.Type
                 )
             }
             if readReported {
@@ -3971,6 +3981,31 @@ internal partial class ExpressionBinder {
                         (boundIndexOverride is BoundAddressOfExpression || boundIndexOverride.Type is ByRefTypeSymbol) {
                         return boundIndexOverride
                     }
+                    let receiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
+                        nil,
+                        receiverCapabilitySource?.Syntax ?? target.Syntax,
+                        nil,
+                        indexSyntax.Location.Text
+                    ) ??
+                        (
+                        if object.ReferenceEquals(diagnosticLocation.Text, indexSyntax.Location.Text) &&
+                            diagnosticLocation.Span.Length > 0 {
+                            diagnosticLocation.Span
+                        } else {
+                            default(TextSpan?)
+                        }
+                    )
+                    using let _ = Diagnostics.PushCallDiagnosticContext(
+                        DiagnosticBag.CallDiagnosticContext(
+                            callText: indexSyntax.Location.Text,
+                            callSpan: indexSyntax.Location.Span,
+                            calleeName: "this[]",
+                            calleeProperty: selectedIndexer,
+                            calleePropertyOwner: target.Type,
+                            receiverSpan: receiverSpan,
+                            receiverType: targetType
+                        )
+                    )
                     return BindUserIndexerArgument(
                         indexSyntax,
                         writeArguments,
@@ -4295,6 +4330,17 @@ internal partial class ExpressionBinder {
                     ) {
                         converted.Add(arguments[i])
                     } else {
+                        let accessor MethodBase? = indexer.GetMethod ?? indexer.SetMethod
+                        using let _ = Diagnostics.PushCallDiagnosticContext(
+                            DiagnosticBag.CallDiagnosticContext(
+                                callText: location.Text,
+                                callSpan: location.Span,
+                                calleeName: "this[]",
+                                calleeMethod: accessor,
+                                receiverType: targetType,
+                                symbolicDeclaringType: targetType
+                            )
+                        )
                         conversions.ReportByRefStorageMismatch(location, parameter.Name, inPointee, storageType)
                         converted.Add(BoundErrorExpression(arguments[i].Syntax))
                     }
@@ -4446,7 +4492,8 @@ internal partial class ExpressionBinder {
                     userIndexer!!.Parameters[i],
                     i + 1
                 ),
-                targetLocation
+                targetLocation,
+                receiverTypeOverride: target.Type
             )
         }
         let clrType Type? = target.Type.ClrType ??
@@ -4497,7 +4544,8 @@ internal partial class ExpressionBinder {
                             userIntIndexer!!.Parameters[i],
                             i + 1
                         ),
-                        targetLocation
+                        targetLocation,
+                        receiverTypeOverride: srcRef.Type
                     )
                     return BoundBlockExpression(nil, statements.ToImmutable(), userRead)
                 }
@@ -4949,7 +4997,8 @@ internal partial class ExpressionBinder {
                     userRangeIndexer!!.Parameters[i],
                     i + 1
                 ),
-                targetLocation
+                targetLocation,
+                receiverTypeOverride: target.Type
             )
         }
         let clrType Type? = target.Type.ClrType ??
@@ -5285,7 +5334,8 @@ internal partial class ExpressionBinder {
                     userRangeIndexer!!.Parameters[i],
                     i + 1
                 ),
-                targetLocation
+                targetLocation,
+                receiverTypeOverride: target.Type
             )
         }
         let clrType Type? = target.Type.ClrType ??

@@ -427,6 +427,9 @@ class FunctionSymbol : Symbol {
     /// interface owners). `null` for non-static or top-level functions.
     prop StaticOwnerType TypeSymbol?
 
+    /// Gets or sets the open declaration this substituted function was constructed from, when any.
+    internal prop OriginalDefinition FunctionSymbol?
+
     /// Gets or sets the nearest enclosing user-defined type whose member body
     /// lexically contains this function (issue #1335). This is set on synthetic
     /// lambda / function-literal symbols so that `protected`/`private`

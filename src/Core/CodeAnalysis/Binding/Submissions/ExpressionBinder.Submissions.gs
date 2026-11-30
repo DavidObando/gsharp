@@ -300,7 +300,11 @@ internal partial class ExpressionBinder {
         }
         instanceMember ??= SafeGetVisibleInstanceField(clrReceiverType!!, memberName)
         if instanceMember == nil {
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, memberName)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                memberName,
+                DiagnosticPayloads.ForMissingMember(memberName, syntax.Receiver.Span, globalType)
+            )
             result = BoundErrorExpression(nil)
             return true
         }

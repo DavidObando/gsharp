@@ -141,6 +141,29 @@ declaration.
 </PropertyGroup>
 ```
 
+## Structured diagnostic properties (`DiagnosticPropertyKeys`)
+
+Selected binding diagnostics populate `Diagnostic.Properties` with stable string keys defined on `GSharp.Core.CodeAnalysis.DiagnosticPropertyKeys` so tooling can inspect binding facts without parsing message text. Diagnostics without structured payloads keep an empty, non-null `Properties` bag.
+
+| Key constant | Property key | Diagnostic IDs | Value |
+| --- | --- | --- | --- |
+| `DiagnosticPropertyKeys.MissingName` | `MissingName` | `GS0125`, `GS0130`, `GS0158`, `GS0159` | Unresolved variable, function, or member name. |
+| `DiagnosticPropertyKeys.ReceiverSpanStart` | `ReceiverSpanStart` | `GS0158`, `GS0159`, `GS0154` | Zero-based start offset of the receiver expression in source text (invariant decimal integer), when a receiver expression exists. |
+| `DiagnosticPropertyKeys.ReceiverSpanLength` | `ReceiverSpanLength` | `GS0158`, `GS0159`, `GS0154` | Character length of the receiver expression in source text (invariant decimal integer), when a receiver expression exists. |
+| `DiagnosticPropertyKeys.ReceiverType` | `ReceiverType` | `GS0158`, `GS0159`, `GS0154` | Source-compatible display string of the receiver type (for example `Widget`, `Widget?`, `string`, `System.Collections.Generic.List[int32]`). |
+| `DiagnosticPropertyKeys.ReceiverTypeId` | `ReceiverTypeId` | `GS0158`, `GS0159`, `GS0154` | Documentation ID (`T:...`) of the receiver type when available. |
+| `DiagnosticPropertyKeys.CalleeName` | `CalleeName` | `GS0154` | Simple name of the target function, method, constructor, or indexer. |
+| `DiagnosticPropertyKeys.CalleeDisplay` | `CalleeDisplay` | `GS0154` | Formatted display signature of the target callee (for example `Inner.Format(int32)` or `Point.init(int32, int32)`). |
+| `DiagnosticPropertyKeys.CalleeSymbolId` | `CalleeSymbolId` | `GS0154` | Documentation ID (`M:...`, `P:...`, or `T:...`) of the target callee when available. |
+| `DiagnosticPropertyKeys.CandidateOverloads` | `CandidateOverloads` | `GS0154` | Newline-separated candidate overload signatures in deterministic ordinal order when candidates are known. |
+| `DiagnosticPropertyKeys.ParameterName` | `ParameterName` | `GS0154` | Target parameter name. |
+| `DiagnosticPropertyKeys.ExpectedType` | `ExpectedType` | `GS0154` | Expected parameter type display string. |
+| `DiagnosticPropertyKeys.ActualType` | `ActualType` | `GS0154` | Actual argument type display string. |
+| `DiagnosticPropertyKeys.LookupPosition` | `LookupPosition` | `GS0125`, `GS0130` | Zero-based source offset where name lookup failed (invariant decimal integer), suitable for `SemanticModel.LookupSymbols(position)`. |
+| `DiagnosticPropertyKeys.ScopeKind` | `ScopeKind` | `GS0125`, `GS0130` | Enclosing lexical scope kind: `Function`, `Method`, `Constructor`, `Type`, `Package`, or `Global`. |
+| `DiagnosticPropertyKeys.EnclosingScope` | `EnclosingScope` | `GS0125`, `GS0130` | Display name of the enclosing function, method, constructor, type, or package when available. |
+| `DiagnosticPropertyKeys.EnclosingScopeId` | `EnclosingScopeId` | `GS0125`, `GS0130` | Documentation ID (`M:...`, `T:...`, or `N:...`) of the enclosing scope symbol or package when available. |
+
 ## Diagnostic catalogue
 
 ### Lexer diagnostics (GS0001–GS0005)

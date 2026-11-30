@@ -2679,7 +2679,15 @@ internal partial class ExpressionBinder {
                     out property,
                     out propertyDeclaringType
                 ) {
-                    Diagnostics.ReportUnableToFindMember(initSyntax.FieldIdentifier.Location, fieldName)
+                    let literalReceiverSpan = TextSpan.FromBounds(
+                        syntax.Span.Start,
+                        syntax.TypeArgumentList?.Span.End ?? syntax.TypeIdentifier.Span.End
+                    )
+                    Diagnostics.ReportUnableToFindMember(
+                        initSyntax.FieldIdentifier.Location,
+                        fieldName,
+                        DiagnosticPayloads.ForMissingMember(fieldName, literalReceiverSpan, structSymbol)
+                    )
                     continue
                 }
             }
@@ -3845,7 +3853,15 @@ internal partial class ExpressionBinder {
             }
             member ??= SafeGetVisibleInstanceField(clrType, memberName)
             if member == nil {
-                Diagnostics.ReportUnableToFindMember(initSyntax.FieldIdentifier.Location, memberName)
+                let literalReceiverSpan = TextSpan.FromBounds(
+                    syntax.Span.Start,
+                    syntax.TypeArgumentList?.Span.End ?? syntax.TypeIdentifier.Span.End
+                )
+                Diagnostics.ReportUnableToFindMember(
+                    initSyntax.FieldIdentifier.Location,
+                    memberName,
+                    DiagnosticPayloads.ForMissingMember(memberName, literalReceiverSpan, tempVar.Type, clrType)
+                )
                 let _ = BindExpression(initSyntax.Value)
                 continue
             }
@@ -4169,7 +4185,15 @@ internal partial class ExpressionBinder {
                     continue
                 }
             }
-            Diagnostics.ReportUnableToFindMember(initSyntax.FieldIdentifier.Location, memberName)
+            let literalReceiverSpan = TextSpan.FromBounds(
+                syntax.Span.Start,
+                syntax.TypeArgumentList?.Span.End ?? syntax.TypeIdentifier.Span.End
+            )
+            Diagnostics.ReportUnableToFindMember(
+                initSyntax.FieldIdentifier.Location,
+                memberName,
+                DiagnosticPayloads.ForMissingMember(memberName, literalReceiverSpan, tp)
+            )
             let _ = BindExpression(initSyntax.Value)
         }
         let resultExpr = BoundVariableExpression(syntax, tempVar)

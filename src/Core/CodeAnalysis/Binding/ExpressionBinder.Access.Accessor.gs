@@ -2221,7 +2221,8 @@ internal partial class ExpressionBinder {
             probeArguments,
             ce,
             methodName,
-            argumentNames
+            argumentNames,
+            structSym
         )
         if method == nil {
             result = BoundErrorExpression(nil)
@@ -2268,7 +2269,8 @@ internal partial class ExpressionBinder {
                         arguments,
                         ce,
                         methodName,
-                        argumentNames
+                        argumentNames,
+                        structSym
                     )
                     break
                 }
@@ -3272,7 +3274,15 @@ internal partial class ExpressionBinder {
                         }
                     }
                 }
-                Diagnostics.ReportUnableToFindMember(ne.Location, memberName)
+                Diagnostics.ReportUnableToFindMember(
+                    ne.Location,
+                    memberName,
+                    DiagnosticPayloads.ForMissingMember(
+                        memberName,
+                        DiagnosticPayloads.ResolveReceiverSpan(ne, diagnosticText: ne.Location.Text),
+                        interfaceSym
+                    )
+                )
                 return BoundErrorExpression(nil)
             }
         }
@@ -3282,7 +3292,15 @@ internal partial class ExpressionBinder {
         if TryBuildUserMethodGroup(receiver: nil, staticMethods, out var staticGroup) {
             return staticGroup
         }
-        Diagnostics.ReportUnableToFindMember(ne.Location, memberName)
+        Diagnostics.ReportUnableToFindMember(
+            ne.Location,
+            memberName,
+            DiagnosticPayloads.ForMissingMember(
+                memberName,
+                DiagnosticPayloads.ResolveReceiverSpan(ne, diagnosticText: ne.Location.Text),
+                interfaceSym
+            )
+        )
         return BoundErrorExpression(nil)
     }
 
@@ -4774,7 +4792,15 @@ internal partial class ExpressionBinder {
             let imported = CreateInheritedImportedClassSymbol(inheritedImportedType, ne)
             return BindAccessorStep(receiver: nil, imported, ne)
         }
-        Diagnostics.ReportUnableToFindMember(ne.Location, memberName)
+        Diagnostics.ReportUnableToFindMember(
+            ne.Location,
+            memberName,
+            DiagnosticPayloads.ForMissingMember(
+                memberName,
+                DiagnosticPayloads.ResolveReceiverSpan(ne, diagnosticText: ne.Location.Text),
+                structSym
+            )
+        )
         return BoundErrorExpression(nil)
     }
 
@@ -5027,7 +5053,8 @@ internal partial class ExpressionBinder {
                 arguments,
                 ce,
                 methodName,
-                argumentNames
+                argumentNames,
+                ownerType
             )
             if method == nil {
                 return BoundErrorExpression(nil)
@@ -5325,6 +5352,17 @@ internal partial class ExpressionBinder {
                     }
                 }
             }
+            using let _ = Diagnostics.PushCallDiagnosticContext(
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: ce.Location.Text,
+                    callSpan: ce.Location.Span,
+                    calleeName: method.Name,
+                    calleeFunction: method,
+                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                    receiverType: ownerType,
+                    sourceTypeSubstitution: substitution
+                )
+            )
             // ADR-0101 follow-up / issue #812: pack / pass-through for the
             // variadic slot. A single trailing arg whose type already equals
             // the substituted slice type passes through; otherwise wrap the
@@ -5646,7 +5684,15 @@ internal partial class ExpressionBinder {
             let imported = CreateInheritedImportedClassSymbol(inheritedImportedType, ce)
             return BindAccessorCall(receiver: nil, imported, ce)
         }
-        Diagnostics.ReportUnableToFindMember(ce.Location, methodName)
+        Diagnostics.ReportUnableToFindMember(
+            ce.Location,
+            methodName,
+            DiagnosticPayloads.ForMissingMember(
+                methodName,
+                DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                ownerType
+            )
+        )
         return BoundErrorExpression(nil)
     }
 
@@ -6222,7 +6268,8 @@ internal partial class ExpressionBinder {
                     IsStatic = method.IsStatic,
                     StaticOwnerType = owner,
                     TypeParameters = method.TypeParameters,
-                    ReturnRefKind = method.ReturnRefKind
+                    ReturnRefKind = method.ReturnRefKind,
+                    OriginalDefinition = method.OriginalDefinition ?? method
                 }
                 if !builder.Any(
                     (existing FunctionSymbol) -> BoundScope.FunctionSignaturesEqual(existing, constructedMethod)

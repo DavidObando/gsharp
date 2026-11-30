@@ -54,7 +54,7 @@ internal shared class SymbolDocumentationIdProvider {
             return nil
         }
         let builder = StringBuilder("M:")
-        let candidateOwner TypeSymbol? = function.ReceiverType ?? function.StaticOwnerType
+        let candidateOwner TypeSymbol? = function.ReceiverType ?? function.StaticOwnerType ?? function.ContainingType
         let ownerType TypeSymbol? = if candidateOwner != nil && IsSourceNamedType(candidateOwner) {
             candidateOwner
         } else {

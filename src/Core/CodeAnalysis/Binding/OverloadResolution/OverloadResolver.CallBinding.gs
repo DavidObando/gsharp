@@ -1746,7 +1746,12 @@ internal partial class OverloadResolver {
                     return fallbackIndexedCall
                 }
                 RestoreNarrowingBindSnapshot(preArgumentsNarrowing)
-                Diagnostics.ReportUndefinedFunction(syntax.Identifier.Location, syntax.Identifier.ValueText)
+                Diagnostics.ReportUndefinedFunction(
+                    syntax.Identifier.Location,
+                    syntax.Identifier.ValueText,
+                    Scope,
+                    getCurrentFunction()
+                )
                 return BoundErrorExpression(nil)
             }
         }
@@ -2121,7 +2126,14 @@ internal partial class OverloadResolver {
                         argLoc,
                         nullSafetyFailure.ParamName,
                         nullSafetyFailure.ParamType,
-                        nullSafetyFailure.ArgType
+                        nullSafetyFailure.ArgType,
+                        DiagnosticBag.CallDiagnosticContext(
+                            callText: syntax.Location.Text,
+                            callSpan: syntax.Location.Span,
+                            calleeName: syntax.Identifier.ValueText,
+                            calleeFunction: nullSafetyFailure.Candidate,
+                            functionCandidates: overloadSet
+                        )
                     )
                 } else if overloadAmbiguous {
                     if TryGetUnconstrainedNullableIteratorTypeParameter(
@@ -2155,6 +2167,15 @@ internal partial class OverloadResolver {
             }
             function = selected
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: function.Name,
+                calleeFunction: function,
+                functionCandidates: overloadSet
+            )
+        )
         reportObsoleteUseIfApplicable(syntax.Identifier.Location, function, function.Name)
         // The type arguments are checked before the value arguments, as C# reports CS0308 (#6186).
         if !function.IsGeneric && syntax.TypeArgumentList is {} unexpectedTypeArguments {
@@ -2413,6 +2434,16 @@ internal partial class OverloadResolver {
                 }
             }
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: function.Name,
+                calleeFunction: function,
+                functionCandidates: overloadSet,
+                sourceTypeSubstitution: substitution
+            )
+        )
         for var i = 0; i < fixedParamCount; i++ {
             var argument = boundArguments[i]
             let parameter = function.Parameters[i]

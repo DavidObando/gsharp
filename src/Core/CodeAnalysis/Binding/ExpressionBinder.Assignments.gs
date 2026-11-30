@@ -81,7 +81,7 @@ internal partial class ExpressionBinder {
             // name is genuinely unresolved; a non-variable symbol already
             // reported its own diagnostic.
             if $scope.TryLookupSymbol(name) == nil {
-                Diagnostics.ReportUndefinedVariable(syntax.IdentifierToken.Location, name)
+                Diagnostics.ReportUndefinedVariable(syntax.IdentifierToken.Location, name, $scope, this.function)
             }
             return BindExpression(syntax.Expression)
         }
@@ -690,7 +690,11 @@ internal partial class ExpressionBinder {
                 if importedWrite != nil {
                     return importedWrite
                 }
-                Diagnostics.ReportUnableToFindMember(memberIdentifier.Location, propertyName)
+                Diagnostics.ReportUnableToFindMember(
+                    memberIdentifier.Location,
+                    propertyName,
+                    DiagnosticPayloads.ForMissingMember(propertyName, receiverType: receiverType)
+                )
                 let _ = BindExpression(valueSyntax)
                 return nil
             }
@@ -741,7 +745,11 @@ internal partial class ExpressionBinder {
             }
             instanceMember ??= SafeGetVisibleInstanceField(clrReceiverType, propertyName)
             if instanceMember == nil {
-                Diagnostics.ReportUnableToFindMember(memberIdentifier.Location, propertyName)
+                Diagnostics.ReportUnableToFindMember(
+                    memberIdentifier.Location,
+                    propertyName,
+                    DiagnosticPayloads.ForMissingMember(propertyName, receiverType: receiverType)
+                )
                 let _ = BindExpression(valueSyntax)
                 return nil
             }
@@ -905,11 +913,19 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
-            Diagnostics.ReportUnableToFindMember(memberIdentifier.Location, propertyName)
+            Diagnostics.ReportUnableToFindMember(
+                memberIdentifier.Location,
+                propertyName,
+                DiagnosticPayloads.ForMissingMember(propertyName, receiverType: receiverType)
+            )
             let _ = BindExpression(valueSyntax)
             return nil
         }
-        Diagnostics.ReportUnableToFindMember(memberIdentifier.Location, propertyName)
+        Diagnostics.ReportUnableToFindMember(
+            memberIdentifier.Location,
+            propertyName,
+            DiagnosticPayloads.ForMissingMember(propertyName, receiverType: receiverType)
+        )
         let _ = BindExpression(valueSyntax)
         return nil
     }
@@ -1022,7 +1038,11 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, fieldName)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                fieldName,
+                DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, userStruct)
+            )
             return BoundErrorExpression(nil)
         }
         // ADR-0089 / issue #1030: user-defined interface type → static field
@@ -1041,7 +1061,11 @@ internal partial class ExpressionBinder {
                 let staticConverted = conversions.BindConversion(syntax.Value.Location, staticValue, fieldType)
                 return BoundFieldAssignmentExpression(nil, staticField, userInterface, staticConverted, fieldType)
             }
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, fieldName)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                fieldName,
+                DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, userInterface)
+            )
             return BoundErrorExpression(nil)
         }
         // ADR-0156 Phase 2 (issue #3185): `name.Member = value` where `name`
@@ -1062,7 +1086,21 @@ internal partial class ExpressionBinder {
             // through the declaring type's name, as in C#.
             importedClass = WithFamilyAccess(importedClass)
             if !importedClass.TryLookupMember(syntax.FieldIdentifier.ValueText, ne: nil, out var staticMember) {
-                Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, syntax.FieldIdentifier.ValueText)
+                let importedReceiverType = importedClass.ConstructedReceiver ?? importedClass.SymbolicReceiver
+                Diagnostics.ReportUnableToFindMember(
+                    syntax.FieldIdentifier.Location,
+                    syntax.FieldIdentifier.ValueText,
+                    DiagnosticPayloads.ForMissingMember(
+                        syntax.FieldIdentifier.ValueText,
+                        syntax.Receiver.Span,
+                        importedReceiverType,
+                        clrReceiverType: if importedReceiverType == nil {
+                            importedClass.ClassType
+                        } else {
+                            default(Type?)
+                        }
+                    )
+                )
                 return BoundErrorExpression(nil)
             }
             if !TryGetWritableClrMember(
@@ -1239,7 +1277,11 @@ internal partial class ExpressionBinder {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)
                 }
-                Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, fieldName)
+                Diagnostics.ReportUnableToFindMember(
+                    syntax.FieldIdentifier.Location,
+                    fieldName,
+                    DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, assignmentReceiverType)
+                )
                 return BoundErrorExpression(nil)
             }
             if !TryGetWritableClrMember(
@@ -1352,7 +1394,15 @@ internal partial class ExpressionBinder {
             if importedWrite != nil {
                 return importedWrite
             }
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, syntax.FieldIdentifier.ValueText)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                syntax.FieldIdentifier.ValueText,
+                DiagnosticPayloads.ForMissingMember(
+                    syntax.FieldIdentifier.ValueText,
+                    syntax.Receiver.Span,
+                    ifaceVarType
+                )
+            )
             return BoundErrorExpression(nil)
         }
         // Issue #1235 (write side, follow-up to the read path in
@@ -1578,7 +1628,11 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, syntax.FieldIdentifier.ValueText)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                syntax.FieldIdentifier.ValueText,
+                DiagnosticPayloads.ForMissingMember(syntax.FieldIdentifier.ValueText, syntax.Receiver.Span, tpVarType)
+            )
             return BoundErrorExpression(nil)
         }
         if !(assignmentReceiverType is StructSymbol structSymbol) {
@@ -1751,7 +1805,15 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, syntax.FieldIdentifier.ValueText)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                syntax.FieldIdentifier.ValueText,
+                DiagnosticPayloads.ForMissingMember(
+                    syntax.FieldIdentifier.ValueText,
+                    syntax.Receiver.Span,
+                    structSymbol
+                )
+            )
             return BoundErrorExpression(nil)
         }
         field = Invariant.Required(field, "a resolved assignment field has a symbol", expression: "field")
@@ -2125,7 +2187,7 @@ internal partial class ExpressionBinder {
             // name is genuinely unresolved; a non-variable symbol already
             // reported its own diagnostic.
             if $scope.TryLookupSymbol(name) == nil {
-                Diagnostics.ReportUndefinedVariable(bareName.IdentifierToken.Location, name)
+                Diagnostics.ReportUndefinedVariable(bareName.IdentifierToken.Location, name, $scope, this.function)
             }
             return BindExpression(syntax.Value)
         }
@@ -3135,7 +3197,15 @@ internal partial class ExpressionBinder {
         readOnlyReportName string? = nil
     ) BoundExpression {
         if !TryGetTupleElementIndex(memberName, tupleType, out var index) {
-            Diagnostics.ReportUnableToFindMember(memberLocation, memberName)
+            Diagnostics.ReportUnableToFindMember(
+                memberLocation,
+                memberName,
+                DiagnosticPayloads.ForMissingMember(
+                    memberName,
+                    DiagnosticPayloads.ResolveReceiverSpan(nil, receiver.Syntax, nil, memberLocation.Text),
+                    tupleType
+                )
+            )
             let _ = BindExpression(valueSyntax)
             return BoundErrorExpression(nil)
         }
@@ -3198,7 +3268,20 @@ internal partial class ExpressionBinder {
             return BoundBlockExpression(syntax, prefix, savedAssignment)
         }
         if !TryGetTupleElementIndex(memberName, tupleType, out var index) {
-            Diagnostics.ReportUnableToFindMember(memberNameSyntax.Location, memberName)
+            Diagnostics.ReportUnableToFindMember(
+                memberNameSyntax.Location,
+                memberName,
+                DiagnosticPayloads.ForMissingMember(
+                    memberName,
+                    DiagnosticPayloads.ResolveReceiverSpan(
+                        memberNameSyntax,
+                        boundReceiver.Syntax,
+                        nil,
+                        memberNameSyntax.Location.Text
+                    ),
+                    tupleType
+                )
+            )
             let _ = BindExpression(syntax.Value)
             return BoundErrorExpression(nil)
         }
@@ -4228,7 +4311,7 @@ internal partial class ExpressionBinder {
                 submissionIndexWrite is {} resolvedSubmissionIndexWrite {
                 return resolvedSubmissionIndexWrite
             }
-            Diagnostics.ReportUndefinedVariable(syntax.TargetIdentifier.Location, name)
+            Diagnostics.ReportUndefinedVariable(syntax.TargetIdentifier.Location, name, $scope, this.function)
             return BoundErrorExpression(nil)
         }
         if syntax.Indices.Count > 1 || IsRectangularArrayType(variable.Type) {
@@ -4839,7 +4922,11 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, fieldName)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                fieldName,
+                DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, receiverType)
+            )
             return BoundErrorExpression(nil)
         }
         // Issue #1068: write a property declared on the static interface type
@@ -4907,7 +4994,11 @@ internal partial class ExpressionBinder {
             if importedWrite != nil {
                 return importedWrite
             }
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, fieldName)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                fieldName,
+                DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, ifaceSym)
+            )
             return BoundErrorExpression(nil)
         }
         if receiverType is TypeParameterSymbol tpReceiver {
@@ -5120,7 +5211,11 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, fieldName)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                fieldName,
+                DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, tpReceiver)
+            )
             return BoundErrorExpression(nil)
         }
         // CLR receiver → property/field write via reflection.
@@ -5145,7 +5240,11 @@ internal partial class ExpressionBinder {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)
                 }
-                Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, fieldName)
+                Diagnostics.ReportUnableToFindMember(
+                    syntax.FieldIdentifier.Location,
+                    fieldName,
+                    DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, receiverType)
+                )
                 return BoundErrorExpression(nil)
             }
             if !TryGetWritableClrMember(
@@ -5449,7 +5548,11 @@ internal partial class ExpressionBinder {
                 let propConverted = conversions.BindConversion(syntax.Value.Location, BindValue(prop.Type), prop.Type)
                 return BoundPropertyAssignmentExpression(nil, receiver: nil, propertyOwner, prop, propConverted)
             }
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, fieldName)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                fieldName,
+                DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, constructedStruct)
+            )
             return BoundErrorExpression(nil)
         }
         // User interface → static field write (per-construction storage).
@@ -5509,7 +5612,11 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
-            Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, fieldName)
+            Diagnostics.ReportUnableToFindMember(
+                syntax.FieldIdentifier.Location,
+                fieldName,
+                DiagnosticPayloads.ForMissingMember(fieldName, syntax.Receiver.Span, constructedInterface)
+            )
             return BoundErrorExpression(nil)
         }
         // Imported CLR generic → static field/property write via reflection on
@@ -5535,7 +5642,21 @@ internal partial class ExpressionBinder {
                 staticContainerType: constructedImported.SymbolicReceiver
             )
         }
-        Diagnostics.ReportUnableToFindMember(syntax.FieldIdentifier.Location, fieldName)
+        let importedTargetType = constructedImported?.ConstructedReceiver ?? constructedImported?.SymbolicReceiver
+        Diagnostics.ReportUnableToFindMember(
+            syntax.FieldIdentifier.Location,
+            fieldName,
+            DiagnosticPayloads.ForMissingMember(
+                fieldName,
+                syntax.Receiver.Span,
+                importedTargetType,
+                clrReceiverType: if importedTargetType == nil {
+                    constructedImported?.ClassType
+                } else {
+                    default(Type?)
+                }
+            )
+        )
         return BoundErrorExpression(nil)
     }
 
