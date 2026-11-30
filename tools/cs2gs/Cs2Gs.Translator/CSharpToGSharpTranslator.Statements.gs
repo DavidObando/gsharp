@@ -7050,10 +7050,12 @@ partial class CSharpToGSharpTranslator {
                     mappedResult = PromoteNestedPositions(mappedResult, nilArmResultType, sinkPositions, "")
                 }
                 let nullableResult GTypeReference? = MakeNullable(mappedResult)
-                if !(whenTrue is DefaultValueExpression) && IsNullLiteral(conditional.WhenTrue) {
+                if (projectedResultType != nil || sinkPositions.Count > 0 || !(whenTrue is DefaultValueExpression)) &&
+                    this.IsNullCompositeArm(conditional.WhenTrue) {
                     whenTrue = DefaultValueExpression(nullableResult)
                 }
-                if !(whenFalse is DefaultValueExpression) && IsNullLiteral(conditional.WhenFalse) {
+                if (projectedResultType != nil || sinkPositions.Count > 0 || !(whenFalse is DefaultValueExpression)) &&
+                    this.IsNullCompositeArm(conditional.WhenFalse) {
                     whenFalse = DefaultValueExpression(nullableResult)
                 }
             }

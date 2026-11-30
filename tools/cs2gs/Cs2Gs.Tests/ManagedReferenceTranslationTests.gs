@@ -1833,6 +1833,18 @@ public class Probe {
         var selected = flag ? WrapInterface(source) : null;
         return selected == null ? 7 : selected.Value;
     }
+
+    public static int RunTypedDefault(bool flag) {
+        var source = new ManagedRef<int>[1];
+        var selected = flag ? WrapInterface(source) : default(IProducer<ManagedRef<int>[][]>);
+        return selected == null ? 7 : selected.Value;
+    }
+
+    public static int RunTypedDefaultTrue(bool flag) {
+        var source = new ManagedRef<int>[1];
+        var selected = flag ? default(IProducer<ManagedRef<int>[][]>) : WrapInterface(source);
+        return selected == null ? 7 : selected.Value;
+    }
 }`
         let references = List[MetadataReference](
             CSharpProjectLoader.RuntimeReferences()
@@ -1847,20 +1859,32 @@ public class Probe {
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
         Assert.Empty(context.Diagnostics)
         Assert.Contains("default(IProducer[[][]managed[int32]?]?)", text, StringComparison.Ordinal)
-        let resultTrue = EmittedOracle.Evaluate(
-            text + "\nProbe.Run(true)",
-            []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
-        )
+        Assert.DoesNotContain("default(IProducer[[][]managed[int32]])", text, StringComparison.Ordinal)
+        let evalRefs = []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
+        let resultTrue = EmittedOracle.Evaluate(text + "\nProbe.Run(true)", evalRefs)
         Assert.Empty(resultTrue.Diagnostics)
         Assert.Null(resultTrue.UnhandledException)
         Assert.Equal(42, resultTrue.Value)
-        let resultFalse = EmittedOracle.Evaluate(
-            text + "\nProbe.Run(false)",
-            []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
-        )
+        let resultFalse = EmittedOracle.Evaluate(text + "\nProbe.Run(false)", evalRefs)
         Assert.Empty(resultFalse.Diagnostics)
         Assert.Null(resultFalse.UnhandledException)
         Assert.Equal(7, resultFalse.Value)
+        let typedDefaultTrue = EmittedOracle.Evaluate(text + "\nProbe.RunTypedDefault(true)", evalRefs)
+        Assert.Empty(typedDefaultTrue.Diagnostics)
+        Assert.Null(typedDefaultTrue.UnhandledException)
+        Assert.Equal(42, typedDefaultTrue.Value)
+        let typedDefaultFalse = EmittedOracle.Evaluate(text + "\nProbe.RunTypedDefault(false)", evalRefs)
+        Assert.Empty(typedDefaultFalse.Diagnostics)
+        Assert.Null(typedDefaultFalse.UnhandledException)
+        Assert.Equal(7, typedDefaultFalse.Value)
+        let typedDefaultTrueArmTrue = EmittedOracle.Evaluate(text + "\nProbe.RunTypedDefaultTrue(true)", evalRefs)
+        Assert.Empty(typedDefaultTrueArmTrue.Diagnostics)
+        Assert.Null(typedDefaultTrueArmTrue.UnhandledException)
+        Assert.Equal(7, typedDefaultTrueArmTrue.Value)
+        let typedDefaultTrueArmFalse = EmittedOracle.Evaluate(text + "\nProbe.RunTypedDefaultTrue(false)", evalRefs)
+        Assert.Empty(typedDefaultTrueArmFalse.Diagnostics)
+        Assert.Null(typedDefaultTrueArmFalse.UnhandledException)
+        Assert.Equal(42, typedDefaultTrueArmFalse.Value)
     }
 
     @Fact
