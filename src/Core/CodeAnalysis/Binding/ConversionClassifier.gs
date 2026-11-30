@@ -4320,15 +4320,57 @@ internal class ConversionClassifier {
             !rejectsImportedParameter {
             return false
         }
-        Diagnostics.ReportWrongArgumentType(
-            location,
-            parameter.Name ?? "arg${parameter.Position}",
-            targetType,
-            argument.Type
+        let activeContext = Diagnostics.TryGetActiveCallDiagnosticContext(location)
+        let matchingActiveContext = if activeContext is {} active &&
+            active.CalleeMethod is {} activeMethod &&
+            parameter.Member is MethodBase targetMethod &&
+            AreSameClrMethodTarget(activeMethod, targetMethod) {
+            activeContext
+        } else {
+            default(DiagnosticBag.CallDiagnosticContext?)
+        }
+        let effectiveContext = matchingActiveContext ??
+            (
+            if parameter.Member is MethodBase clrMethod {
+                DiagnosticBag.CallDiagnosticContext(
+                    callText: location.Text,
+                    callSpan: location.Span,
+                    calleeName: if clrMethod.IsConstructor {
+                        clrMethod.DeclaringType?.Name ?? "init"
+                    } else {
+                        clrMethod.Name
+                    },
+                    calleeMethod: clrMethod
+                )
+            } else {
+                default(DiagnosticBag.CallDiagnosticContext?)
+            }
         )
+        if effectiveContext is {} ctx {
+            Diagnostics.ReportWrongArgumentType(
+                location,
+                parameter.Name ?? "arg${parameter.Position}",
+                targetType,
+                argument.Type,
+                ctx
+            )
+        } else {
+            Diagnostics.ReportWrongArgumentType(
+                location,
+                parameter.Name ?? "arg${parameter.Position}",
+                targetType,
+                argument.Type
+            )
+        }
         rebound = BoundErrorExpression(argument.Syntax)
         return true
     }
+
+    private func AreSameClrMethodTarget(left MethodBase, right MethodBase) bool -> object.ReferenceEquals(
+        left,
+        right
+    ) ||
+        (object.ReferenceEquals(left.Module, right.Module) && left.MetadataToken == right.MetadataToken)
 
     // ----- Private helpers (kept here because they are only used by methods in this class) -----
     /// ADR-0186 §4: materialises the coercion check for a

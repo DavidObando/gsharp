@@ -8460,6 +8460,23 @@ type static class GSharp.Core.CodeAnalysis.Binding.IteratorDetection : System.Ob
   method public static Boolean ContainsYield(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode body)
 type static class GSharp.Core.CodeAnalysis.ConditionalSymbols : System.Object
   method public static Boolean IsValidName(String name)
+type static class GSharp.Core.CodeAnalysis.DiagnosticPropertyKeys : System.Object
+  field public const String ActualType = "ActualType"
+  field public const String CalleeDisplay = "CalleeDisplay"
+  field public const String CalleeName = "CalleeName"
+  field public const String CalleeSymbolId = "CalleeSymbolId"
+  field public const String CandidateOverloads = "CandidateOverloads"
+  field public const String EnclosingScope = "EnclosingScope"
+  field public const String EnclosingScopeId = "EnclosingScopeId"
+  field public const String ExpectedType = "ExpectedType"
+  field public const String LookupPosition = "LookupPosition"
+  field public const String MissingName = "MissingName"
+  field public const String ParameterName = "ParameterName"
+  field public const String ReceiverSpanLength = "ReceiverSpanLength"
+  field public const String ReceiverSpanStart = "ReceiverSpanStart"
+  field public const String ReceiverType = "ReceiverType"
+  field public const String ReceiverTypeId = "ReceiverTypeId"
+  field public const String ScopeKind = "ScopeKind"
 type static class GSharp.Core.CodeAnalysis.Diagnostics.DiagnosticLogPaths : System.Object
   method public static String GetDefaultFilePath(String fileName)
 type static class GSharp.Core.CodeAnalysis.Documentation.DocumentationIdProvider : System.Object

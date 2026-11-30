@@ -566,6 +566,14 @@ internal partial class OverloadResolver {
         out argumentRefKinds ImmutableArray[RefKind],
         callableParameterNames ImmutableArray[string] = default(ImmutableArray[string])
     ) bool {
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: syntax.Location.Text,
+                callSpan: syntax.Location.Span,
+                calleeName: calleeName,
+                calleeType: delegateType
+            )
+        )
         convertedArgs = default(ImmutableArray[BoundExpression])
         argumentRefKinds = default(ImmutableArray[RefKind])
         let rawParameters = delegateType.Parameters
@@ -1665,6 +1673,17 @@ internal partial class OverloadResolver {
                 }
             }
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: ce.Location.Text,
+                callSpan: ce.Location.Span,
+                calleeName: extension.Name,
+                calleeFunction: extension,
+                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                receiverType: receiver.Type,
+                sourceTypeSubstitution: substitution
+            )
+        )
         // Match ordinary calls before converting physical parameter slots. The receiver stays outside the packed argument vector.
         if isVariadic {
             let variadicParameter = extension.Parameters[extension.Parameters.Length - 1]
@@ -2171,6 +2190,17 @@ internal partial class OverloadResolver {
                 }
             }
         }
+        using let _ = Diagnostics.PushCallDiagnosticContext(
+            DiagnosticBag.CallDiagnosticContext(
+                callText: ce.Location.Text,
+                callSpan: ce.Location.Span,
+                calleeName: method.Name,
+                calleeFunction: method,
+                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                receiverType: receiver.Type,
+                sourceTypeSubstitution: substitution
+            )
+        )
         // ADR-0101 follow-up / issue #812: pack or pass-through trailing
         // variadic arguments before per-position conversion. Mirrors the
         // top-level call path: a single trailing argument whose substituted
