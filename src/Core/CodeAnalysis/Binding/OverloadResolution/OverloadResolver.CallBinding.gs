@@ -1046,6 +1046,13 @@ internal partial class OverloadResolver {
             IsConstructibleSourceType(classType, syntax.Arguments.Count) {
             return BindConstructorCallExpression(syntax, classType)
         }
+        // Reject invalid type arguments on non-constructible type calls (#6278, #6284).
+        if !hasNonConstructorCallable &&
+            syntax.TypeArgumentList != nil &&
+            conversionType is TypeSymbol nonConstructibleType &&
+            TryConstructConversionTarget(syntax, nonConstructibleType) == nil {
+            return BoundErrorExpression(syntax)
+        }
         // Issue #988: `T()` constructs the type parameter `T` when the enclosing
         // generic declares an `init()` default-constructor constraint (`[T init()]`).
         // Lowered to a reified `Activator.CreateInstance<T>()` (ADR-0087). A
@@ -3474,7 +3481,17 @@ internal partial class OverloadResolver {
         } else if type is DelegateTypeSymbol{IsGenericDefinition: true} genericDelegate {
             typeParameters = genericDelegate.TypeParameters
         } else {
-            return type
+            // Non-generic enum, delegate, interface, struct, or closed alias cannot take type arguments (#6278, #6284).
+            for argument in typeArgumentList.Arguments {
+                let _ = bindTypeClause(argument)
+            }
+            Diagnostics.ReportWrongTypeArgumentCount(
+                typeArgumentList.Location,
+                syntax.Identifier.ValueText,
+                GetGenericArityOfConstructedName(syntax, type, typeArgumentList.Arguments.Count),
+                typeArgumentList.Arguments.Count
+            )
+            return nil
         }
         if typeArgumentList.Arguments.Count != typeParameters.Length {
             Diagnostics.ReportWrongTypeArgumentCount(

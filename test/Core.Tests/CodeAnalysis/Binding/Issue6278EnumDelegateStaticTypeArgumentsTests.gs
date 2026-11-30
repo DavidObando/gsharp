@@ -1,0 +1,376 @@
+// <copyright file="Issue6278EnumDelegateStaticTypeArgumentsTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Binding
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Linq
+import Xunit
+
+/// Issues #6278, #6284, #6279, and #6281:
+/// - Type arguments on enum conversions (#6278) and named delegate constructions (#6284) report
+///   GS0643 (or GS0148 when a reachable generic namesake exists), not silent acceptance.
+/// - Type arguments on a non-generic static-member receiver (#6279) report GS0149 (matching type
+///   positions per #6281), or GS0148 when the receiver is generic or has a generic namesake,
+///   instead of cascading GS0125 errors.
+open class Issue6278EnumDelegateStaticTypeArgumentsTests {
+    @Theory
+    @InlineData("let c = Color[int32](0)", "[int32]", "Color")
+    @InlineData("let c = Color[int32, string](0)", "[int32, string]", "Color")
+    @InlineData("let c = Color[int32]()", "[int32]", "Color")
+    @InlineData("let c = ColorAlias[int32](0)", "[int32]", "ColorAlias")
+    @InlineData("let c = DayOfWeek[int32](0)", "[int32]", "DayOfWeek")
+    @InlineData("let c = System.DayOfWeek[int32](0)", "[int32]", "DayOfWeek")
+    @InlineData("let a = D[int32](Id)", "[int32]", "D")
+    @InlineData("let b = D[int32, int32, int32](Id)", "[int32, int32, int32]", "D")
+    @InlineData("let a = D[int32]()", "[int32]", "D")
+    @InlineData("let a = DAlias[int32](Id)", "[int32]", "DAlias")
+    @InlineData("let a = ClosedDel[int32](Id)", "[int32]", "ClosedDel")
+    @InlineData("let a = DelOpAlias[int32, int32](Id)", "[int32, int32]", "DelOpAlias")
+    @InlineData(
+        "let a = UnhandledExceptionEventHandler[int32](OnUnhandled)",
+        "[int32]",
+        "UnhandledExceptionEventHandler"
+    )
+    @InlineData(
+        "let a = System.UnhandledExceptionEventHandler[int32](OnUnhandled)",
+        "[int32]",
+        "UnhandledExceptionEventHandler"
+    )
+    func TypeArgumentsOnNonGenericEnumOrDelegate_ReportGS0643(statement string, span string, name string) {
+        AssertSingleError(
+            statement,
+            "GS0643",
+            span,
+            "'" + name + "' is not generic and cannot be used with type arguments."
+        )
+    }
+
+    @Theory
+    @InlineData("let a = DelOp[int32, int32](Id)", "[int32, int32]", "DelOp", int32(1))
+    @InlineData("let a = DelOp[int32, int32]()", "[int32, int32]", "DelOp", int32(1))
+    @InlineData("let c = EnumOp[int32, int32](0)", "[int32, int32]", "EnumOp", int32(1))
+    @InlineData("let a = EventHandler[int32, int32, int32](OnEvent)", "[int32, int32, int32]", "EventHandler", int32(1))
+    @InlineData(
+        "let a = System.EventHandler[int32, int32, int32](OnEvent)",
+        "[int32, int32, int32]",
+        "EventHandler",
+        int32(1)
+    )
+    func TypeArgumentsOnEnumOrDelegateWithGenericNamesake_ReportGS0148(
+        statement string,
+        span string,
+        name string,
+        expectedCount int32
+    ) {
+        AssertSingleError(statement, "GS0148", span, WrongCountMessage(name, expectedCount, span))
+    }
+
+    @Theory
+    @InlineData("let c = Color[Nope](0)", "Color")
+    @InlineData("let a = D[Nope](Id)", "D")
+    func UnresolvedTypeArgumentOnNonGenericEnumOrDelegate_ReportsGS0113AndGS0643(statement string, name string) {
+        let source = Declarations + "\nfunc F(arr[]int32) {\n    " + statement + "\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6278.gs"))
+        let errors = Compilation(tree)
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.Equal("GS0113", errors[0].Id)
+        Assert.Equal("Nope", source.Substring(errors[0].Location.Span.Start, errors[0].Location.Span.Length))
+        Assert.Equal("GS0643", errors[1].Id)
+        Assert.Equal("[Nope]", source.Substring(errors[1].Location.Span.Start, errors[1].Location.Span.Length))
+        Assert.Equal("'" + name + "' is not generic and cannot be used with type arguments.", errors[1].Message)
+    }
+
+    @Theory
+    @InlineData(
+        "let c = Q.Color[int32](0)",
+        "[int32]",
+        "GS0643",
+        "'Color' is not generic and cannot be used with type arguments."
+    )
+    @InlineData(
+        "let a = Q.D[int32](Id)",
+        "[int32]",
+        "GS0643",
+        "'D' is not generic and cannot be used with type arguments."
+    )
+    @InlineData(
+        "let a = Q.DelOp[int32, int32](Id)",
+        "[int32, int32]",
+        "GS0148",
+        "Generic function 'DelOp' requires 1 type arguments but was given 2."
+    )
+    @InlineData("let x = Q.Plain[int32].Make()", "Plain", "GS0149", "Type 'Plain' is not generic.")
+    @InlineData(
+        "let x = Q.Box[int32, int32].Make()",
+        "[int32, int32]",
+        "GS0148",
+        "Generic function 'Box' requires 1 type arguments but was given 2."
+    )
+    @InlineData(
+        "let x = Q.Op[int32, int32].Make()",
+        "[int32, int32]",
+        "GS0148",
+        "Generic function 'Op' requires 1 type arguments but was given 2."
+    )
+    func QualifiedPackageEnumDelegateAndStaticReceivers_ReportExpectedDiagnostic(
+        statement string,
+        span string,
+        id string,
+        message string
+    ) {
+        let source = "package R\n\nfunc Id(x int32) int32 -> x\n\nfunc F() {\n    " + statement + "\n}\n"
+        let libTree = SyntaxTree.Parse(SourceText.From(PackageQLibrary, "q.gs"))
+        let tree = SyntaxTree.Parse(SourceText.From(source, "r.gs"))
+        let error = Assert.Single(
+            Compilation(libTree, tree).GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+        )
+        Assert.Equal(id, error.Id)
+        Assert.Equal("r.gs", error.Location.FileName)
+        Assert.Equal(span, source.Substring(error.Location.Span.Start, error.Location.Span.Length))
+        Assert.Equal(message, error.Message)
+    }
+
+    @Theory
+    @InlineData("let x = Plain[int32].Make()", "Plain")
+    @InlineData("let x = Plain[int32?].Make()", "Plain")
+    @InlineData("let x = Plain[int32, string].Make()", "Plain")
+    @InlineData("Plain[int32].Field = 1", "Plain")
+    @InlineData("Plain[int32].Field += 1", "Plain")
+    @InlineData("let x = Color[int32].Red", "Color")
+    @InlineData("let x = String[int32].IsNullOrEmpty(\"a\")", "String")
+    @InlineData("let x = System.String[int32].IsNullOrEmpty(\"a\")", "String")
+    @InlineData("let x = int32[int32].MaxValue", "int32")
+    @InlineData("let x = OpAlias[int32].Make()", "OpAlias")
+    @InlineData("let x = ClosedBox[int32].Make()", "ClosedBox")
+    @InlineData("let x = Host.Inner[int32].Make()", "Inner")
+    @InlineData("let x = Host.Kind[int32].First", "Kind")
+    func TypeArgumentsOnNonGenericStaticReceiver_ReportGS0149(statement string, span string) {
+        AssertSingleError(statement, "GS0149", span, "Type '" + span + "' is not generic.")
+    }
+
+    @Theory
+    @InlineData("let x = Box[int32, int32].Make()", "[int32, int32]", "Box", int32(1))
+    @InlineData("let x = Pair[int32].Make()", "[int32]", "Pair", int32(2))
+    @InlineData("let x = Op[int32, int32].Make()", "[int32, int32]", "Op", int32(1))
+    @InlineData("let x = Task[int32, int32].CompletedTask", "[int32, int32]", "Task", int32(1))
+    @InlineData("let x = System.Threading.Tasks.Task[int32, int32].CompletedTask", "[int32, int32]", "Task", int32(1))
+    @InlineData("let x = List[int32, string].Equals(nil, nil)", "[int32, string]", "List", int32(1))
+    @InlineData(
+        "let x = System.Collections.Generic.List[int32, string].Equals(nil, nil)",
+        "[int32, string]",
+        "List",
+        int32(1)
+    )
+    @InlineData("let x = Host.Twin[int32, int32].Make()", "[int32, int32]", "Twin", int32(1))
+    func WrongTypeArgumentCountOnGenericStaticReceiver_ReportsGS0148(
+        statement string,
+        span string,
+        name string,
+        expectedCount int32
+    ) {
+        AssertSingleError(statement, "GS0148", span, WrongCountMessage(name, expectedCount, span))
+    }
+
+    @Fact
+    func ValidGenericDelegatesStaticReceiversAndIndexing_StillCompile() {
+        let source = Declarations + `
+func Valid(arr[]int32) {
+    let a = DelOp(Id)
+    let b = DelOp[int32](Id)
+    let c = Box[int32].Make()
+    let d = Box[int32?].Make()
+    let e = Pair[int32, string].Make()
+    let f = arr[0].ToString()
+    let Plain = []int32{1, 2}
+    let g = Plain[0].ToString()
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "valid.gs"))
+        let errors = Compilation(tree)
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func ValidQualifiedPackageDelegatesAndGenericStaticReceivers_StillCompile() {
+        let source = `package R
+
+func Id(x int32) int32 -> x
+
+func Valid() {
+    let a = Q.D(Id)
+    let b = Q.DelOp[int32](Id)
+    let c = Q.Box[int32].Make()
+}
+`
+        let libTree = SyntaxTree.Parse(SourceText.From(PackageQLibrary, "q.gs"))
+        let tree = SyntaxTree.Parse(SourceText.From(source, "r.gs"))
+        let errors = Compilation(libTree, tree)
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func UnknownNameWithBracketsBeforeMemberAccess_DoesNotReportGS0149() {
+        let source = Declarations + "\nfunc F(arr[]int32) {\n    let x = Unknown[int32].Make()\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "unknown.gs"))
+        let errors = Compilation(tree)
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.NotEmpty(errors)
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0149" || d.Id == "GS0643")
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == "GS0125")
+    }
+
+    shared {
+        private func WrongCountMessage(name string, expectedCount int32, span string) string {
+            let givenCount = span.Split(',').Length
+            return "Generic function '" + name + "' requires " + expectedCount.ToString() +
+                " type arguments but was given " +
+                givenCount.ToString() + "."
+        }
+
+        private func AssertSingleError(statement string, id string, span string, message string) {
+            let source = Declarations + "\nfunc F(arr[]int32) {\n    " + statement + "\n}\n"
+            let tree = SyntaxTree.Parse(SourceText.From(source, "issue6278.gs"))
+            let error = Assert.Single(
+                Compilation(tree).GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            )
+            Assert.Equal(id, error.Id)
+            Assert.Equal(
+                source.IndexOf(statement, StringComparison.Ordinal) + statement.IndexOf(span, StringComparison.Ordinal),
+                error.Location.Span.Start
+            )
+            Assert.Equal(span, source.Substring(error.Location.Span.Start, error.Location.Span.Length))
+            Assert.Equal(message, error.Message)
+        }
+
+        private let PackageQLibrary string = `package Q
+
+enum Color { Red, Green }
+
+delegate D(x int32) int32;
+delegate DelOp(x int32) int32;
+delegate DelOp[T](x T) T;
+
+class Plain {
+    shared {
+        func Make() int32 -> 1
+    }
+}
+
+class Box[T] {
+    shared {
+        func Make() int32 -> 1
+    }
+}
+
+class Op {
+    shared {
+        func Make() int32 -> 1
+    }
+}
+
+class Op[T] {
+    shared {
+        func Make() int32 -> 1
+    }
+}
+`
+
+        private let Declarations string = `package P
+
+import System
+import System.Collections.Generic
+import System.Threading.Tasks
+
+enum Color { Red, Green }
+type ColorAlias = Color
+
+enum EnumOp { First }
+class EnumOp[T] {
+    init() {}
+}
+
+delegate D(x int32) int32;
+type DAlias = D
+
+delegate DelOp(x int32) int32;
+delegate DelOp[T](x T) T;
+type DelOpAlias = DelOp
+type ClosedDel = DelOp[int32]
+
+func Id(x int32) int32 -> x
+func OnEvent(sender object?, e EventArgs) {}
+func OnUnhandled(sender object, e UnhandledExceptionEventArgs) {}
+
+class Plain {
+    shared {
+        var Field int32 = 0
+        func Make() int32 -> 1
+    }
+}
+
+class Box[T] {
+    shared {
+        func Make() int32 -> 1
+    }
+}
+
+type ClosedBox = Box[int32]
+
+class Pair[A, B] {
+    shared {
+        func Make() int32 -> 1
+    }
+}
+
+class Op {
+    shared {
+        func Make() int32 -> 1
+    }
+}
+
+class Op[T] {
+    shared {
+        func Make() int32 -> 1
+    }
+}
+
+type OpAlias = Op
+
+class Host {
+    enum Kind { First }
+    class Inner {
+        shared {
+            func Make() int32 -> 1
+        }
+    }
+    class Twin {
+        shared {
+            func Make() int32 -> 1
+        }
+    }
+    class Twin[T] {
+        shared {
+            func Make() int32 -> 1
+        }
+    }
+}
+`
+    }
+}

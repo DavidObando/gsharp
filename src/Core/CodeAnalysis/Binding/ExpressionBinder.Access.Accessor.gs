@@ -37,6 +37,9 @@ internal partial class ExpressionBinder {
         }
         var missingQualifiedType SyntaxToken? = nil
         var invalidQualifiedGenericType SyntaxToken? = nil
+        var invalidQualifiedGenericExpectedArity = 0
+        var invalidQualifiedGenericActualArity = 0
+        var invalidQualifiedGenericArgsLocation TextLocation? = nil
         var invalidQualifiedTypeArgument ExpressionSyntax? = nil
         var resolvedPrefix string? = nil
         var resolvedPrefixIsPackage = false
@@ -83,6 +86,9 @@ internal partial class ExpressionBinder {
                 out resolvedPrefixIsPackage,
                 out qualifiedClrFailureHandled,
                 out invalidQualifiedGenericType,
+                out invalidQualifiedGenericExpectedArity,
+                out invalidQualifiedGenericActualArity,
+                out invalidQualifiedGenericArgsLocation,
                 out invalidQualifiedTypeArgument
             ) {
                 return BindAccessorStep(nil, qualifiedClrType, qualifiedClrMember)
@@ -607,10 +613,19 @@ internal partial class ExpressionBinder {
                     return BoundErrorExpression(syntax)
                 }
                 if invalidQualifiedGenericType != nil {
-                    Diagnostics.ReportTypeNotGeneric(
-                        invalidQualifiedGenericType.Location,
-                        invalidQualifiedGenericType.ValueText
-                    )
+                    if invalidQualifiedGenericExpectedArity > 0 {
+                        Diagnostics.ReportWrongTypeArgumentCount(
+                            invalidQualifiedGenericArgsLocation ?? invalidQualifiedGenericType.Location,
+                            invalidQualifiedGenericType.ValueText,
+                            invalidQualifiedGenericExpectedArity,
+                            invalidQualifiedGenericActualArity
+                        )
+                    } else {
+                        Diagnostics.ReportTypeNotGeneric(
+                            invalidQualifiedGenericType.Location,
+                            invalidQualifiedGenericType.ValueText
+                        )
+                    }
                     return BoundErrorExpression(syntax)
                 }
                 if missingQualifiedType != nil && resolvedPrefix != nil {
@@ -1655,6 +1670,9 @@ internal partial class ExpressionBinder {
         out resolvedPrefixIsPackage bool,
         out failureHandled bool,
         out invalidGenericType SyntaxToken?,
+        out invalidGenericExpectedArity int32,
+        out invalidGenericActualArity int32,
+        out invalidGenericArgsLocation TextLocation?,
         out invalidTypeArgument ExpressionSyntax?
     ) bool -> TryWalkQualifiedClrTypePath(
         leftName.IdentifierToken.ValueText,
@@ -1665,6 +1683,9 @@ internal partial class ExpressionBinder {
         out resolvedPrefixIsPackage,
         out failureHandled,
         out invalidGenericType,
+        out invalidGenericExpectedArity,
+        out invalidGenericActualArity,
+        out invalidGenericArgsLocation,
         out invalidTypeArgument
     )
 
@@ -1689,6 +1710,9 @@ internal partial class ExpressionBinder {
         out _,
         out _,
         out _,
+        out _,
+        out _,
+        out _,
         out _
     )
 
@@ -1701,6 +1725,9 @@ internal partial class ExpressionBinder {
         out resolvedPrefixIsPackage bool,
         out failureHandled bool,
         out invalidGenericType SyntaxToken?,
+        out invalidGenericExpectedArity int32,
+        out invalidGenericActualArity int32,
+        out invalidGenericArgsLocation TextLocation?,
         out invalidTypeArgument ExpressionSyntax?
     ) bool {
         importedClass = nil
@@ -1709,6 +1736,9 @@ internal partial class ExpressionBinder {
         resolvedPrefixIsPackage = false
         failureHandled = false
         invalidGenericType = nil
+        invalidGenericExpectedArity = 0
+        invalidGenericActualArity = 0
+        invalidGenericArgsLocation = nil
         invalidTypeArgument = nil
         var currentPath = startPath
         var currentRight = rightPart
@@ -1786,6 +1816,18 @@ internal partial class ExpressionBinder {
                         invalidGenericType = genericIdentifier
                     }
                     return false
+                }
+                for var otherArity = 1; otherArity <= 16; otherArity++ {
+                    if otherArity != genericArity && $scope.TryResolveType(
+                        currentPath + "." + genericIdentifier.ValueText + "`" + otherArity.ToString(),
+                        out _
+                    ) {
+                        invalidGenericType = genericIdentifier
+                        invalidGenericExpectedArity = otherArity
+                        invalidGenericActualArity = genericArity
+                        invalidGenericArgsLocation = GetTypeReceiverTypeArgumentsLocation(genericSegment.LeftPart)
+                        return false
+                    }
                 }
                 if $scope.TryResolveType(currentPath + "." + genericIdentifier.ValueText, out _) ||
                     $scope.TryLookupSourceTypeInPackage(
@@ -2552,6 +2594,47 @@ internal partial class ExpressionBinder {
                     nested = inheritedNested
                     enclosingArgs = FlattenConstructedEnclosingArguments(inheritedOwner)
                 } else {
+                    if !segments[i].Args.IsDefaultOrEmpty &&
+                        !HasUserTypeStaticMember(container, segments[i].Name, isCall: false) {
+                        var fallbackNested TypeSymbol? = nil
+                        if !$scope.TryLookupNestedTypeAlias(
+                            lookupContainer,
+                            segments[i].Name,
+                            -1,
+                            out fallbackNested
+                        ) &&
+                            container is StructSymbol fallbackContainerStruct {
+                            let _ = $scope.TryLookupNestedTypeAliasIncludingInherited(
+                                fallbackContainerStruct,
+                                segments[i].Name,
+                                -1,
+                                out fallbackNested,
+                                out _
+                            )
+                        }
+                        if fallbackNested != nil {
+                            let openArity = GetOpenGenericArity(fallbackNested)
+                            let expectedArity = if openArity > 0 && openArity != arity {
+                                openArity
+                            } else {
+                                $scope.GetSameNamedGenericTypeArity(fallbackNested, segments[i].Name, arity)
+                            }
+                            if expectedArity == 0 {
+                                Diagnostics.ReportTypeNotGeneric(
+                                    GetTypeReceiverIdentifierLocation(segments[i].Syntax),
+                                    segments[i].Name
+                                )
+                            } else {
+                                Diagnostics.ReportWrongTypeArgumentCount(
+                                    GetTypeReceiverTypeArgumentsLocation(segments[i].Syntax),
+                                    segments[i].Name,
+                                    expectedArity,
+                                    arity
+                                )
+                            }
+                            failureHandled = true
+                        }
+                    }
                     return false
                 }
             }
@@ -2916,7 +2999,9 @@ internal partial class ExpressionBinder {
         out constructedStruct,
         out constructedInterface,
         out constructedImported,
-        out _
+        out _,
+        resolvedType: nil,
+        reportInvalidTypeArguments: false
     )
 
     /// Issue #4051: the [`failureHandled`](paramref) overload of the
@@ -2932,6 +3017,7 @@ internal partial class ExpressionBinder {
     /// @param constructedImported The constructed imported CLR generic type on success.
     /// @param failureHandled Whether a `false` result already reported its reason.
     /// @param resolvedType The exact qualified source definition, or null for ordinary lookup.
+    /// @param reportInvalidTypeArguments Whether to report GS0149 or GS0148 for non-matching type receivers.
     /// @returns Whether a constructed generic type receiver was resolved.
     private func TryResolveConstructedGenericTypeReceiver(
         index IndexExpressionSyntax,
@@ -2939,7 +3025,8 @@ internal partial class ExpressionBinder {
         out constructedInterface InterfaceSymbol?,
         out constructedImported ImportedClassSymbol?,
         out failureHandled bool,
-        resolvedType TypeSymbol? = nil
+        resolvedType TypeSymbol? = nil,
+        reportInvalidTypeArguments bool = true
     ) bool {
         constructedStruct = nil
         constructedInterface = nil
@@ -3074,6 +3161,20 @@ internal partial class ExpressionBinder {
             return false
         }
         if !userGenericDef && !clrGenericDef {
+            if reportInvalidTypeArguments {
+                if typeNameAmbiguous {
+                    Diagnostics.ReportAmbiguousSourceType(targetName.IdentifierToken.Location, name)
+                    failureHandled = true
+                } else {
+                    let _ = TryReportInvalidTypeReceiverTypeArguments(
+                        index,
+                        targetName.IdentifierToken,
+                        arity,
+                        resolvedType,
+                        out failureHandled
+                    )
+                }
+            }
             return false
         }
         failureHandled = resolvedType != nil
@@ -3144,7 +3245,9 @@ internal partial class ExpressionBinder {
         out constructedStruct,
         out constructedInterface,
         out constructedImported,
-        out _
+        out _,
+        resolvedType: nil,
+        reportInvalidTypeArguments: false
     )
 
     /// Issue #4051: the [`failureHandled`](paramref) overload of the
@@ -3155,6 +3258,7 @@ internal partial class ExpressionBinder {
     /// @param constructedImported The constructed imported CLR generic type on success.
     /// @param failureHandled Whether a `false` result already reported its reason.
     /// @param resolvedType The exact qualified source definition, or null for ordinary lookup.
+    /// @param reportInvalidTypeArguments Whether to report GS0149 or GS0148 for non-matching type receivers.
     /// @returns Whether a constructed generic type receiver was resolved.
     private func TryResolveConstructedGenericTypeReceiver(
         generic GenericNameExpressionSyntax,
@@ -3162,7 +3266,8 @@ internal partial class ExpressionBinder {
         out constructedInterface InterfaceSymbol?,
         out constructedImported ImportedClassSymbol?,
         out failureHandled bool,
-        resolvedType TypeSymbol? = nil
+        resolvedType TypeSymbol? = nil,
+        reportInvalidTypeArguments bool = true
     ) bool {
         constructedStruct = nil
         constructedInterface = nil
@@ -3310,6 +3415,20 @@ internal partial class ExpressionBinder {
             return false
         }
         if !userGenericDef && !clrGenericDef {
+            if reportInvalidTypeArguments {
+                if typeNameAmbiguous {
+                    Diagnostics.ReportAmbiguousSourceType(generic.Identifier.Location, name)
+                    failureHandled = true
+                } else {
+                    let _ = TryReportInvalidTypeReceiverTypeArguments(
+                        generic,
+                        generic.Identifier,
+                        arity,
+                        resolvedType,
+                        out failureHandled
+                    )
+                }
+            }
             return false
         }
         failureHandled = resolvedType != nil
@@ -3371,6 +3490,140 @@ internal partial class ExpressionBinder {
         getCurrentFunction(),
         importedType
     )
+
+    /// Reports GS0149 or GS0148 when a static-member receiver supplies invalid type arguments (#6279, #6281).
+    /// Returns false without diagnostics when the receiver names a value or an unknown identifier.
+    /// @param receiverSyntax The receiver syntax carrying the bracketed type arguments.
+    /// @param identifier The type name token.
+    /// @param arity The supplied type-argument count.
+    /// @param resolvedType The exact qualified source type, or null for an unqualified name.
+    /// @param failureHandled Whether this method reported a diagnostic.
+    /// @returns Whether this method reported a diagnostic.
+    private func TryReportInvalidTypeReceiverTypeArguments(
+        receiverSyntax ExpressionSyntax,
+        identifier SyntaxToken,
+        arity int32,
+        resolvedType TypeSymbol?,
+        out failureHandled bool
+    ) bool {
+        failureHandled = false
+        let name = identifier.ValueText
+        var expectedArity = 0
+        if resolvedType != nil {
+            let openArity = GetOpenGenericArity(resolvedType)
+            expectedArity = if openArity > 0 && openArity != arity {
+                openArity
+            } else {
+                $scope.GetSameNamedGenericTypeArity(resolvedType, name, arity)
+            }
+        } else {
+            if IsNonLocalValueReceiverName(name) {
+                return false
+            }
+            let isTypeParameter = binderCtx.CurrentTypeParameters != nil &&
+                binderCtx.CurrentTypeParameters!!.ContainsKey(name)
+            if !isTypeParameter {
+                let hasSource = binderCtx.TryLookupSourceType(
+                    $scope,
+                    name,
+                    preferredArity: -1,
+                    getCurrentFunction(),
+                    out _,
+                    out var sourceAmbiguous
+                )
+                let hasImported = TryFindImportedClassExpectedArity(name, arity, out var importedExpectedArity)
+                let sourceExpectedArity = $scope.GetGenericArityOfName(
+                    name,
+                    arity,
+                    (candidateArity int32) -> {
+                        let candidate = LookupSourceTypeByArity(name, candidateArity)
+                        if candidate != nil && $scope.TryLookupImportedClass(
+                            name,
+                            declaration: nil,
+                            out var nonGenericImported
+                        ) &&
+                            binderCtx.ImportedTypeOverridesSourceType(
+                            $scope,
+                            name,
+                            candidate,
+                            candidateArity,
+                            getCurrentFunction(),
+                            nonGenericImported.ClassType
+                        ) {
+                            return nil
+                        }
+                        return candidate
+                    }
+                )
+                let isPredefinedType = !hasSource &&
+                    !sourceAmbiguous &&
+                    !hasImported &&
+                    sourceExpectedArity == 0 &&
+                    TryResolvePredefinedTypeReceiver(
+                    name,
+                    NameExpressionSyntax(receiverSyntax.SyntaxTree, identifier),
+                    out _
+                )
+                if !hasSource && !sourceAmbiguous && !hasImported && sourceExpectedArity == 0 && !isPredefinedType {
+                    return false
+                }
+                expectedArity = if sourceExpectedArity > 0 {
+                    sourceExpectedArity
+                } else if hasImported && importedExpectedArity > 0 {
+                    importedExpectedArity
+                } else {
+                    0
+                }
+            }
+        }
+        if expectedArity == 0 {
+            Diagnostics.ReportTypeNotGeneric(identifier.Location, name)
+        } else {
+            Diagnostics.ReportWrongTypeArgumentCount(
+                GetTypeReceiverTypeArgumentsLocation(receiverSyntax),
+                name,
+                expectedArity,
+                arity
+            )
+        }
+        failureHandled = true
+        return true
+    }
+
+    private func IsNonLocalValueReceiverName(name string) bool -> SubmissionBinding.HasMember($scope, name) ||
+        binderCtx.GetStaticImportTypes().Any(
+        (type StructSymbol) -> BinderContext.ImportedTypeExposesStaticMember(type, name)
+    ) ||
+        $scope.EnumerateStaticImportClrTypes().Any(
+        (type Type) -> BinderContext.ClrTypeExposesStaticMember(type, name)
+    ) ||
+        TryResolveInheritedClrInstanceMemberByBareName(name, out _, out _) ||
+        TryResolveInterfaceInstancePropertyByBareName(name, out _, out _)
+
+    private func GetOpenGenericArity(type TypeSymbol) int32 -> switch type {
+        case s is StructSymbol when s.IsGenericDefinition: s.TypeParameters.Length
+        case i is InterfaceSymbol when i.IsGenericDefinition: i.TypeParameters.Length
+        case d is DelegateTypeSymbol when d.IsGenericDefinition: d.TypeParameters.Length
+        default: 0
+    }
+
+    private func GetTypeReceiverIdentifierLocation(
+        receiverSyntax ExpressionSyntax
+    ) TextLocation -> switch receiverSyntax {
+        case generic is GenericNameExpressionSyntax: generic.Identifier.Location
+        case IndexExpressionSyntax{Target: NameExpressionSyntax targetName}: targetName.IdentifierToken.Location
+        default: receiverSyntax.Location
+    }
+
+    private func GetTypeReceiverTypeArgumentsLocation(receiverSyntax ExpressionSyntax) TextLocation ->
+    switch receiverSyntax {
+        case generic is GenericNameExpressionSyntax: generic.TypeArgumentList.Location
+        case index is IndexExpressionSyntax: TextLocation(
+            index.SyntaxTree.Text,
+            TextSpan.FromBounds(index.OpenBracketToken.Span.Start, index.CloseBracketToken.Span.End)
+        )
+        default: receiverSyntax.Location
+    }
 
     /// Issue #1559: syntax-shape-agnostic dispatcher over the two
     /// constructed-generic-type receiver resolvers. A qualified generic-type
