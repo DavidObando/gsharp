@@ -4675,11 +4675,11 @@ internal partial class ExpressionBinder {
         // `GS0125 Variable 'X' doesn't exist`. The construction already
         // explained itself.
         if ctorFailureHandled {
-            return BoundErrorExpression(syntax)
+            return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
         }
         var receiver = BindExpression(syntax.Receiver)
         if receiver is BoundErrorExpression {
-            return receiver
+            return BoundErrorExpression.WithFailedOperands(receiver, BindExpression(syntax.Value))
         }
         // ADR-0186 §4/§5: the WRITE side of a member access has its own
         // receiver path, and failure mode 1 of ADR-0186's catalogue is

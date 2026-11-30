@@ -631,13 +631,13 @@ internal partial class ExpressionBinder {
             // index expression and reports `Handler` and `string` as two
             // missing variables. The construction already explained itself.
             if constructedReceiverFailureHandled {
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(BindExpression(syntax.Value))
             }
             boundReceiver = BindExpression(accessor.LeftPart)
             if boundReceiver.Type == TypeSymbol.Error {
                 let _ = ReportUnresolvedTargetlessValues(boundReceiver)
-                // A receiver that is itself a failed member access keeps its receiver (#6127).
-                return BoundErrorExpression.WithFailedOperands(boundReceiver)
+                // A receiver that is itself a failed member access keeps its receiver (#6127) and RHS.
+                return BoundErrorExpression.WithFailedOperands(boundReceiver, BindExpression(syntax.Value))
             }
             // ADR-0186 §4/§5, issue #4325: this method binds BOTH event
             // subscription (`x.E += h`) and compound member assignment
