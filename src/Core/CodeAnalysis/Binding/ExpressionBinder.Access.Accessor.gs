@@ -37,6 +37,11 @@ internal partial class ExpressionBinder {
         }
         var missingQualifiedType SyntaxToken? = nil
         var invalidQualifiedGenericType SyntaxToken? = nil
+        var invalidQualifiedGenericExpectedArity = 0
+        var invalidQualifiedGenericActualArity = 0
+        var invalidQualifiedGenericArgsLocation TextLocation? = nil
+        var invalidQualifiedGenericSegment ExpressionSyntax? = nil
+        var invalidQualifiedGenericMember ExpressionSyntax? = nil
         var invalidQualifiedTypeArgument ExpressionSyntax? = nil
         var resolvedPrefix string? = nil
         var resolvedPrefixIsPackage = false
@@ -83,6 +88,11 @@ internal partial class ExpressionBinder {
                 out resolvedPrefixIsPackage,
                 out qualifiedClrFailureHandled,
                 out invalidQualifiedGenericType,
+                out invalidQualifiedGenericExpectedArity,
+                out invalidQualifiedGenericActualArity,
+                out invalidQualifiedGenericArgsLocation,
+                out invalidQualifiedGenericSegment,
+                out invalidQualifiedGenericMember,
                 out invalidQualifiedTypeArgument
             ) {
                 return BindAccessorStep(nil, qualifiedClrType, qualifiedClrMember)
@@ -185,7 +195,7 @@ internal partial class ExpressionBinder {
                 // naming a predefined type keyword. The construction already
                 // explained why it is invalid; stop here.
                 if indexedFailureHandled {
-                    return BoundErrorExpression(syntax)
+                    return BindFailedReceiverAccessRecovery(syntax, rightPart)
                 }
             }
             let genericTypeName GenericNameExpressionSyntax? = leftPart as GenericNameExpressionSyntax
@@ -209,7 +219,7 @@ internal partial class ExpressionBinder {
                 // `Handler[string?].Describe()` added `GS0124 Expression must
                 // have a value` and `GS0159 Cannot find function Describe`.
                 if namedFailureHandled {
-                    return BoundErrorExpression(syntax)
+                    return BindFailedReceiverAccessRecovery(syntax, rightPart)
                 }
             }
         }
@@ -607,11 +617,27 @@ internal partial class ExpressionBinder {
                     return BoundErrorExpression(syntax)
                 }
                 if invalidQualifiedGenericType != nil {
-                    Diagnostics.ReportTypeNotGeneric(
-                        invalidQualifiedGenericType.Location,
-                        invalidQualifiedGenericType.ValueText
-                    )
-                    return BoundErrorExpression(syntax)
+                    if invalidQualifiedGenericSegment != nil {
+                        BindTypeArgumentsForRejectionRecovery(invalidQualifiedGenericSegment)
+                    }
+                    if invalidQualifiedGenericExpectedArity > 0 {
+                        Diagnostics.ReportWrongTypeArgumentCount(
+                            invalidQualifiedGenericArgsLocation ?? invalidQualifiedGenericType.Location,
+                            invalidQualifiedGenericType.ValueText,
+                            invalidQualifiedGenericExpectedArity,
+                            invalidQualifiedGenericActualArity
+                        )
+                    } else {
+                        Diagnostics.ReportTypeNotGeneric(
+                            invalidQualifiedGenericType.Location,
+                            invalidQualifiedGenericType.ValueText
+                        )
+                    }
+                    return if invalidQualifiedGenericMember != nil {
+                        BindFailedReceiverAccessRecovery(syntax, invalidQualifiedGenericMember)
+                    } else {
+                        BoundErrorExpression(syntax)
+                    }
                 }
                 if missingQualifiedType != nil && resolvedPrefix != nil {
                     // Issue #3842: report the deepest verified namespace/package
@@ -1269,6 +1295,49 @@ internal partial class ExpressionBinder {
         }
     }
 
+    /// Flattens a user-type-naming expression into syntactic (name, explicit arity, syntax)
+    /// segments without binding type arguments or emitting diagnostics (#6279).
+    /// @param expr The type-naming expression.
+    /// @param shapes The accumulator for segments (outermost-first).
+    /// @returns Whether the expression has a valid user-type chain shape.
+    private func TryFlattenUserTypeExpressionShapes(
+        expr ExpressionSyntax,
+        shapes List[(Name string, ExplicitArity int32, Syntax ExpressionSyntax)]
+    ) bool {
+        switch expr {
+            case name is NameExpressionSyntax {
+                shapes.Add((name.IdentifierToken.ValueText, -1, name))
+                return true
+            }
+            case generic is GenericNameExpressionSyntax {
+                shapes.Add((generic.Identifier.ValueText, generic.TypeArgumentList.Arguments.Count, generic))
+                return true
+            }
+            case index is IndexExpressionSyntax when !index.IsNullConditional {
+                if index.Target is NameExpressionSyntax indexTargetName {
+                    shapes.Add((indexTargetName.IdentifierToken.ValueText, index.Indices.Count, index))
+                    return true
+                }
+                if !TryFlattenUserTypeExpressionShapes(index.Target, shapes) || shapes.Count == 0 {
+                    return false
+                }
+                let last = shapes[shapes.Count - 1]
+                if last.ExplicitArity >= 0 {
+                    return false
+                }
+                shapes[shapes.Count - 1] = (last.Name, index.Indices.Count, index)
+                return true
+            }
+            case accessor is AccessorExpressionSyntax when !accessor.IsNullConditional {
+                return TryFlattenUserTypeExpressionShapes(accessor.LeftPart, shapes) &&
+                    TryFlattenUserTypeExpressionShapes(accessor.RightPart, shapes)
+            }
+            default {
+                return false
+            }
+        }
+    }
+
     /// Issue #1537: flattens a user-type-naming expression into its ordered
     /// per-segment (simple name, bound own type-arguments) pairs. Because
     /// per-segment generics parse as an index over the preceding accessor
@@ -1655,6 +1724,11 @@ internal partial class ExpressionBinder {
         out resolvedPrefixIsPackage bool,
         out failureHandled bool,
         out invalidGenericType SyntaxToken?,
+        out invalidGenericExpectedArity int32,
+        out invalidGenericActualArity int32,
+        out invalidGenericArgsLocation TextLocation?,
+        out invalidGenericSegment ExpressionSyntax?,
+        out invalidGenericMember ExpressionSyntax?,
         out invalidTypeArgument ExpressionSyntax?
     ) bool -> TryWalkQualifiedClrTypePath(
         leftName.IdentifierToken.ValueText,
@@ -1665,6 +1739,11 @@ internal partial class ExpressionBinder {
         out resolvedPrefixIsPackage,
         out failureHandled,
         out invalidGenericType,
+        out invalidGenericExpectedArity,
+        out invalidGenericActualArity,
+        out invalidGenericArgsLocation,
+        out invalidGenericSegment,
+        out invalidGenericMember,
         out invalidTypeArgument
     )
 
@@ -1689,6 +1768,11 @@ internal partial class ExpressionBinder {
         out _,
         out _,
         out _,
+        out _,
+        out _,
+        out _,
+        out _,
+        out _,
         out _
     )
 
@@ -1701,6 +1785,11 @@ internal partial class ExpressionBinder {
         out resolvedPrefixIsPackage bool,
         out failureHandled bool,
         out invalidGenericType SyntaxToken?,
+        out invalidGenericExpectedArity int32,
+        out invalidGenericActualArity int32,
+        out invalidGenericArgsLocation TextLocation?,
+        out invalidGenericSegment ExpressionSyntax?,
+        out invalidGenericMember ExpressionSyntax?,
         out invalidTypeArgument ExpressionSyntax?
     ) bool {
         importedClass = nil
@@ -1709,6 +1798,11 @@ internal partial class ExpressionBinder {
         resolvedPrefixIsPackage = false
         failureHandled = false
         invalidGenericType = nil
+        invalidGenericExpectedArity = 0
+        invalidGenericActualArity = 0
+        invalidGenericArgsLocation = nil
+        invalidGenericSegment = nil
+        invalidGenericMember = nil
         invalidTypeArgument = nil
         var currentPath = startPath
         var currentRight = rightPart
@@ -1724,31 +1818,39 @@ internal partial class ExpressionBinder {
             // type starting from its leftmost name. Close the generic type here
             // (mirroring the non-generic branch just below) and hand the
             // remaining chain back as the static-member access on the closed type.
-            if currentRight is AccessorExpressionSyntax genericSegment &&
-                TryGetGenericSegmentNameAndArity(
-                genericSegment.LeftPart,
-                out var genericIdentifier,
-                out var genericArity
-            ) {
+            let genericSegmentPart ExpressionSyntax = if currentRight is AccessorExpressionSyntax genericAccessor {
+                genericAccessor.LeftPart
+            } else {
+                currentRight
+            }
+            let genericSegmentTail ExpressionSyntax? = if currentRight is AccessorExpressionSyntax genericAccessorTail {
+                genericAccessorTail.RightPart
+            } else {
+                nil
+            }
+            if (
+                genericSegmentTail != nil || genericSegmentPart is IndexExpressionSyntax or GenericNameExpressionSyntax
+            ) &&
+                TryGetGenericSegmentNameAndArity(genericSegmentPart, out var genericIdentifier, out var genericArity) {
                 let mangledName = currentPath + "." + genericIdentifier.ValueText + "`" + genericArity.ToString()
-                if $scope.TryResolveType(mangledName, out var openGenericType) {
+                if genericSegmentTail != nil && $scope.TryResolveType(mangledName, out var openGenericType) {
                     let diagnosticCount = Diagnostics.Count
                     if !TryBindGenericImportSegmentTypeArguments(
-                        genericSegment.LeftPart,
+                        genericSegmentPart,
                         genericArity,
                         out var segmentTypeArgs
                     ) {
                         if Diagnostics.Count > diagnosticCount {
                             failureHandled = true
                         } else {
-                            invalidTypeArgument = if genericSegment.LeftPart is IndexExpressionSyntax index {
+                            invalidTypeArgument = if genericSegmentPart is IndexExpressionSyntax index {
                                 index.Indices.FirstOrDefault(
                                     (argument ExpressionSyntax) -> !TryBuildTypeClauseFromExpression(argument, out _)
                                 )
                             } else {
-                                genericSegment.LeftPart
+                                genericSegmentPart
                             }
-                            invalidTypeArgument ??= genericSegment.LeftPart
+                            invalidTypeArgument ??= genericSegmentPart
                         }
                         return false
                     }
@@ -1756,11 +1858,11 @@ internal partial class ExpressionBinder {
                     if TryCloseImportedGenericTypeReceiver(
                         openGenericType,
                         segmentTypeArgs,
-                        genericSegment.LeftPart,
+                        genericSegmentPart,
                         out var closedGenericImported
                     ) {
                         importedClass = closedGenericImported
-                        rightPart = genericSegment.RightPart
+                        rightPart = genericSegmentTail
                         return true
                     }
                     // Issue #4032: the close can now fail for a reason it has
@@ -1784,8 +1886,27 @@ internal partial class ExpressionBinder {
                         out _
                     ) {
                         invalidGenericType = genericIdentifier
+                        invalidGenericActualArity = genericArity
+                        invalidGenericMember = genericSegmentTail
                     }
                     return false
+                }
+                if genericSegmentTail == nil && $scope.TryResolveType(mangledName, out _) {
+                    return false
+                }
+                for var otherArity = 1; otherArity <= 16; otherArity++ {
+                    if otherArity != genericArity && $scope.TryResolveType(
+                        currentPath + "." + genericIdentifier.ValueText + "`" + otherArity.ToString(),
+                        out _
+                    ) {
+                        invalidGenericType = genericIdentifier
+                        invalidGenericExpectedArity = otherArity
+                        invalidGenericActualArity = genericArity
+                        invalidGenericArgsLocation = GetTypeReceiverTypeArgumentsLocation(genericSegmentPart)
+                        invalidGenericSegment = genericSegmentPart
+                        invalidGenericMember = genericSegmentTail
+                        return false
+                    }
                 }
                 if $scope.TryResolveType(currentPath + "." + genericIdentifier.ValueText, out _) ||
                     $scope.TryLookupSourceTypeInPackage(
@@ -1795,6 +1916,9 @@ internal partial class ExpressionBinder {
                     out _
                 ) {
                     invalidGenericType = genericIdentifier
+                    invalidGenericActualArity = genericArity
+                    invalidGenericSegment = genericSegmentPart
+                    invalidGenericMember = genericSegmentTail
                     return false
                 }
                 // A generic instantiation can never be a further namespace
@@ -2279,7 +2403,7 @@ internal partial class ExpressionBinder {
                     }
                 }
                 if nestedFailureHandled {
-                    return BoundErrorExpression(nil)
+                    return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
                 }
                 let importedBaseType = TypeMemberModel.GetNearestImportedBase(structSym)
                 if importedBaseType?.ClrType is Type importedBase {
@@ -2503,38 +2627,33 @@ internal partial class ExpressionBinder {
         constructedEnum = nil
         constructedInterface = nil
         failureHandled = false
-        let segments = List[(Name string, Args ImmutableArray[TypeSymbol], Syntax ExpressionSyntax)]()
-        if !TryFlattenUserTypeExpressionSegments(typeExpr, segments) || segments.Count == 0 {
+        let shapes = List[(Name string, ExplicitArity int32, Syntax ExpressionSyntax)]()
+        if !TryFlattenUserTypeExpressionShapes(typeExpr, shapes) || shapes.Count == 0 {
             return false
         }
         var enclosingArgs = FlattenConstructedEnclosingArguments(receiver)
         var container TypeSymbol = receiver
-        for var i = 0; i < segments.Count; i++ {
-            let arity = if segments[i].Args.IsDefaultOrEmpty {
-                (
-                    if i == segments.Count - 1 {
-                        preferredArity
-                    } else {
-                        -1
-                    }
-                )
+        for var i = 0; i < shapes.Count; i++ {
+            let shape = shapes[i]
+            let arity = if shape.ExplicitArity >= 0 {
+                shape.ExplicitArity
+            } else if i == shapes.Count - 1 {
+                preferredArity
             } else {
-                segments[i].Args.Length
+                -1
             }
-            let constructorArity = i == segments.Count - 1 && segments[i].Args.IsDefaultOrEmpty && preferredArity >= 0
+            let constructorArity = i == shapes.Count - 1 && shape.ExplicitArity < 0 && preferredArity >= 0
             let lookupContainer = (container as StructSymbol)?.Definition ??
                 (container as InterfaceSymbol)?.Definition ??
                 container
             var nested TypeSymbol?
-            if !$scope.TryLookupNestedTypeAlias(lookupContainer, segments[i].Name, arity, out nested) &&
-                (
-                !constructorArity || !$scope.TryLookupNestedTypeAlias(lookupContainer, segments[i].Name, -1, out nested)
-            ) {
+            if !$scope.TryLookupNestedTypeAlias(lookupContainer, shape.Name, arity, out nested) &&
+                (!constructorArity || !$scope.TryLookupNestedTypeAlias(lookupContainer, shape.Name, -1, out nested)) {
                 if container is StructSymbol containerStruct &&
                     (
                     $scope.TryLookupNestedTypeAliasIncludingInherited(
                         containerStruct,
-                        segments[i].Name,
+                        shape.Name,
                         arity,
                         out var inheritedNested,
                         out var inheritedOwner
@@ -2542,7 +2661,7 @@ internal partial class ExpressionBinder {
                         (
                         constructorArity && $scope.TryLookupNestedTypeAliasIncludingInherited(
                             containerStruct,
-                            segments[i].Name,
+                            shape.Name,
                             -1,
                             out inheritedNested,
                             out inheritedOwner
@@ -2552,15 +2671,65 @@ internal partial class ExpressionBinder {
                     nested = inheritedNested
                     enclosingArgs = FlattenConstructedEnclosingArguments(inheritedOwner)
                 } else {
+                    if shape.ExplicitArity > 0 && !HasUserTypeStaticMember(container, shape.Name, isCall: false) {
+                        var fallbackNested TypeSymbol? = nil
+                        if !$scope.TryLookupNestedTypeAlias(lookupContainer, shape.Name, -1, out fallbackNested) &&
+                            container is StructSymbol fallbackContainerStruct {
+                            let _ = $scope.TryLookupNestedTypeAliasIncludingInherited(
+                                fallbackContainerStruct,
+                                shape.Name,
+                                -1,
+                                out fallbackNested,
+                                out _
+                            )
+                        }
+                        if fallbackNested != nil {
+                            BindTypeArgumentsForRejectionRecovery(shape.Syntax)
+                            let openArity = GetOpenGenericArity(fallbackNested)
+                            let expectedArity = if openArity > 0 && openArity != arity {
+                                openArity
+                            } else {
+                                $scope.GetSameNamedGenericTypeArity(fallbackNested, shape.Name, arity)
+                            }
+                            if expectedArity == 0 {
+                                Diagnostics.ReportTypeNotGeneric(
+                                    GetTypeReceiverIdentifierLocation(shape.Syntax),
+                                    shape.Name
+                                )
+                            } else {
+                                Diagnostics.ReportWrongTypeArgumentCount(
+                                    GetTypeReceiverTypeArgumentsLocation(shape.Syntax),
+                                    shape.Name,
+                                    expectedArity,
+                                    arity
+                                )
+                            }
+                            failureHandled = true
+                        }
+                    }
                     return false
                 }
             }
-            if ReportByRefLikeSourceTypeArguments(segments[i].Args, segments[i].Syntax) {
+            var segmentArgs = default(ImmutableArray[TypeSymbol])
+            if shape.ExplicitArity > 0 {
+                let typeArgDiagMark = Diagnostics.Count
+                if !TryBindGenericImportSegmentTypeArguments(shape.Syntax, shape.ExplicitArity, out segmentArgs) {
+                    if HasUserTypeStaticMember(container, shape.Name, isCall: false) {
+                        Diagnostics.TruncateTo(typeArgDiagMark)
+                        return false
+                    }
+                    if Diagnostics.Count > typeArgDiagMark {
+                        failureHandled = true
+                    }
+                    return false
+                }
+            }
+            if ReportByRefLikeSourceTypeArguments(segmentArgs, shape.Syntax) {
                 failureHandled = true
                 return false
             }
             if nested is EnumSymbol nestedEnum {
-                if i < segments.Count - 1 {
+                if i < shapes.Count - 1 {
                     return false
                 }
                 constructedEnum = if !enclosingArgs.IsDefaultOrEmpty {
@@ -2576,7 +2745,7 @@ internal partial class ExpressionBinder {
             }
             if nested is InterfaceSymbol nestedInterface {
                 let ifaceDef = nestedInterface.Definition ?? nestedInterface
-                let ownIfaceArgs = segments[i].Args
+                let ownIfaceArgs = segmentArgs
                 if binderCtx.HasUnclosedOwnTypeParameters(ifaceDef, ownIfaceArgs, getCurrentFunction()) {
                     return false
                 }
@@ -2608,7 +2777,7 @@ internal partial class ExpressionBinder {
                 } else {
                     ifaceDef
                 }
-                if i == segments.Count - 1 {
+                if i == shapes.Count - 1 {
                     if binderCtx.HasUnclosedEnclosingTypeParameters(currentInterface, getCurrentFunction()) {
                         return false
                     }
@@ -2623,7 +2792,7 @@ internal partial class ExpressionBinder {
                 return false
             }
             let def = nestedStruct.Definition ?? nestedStruct
-            let ownArgs = segments[i].Args
+            let ownArgs = segmentArgs
             if !enclosingArgs.IsDefaultOrEmpty && !ownArgs.IsDefaultOrEmpty {
                 constructedStruct = StructSymbol.ConstructNestedGeneric(
                     def,
@@ -2642,7 +2811,7 @@ internal partial class ExpressionBinder {
             } else {
                 constructedStruct = def
             }
-            if i == segments.Count - 1 {
+            if i == shapes.Count - 1 {
                 if binderCtx.HasUnclosedEnclosingTypeParameters(constructedStruct, getCurrentFunction()) {
                     constructedStruct = nil
                     return false
@@ -2758,7 +2927,7 @@ internal partial class ExpressionBinder {
                     }
                 }
                 if nestedFailureHandled {
-                    return BoundErrorExpression(nil)
+                    return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
                 }
                 let head = BindInterfaceStaticAccessorStep(interfaceSym, nested.LeftPart)
                 if head is BoundErrorExpression {
@@ -2916,7 +3085,9 @@ internal partial class ExpressionBinder {
         out constructedStruct,
         out constructedInterface,
         out constructedImported,
-        out _
+        out _,
+        resolvedType: nil,
+        reportInvalidTypeArguments: false
     )
 
     /// Issue #4051: the [`failureHandled`](paramref) overload of the
@@ -2932,6 +3103,7 @@ internal partial class ExpressionBinder {
     /// @param constructedImported The constructed imported CLR generic type on success.
     /// @param failureHandled Whether a `false` result already reported its reason.
     /// @param resolvedType The exact qualified source definition, or null for ordinary lookup.
+    /// @param reportInvalidTypeArguments Whether to report GS0149 or GS0148 for non-matching type receivers.
     /// @returns Whether a constructed generic type receiver was resolved.
     private func TryResolveConstructedGenericTypeReceiver(
         index IndexExpressionSyntax,
@@ -2939,7 +3111,8 @@ internal partial class ExpressionBinder {
         out constructedInterface InterfaceSymbol?,
         out constructedImported ImportedClassSymbol?,
         out failureHandled bool,
-        resolvedType TypeSymbol? = nil
+        resolvedType TypeSymbol? = nil,
+        reportInvalidTypeArguments bool = true
     ) bool {
         constructedStruct = nil
         constructedInterface = nil
@@ -3074,6 +3247,20 @@ internal partial class ExpressionBinder {
             return false
         }
         if !userGenericDef && !clrGenericDef {
+            if reportInvalidTypeArguments {
+                if typeNameAmbiguous {
+                    Diagnostics.ReportAmbiguousSourceType(targetName.IdentifierToken.Location, name)
+                    failureHandled = true
+                } else {
+                    let _ = TryReportInvalidTypeReceiverTypeArguments(
+                        index,
+                        targetName.IdentifierToken,
+                        arity,
+                        resolvedType,
+                        out failureHandled
+                    )
+                }
+            }
             return false
         }
         failureHandled = resolvedType != nil
@@ -3144,7 +3331,9 @@ internal partial class ExpressionBinder {
         out constructedStruct,
         out constructedInterface,
         out constructedImported,
-        out _
+        out _,
+        resolvedType: nil,
+        reportInvalidTypeArguments: false
     )
 
     /// Issue #4051: the [`failureHandled`](paramref) overload of the
@@ -3155,6 +3344,7 @@ internal partial class ExpressionBinder {
     /// @param constructedImported The constructed imported CLR generic type on success.
     /// @param failureHandled Whether a `false` result already reported its reason.
     /// @param resolvedType The exact qualified source definition, or null for ordinary lookup.
+    /// @param reportInvalidTypeArguments Whether to report GS0149 or GS0148 for non-matching type receivers.
     /// @returns Whether a constructed generic type receiver was resolved.
     private func TryResolveConstructedGenericTypeReceiver(
         generic GenericNameExpressionSyntax,
@@ -3162,7 +3352,8 @@ internal partial class ExpressionBinder {
         out constructedInterface InterfaceSymbol?,
         out constructedImported ImportedClassSymbol?,
         out failureHandled bool,
-        resolvedType TypeSymbol? = nil
+        resolvedType TypeSymbol? = nil,
+        reportInvalidTypeArguments bool = true
     ) bool {
         constructedStruct = nil
         constructedInterface = nil
@@ -3310,6 +3501,20 @@ internal partial class ExpressionBinder {
             return false
         }
         if !userGenericDef && !clrGenericDef {
+            if reportInvalidTypeArguments {
+                if typeNameAmbiguous {
+                    Diagnostics.ReportAmbiguousSourceType(generic.Identifier.Location, name)
+                    failureHandled = true
+                } else {
+                    let _ = TryReportInvalidTypeReceiverTypeArguments(
+                        generic,
+                        generic.Identifier,
+                        arity,
+                        resolvedType,
+                        out failureHandled
+                    )
+                }
+            }
             return false
         }
         failureHandled = resolvedType != nil
@@ -3371,6 +3576,271 @@ internal partial class ExpressionBinder {
         getCurrentFunction(),
         importedType
     )
+
+    /// Reports GS0149 or GS0148 when a static-member receiver supplies invalid type arguments (#6279, #6281).
+    /// Returns false without diagnostics when the receiver names a value or an unknown identifier.
+    /// @param receiverSyntax The receiver syntax carrying the bracketed type arguments.
+    /// @param identifier The type name token.
+    /// @param arity The supplied type-argument count.
+    /// @param resolvedType The exact qualified source type, or null for an unqualified name.
+    /// @param failureHandled Whether this method reported a diagnostic.
+    /// @returns Whether this method reported a diagnostic.
+    private func TryReportInvalidTypeReceiverTypeArguments(
+        receiverSyntax ExpressionSyntax,
+        identifier SyntaxToken,
+        arity int32,
+        resolvedType TypeSymbol?,
+        out failureHandled bool
+    ) bool {
+        failureHandled = false
+        let name = identifier.ValueText
+        var expectedArity = 0
+        if resolvedType != nil {
+            let openArity = GetOpenGenericArity(resolvedType)
+            expectedArity = if openArity > 0 && openArity != arity {
+                openArity
+            } else {
+                $scope.GetSameNamedGenericTypeArity(resolvedType, name, arity)
+            }
+        } else {
+            if IsNonLocalValueReceiverName(name) {
+                return false
+            }
+            let isTypeParameter = binderCtx.CurrentTypeParameters != nil &&
+                binderCtx.CurrentTypeParameters!!.ContainsKey(name)
+            if !isTypeParameter {
+                let hasSource = binderCtx.TryLookupSourceType(
+                    $scope,
+                    name,
+                    preferredArity: -1,
+                    getCurrentFunction(),
+                    out _,
+                    out var sourceAmbiguous
+                )
+                let hasImported = TryFindImportedClassExpectedArity(name, arity, out var importedExpectedArity)
+                let sourceExpectedArity = $scope.GetGenericArityOfName(
+                    name,
+                    arity,
+                    (candidateArity int32) -> {
+                        let candidate = LookupSourceTypeByArity(name, candidateArity)
+                        if candidate != nil && $scope.TryLookupImportedClass(
+                            name,
+                            declaration: nil,
+                            out var nonGenericImported
+                        ) &&
+                            binderCtx.ImportedTypeOverridesSourceType(
+                            $scope,
+                            name,
+                            candidate,
+                            candidateArity,
+                            getCurrentFunction(),
+                            nonGenericImported.ClassType
+                        ) {
+                            return nil
+                        }
+                        return candidate
+                    }
+                )
+                let isPredefinedType = !hasSource &&
+                    !sourceAmbiguous &&
+                    !hasImported &&
+                    sourceExpectedArity == 0 &&
+                    TryResolvePredefinedTypeReceiver(
+                    name,
+                    NameExpressionSyntax(receiverSyntax.SyntaxTree, identifier),
+                    out _
+                )
+                if !hasSource && !sourceAmbiguous && !hasImported && sourceExpectedArity == 0 && !isPredefinedType {
+                    return false
+                }
+                expectedArity = if sourceExpectedArity > 0 {
+                    sourceExpectedArity
+                } else if hasImported && importedExpectedArity > 0 {
+                    importedExpectedArity
+                } else {
+                    0
+                }
+            }
+        }
+        // Bind every supplied bracket type argument once after confirming the receiver names a type (#6279).
+        BindTypeArgumentsForRejectionRecovery(receiverSyntax)
+        if expectedArity == 0 {
+            Diagnostics.ReportTypeNotGeneric(identifier.Location, name)
+        } else {
+            Diagnostics.ReportWrongTypeArgumentCount(
+                GetTypeReceiverTypeArgumentsLocation(receiverSyntax),
+                name,
+                expectedArity,
+                arity
+            )
+        }
+        failureHandled = true
+        return true
+    }
+
+    /// Binds every supplied type argument on a rejected receiver segment without short-circuiting
+    /// at the first unresolved type (#6279). Speculative lookup helpers keep short-circuiting.
+    /// @param segment The rejected receiver segment.
+    private func BindTypeArgumentsForRejectionRecovery(segment ExpressionSyntax) {
+        switch segment {
+            case generic is GenericNameExpressionSyntax {
+                for clause in generic.TypeArgumentList.Arguments {
+                    let _ = bindTypeClause(clause)
+                }
+            }
+            case index is IndexExpressionSyntax {
+                for argumentSyntax in index.Indices {
+                    for argExpr in FlattenCommaList(argumentSyntax) {
+                        if TryBuildTypeClauseFromExpression(argExpr, out var typeClause) {
+                            let _ = bindTypeClause(typeClause)
+                        }
+                    }
+                }
+            }
+            case CallExpressionSyntax{TypeArgumentList: {} typeArgumentList} {
+                for clause in typeArgumentList.Arguments {
+                    let _ = bindTypeClause(clause)
+                }
+            }
+        }
+    }
+
+    /// Binds call arguments and dependent member expressions after a failed type receiver so
+    /// argument diagnostics and semantic-model answers remain available without double-binding (#6279).
+    /// @param syntax The originating accessor expression.
+    /// @param memberPart The member tail after the failed receiver.
+    /// @returns The error expression keeping recovered operands and failed call arguments.
+    private func BindFailedReceiverAccessRecovery(
+        syntax ExpressionSyntax,
+        memberPart ExpressionSyntax
+    ) BoundExpression {
+        let error = BoundErrorExpression(syntax)
+        CollectFailedMemberTailExpressions(memberPart, error)
+        return error
+    }
+
+    private func CollectFailedMemberTailExpressions(memberPart ExpressionSyntax, error BoundErrorExpression) {
+        switch memberPart {
+            case call is CallExpressionSyntax {
+                if call.Callee != nil {
+                    CollectFailedMemberTailExpressions(call.Callee, error)
+                }
+                if call.TypeArgumentList is {} callTypeArguments {
+                    for argument in callTypeArguments.Arguments {
+                        let _ = bindTypeClause(argument)
+                    }
+                }
+                if call.Arguments.Count > 0 {
+                    overloads.BindCallArgumentsForErrorRecovery(call.Arguments)
+                    let callError = BoundErrorExpression(call)
+                    binderCtx.CompleteCall(callError, call.Arguments)
+                    error.KeepOperands(callError)
+                }
+            }
+            case literal is StructLiteralExpressionSyntax {
+                if literal.TypeArgumentList is {} literalTypeArguments {
+                    for argument in literalTypeArguments.Arguments {
+                        let _ = bindTypeClause(argument)
+                    }
+                }
+                if literal.SpreadExpression is {} spreadSource {
+                    error.KeepOperands(BindExpression(spreadSource))
+                }
+                for element in literal.Elements {
+                    switch element {
+                        case fieldInit is FieldInitializerSyntax {
+                            CollectFailedInitializerValue(fieldInit.Value, error)
+                        }
+                        case content is StructLiteralContentElementSyntax {
+                            let contentExpr = if content.Expression is SpreadElementExpressionSyntax spreadElement {
+                                spreadElement.Expression
+                            } else {
+                                content.Expression
+                            }
+                            error.KeepOperands(BindExpression(contentExpr))
+                        }
+                    }
+                }
+            }
+            case generic is GenericNameExpressionSyntax {
+                BindTypeArgumentsForRejectionRecovery(generic)
+            }
+            case index is IndexExpressionSyntax {
+                CollectFailedMemberTailExpressions(index.Target, error)
+                for indexArgument in index.Indices {
+                    error.KeepOperands(BindExpression(indexArgument))
+                }
+            }
+            case creation is ObjectCreationExpressionSyntax {
+                if creation.Target != nil {
+                    CollectFailedMemberTailExpressions(creation.Target, error)
+                }
+                for initializer in creation.Initializers {
+                    CollectFailedInitializerValue(initializer.Value, error)
+                }
+            }
+            case collection is CollectionInitializerExpressionSyntax {
+                if collection.Target != nil {
+                    CollectFailedMemberTailExpressions(collection.Target, error)
+                }
+                for element in BindCollectionElementValues(collection) {
+                    error.KeepOperands(element)
+                }
+            }
+            case accessor is AccessorExpressionSyntax {
+                CollectFailedMemberTailExpressions(accessor.LeftPart, error)
+                CollectFailedMemberTailExpressions(accessor.RightPart, error)
+            }
+            case unary is UnaryExpressionSyntax {
+                CollectFailedMemberTailExpressions(unary.Operand, error)
+            }
+        }
+    }
+
+    private func CollectFailedInitializerValue(value ExpressionSyntax, error BoundErrorExpression) {
+        if value is CollectionInitializerExpressionSyntax{Target: nil} braced {
+            for element in BindCollectionElementValues(braced) {
+                error.KeepOperands(element)
+            }
+            return
+        }
+        error.KeepOperands(BindExpression(value))
+    }
+
+    private func IsNonLocalValueReceiverName(name string) bool -> SubmissionBinding.HasMember($scope, name) ||
+        binderCtx.GetStaticImportTypes().Any(
+        (type StructSymbol) -> BinderContext.ImportedTypeExposesStaticMember(type, name)
+    ) ||
+        $scope.EnumerateStaticImportClrTypes().Any(
+        (type Type) -> BinderContext.ClrTypeExposesStaticMember(type, name)
+    ) ||
+        TryResolveInheritedClrInstanceMemberByBareName(name, out _, out _) ||
+        TryResolveInterfaceInstancePropertyByBareName(name, out _, out _)
+
+    private func GetOpenGenericArity(type TypeSymbol) int32 -> switch type {
+        case s is StructSymbol when s.IsGenericDefinition: s.TypeParameters.Length
+        case i is InterfaceSymbol when i.IsGenericDefinition: i.TypeParameters.Length
+        case d is DelegateTypeSymbol when d.IsGenericDefinition: d.TypeParameters.Length
+        default: 0
+    }
+
+    private func GetTypeReceiverIdentifierLocation(
+        receiverSyntax ExpressionSyntax
+    ) TextLocation -> switch receiverSyntax {
+        case generic is GenericNameExpressionSyntax: generic.Identifier.Location
+        case IndexExpressionSyntax{Target: NameExpressionSyntax targetName}: targetName.IdentifierToken.Location
+        default: receiverSyntax.Location
+    }
+
+    private func GetTypeReceiverTypeArgumentsLocation(receiverSyntax ExpressionSyntax) TextLocation ->
+    switch receiverSyntax {
+        case generic is GenericNameExpressionSyntax: generic.TypeArgumentList.Location
+        case index is IndexExpressionSyntax: TextLocation(
+            index.SyntaxTree.Text,
+            TextSpan.FromBounds(index.OpenBracketToken.Span.Start, index.CloseBracketToken.Span.End)
+        )
+        default: receiverSyntax.Location
+    }
 
     /// Issue #1559: syntax-shape-agnostic dispatcher over the two
     /// constructed-generic-type receiver resolvers. A qualified generic-type
