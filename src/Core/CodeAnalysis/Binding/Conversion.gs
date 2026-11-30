@@ -3275,10 +3275,30 @@ class Conversion {
             return HasIncompatibleCheckedDowncastView(from, to)
         }
 
+        private func ComposeVariance(
+            outer TypeParameterVariance,
+            inner TypeParameterVariance
+        ) TypeParameterVariance -> switch outer {
+            case TypeParameterVariance.Out: inner
+            case TypeParameterVariance.In: switch inner {
+                case TypeParameterVariance.Out: TypeParameterVariance.In
+                case TypeParameterVariance.In: TypeParameterVariance.Out
+                default: TypeParameterVariance.None
+            }
+            default: TypeParameterVariance.None
+        }
+
+        private func IsProvenValueKind(type TypeSymbol?) bool -> type != nil && NullabilityImportRule.ClassifyArgument(
+            type
+        ) == TypeArgumentKind.Value
+
         private func IsReferenceAssignableIgnoringNullability(target TypeSymbol, source TypeSymbol) bool {
             let targetBare = UnwrapPlatformAndNullable(target)
             let sourceBare = UnwrapPlatformAndNullable(source)
-            if targetBare == nil || sourceBare == nil || targetBare.IsValueType || sourceBare.IsValueType {
+            if targetBare == nil ||
+                sourceBare == nil ||
+                IsProvenValueKind(targetBare) ||
+                IsProvenValueKind(sourceBare) {
                 return false
             }
             if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetBare, sourceBare) {
@@ -3295,44 +3315,227 @@ class Conversion {
             ).IsImplicit
         }
 
-        private func IsCovariantOnlyInterfaceTarget(contractTo TypeSymbol) bool -> IsSingleVarianceInterfaceTarget(
-            contractTo,
-            TypeParameterVariance.Out
-        )
-
-        private func IsContravariantOnlyInterfaceTarget(contractTo TypeSymbol) bool -> IsSingleVarianceInterfaceTarget(
-            contractTo,
-            TypeParameterVariance.In
-        )
-
-        private func IsSingleVarianceInterfaceTarget(contractTo TypeSymbol, expected TypeParameterVariance) bool {
-            if !IsInterfaceLikeType(contractTo) {
-                return false
-            }
-            let positions = contractTo.GetElementPositions()
-            if positions.IsDefaultOrEmpty {
-                return false
-            }
-            for var i = 0; i < positions.Length; i++ {
-                if GetPositionVariance(contractTo, i) != expected {
-                    return false
-                }
-            }
-            return true
-        }
-
-        private func HasReferenceTypeElementPosition(contract TypeSymbol) bool {
+        private func HasErasedReferenceNullabilityPosition(contract TypeSymbol) bool {
             let positions = contract.GetElementPositions()
             if positions.IsDefaultOrEmpty {
                 return false
             }
             for pos in positions {
                 let bare = UnwrapPlatformAndNullable(pos)
-                if bare != nil && (!bare.IsValueType || HasReferenceTypeElementPosition(bare)) {
+                if bare != nil && (!IsProvenValueKind(bare) || HasErasedReferenceNullabilityPosition(bare)) {
                     return true
                 }
             }
             return false
+        }
+
+        private func GetProjectedTargetPositionVariance(
+            contractTo TypeSymbol,
+            contractFrom TypeSymbol,
+            index int32,
+            defaultWhenFixed TypeParameterVariance
+        ) TypeParameterVariance {
+            if !IsInterfaceLikeType(contractTo) {
+                return TypeParameterVariance.None
+            }
+            if contractTo is InterfaceSymbol toIface {
+                let openTo = toIface.Definition ?? toIface
+                if contractFrom is InterfaceSymbol fromIface && object.ReferenceEquals(
+                    openTo,
+                    fromIface.Definition ?? fromIface
+                ) {
+                    return GetPositionVariance(contractTo, index)
+                }
+                let openViews = List[ImmutableArray[TypeSymbol]]()
+                let _ = TryProjectTypeArgumentsToSupertype(
+                    openTo,
+                    contractFrom,
+                    out _,
+                    out _,
+                    includeAllPositions: true,
+                    acceptProjection: (projected ImmutableArray[TypeSymbol]) -> {
+                        openViews.Add(projected)
+                        return false
+                    }
+                )
+                return CombineOpenSymbolSlotVariances(openViews, index, defaultWhenFixed)
+            }
+            if contractTo.ClrType is {} toClr &&
+                contractFrom.ClrType is {} fromClr &&
+                toClr.IsGenericType &&
+                fromClr.IsGenericType {
+                let openToClr = if toClr.IsGenericTypeDefinition {
+                    toClr
+                } else {
+                    toClr.GetGenericTypeDefinition()
+                }
+                let openFromClr = if fromClr.IsGenericTypeDefinition {
+                    fromClr
+                } else {
+                    fromClr.GetGenericTypeDefinition()
+                }
+                if ClrTypeUtilities.AreSame(openToClr, openFromClr) {
+                    return GetPositionVariance(contractTo, index)
+                }
+                var sawAny = false
+                var combined = TypeParameterVariance.None
+                for candidate in SupertypesOf(openToClr).Prepend(openToClr) {
+                    if !candidate.IsGenericType || !ClrTypeUtilities.AreSame(
+                        candidate.GetGenericTypeDefinition(),
+                        openFromClr
+                    ) {
+                        continue
+                    }
+                    let openArgs = candidate.GetGenericArguments()
+                    if index < 0 || index >= openArgs.Length {
+                        continue
+                    }
+                    let slotVar = GetOpenClrSlotTargetVariance(
+                        openArgs[index],
+                        TypeParameterVariance.Out,
+                        defaultWhenFixed
+                    )
+                    if !sawAny {
+                        combined = slotVar
+                        sawAny = true
+                    } else if combined != slotVar {
+                        return TypeParameterVariance.None
+                    }
+                }
+                if sawAny {
+                    return combined
+                }
+            }
+            return TypeParameterVariance.None
+        }
+
+        private func CombineOpenSymbolSlotVariances(
+            openViews List[ImmutableArray[TypeSymbol]],
+            index int32,
+            defaultWhenFixed TypeParameterVariance
+        ) TypeParameterVariance {
+            var sawAny = false
+            var combined = TypeParameterVariance.None
+            for view in openViews {
+                if index < 0 || index >= view.Length {
+                    continue
+                }
+                let slotVar = GetOpenSymbolSlotTargetVariance(view[index], TypeParameterVariance.Out, defaultWhenFixed)
+                if !sawAny {
+                    combined = slotVar
+                    sawAny = true
+                } else if combined != slotVar {
+                    return TypeParameterVariance.None
+                }
+            }
+            return if sawAny {
+                combined
+            } else {
+                TypeParameterVariance.None
+            }
+        }
+
+        private func GetOpenSymbolSlotTargetVariance(
+            slotType TypeSymbol,
+            outerVariance TypeParameterVariance,
+            defaultWhenFixed TypeParameterVariance
+        ) TypeParameterVariance {
+            let bare = UnwrapPlatformAndNullable(slotType) ?? slotType
+            if bare is TypeParameterSymbol tp {
+                return ComposeVariance(outerVariance, tp.Variance)
+            }
+            if !TypeSymbol.ContainsTypeParameter(bare) {
+                return defaultWhenFixed
+            }
+            let positions = bare.GetElementPositions()
+            if positions.IsDefaultOrEmpty {
+                return TypeParameterVariance.None
+            }
+            var sawAny = false
+            var combined = TypeParameterVariance.None
+            for var k = 0; k < positions.Length; k++ {
+                if !TypeSymbol.ContainsTypeParameter(positions[k]) {
+                    continue
+                }
+                let innerVar = GetOpenSymbolSlotTargetVariance(
+                    positions[k],
+                    ComposeVariance(outerVariance, GetPositionVariance(bare, k)),
+                    defaultWhenFixed
+                )
+                if !sawAny {
+                    combined = innerVar
+                    sawAny = true
+                } else if combined != innerVar {
+                    return TypeParameterVariance.None
+                }
+            }
+            return if sawAny {
+                combined
+            } else {
+                defaultWhenFixed
+            }
+        }
+
+        private func GetOpenClrSlotTargetVariance(
+            slotType Type,
+            outerVariance TypeParameterVariance,
+            defaultWhenFixed TypeParameterVariance
+        ) TypeParameterVariance {
+            if slotType.IsGenericParameter {
+                let attrs = slotType.GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                let paramVar = switch attrs {
+                    case GenericParameterAttributes.Covariant: TypeParameterVariance.Out
+                    case GenericParameterAttributes.Contravariant: TypeParameterVariance.In
+                    default: TypeParameterVariance.None
+                }
+                return ComposeVariance(outerVariance, paramVar)
+            }
+            if !slotType.ContainsGenericParameters {
+                return defaultWhenFixed
+            }
+            if slotType.IsArray {
+                return TypeParameterVariance.None
+            }
+            if slotType.IsGenericType {
+                let openDef = slotType.GetGenericTypeDefinition()
+                let openParams = openDef.GetGenericArguments()
+                let args = slotType.GetGenericArguments()
+                let isInterface = openDef.IsInterface
+                var sawAny = false
+                var combined = TypeParameterVariance.None
+                for var k = 0; k < args.Length && k < openParams.Length; k++ {
+                    if !args[k].ContainsGenericParameters {
+                        continue
+                    }
+                    let posVar = if isInterface {
+                        let attrs = openParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                        switch attrs {
+                            case GenericParameterAttributes.Covariant: TypeParameterVariance.Out
+                            case GenericParameterAttributes.Contravariant: TypeParameterVariance.In
+                            default: TypeParameterVariance.None
+                        }
+                    } else {
+                        TypeParameterVariance.None
+                    }
+                    let innerVar = GetOpenClrSlotTargetVariance(
+                        args[k],
+                        ComposeVariance(outerVariance, posVar),
+                        defaultWhenFixed
+                    )
+                    if !sawAny {
+                        combined = innerVar
+                        sawAny = true
+                    } else if combined != innerVar {
+                        return TypeParameterVariance.None
+                    }
+                }
+                return if sawAny {
+                    combined
+                } else {
+                    defaultWhenFixed
+                }
+            }
+            return TypeParameterVariance.None
         }
 
         private func HasIncompatibleCheckedUpcastView(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
@@ -3387,7 +3590,22 @@ class Conversion {
             return sawNullabilityConflict
         }
 
-        internal func HasIncompatibleCheckedDowncastView(contractFrom TypeSymbol?, contractTo TypeSymbol?) bool {
+        internal func HasIncompatibleCheckedDowncastView(
+            contractFrom TypeSymbol?,
+            contractTo TypeSymbol?
+        ) bool -> HasIncompatibleCheckedDowncastViewCore(
+            contractFrom,
+            contractTo,
+            TypeParameterVariance.Out,
+            TypeParameterVariance.Out
+        )
+
+        private func HasIncompatibleCheckedDowncastViewCore(
+            contractFrom TypeSymbol?,
+            contractTo TypeSymbol?,
+            sourceOuterVariance TypeParameterVariance,
+            targetOuterVariance TypeParameterVariance
+        ) bool {
             let contractFrom = UnwrapPlatformAndNullable(contractFrom)
             let contractTo = UnwrapPlatformAndNullable(contractTo)
             if contractFrom == nil || contractTo == nil {
@@ -3404,9 +3622,11 @@ class Conversion {
                     if sourceCanBeNull != targetIsNullable {
                         return true
                     }
-                    return HasIncompatibleCheckedDowncastView(
+                    return HasIncompatibleCheckedDowncastViewCore(
                         UnwrapPlatformAndNullable(sourceArrayElem),
-                        UnwrapPlatformAndNullable(targetArrayElem)
+                        UnwrapPlatformAndNullable(targetArrayElem),
+                        TypeParameterVariance.None,
+                        TypeParameterVariance.None
                     )
                 }
             }
@@ -3425,9 +3645,7 @@ class Conversion {
             if views.Count == 0 {
                 return false
             }
-            let covariantOnlyTarget = IsCovariantOnlyInterfaceTarget(contractTo)
-            let contravariantOnlyTarget = IsContravariantOnlyInterfaceTarget(contractTo)
-            let targetHasErasedRefContract = HasReferenceTypeElementPosition(contractTo)
+            let targetHasErasedRefContract = HasErasedReferenceNullabilityPosition(contractTo)
             for projected in views {
                 if projected.Length != sourceArguments.Length {
                     continue
@@ -3436,75 +3654,18 @@ class Conversion {
                 for var i = 0; i < projected.Length; i++ {
                     let sourceArg = sourceArguments[i]
                     let targetArg = projected[i]
-                    let variance = GetPositionVariance(contractFrom, i)
-                    let sourceBare = UnwrapPlatformAndNullable(sourceArg)
-                    let targetBare = UnwrapPlatformAndNullable(targetArg)
-                    let isReferencePosition = sourceBare != nil &&
-                        targetBare != nil &&
-                        !sourceBare.IsValueType &&
-                        !targetBare.IsValueType
-                    let sourceCanBeNull = sourceArg is NullableTypeSymbol || sourceArg is PlatformTypeSymbol
-                    let targetIsNullable = targetArg is NullableTypeSymbol
-                    if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetArg, sourceArg) {
-                        if !HaveIdenticalTypeArgumentContracts(targetArg, sourceArg) {
-                            viewCompatible = false
-                            break
-                        }
-                        if isReferencePosition && targetHasErasedRefContract {
-                            // Covariant views (`IEnumerable[string?]`, `IReadOnlyList[string?]`) can
-                            // conceal a non-null invariant backing (`List[string]`, `[]string`), so
-                            // downcasting to a mutable/non-covariant target (`List[string?]`,
-                            // `[]string?`, `IList[string?]`) would allow writing `nil` into non-null
-                            // storage.
-                            if variance == TypeParameterVariance.Out &&
-                                sourceCanBeNull &&
-                                targetIsNullable &&
-                                !covariantOnlyTarget {
-                                viewCompatible = false
-                                break
-                            }
-                            // Contravariant views (`IComparer[string]`) can conceal nullable mutable
-                            // storage (`MutableConsumer[string?]`), so downcasting to a readable
-                            // non-contravariant target (`MutableConsumer[string]`) would expose `nil`
-                            // through a non-null contract.
-                            if variance == TypeParameterVariance.In &&
-                                !sourceCanBeNull &&
-                                !targetIsNullable &&
-                                !contravariantOnlyTarget {
-                                viewCompatible = false
-                                break
-                            }
-                        }
-                        continue
+                    let slotSourceVar = ComposeVariance(sourceOuterVariance, GetPositionVariance(contractFrom, i))
+                    let slotTargetVar = if targetHasErasedRefContract {
+                        ComposeVariance(
+                            targetOuterVariance,
+                            GetProjectedTargetPositionVariance(contractTo, contractFrom, i, slotSourceVar)
+                        )
+                    } else {
+                        slotSourceVar
                     }
-                    if variance == TypeParameterVariance.Out &&
-                        IsReferenceAssignableIgnoringNullability(sourceArg, targetArg) {
-                        if sourceCanBeNull && !targetIsNullable {
-                            viewCompatible = false
-                            break
-                        }
-                        if targetIsNullable && !covariantOnlyTarget && targetHasErasedRefContract {
-                            viewCompatible = false
-                            break
-                        }
-                        if HasIncompatibleCheckedDowncastView(sourceBare, targetBare) {
-                            viewCompatible = false
-                            break
-                        }
-                    } else if variance == TypeParameterVariance.In &&
-                        IsReferenceAssignableIgnoringNullability(targetArg, sourceArg) {
-                        if targetIsNullable && !sourceCanBeNull {
-                            viewCompatible = false
-                            break
-                        }
-                        if !targetIsNullable && !contravariantOnlyTarget && targetHasErasedRefContract {
-                            viewCompatible = false
-                            break
-                        }
-                        if HasIncompatibleCheckedDowncastView(targetBare, sourceBare) {
-                            viewCompatible = false
-                            break
-                        }
+                    if HasVarianceConcealedDowncastMismatch(sourceArg, targetArg, slotSourceVar, slotTargetVar) {
+                        viewCompatible = false
+                        break
                     }
                 }
                 if viewCompatible {
@@ -3512,6 +3673,86 @@ class Conversion {
                 }
             }
             return true
+        }
+
+        private func HasVarianceConcealedDowncastMismatch(
+            sourceArg TypeSymbol,
+            targetArg TypeSymbol,
+            sourceVariance TypeParameterVariance,
+            targetVariance TypeParameterVariance
+        ) bool {
+            let sourceBare = UnwrapPlatformAndNullable(sourceArg)
+            let targetBare = UnwrapPlatformAndNullable(targetArg)
+            let sourceCanBeNull = sourceArg is NullableTypeSymbol || sourceArg is PlatformTypeSymbol
+            let targetIsNullable = targetArg is NullableTypeSymbol
+            let isErasedRefPosition = sourceBare != nil &&
+                targetBare != nil &&
+                !IsProvenValueKind(sourceBare) &&
+                !IsProvenValueKind(targetBare)
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetArg, sourceArg) {
+                if !HaveIdenticalTypeArgumentContracts(targetArg, sourceArg) {
+                    return true
+                }
+                if isErasedRefPosition {
+                    if sourceVariance == TypeParameterVariance.Out &&
+                        sourceCanBeNull &&
+                        targetIsNullable &&
+                        targetVariance != TypeParameterVariance.Out {
+                        return true
+                    }
+                    if sourceVariance == TypeParameterVariance.In &&
+                        !sourceCanBeNull &&
+                        !targetIsNullable &&
+                        targetVariance != TypeParameterVariance.In {
+                        return true
+                    }
+                }
+                if sourceBare != nil && targetBare != nil {
+                    let sourcePositions = sourceBare.GetElementPositions()
+                    let targetPositions = targetBare.GetElementPositions()
+                    if sourcePositions.Length == targetPositions.Length && !sourcePositions.IsDefaultOrEmpty {
+                        for var k = 0; k < sourcePositions.Length; k++ {
+                            let innerSourceVar = ComposeVariance(sourceVariance, GetPositionVariance(sourceBare, k))
+                            let innerTargetVar = ComposeVariance(targetVariance, GetPositionVariance(targetBare, k))
+                            if HasVarianceConcealedDowncastMismatch(
+                                sourcePositions[k],
+                                targetPositions[k],
+                                innerSourceVar,
+                                innerTargetVar
+                            ) {
+                                return true
+                            }
+                        }
+                    }
+                }
+                return false
+            }
+            if sourceVariance == TypeParameterVariance.Out &&
+                IsReferenceAssignableIgnoringNullability(sourceArg, targetArg) {
+                if sourceCanBeNull && !targetIsNullable {
+                    return true
+                }
+                if isErasedRefPosition && targetIsNullable && targetVariance != TypeParameterVariance.Out {
+                    return true
+                }
+                return HasIncompatibleCheckedDowncastViewCore(sourceBare, targetBare, sourceVariance, targetVariance)
+            }
+            if sourceVariance == TypeParameterVariance.In &&
+                IsReferenceAssignableIgnoringNullability(targetArg, sourceArg) {
+                if targetIsNullable && !sourceCanBeNull {
+                    return true
+                }
+                if isErasedRefPosition && !targetIsNullable && targetVariance != TypeParameterVariance.In {
+                    return true
+                }
+                return HasIncompatibleCheckedDowncastViewCore(
+                    targetBare,
+                    sourceBare,
+                    ComposeVariance(sourceVariance, TypeParameterVariance.In),
+                    ComposeVariance(targetVariance, TypeParameterVariance.In)
+                )
+            }
+            return false
         }
 
         private func IsRepresentationPreservingTupleWidening(

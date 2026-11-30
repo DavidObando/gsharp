@@ -213,6 +213,10 @@ func KeepLong[T](
     v T
 ) System.ValueTuple[(int32, int32, int32, int32, int32, int32, int32, string?), T] -> (Sinks.LongRows()[0], v)
 func CastGenericAs[T class, U class](value T?) U? -> value as U
+func RecoverStruct[T struct](view IComparer[T]) MutableConsumerControl[T] -> cast[MutableConsumerControl[T]](view)
+func RecoverStructAs[T struct](view IComparer[T]) MutableConsumerControl[T]? -> view as MutableConsumerControl[T]
+func RecoverUnmanaged[T unmanaged](view IComparer[T]) MutableConsumerControl[T] -> cast[MutableConsumerControl[T]](view)
+func RecoverUnmanagedAs[T unmanaged](view IComparer[T]) MutableConsumerControl[T]? -> view as MutableConsumerControl[T]
 
 func Main() {
     let xs = List[string]{"hi"}
@@ -279,10 +283,31 @@ func Main() {
     let intCmp = MutableConsumerControl[int32](5)
     let intCmpView IComparer[int32] = intCmp
     let intCmpBack = cast[MutableConsumerControl[int32]](intCmpView)
+    let structBack = RecoverStruct[int32](intCmpView)
+    let structAsBack = RecoverStructAs[int32](intCmpView)
+    let unmanagedBack = RecoverUnmanaged[int32](intCmpView)
+    let unmanagedAsBack = RecoverUnmanagedAs[int32](intCmpView)
+    let mixed = MixedConsumer[string, int32]()
+    mixed.Add("ok")
+    let mixedView IEnumerable[string?] = mixed
+    let safeMixedCast = cast[IMixed[string?, int32]](mixedView)
+    let safeMixedAs = mixedView as IMixed[string?, int32]
+    let nestedRoList = List[IReadOnlyList[string]]{xs}
+    let nestedRoView IEnumerable[IEnumerable[string?]] = nestedRoList
+    let nestedRoBack = cast[IReadOnlyList[IReadOnlyList[string?]]](nestedRoView)
+    let nestedRoAsBack = nestedRoView as IReadOnlyList[IReadOnlyList[string?]]
+    let nestedInvSrc = List[IEnumerable[string?]]{ys}
+    let nestedInvView IList[IEnumerable[string?]] = nestedInvSrc
+    let nestedInvBack = cast[List[IEnumerable[string?]]](nestedInvView)
+    let nestedInvAsBack = nestedInvView as List[IEnumerable[string?]]
+    let nestedCmpList = List[IComparer[string?]]{StringComparer.Ordinal}
+    let nestedCmpView IEnumerable[IComparer[string]] = nestedCmpList
+    let nestedCmpRoBack = cast[IReadOnlyList[IComparer[string]]](nestedCmpView)
+    let nestedCmpRoAsBack = nestedCmpView as IReadOnlyList[IComparer[string]]
     let kept = KeepNested(7)
     let keptLong = KeepLong(9)
     Console.WriteLine(
-        "${downList[0]}:${downEnum.GetEnumerator().MoveNext()}:${downNullableEnum.GetEnumerator().MoveNext()}:${asSame != nil}:${asUp != nil}:${asDown != nil}:${asNullableEnum != nil}:${fromObject != nil}:${asNull == nil}:${asDerived != nil}:${genericHit != nil}:${outStr != nil}:${object.ReferenceEquals(asCovSame, covSrc)}:${object.ReferenceEquals(asContraSame, cmpNullable)}:${object.ReferenceEquals(arrObj, arrStr)}:${object.ReferenceEquals(arrObjN, arrStrN)}:${object.ReferenceEquals(arrEnum, arrList)}:${kept.Item1.Item1 == nil}:${kept.Item1.Item2}:${kept.Item3}:${keptLong.Item1.Item8 == nil}:${keptLong.Item2}:${object.ReferenceEquals(roFromCovList, xs)}:${object.ReferenceEquals(roAsCovList, xs)}:${object.ReferenceEquals(roFromCovArr, arrStr)}:${object.ReferenceEquals(roAsCovArr, arrStr)}:${object.ReferenceEquals(listFromNonNullCov, xs)}:${object.ReferenceEquals(arrFromNonNullCov, arrStr)}:${object.ReferenceEquals(listAsNonNullCov, xs)}:${object.ReferenceEquals(arrAsNonNullCov, arrStr)}:${object.ReferenceEquals(invListBack, ys)}:${object.ReferenceEquals(invListAsBack, ys)}:${object.ReferenceEquals(invArrBack, arrStrN)}:${object.ReferenceEquals(invArrAsBack, arrStrN)}:${object.ReferenceEquals(extCmpCast, mutConsumerNullable)}:${object.ReferenceEquals(extCmpAs, mutConsumerNullable)}:${object.ReferenceEquals(mutConsumerBack, mutConsumerNullable)}:${object.ReferenceEquals(mutConsumerAsBack, mutConsumerNullable)}:${object.ReferenceEquals(concreteCmpBack, concreteCmp)}:${object.ReferenceEquals(concreteCmpAsBack, concreteCmp)}:${object.ReferenceEquals(intListBack, intListN)}:${object.ReferenceEquals(intCmpBack, intCmp)}"
+        "${downList[0]}:${downEnum.GetEnumerator().MoveNext()}:${downNullableEnum.GetEnumerator().MoveNext()}:${asSame != nil}:${asUp != nil}:${asDown != nil}:${asNullableEnum != nil}:${fromObject != nil}:${asNull == nil}:${asDerived != nil}:${genericHit != nil}:${outStr != nil}:${object.ReferenceEquals(asCovSame, covSrc)}:${object.ReferenceEquals(asContraSame, cmpNullable)}:${object.ReferenceEquals(arrObj, arrStr)}:${object.ReferenceEquals(arrObjN, arrStrN)}:${object.ReferenceEquals(arrEnum, arrList)}:${kept.Item1.Item1 == nil}:${kept.Item1.Item2}:${kept.Item3}:${keptLong.Item1.Item8 == nil}:${keptLong.Item2}:${object.ReferenceEquals(roFromCovList, xs)}:${object.ReferenceEquals(roAsCovList, xs)}:${object.ReferenceEquals(roFromCovArr, arrStr)}:${object.ReferenceEquals(roAsCovArr, arrStr)}:${object.ReferenceEquals(listFromNonNullCov, xs)}:${object.ReferenceEquals(arrFromNonNullCov, arrStr)}:${object.ReferenceEquals(listAsNonNullCov, xs)}:${object.ReferenceEquals(arrAsNonNullCov, arrStr)}:${object.ReferenceEquals(invListBack, ys)}:${object.ReferenceEquals(invListAsBack, ys)}:${object.ReferenceEquals(invArrBack, arrStrN)}:${object.ReferenceEquals(invArrAsBack, arrStrN)}:${object.ReferenceEquals(extCmpCast, mutConsumerNullable)}:${object.ReferenceEquals(extCmpAs, mutConsumerNullable)}:${object.ReferenceEquals(mutConsumerBack, mutConsumerNullable)}:${object.ReferenceEquals(mutConsumerAsBack, mutConsumerNullable)}:${object.ReferenceEquals(concreteCmpBack, concreteCmp)}:${object.ReferenceEquals(concreteCmpAsBack, concreteCmp)}:${object.ReferenceEquals(intListBack, intListN)}:${object.ReferenceEquals(intCmpBack, intCmp)}:${object.ReferenceEquals(structBack, intCmp)}:${object.ReferenceEquals(structAsBack, intCmp)}:${object.ReferenceEquals(unmanagedBack, intCmp)}:${object.ReferenceEquals(unmanagedAsBack, intCmp)}:${object.ReferenceEquals(safeMixedCast, mixed)}:${object.ReferenceEquals(safeMixedAs, mixed)}:${object.ReferenceEquals(nestedRoBack, nestedRoList)}:${object.ReferenceEquals(nestedRoAsBack, nestedRoList)}:${object.ReferenceEquals(nestedInvBack, nestedInvSrc)}:${object.ReferenceEquals(nestedInvAsBack, nestedInvSrc)}:${object.ReferenceEquals(nestedCmpRoBack, nestedCmpList)}:${object.ReferenceEquals(nestedCmpRoAsBack, nestedCmpList)}"
     )
 }
 `
@@ -295,11 +320,71 @@ func Main() {
         IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
         Assert.Equal(
             Encoding.UTF8.GetBytes(
-                "hi:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:1:7:True:9:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True" +
+                "hi:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:1:7:True:9:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True" +
                     Environment.NewLine
             ),
             fixture.RunBytes(dll)
         )
+    }
+
+    @Theory
+    @InlineData(
+        "open-ref-comparer-cast",
+        "func Recover[T class](view IComparer[T]) MutableConsumer[T] -> cast[MutableConsumer[T]](view)",
+        "GS0155",
+        "view"
+    )
+    @InlineData(
+        "open-unconstrained-comparer-cast",
+        "func Recover[T](view IComparer[T]) MutableConsumer[T] -> cast[MutableConsumer[T]](view)",
+        "GS0155",
+        "view"
+    )
+    @InlineData(
+        "open-ref-comparer-as",
+        "func Recover[T class](view IComparer[T]) MutableConsumer[T]? -> view as MutableConsumer[T]",
+        "GS0637",
+        "view as MutableConsumer[T]"
+    )
+    func OpenGenericNonValueContravariantDowncasts_AreRejectedByDriver(
+        name string,
+        declaration string,
+        expectedId string,
+        expectedSnippet string
+    ) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        let source = `import System
+import System.Collections.Generic
+
+class MutableConsumer[T] : IComparer[T] {
+    var Last T
+    init(last T) { this.Last = last }
+    func Compare(x T, y T) int32 -> 0
+}
+
+` + declaration + "\n"
+        let (code, output) = fixture.TryCompile(
+            source,
+            "Rejected4321Open_" + name,
+            executable: false,
+            runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
+        )
+        Assert.NotEqual(0, code)
+        let matches = Regex.Matches(output, `Rejected4321Open_[^\(]+\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
+        Assert.NotEmpty(matches)
+        let match = Assert.Single(matches)
+        Assert.Equal(expectedId, match.Groups[5].Value)
+        let line = int32.Parse(match.Groups[1].Value)
+        let startCol = int32.Parse(match.Groups[2].Value)
+        let endLine = int32.Parse(match.Groups[3].Value)
+        let endCol = int32.Parse(match.Groups[4].Value)
+        Assert.Equal(line, endLine)
+        let lines = source.Split('\n')
+        let actualSnippet = lines[line - 1].Substring(startCol - 1, endCol - startCol)
+        Assert.Equal(expectedSnippet, actualSnippet)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "Rejected4321Open_" + name + ".dll")))
     }
 
     shared {
@@ -317,6 +402,16 @@ namespace Contract4321
 
     public class Mixed<T> : List<string?>
     {
+    }
+
+    public interface IMixed<out T, in U> : IEnumerable<T>
+    {
+        void Consume(U value);
+    }
+
+    public class MixedConsumer<T, U> : List<T>, IMixed<T, U>
+    {
+        public void Consume(U value) { }
     }
 
     public static class Sinks
@@ -690,6 +785,48 @@ func Probe(
                 "    let c = MutableConsumer[object?](nil)\n    let view IComparer[string] = c\n    let bad = cast[MutableConsumer[object]](view)",
                 "GS0155",
                 "view"
+            }
+            yield []object{
+                "checked-downcast-nested-covariant-enum-to-mutable-list",
+                "    let nestedEnum = List[IEnumerable[string]]{ xs }\n    let view IEnumerable[IEnumerable[string?]] = nestedEnum\n    let bad = cast[List[IEnumerable[string?]]](view)",
+                "GS0155",
+                "view"
+            }
+            yield []object{
+                "as-nested-covariant-enum-to-mutable-list",
+                "    let nestedEnum = List[IEnumerable[string]]{ xs }\n    let view IEnumerable[IEnumerable[string?]] = nestedEnum\n    let bad = view as List[IEnumerable[string?]]",
+                "GS0637",
+                "view as List[IEnumerable[string?]]"
+            }
+            yield []object{
+                "checked-downcast-nested-covariant-enum-to-mutable-array",
+                "    let nestedEnum = []IEnumerable[string]{ xs }\n    let view IEnumerable[IEnumerable[string?]] = nestedEnum\n    let bad = cast[[]IEnumerable[string?]](view)",
+                "GS0155",
+                "view"
+            }
+            yield []object{
+                "checked-downcast-nested-contravariant-in-covariant-to-mutable-list",
+                "    let nestedCmp = List[IComparer[string?]]{ StringComparer.Ordinal }\n    let view IEnumerable[IComparer[string]] = nestedCmp\n    let bad = cast[List[IComparer[string]]](view)",
+                "GS0155",
+                "view"
+            }
+            yield []object{
+                "as-nested-contravariant-in-covariant-to-mutable-list",
+                "    let nestedCmp = List[IComparer[string?]]{ StringComparer.Ordinal }\n    let view IEnumerable[IComparer[string]] = nestedCmp\n    let bad = view as List[IComparer[string]]",
+                "GS0637",
+                "view as List[IComparer[string]]"
+            }
+            yield []object{
+                "checked-downcast-covariant-nullable-enum-to-mutable-mixed-class",
+                "    let mixed = MixedConsumer[string, int32]()\n    let view IEnumerable[string?] = mixed\n    let bad = cast[MixedConsumer[string?, int32]](view)",
+                "GS0155",
+                "view"
+            }
+            yield []object{
+                "as-covariant-nullable-enum-to-mutable-mixed-class",
+                "    let mixed = MixedConsumer[string, int32]()\n    let view IEnumerable[string?] = mixed\n    let bad = view as MixedConsumer[string?, int32]",
+                "GS0637",
+                "view as MixedConsumer[string?, int32]"
             }
         }
     }
