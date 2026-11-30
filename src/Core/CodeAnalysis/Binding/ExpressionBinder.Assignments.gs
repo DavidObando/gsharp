@@ -4596,7 +4596,7 @@ internal partial class ExpressionBinder {
         }
         var receiver = BindExpression(syntax.Receiver)
         if receiver is BoundErrorExpression {
-            return receiver
+            return BoundErrorExpression.WithFailedOperands(receiver, BindExpression(syntax.Value))
         }
         // ADR-0186 §4/§5: the WRITE side of a member access has its own
         // receiver path, and failure mode 1 of ADR-0186's catalogue is

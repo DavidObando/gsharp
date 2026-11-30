@@ -1299,6 +1299,49 @@ internal partial class ExpressionBinder {
         }
     }
 
+    /// Flattens a user-type-naming expression into syntactic (name, explicit arity, syntax)
+    /// segments without binding type arguments or emitting diagnostics (#6279).
+    /// @param expr The type-naming expression.
+    /// @param shapes The accumulator for segments (outermost-first).
+    /// @returns Whether the expression has a valid user-type chain shape.
+    private func TryFlattenUserTypeExpressionShapes(
+        expr ExpressionSyntax,
+        shapes List[(Name string, ExplicitArity int32, Syntax ExpressionSyntax)]
+    ) bool {
+        switch expr {
+            case name is NameExpressionSyntax {
+                shapes.Add((name.IdentifierToken.ValueText, -1, name))
+                return true
+            }
+            case generic is GenericNameExpressionSyntax {
+                shapes.Add((generic.Identifier.ValueText, generic.TypeArgumentList.Arguments.Count, generic))
+                return true
+            }
+            case index is IndexExpressionSyntax when !index.IsNullConditional {
+                if index.Target is NameExpressionSyntax indexTargetName {
+                    shapes.Add((indexTargetName.IdentifierToken.ValueText, index.Indices.Count, index))
+                    return true
+                }
+                if !TryFlattenUserTypeExpressionShapes(index.Target, shapes) || shapes.Count == 0 {
+                    return false
+                }
+                let last = shapes[shapes.Count - 1]
+                if last.ExplicitArity >= 0 {
+                    return false
+                }
+                shapes[shapes.Count - 1] = (last.Name, index.Indices.Count, index)
+                return true
+            }
+            case accessor is AccessorExpressionSyntax when !accessor.IsNullConditional {
+                return TryFlattenUserTypeExpressionShapes(accessor.LeftPart, shapes) &&
+                    TryFlattenUserTypeExpressionShapes(accessor.RightPart, shapes)
+            }
+            default {
+                return false
+            }
+        }
+    }
+
     /// Issue #1537: flattens a user-type-naming expression into its ordered
     /// per-segment (simple name, bound own type-arguments) pairs. Because
     /// per-segment generics parse as an index over the preceding accessor
@@ -1779,31 +1822,39 @@ internal partial class ExpressionBinder {
             // type starting from its leftmost name. Close the generic type here
             // (mirroring the non-generic branch just below) and hand the
             // remaining chain back as the static-member access on the closed type.
-            if currentRight is AccessorExpressionSyntax genericSegment &&
-                TryGetGenericSegmentNameAndArity(
-                genericSegment.LeftPart,
-                out var genericIdentifier,
-                out var genericArity
-            ) {
+            let genericSegmentPart ExpressionSyntax = if currentRight is AccessorExpressionSyntax genericAccessor {
+                genericAccessor.LeftPart
+            } else {
+                currentRight
+            }
+            let genericSegmentTail ExpressionSyntax? = if currentRight is AccessorExpressionSyntax genericAccessorTail {
+                genericAccessorTail.RightPart
+            } else {
+                nil
+            }
+            if (
+                genericSegmentTail != nil || genericSegmentPart is IndexExpressionSyntax or GenericNameExpressionSyntax
+            ) &&
+                TryGetGenericSegmentNameAndArity(genericSegmentPart, out var genericIdentifier, out var genericArity) {
                 let mangledName = currentPath + "." + genericIdentifier.ValueText + "`" + genericArity.ToString()
-                if $scope.TryResolveType(mangledName, out var openGenericType) {
+                if genericSegmentTail != nil && $scope.TryResolveType(mangledName, out var openGenericType) {
                     let diagnosticCount = Diagnostics.Count
                     if !TryBindGenericImportSegmentTypeArguments(
-                        genericSegment.LeftPart,
+                        genericSegmentPart,
                         genericArity,
                         out var segmentTypeArgs
                     ) {
                         if Diagnostics.Count > diagnosticCount {
                             failureHandled = true
                         } else {
-                            invalidTypeArgument = if genericSegment.LeftPart is IndexExpressionSyntax index {
+                            invalidTypeArgument = if genericSegmentPart is IndexExpressionSyntax index {
                                 index.Indices.FirstOrDefault(
                                     (argument ExpressionSyntax) -> !TryBuildTypeClauseFromExpression(argument, out _)
                                 )
                             } else {
-                                genericSegment.LeftPart
+                                genericSegmentPart
                             }
-                            invalidTypeArgument ??= genericSegment.LeftPart
+                            invalidTypeArgument ??= genericSegmentPart
                         }
                         return false
                     }
@@ -1811,11 +1862,11 @@ internal partial class ExpressionBinder {
                     if TryCloseImportedGenericTypeReceiver(
                         openGenericType,
                         segmentTypeArgs,
-                        genericSegment.LeftPart,
+                        genericSegmentPart,
                         out var closedGenericImported
                     ) {
                         importedClass = closedGenericImported
-                        rightPart = genericSegment.RightPart
+                        rightPart = genericSegmentTail
                         return true
                     }
                     // Issue #4032: the close can now fail for a reason it has
@@ -1840,8 +1891,11 @@ internal partial class ExpressionBinder {
                     ) {
                         invalidGenericType = genericIdentifier
                         invalidGenericActualArity = genericArity
-                        invalidGenericMember = genericSegment.RightPart
+                        invalidGenericMember = genericSegmentTail
                     }
+                    return false
+                }
+                if genericSegmentTail == nil && $scope.TryResolveType(mangledName, out _) {
                     return false
                 }
                 for var otherArity = 1; otherArity <= 16; otherArity++ {
@@ -1852,9 +1906,9 @@ internal partial class ExpressionBinder {
                         invalidGenericType = genericIdentifier
                         invalidGenericExpectedArity = otherArity
                         invalidGenericActualArity = genericArity
-                        invalidGenericArgsLocation = GetTypeReceiverTypeArgumentsLocation(genericSegment.LeftPart)
-                        invalidGenericSegment = genericSegment.LeftPart
-                        invalidGenericMember = genericSegment.RightPart
+                        invalidGenericArgsLocation = GetTypeReceiverTypeArgumentsLocation(genericSegmentPart)
+                        invalidGenericSegment = genericSegmentPart
+                        invalidGenericMember = genericSegmentTail
                         return false
                     }
                 }
@@ -1867,8 +1921,8 @@ internal partial class ExpressionBinder {
                 ) {
                     invalidGenericType = genericIdentifier
                     invalidGenericActualArity = genericArity
-                    invalidGenericSegment = genericSegment.LeftPart
-                    invalidGenericMember = genericSegment.RightPart
+                    invalidGenericSegment = genericSegmentPart
+                    invalidGenericMember = genericSegmentTail
                     return false
                 }
                 // A generic instantiation can never be a further namespace
@@ -2577,38 +2631,33 @@ internal partial class ExpressionBinder {
         constructedEnum = nil
         constructedInterface = nil
         failureHandled = false
-        let segments = List[(Name string, Args ImmutableArray[TypeSymbol], Syntax ExpressionSyntax)]()
-        if !TryFlattenUserTypeExpressionSegments(typeExpr, segments) || segments.Count == 0 {
+        let shapes = List[(Name string, ExplicitArity int32, Syntax ExpressionSyntax)]()
+        if !TryFlattenUserTypeExpressionShapes(typeExpr, shapes) || shapes.Count == 0 {
             return false
         }
         var enclosingArgs = FlattenConstructedEnclosingArguments(receiver)
         var container TypeSymbol = receiver
-        for var i = 0; i < segments.Count; i++ {
-            let arity = if segments[i].Args.IsDefaultOrEmpty {
-                (
-                    if i == segments.Count - 1 {
-                        preferredArity
-                    } else {
-                        -1
-                    }
-                )
+        for var i = 0; i < shapes.Count; i++ {
+            let shape = shapes[i]
+            let arity = if shape.ExplicitArity >= 0 {
+                shape.ExplicitArity
+            } else if i == shapes.Count - 1 {
+                preferredArity
             } else {
-                segments[i].Args.Length
+                -1
             }
-            let constructorArity = i == segments.Count - 1 && segments[i].Args.IsDefaultOrEmpty && preferredArity >= 0
+            let constructorArity = i == shapes.Count - 1 && shape.ExplicitArity < 0 && preferredArity >= 0
             let lookupContainer = (container as StructSymbol)?.Definition ??
                 (container as InterfaceSymbol)?.Definition ??
                 container
             var nested TypeSymbol?
-            if !$scope.TryLookupNestedTypeAlias(lookupContainer, segments[i].Name, arity, out nested) &&
-                (
-                !constructorArity || !$scope.TryLookupNestedTypeAlias(lookupContainer, segments[i].Name, -1, out nested)
-            ) {
+            if !$scope.TryLookupNestedTypeAlias(lookupContainer, shape.Name, arity, out nested) &&
+                (!constructorArity || !$scope.TryLookupNestedTypeAlias(lookupContainer, shape.Name, -1, out nested)) {
                 if container is StructSymbol containerStruct &&
                     (
                     $scope.TryLookupNestedTypeAliasIncludingInherited(
                         containerStruct,
-                        segments[i].Name,
+                        shape.Name,
                         arity,
                         out var inheritedNested,
                         out var inheritedOwner
@@ -2616,7 +2665,7 @@ internal partial class ExpressionBinder {
                         (
                         constructorArity && $scope.TryLookupNestedTypeAliasIncludingInherited(
                             containerStruct,
-                            segments[i].Name,
+                            shape.Name,
                             -1,
                             out inheritedNested,
                             out inheritedOwner
@@ -2626,40 +2675,35 @@ internal partial class ExpressionBinder {
                     nested = inheritedNested
                     enclosingArgs = FlattenConstructedEnclosingArguments(inheritedOwner)
                 } else {
-                    if !segments[i].Args.IsDefaultOrEmpty &&
-                        !HasUserTypeStaticMember(container, segments[i].Name, isCall: false) {
+                    if shape.ExplicitArity > 0 && !HasUserTypeStaticMember(container, shape.Name, isCall: false) {
                         var fallbackNested TypeSymbol? = nil
-                        if !$scope.TryLookupNestedTypeAlias(
-                            lookupContainer,
-                            segments[i].Name,
-                            -1,
-                            out fallbackNested
-                        ) &&
+                        if !$scope.TryLookupNestedTypeAlias(lookupContainer, shape.Name, -1, out fallbackNested) &&
                             container is StructSymbol fallbackContainerStruct {
                             let _ = $scope.TryLookupNestedTypeAliasIncludingInherited(
                                 fallbackContainerStruct,
-                                segments[i].Name,
+                                shape.Name,
                                 -1,
                                 out fallbackNested,
                                 out _
                             )
                         }
                         if fallbackNested != nil {
+                            let _ = TryBindGenericImportSegmentTypeArguments(shape.Syntax, shape.ExplicitArity, out _)
                             let openArity = GetOpenGenericArity(fallbackNested)
                             let expectedArity = if openArity > 0 && openArity != arity {
                                 openArity
                             } else {
-                                $scope.GetSameNamedGenericTypeArity(fallbackNested, segments[i].Name, arity)
+                                $scope.GetSameNamedGenericTypeArity(fallbackNested, shape.Name, arity)
                             }
                             if expectedArity == 0 {
                                 Diagnostics.ReportTypeNotGeneric(
-                                    GetTypeReceiverIdentifierLocation(segments[i].Syntax),
-                                    segments[i].Name
+                                    GetTypeReceiverIdentifierLocation(shape.Syntax),
+                                    shape.Name
                                 )
                             } else {
                                 Diagnostics.ReportWrongTypeArgumentCount(
-                                    GetTypeReceiverTypeArgumentsLocation(segments[i].Syntax),
-                                    segments[i].Name,
+                                    GetTypeReceiverTypeArgumentsLocation(shape.Syntax),
+                                    shape.Name,
                                     expectedArity,
                                     arity
                                 )
@@ -2670,12 +2714,26 @@ internal partial class ExpressionBinder {
                     return false
                 }
             }
-            if ReportByRefLikeSourceTypeArguments(segments[i].Args, segments[i].Syntax) {
+            var segmentArgs = default(ImmutableArray[TypeSymbol])
+            if shape.ExplicitArity > 0 {
+                let typeArgDiagMark = Diagnostics.Count
+                if !TryBindGenericImportSegmentTypeArguments(shape.Syntax, shape.ExplicitArity, out segmentArgs) {
+                    if HasUserTypeStaticMember(container, shape.Name, isCall: false) {
+                        Diagnostics.TruncateTo(typeArgDiagMark)
+                        return false
+                    }
+                    if Diagnostics.Count > typeArgDiagMark {
+                        failureHandled = true
+                    }
+                    return false
+                }
+            }
+            if ReportByRefLikeSourceTypeArguments(segmentArgs, shape.Syntax) {
                 failureHandled = true
                 return false
             }
             if nested is EnumSymbol nestedEnum {
-                if i < segments.Count - 1 {
+                if i < shapes.Count - 1 {
                     return false
                 }
                 constructedEnum = if !enclosingArgs.IsDefaultOrEmpty {
@@ -2691,7 +2749,7 @@ internal partial class ExpressionBinder {
             }
             if nested is InterfaceSymbol nestedInterface {
                 let ifaceDef = nestedInterface.Definition ?? nestedInterface
-                let ownIfaceArgs = segments[i].Args
+                let ownIfaceArgs = segmentArgs
                 if binderCtx.HasUnclosedOwnTypeParameters(ifaceDef, ownIfaceArgs, getCurrentFunction()) {
                     return false
                 }
@@ -2723,7 +2781,7 @@ internal partial class ExpressionBinder {
                 } else {
                     ifaceDef
                 }
-                if i == segments.Count - 1 {
+                if i == shapes.Count - 1 {
                     if binderCtx.HasUnclosedEnclosingTypeParameters(currentInterface, getCurrentFunction()) {
                         return false
                     }
@@ -2738,7 +2796,7 @@ internal partial class ExpressionBinder {
                 return false
             }
             let def = nestedStruct.Definition ?? nestedStruct
-            let ownArgs = segments[i].Args
+            let ownArgs = segmentArgs
             if !enclosingArgs.IsDefaultOrEmpty && !ownArgs.IsDefaultOrEmpty {
                 constructedStruct = StructSymbol.ConstructNestedGeneric(
                     def,
@@ -2757,7 +2815,7 @@ internal partial class ExpressionBinder {
             } else {
                 constructedStruct = def
             }
-            if i == segments.Count - 1 {
+            if i == shapes.Count - 1 {
                 if binderCtx.HasUnclosedEnclosingTypeParameters(constructedStruct, getCurrentFunction()) {
                     constructedStruct = nil
                     return false

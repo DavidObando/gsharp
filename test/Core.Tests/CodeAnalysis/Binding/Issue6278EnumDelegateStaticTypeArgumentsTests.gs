@@ -439,6 +439,109 @@ func F() {
         Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(argRef).Type)
     }
 
+    @Theory
+    @InlineData("let x = Host.Inner[Nope].Make(missing)", "GS0149", "Inner")
+    @InlineData("let x = Host.Twin[Nope, int32].Make(missing)", "GS0148", "[Nope, int32]")
+    func UnresolvedNestedStaticReceiver_PreservesTypeArgDiagnosticsAndRecoversTail(
+        statement string,
+        expectedReceiverErrorId string,
+        expectedReceiverSpan string
+    ) {
+        let source = Declarations + "\nfunc F(arr[]int32) {\n    " + statement + "\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6279_nested_unresolved.gs"))
+        let errors = Compilation(tree)
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        let nopeError = Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0113")
+        Assert.Equal("Nope", source.Substring(nopeError.Location.Span.Start, nopeError.Location.Span.Length))
+        let receiverError = Assert.Single(errors, (d Diagnostic) -> d.Id == expectedReceiverErrorId)
+        Assert.Equal(
+            expectedReceiverSpan,
+            source.Substring(receiverError.Location.Span.Start, receiverError.Location.Span.Length)
+        )
+        let missingError = Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0125")
+        Assert.Equal("missing", source.Substring(missingError.Location.Span.Start, missingError.Location.Span.Length))
+    }
+
+    @Fact
+    func UnresolvedNestedStaticReceiver_PreservesArgumentSemanticsAndHandlesMatchingArity() {
+        let source = Declarations + `
+func F(arr[]int32) {
+    let argValue = 1
+    let a = Host.Inner[Nope].Make(argValue)
+    let b = Host.Twin[Nope].Make(missing)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6279_nested_model.gs"))
+        let compilation = Compilation(tree)
+        let model = compilation.GetSemanticModel(tree)
+        let errors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Equal(2, errors.Count((d Diagnostic) -> d.Id == "GS0113"))
+        Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0149")
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0148")
+        let missingError = Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0125")
+        Assert.Equal("missing", source.Substring(missingError.Location.Span.Start, missingError.Location.Span.Length))
+        let fBody = tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().Last()
+        let argRef = Assert.Single(
+            fBody
+                .DescendantNodes()
+                .OfType[NameExpressionSyntax]()
+                .Where((n NameExpressionSyntax) -> n.IdentifierToken.Text == "argValue")
+        )
+        Assert.Equal("argValue", Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(argRef).Symbol).Name)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(argRef).Type)
+    }
+
+    @Theory
+    @InlineData("System.String[int32].Empty = missing", "GS0149")
+    @InlineData("Plain[int32].Field.Other = missing", "GS0149")
+    @InlineData("System.String[int32].Empty += missing", "GS0149")
+    @InlineData("Plain[int32].Field.Other += missing", "GS0149")
+    func FailedAssignmentAndCompoundWriteReceivers_DiagnoseRhs(statement string, expectedReceiverErrorId string) {
+        let source = Declarations + "\nfunc F(arr[]int32) {\n    " + statement + "\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6279_assign_recv_diag.gs"))
+        let errors = Compilation(tree)
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == expectedReceiverErrorId)
+        let missingError = Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0125")
+        Assert.Equal("missing", source.Substring(missingError.Location.Span.Start, missingError.Location.Span.Length))
+    }
+
+    @Theory
+    @InlineData("System.String[int32].Empty = argValue", "GS0149")
+    @InlineData("Plain[int32].Field.Other = argValue", "GS0149")
+    @InlineData("System.String[int32].Empty += argValue", "GS0149")
+    @InlineData("Plain[int32].Field.Other += argValue", "GS0149")
+    func FailedAssignmentAndCompoundWriteReceivers_PreserveRhsSemanticsInSemanticModel(
+        statement string,
+        expectedReceiverErrorId string
+    ) {
+        let source = Declarations + "\nfunc F(arr[]int32) {\n    var argValue = 1\n    " + statement + "\n}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6279_assign_recv_model.gs"))
+        let compilation = Compilation(tree)
+        let model = compilation.GetSemanticModel(tree)
+        let errors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == expectedReceiverErrorId)
+        let fBody = tree.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().Last()
+        let argRef = Assert.Single(
+            fBody
+                .DescendantNodes()
+                .OfType[NameExpressionSyntax]()
+                .Where((n NameExpressionSyntax) -> n.IdentifierToken.Text == "argValue")
+        )
+        Assert.Equal("argValue", Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(argRef).Symbol).Name)
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(argRef).Type)
+    }
+
     shared {
         private func WrongCountMessage(name string, expectedCount int32, span string) string {
             let givenCount = span.Split(',').Length
