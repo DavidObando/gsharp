@@ -2110,6 +2110,49 @@ public sealed class SwitchNullableArrayElementImpl : ITaskInt
     static int N;
     public Task<int> Read() => (N switch { 0 => new Task<int>[] { null }, _ => new Task<int>[] { Task.FromResult(1) } })[0];
 }
+public sealed class SizedArrayClearedAfterInitImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(1);
+        System.Array.Clear(tasks, 0, 1);
+        return tasks[0];
+    }
+}
+public sealed class SizedArrayMutatedByHelperAfterInitImpl : ITaskInt
+{
+    static void Wipe(Task<int>[] items) { items[0] = null; }
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(1);
+        Wipe(tasks);
+        return tasks[0];
+    }
+}
+public sealed class SizedArrayAliasedBeforeInitImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        var alias = tasks;
+        tasks[0] = Task.FromResult(1);
+        alias[0] = null;
+        return tasks[0];
+    }
+}
+public sealed class SizedArrayRefElementClearedImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(1);
+        ref var slot = ref tasks[0];
+        slot = null;
+        return tasks[0];
+    }
+}
 `
         let positive = TranslateConsumer(positiveSource).Diagnostics
         Assert.NotEmpty(positive)
@@ -2160,7 +2203,23 @@ public sealed class SwitchNullableArrayElementImpl : ITaskInt
             positive,
             (d TranslationDiagnostic) -> d.Message!!.Contains("SwitchNullableArrayElementImpl.Read")
         )
-        Assert.Equal(17, positive.Count)
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("SizedArrayClearedAfterInitImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("SizedArrayMutatedByHelperAfterInitImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("SizedArrayAliasedBeforeInitImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("SizedArrayRefElementClearedImpl.Read")
+        )
+        Assert.Equal(21, positive.Count)
         Assert.All(
             positive,
             (d TranslationDiagnostic) -> {
@@ -2697,6 +2756,24 @@ public sealed class BoxedHasValueConditionWriteImpl : ITaskInt
         return Task.FromResult(1);
     }
 }
+public sealed class CtorCoalesceNullFieldImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorCoalesceNullFieldImpl() { _current ??= null; }
+    public Task<int> Read() => _current;
+}
+public sealed class CtorSelfAssignFieldImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorSelfAssignFieldImpl() { _current = _current; }
+    public Task<int> Read() => _current;
+}
+public sealed class CtorDirectNullFieldImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorDirectNullFieldImpl() { _current = null; }
+    public Task<int> Read() => _current;
+}
 `
         let positive = TranslateConsumer(positiveSource)
         Assert.NotEmpty(positive)
@@ -2784,7 +2861,10 @@ public sealed class BoxedHasValueConditionWriteImpl : ITaskInt
             positive,
             (d TranslationDiagnostic) -> d.Message!!.Contains("BoxedHasValueConditionWriteImpl.Read")
         )
-        Assert.Equal(27, positive.Count)
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CtorCoalesceNullFieldImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CtorSelfAssignFieldImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CtorDirectNullFieldImpl.Read"))
+        Assert.Equal(30, positive.Count)
         Assert.All(
             positive,
             (d TranslationDiagnostic) -> {
@@ -3103,6 +3183,25 @@ public sealed class CoalesceAssignNullPresentLocalClean : ITaskInt
         Task<int> cur = Task.FromResult(1);
         cur ??= null;
         return cur;
+    }
+}
+public sealed class CtorCoalesceNonNullFieldClean : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorCoalesceNonNullFieldClean() { _current ??= Task.FromResult(1); }
+    public Task<int> Read() => _current;
+}
+public sealed class SizedArrayReadOnlyLengthClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(1);
+        if (tasks != null && tasks.Length == 1)
+        {
+            _ = tasks[0];
+        }
+        return tasks[0];
     }
 }
 `
@@ -3992,6 +4091,52 @@ class Value : I
 }
 class P { static void Main() { _ = new Value(); } }
 `, "Value.Read")
+            await AssertDriverFailsAtTranslate("ctor-coalesce-null-field", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : I
+{
+    readonly Task<int> _current;
+    public Value() { _current ??= null; }
+    public Task<int> Read() => _current;
+}
+class P { static void Main() { _ = new Value(); } }
+`, "Value.Read")
+            await AssertDriverFailsAtTranslate("sized-array-clear-after-init", extendedLib, `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+class Value : I
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(1);
+        Array.Clear(tasks, 0, 1);
+        return tasks[0];
+    }
+}
+class P { static void Main() { _ = new Value(); } }
+`, "Value.Read")
+            await AssertDriverFailsAtTranslate("sized-array-helper-mutate-after-init", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : I
+{
+    static void Wipe(Task<int>[] items) { items[0] = null; }
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[1];
+        tasks[0] = Task.FromResult(1);
+        Wipe(tasks);
+        return tasks[0];
+    }
+}
+class P { static void Main() { _ = new Value(); } }
+`, "Value.Read")
 
             // 2-file partial consumer through real cs2gs migrate driver (Consumer.cs has no base list; Z.cs adds : Parent, I).
             await AssertDriverFailsAtTranslate("partial-merged-inherited-null", extendedLib, `
@@ -4083,8 +4228,18 @@ class SizedArrayFilledClean : I
     {
         var tasks = new Task<int>[1];
         tasks[0] = Task.FromResult(19);
+        if (tasks != null && tasks.Length == 1)
+        {
+            _ = tasks[0];
+        }
         return tasks[0];
     }
+}
+class CtorCoalesceNonNullClean : I
+{
+    readonly Task<int> _current;
+    public CtorCoalesceNonNullClean() { _current ??= Task.FromResult(20); }
+    public Task<int> Read() => _current;
 }
 class P
 {
@@ -4106,6 +4261,7 @@ class P
         var coalesceProp = new CoalesceAssignPresentPropClean();
         coalesceProp.Current ??= Task.FromResult(99);
         I sizedFilled = new SizedArrayFilledClean();
+        I ctorCoalesce = new CtorCoalesceNonNullClean();
         Console.WriteLine(inherited.Read().Result);
         Console.WriteLine(awaited.Read().Result);
         Console.WriteLine(withArg.Read().Result);
@@ -4121,6 +4277,7 @@ class P
         Console.WriteLine(ctorField.Read().Result);
         Console.WriteLine(((IProp)coalesceProp).Current.Result);
         Console.WriteLine(sizedFilled.Read().Result);
+        Console.WriteLine(ctorCoalesce.Read().Result);
     }
 }
 `)
@@ -4146,7 +4303,8 @@ class P
                             "16",
                             "17",
                             "18",
-                            "19"
+                            "19",
+                            "20"
                         }
                     ) +
                         Environment.NewLine

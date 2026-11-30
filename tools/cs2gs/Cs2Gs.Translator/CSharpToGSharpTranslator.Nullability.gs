@@ -5364,10 +5364,8 @@ partial class CSharpToGSharpTranslator {
             }
             if symbol is IPropertySymbol rootProperty {
                 let canonicalProp = rootProperty.OriginalDefinition
-                if this.MemberMayObserveClrDefaultNull(canonicalProp) || this.MemberReceivesNullableWriteInCompilation(
-                    canonicalProp,
-                    state
-                ) {
+                if this.MemberMayObserveClrDefaultNull(canonicalProp, state) ||
+                    this.MemberReceivesNullableWriteInCompilation(canonicalProp, state) {
                     return true
                 }
             }
@@ -5621,20 +5619,99 @@ partial class CSharpToGSharpTranslator {
             }
             var exactIndexAssignedNonNull = false
             var allocatedLen int32? = nil
+            var arrayEscaped = true
             let filledIndices = HashSet[int32]()
             let CheckNonNullWrite = (assign AssignmentExpressionSyntax) ->
             !this.OperationEnvelopeMayBeNull(model.GetOperation(assign), model, state)
+            let IsFreshArrayCreation = (expr ExpressionSyntax) -> switch model.GetOperation(expr) {
+                case creation is IArrayCreationOperation: true
+                case ICollectionExpressionOperation: true
+                default: false
+            }
+            let IsReadOnlyArrayRef = (id IdentifierNameSyntax) -> {
+                var expr SyntaxNode = id
+                while expr.Parent is ParenthesizedExpressionSyntax paren {
+                    expr = paren
+                }
+                if expr.Parent is MemberAccessExpressionSyntax ma &&
+                    ma.Expression == expr &&
+                    (
+                    ma.Name.Identifier.ValueText == "Length" ||
+                        ma.Name.Identifier.ValueText == "LongLength" ||
+                        ma.Name.Identifier.ValueText == "Rank"
+                ) {
+                    return true
+                }
+                if expr.Parent is BinaryExpressionSyntax bin &&
+                    (bin.IsKind(SyntaxKind.EqualsExpression) || bin.IsKind(SyntaxKind.NotEqualsExpression)) &&
+                    ((bin.Left == expr && IsNullLiteral(bin.Right)) || (bin.Right == expr && IsNullLiteral(bin.Left))) {
+                    return true
+                }
+                if expr.Parent is IsPatternExpressionSyntax pat && pat.Expression == expr {
+                    let isNullCheck = switch pat.Pattern {
+                        case ConstantPatternSyntax{Expression: LiteralExpressionSyntax lit} when lit.IsKind(
+                            SyntaxKind.NullLiteralExpression
+                        ): true
+                        case UnaryPatternSyntax{
+                            Pattern: ConstantPatternSyntax{Expression: LiteralExpressionSyntax nlit}
+                        } when nlit.IsKind(SyntaxKind.NullLiteralExpression): true
+                        default: false
+                    }
+                    if isNullCheck {
+                        return true
+                    }
+                }
+                if expr.Parent is ElementAccessExpressionSyntax elem && elem.Expression == expr {
+                    var elemNode SyntaxNode = elem
+                    while elemNode.Parent is ParenthesizedExpressionSyntax paren {
+                        elemNode = paren
+                    }
+                    return switch elemNode.Parent {
+                        case assign is AssignmentExpressionSyntax when assign.Left == elemNode: false
+                        case RefExpressionSyntax: false
+                        case ArgumentSyntax{RefKindKeyword: {} rk} when !rk.IsKind(SyntaxKind.None): false
+                        case PrefixUnaryExpressionSyntax prefix when
+                        prefix.IsKind(SyntaxKind.PreIncrementExpression) || prefix.IsKind(
+                            SyntaxKind.PreDecrementExpression
+                        ) ||
+                            prefix.IsKind(SyntaxKind.AddressOfExpression): false
+                        case PostfixUnaryExpressionSyntax postfix when
+                        postfix.IsKind(SyntaxKind.PostIncrementExpression) || postfix.IsKind(
+                            SyntaxKind.PostDecrementExpression
+                        ): false
+                        case TupleExpressionSyntax: false
+                        default: true
+                    }
+                }
+                return false
+            }
+            let StatementEscapesArray = (node SyntaxNode, ignoreId SyntaxNode?) -> {
+                for desc in node.DescendantNodes() {
+                    if desc is IdentifierNameSyntax id && !object.ReferenceEquals(id, ignoreId) &&
+                        SymbolEqualityComparer.Default.Equals(
+                        model.GetSymbolInfo(id).Symbol?.OriginalDefinition,
+                        arraySymbol
+                    ) &&
+                        !IsReadOnlyArrayRef(id) {
+                        return true
+                    }
+                }
+                return false
+            }
             for var i = 0; i < stmtIndex; i++ {
                 let stmt = block.Statements[i]
                 if stmt is LocalDeclarationStatementSyntax localDecl {
+                    var matchedDecl = false
                     for declarator in localDecl.Declaration.Variables {
                         if declarator.Initializer != nil && SymbolEqualityComparer.Default.Equals(
                             model.GetDeclaredSymbol(declarator)?.OriginalDefinition,
                             arraySymbol
                         ) {
+                            matchedDecl = true
                             exactIndexAssignedNonNull = false
                             filledIndices.Clear()
                             allocatedLen = nil
+                            arrayEscaped = !IsFreshArrayCreation(declarator.Initializer!!.Value)
                             if model.GetOperation(declarator.Initializer!!.Value) is IArrayCreationOperation creation &&
                                 creation.Initializer == nil &&
                                 creation.DimensionSizes.Length == 1 &&
@@ -5644,9 +5721,19 @@ partial class CSharpToGSharpTranslator {
                                 len <= 64 {
                                 allocatedLen = len
                             }
+                            if StatementEscapesArray(declarator.Initializer!!.Value, nil) {
+                                arrayEscaped = true
+                            }
+                        } else if declarator.Initializer != nil &&
+                            StatementEscapesArray(declarator.Initializer!!.Value, nil) {
+                            arrayEscaped = true
+                            exactIndexAssignedNonNull = false
+                            filledIndices.Clear()
                         }
                     }
-                    continue
+                    if matchedDecl {
+                        continue
+                    }
                 }
                 if stmt is ExpressionStatementSyntax exprStmt &&
                     exprStmt.Expression is AssignmentExpressionSyntax assign &&
@@ -5658,6 +5745,7 @@ partial class CSharpToGSharpTranslator {
                         exactIndexAssignedNonNull = false
                         filledIndices.Clear()
                         allocatedLen = nil
+                        arrayEscaped = !IsFreshArrayCreation(assign.Right) || StatementEscapesArray(assign.Right, nil)
                         if model.GetOperation(assign.Right) is IArrayCreationOperation creation &&
                             creation.Initializer == nil &&
                             creation.DimensionSizes.Length == 1 &&
@@ -5675,9 +5763,16 @@ partial class CSharpToGSharpTranslator {
                         model.GetSymbolInfo(elemAccess.Expression).Symbol?.OriginalDefinition,
                         arraySymbol
                     ) {
+                        if StatementEscapesArray(assign.Right, nil) ||
+                            StatementEscapesArray(elemAccess.ArgumentList, nil) {
+                            arrayEscaped = true
+                            exactIndexAssignedNonNull = false
+                            filledIndices.Clear()
+                            continue
+                        }
                         let writeIdxConst = model.GetConstantValue(elemAccess.ArgumentList.Arguments[0].Expression)
                         if writeIdxConst.HasValue && writeIdxConst.Value is int32 writeIdx {
-                            if CheckNonNullWrite(assign) {
+                            if !arrayEscaped && CheckNonNullWrite(assign) {
                                 if readConstIndex != nil && writeIdx == readConstIndex {
                                     exactIndexAssignedNonNull = true
                                 }
@@ -5698,8 +5793,15 @@ partial class CSharpToGSharpTranslator {
                         continue
                     }
                 }
-                // Any other statement (branch, loop, nested write, tuple/ref write) that
-                // touches `arraySymbol` invalidates straight-line initialization proof.
+                // Any non-read-only reference (escape to call like Array.Clear/helper,
+                // alias assignment, method call, ref element, lambda capture) or write
+                // invalidates content stability until a fresh array allocation.
+                if StatementEscapesArray(stmt, nil) {
+                    arrayEscaped = true
+                    exactIndexAssignedNonNull = false
+                    filledIndices.Clear()
+                    continue
+                }
                 for desc in stmt.DescendantNodes() {
                     if CSharpToGSharpTranslator.SyntaxNodeWritesSymbol(desc, arraySymbol, model) ||
                         (
@@ -5715,6 +5817,9 @@ partial class CSharpToGSharpTranslator {
                         break
                     }
                 }
+            }
+            if arrayEscaped || StatementEscapesArray(enclosingStmt, arrayElement.ArrayReference.Syntax) {
+                return false
             }
             if exactIndexAssignedNonNull {
                 return true
@@ -6101,7 +6206,7 @@ partial class CSharpToGSharpTranslator {
                                 }
                             }
                         }
-                        return this.MemberMayObserveClrDefaultNull(sourceProperty) ||
+                        return this.MemberMayObserveClrDefaultNull(sourceProperty, innerState) ||
                             this.MemberReceivesNullableWriteInCompilation(sourceProperty, innerState)
                     }
                 )
@@ -6171,7 +6276,7 @@ partial class CSharpToGSharpTranslator {
                                 return true
                             }
                         }
-                        return this.MemberMayObserveClrDefaultNull(field) ||
+                        return this.MemberMayObserveClrDefaultNull(field, innerState) ||
                             this.MemberReceivesNullableWriteInCompilation(field, innerState)
                     }
                     if canonical is IParameterSymbol parameterSymbol {
@@ -6362,9 +6467,10 @@ partial class CSharpToGSharpTranslator {
         }
 
         // Issue #5964: detects CLR default-null initialization on consumer fields and
-        // auto-properties that lack both an inline initializer and definite assignment
-        // across every normal exit of every constructor (following `: this(...)` chains).
-        private func MemberMayObserveClrDefaultNull(member ISymbol) bool {
+        // auto-properties that lack both an inline initializer and definite non-null
+        // postcondition assignment across every normal exit of every constructor
+        // (following `: this(...)` chains).
+        private func MemberMayObserveClrDefaultNull(member ISymbol, state EnvelopeQueryState) bool {
             let declaredType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(member)
             if !this.TypeMayBeDefaultNull(declaredType) {
                 return false
@@ -6432,6 +6538,7 @@ partial class CSharpToGSharpTranslator {
                     if ctor.IsImplicitlyDeclared || !this.ConstructorDefinitelyAssignsMember(
                         ctor,
                         canonical,
+                        state,
                         HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
                     ) {
                         return true
@@ -6450,6 +6557,7 @@ partial class CSharpToGSharpTranslator {
                 if ctor.IsImplicitlyDeclared || !this.ConstructorDefinitelyAssignsMember(
                     ctor,
                     canonical,
+                    state,
                     HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
                 ) {
                     return true
@@ -6461,6 +6569,7 @@ partial class CSharpToGSharpTranslator {
         private func ConstructorDefinitelyAssignsMember(
             ctor IMethodSymbol,
             member ISymbol,
+            state EnvelopeQueryState,
             visited HashSet[IMethodSymbol]
         ) bool {
             let canonicalCtor = ctor.OriginalDefinition
@@ -6479,29 +6588,35 @@ partial class CSharpToGSharpTranslator {
                 let owningModel = this.context.SemanticModel
                 if ctorDecl.Initializer is {} ctorInit && ctorInit.IsKind(SyntaxKind.ThisConstructorInitializer) &&
                     owningModel.GetSymbolInfo(ctorInit).Symbol is IMethodSymbol chainedCtor &&
-                    this.ConstructorDefinitelyAssignsMember(chainedCtor, member, visited) {
+                    this.ConstructorDefinitelyAssignsMember(chainedCtor, member, state, visited) {
                     return true
                 }
                 if ctorDecl.ExpressionBody != nil {
-                    return this.ExpressionDirectlyAssignsOwnMember(
+                    return this.ClassifyOwnMemberAssignment(
                         ctorDecl.ExpressionBody!!.Expression,
                         member,
+                        state,
                         owningModel
-                    )
+                    ) == 1
                 }
                 if ctorDecl.Body != nil {
-                    let flow = this.AnalyzeDefiniteMemberAssignment(ctorDecl.Body!!, member, owningModel)
+                    let flow = this.AnalyzeDefiniteMemberAssignment(ctorDecl.Body!!, member, state, owningModel)
                     return !flow.HasUnassignedExit && (!flow.CanFallThrough || flow.AssignedOnFallThrough)
                 }
             }
             return false
         }
 
-        private func ExpressionDirectlyAssignsOwnMember(
+        // Returns:
+        //  1 = directly assigns own `member` a cycle-independent non-null value (`= nonNull` or `??= nonNull`),
+        // -1 = simple-assigns own `member` a potentially-null or cycle-dependent value (`= maybeNull`),
+        //  0 = unrelated expression or `??= maybeNull` (does not establish non-null nor clear an existing non-null value).
+        private func ClassifyOwnMemberAssignment(
             expression ExpressionSyntax,
             member ISymbol,
+            state EnvelopeQueryState,
             model SemanticModel
-        ) bool {
+        ) int32 {
             var current = expression
             while current is ParenthesizedExpressionSyntax paren {
                 current = paren.Expression
@@ -6512,7 +6627,7 @@ partial class CSharpToGSharpTranslator {
                     SyntaxKind.CoalesceAssignmentExpression
                 )
             ) {
-                return false
+                return 0
             }
             let isOwnReceiver = if member.IsStatic {
                 assign.Left is IdentifierNameSyntax || assign.Left is MemberAccessExpressionSyntax
@@ -6520,78 +6635,107 @@ partial class CSharpToGSharpTranslator {
                 assign.Left is IdentifierNameSyntax ||
                     (assign.Left is MemberAccessExpressionSyntax ma && ma.Expression is ThisExpressionSyntax)
             }
-            return isOwnReceiver && SymbolEqualityComparer.Default.Equals(
+            if !isOwnReceiver || !SymbolEqualityComparer.Default.Equals(
                 model.GetSymbolInfo(assign.Left).Symbol?.OriginalDefinition,
                 member
-            )
+            ) {
+                return 0
+            }
+            let savedCutoff = state.CutoffDepth
+            state.CutoffDepth = int32.MaxValue
+            let rhsMayBeNull = this.ExpressionEnvelopeMayBeNull(assign.Right, model, state)
+            let rhsCutoff = state.CutoffDepth
+            state.CutoffDepth = Math.Min(savedCutoff, rhsCutoff)
+            if !rhsMayBeNull && rhsCutoff == int32.MaxValue {
+                return 1
+            }
+            return if assign.IsKind(SyntaxKind.SimpleAssignmentExpression) {
+                -1
+            } else {
+                0
+            }
         }
 
-        private func AnalyzeDefiniteMemberAssignment(statement StatementSyntax, member ISymbol, model SemanticModel)(
-            HasUnassignedExit bool,
-            AssignedOnFallThrough bool,
-            CanFallThrough bool
-        ) {
+        private func AnalyzeDefiniteMemberAssignment(
+            statement StatementSyntax,
+            member ISymbol,
+            state EnvelopeQueryState,
+            model SemanticModel
+        )(HasUnassignedExit bool, AssignedOnFallThrough bool, ClearsPriorAssignment bool, CanFallThrough bool) {
             switch statement {
                 case exprStmt is ExpressionStatementSyntax {
-                    if this.ExpressionDirectlyAssignsOwnMember(exprStmt.Expression, member, model) {
-                        return (false, true, true)
+                    let kind = this.ClassifyOwnMemberAssignment(exprStmt.Expression, member, state, model)
+                    if kind > 0 {
+                        return (false, true, false, true)
                     }
-                    return (false, false, true)
+                    if kind < 0 {
+                        return (false, false, true, true)
+                    }
+                    return (false, false, false, true)
                 }
                 case ThrowStatementSyntax {
-                    return (false, true, false)
+                    return (false, true, false, false)
                 }
                 case ReturnStatementSyntax {
-                    return (true, false, false)
+                    return (true, false, false, false)
                 }
                 case block is BlockSyntax {
                     var assigned = false
+                    var cleared = false
                     for stmt in block.Statements {
-                        let r = this.AnalyzeDefiniteMemberAssignment(stmt, member, model)
+                        let r = this.AnalyzeDefiniteMemberAssignment(stmt, member, state, model)
                         if !assigned && r.HasUnassignedExit {
-                            return (true, false, false)
+                            return (true, false, false, false)
                         }
                         if !r.CanFallThrough {
-                            return (false, true, false)
+                            return (false, true, false, false)
                         }
                         if r.AssignedOnFallThrough {
                             assigned = true
+                            cleared = false
+                        } else if r.ClearsPriorAssignment {
+                            assigned = false
+                            cleared = true
                         }
                     }
-                    return (false, assigned, true)
+                    return (false, assigned, cleared, true)
                 }
                 case ifStmt is IfStatementSyntax {
-                    let t = this.AnalyzeDefiniteMemberAssignment(ifStmt.Statement, member, model)
+                    let t = this.AnalyzeDefiniteMemberAssignment(ifStmt.Statement, member, state, model)
                     if ifStmt.Else == nil {
-                        return (t.HasUnassignedExit, false, true)
+                        return (t.HasUnassignedExit, false, t.ClearsPriorAssignment, true)
                     }
-                    let e = this.AnalyzeDefiniteMemberAssignment(ifStmt.Else!!.Statement, member, model)
+                    let e = this.AnalyzeDefiniteMemberAssignment(ifStmt.Else!!.Statement, member, state, model)
                     let canFall = t.CanFallThrough || e.CanFallThrough
                     let assignedOnFall = (!t.CanFallThrough || t.AssignedOnFallThrough) &&
                         (!e.CanFallThrough || e.AssignedOnFallThrough)
-                    return (t.HasUnassignedExit || e.HasUnassignedExit, assignedOnFall, canFall)
+                    let clears = (t.CanFallThrough && t.ClearsPriorAssignment) ||
+                        (e.CanFallThrough && e.ClearsPriorAssignment)
+                    return (t.HasUnassignedExit || e.HasUnassignedExit, assignedOnFall, clears, canFall)
                 }
                 case tryStmt is TryStatementSyntax {
                     if tryStmt.Finally != nil {
-                        let fin = this.AnalyzeDefiniteMemberAssignment(tryStmt.Finally!!.Block, member, model)
+                        let fin = this.AnalyzeDefiniteMemberAssignment(tryStmt.Finally!!.Block, member, state, model)
                         if !fin.HasUnassignedExit && (!fin.CanFallThrough || fin.AssignedOnFallThrough) {
-                            return (false, true, fin.CanFallThrough)
+                            return (false, true, false, fin.CanFallThrough)
                         }
                     }
-                    let t = this.AnalyzeDefiniteMemberAssignment(tryStmt.Block, member, model)
+                    let t = this.AnalyzeDefiniteMemberAssignment(tryStmt.Block, member, state, model)
                     var hasUnassigned = t.HasUnassignedExit
                     var canFall = t.CanFallThrough
                     var assignedOnFall = !t.CanFallThrough || t.AssignedOnFallThrough
+                    var clears = t.CanFallThrough && t.ClearsPriorAssignment
                     for catchClause in tryStmt.Catches {
-                        let c = this.AnalyzeDefiniteMemberAssignment(catchClause.Block, member, model)
+                        let c = this.AnalyzeDefiniteMemberAssignment(catchClause.Block, member, state, model)
                         hasUnassigned = hasUnassigned || c.HasUnassignedExit
                         canFall = canFall || c.CanFallThrough
                         assignedOnFall = assignedOnFall && (!c.CanFallThrough || c.AssignedOnFallThrough)
+                        clears = clears || (c.CanFallThrough && c.ClearsPriorAssignment)
                     }
-                    return (hasUnassigned, assignedOnFall, canFall)
+                    return (hasUnassigned, assignedOnFall, clears, canFall)
                 }
                 default {
-                    return (false, false, true)
+                    return (false, false, false, true)
                 }
             }
         }
