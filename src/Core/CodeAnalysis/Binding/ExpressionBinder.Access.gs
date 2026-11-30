@@ -613,12 +613,18 @@ internal partial class ExpressionBinder {
             }
         }
         let segments = packageSegments.Append(simpleName).ToArray()
-        return $scope.TryLookupQualifiedSourceType(
-            $scope.ExpandQualifiedTypeName(segments, segments.Length),
-            arity,
-            out sourceType
+        let expandedName = $scope.ExpandQualifiedTypeName(segments, segments.Length)
+        let resolved = $scope.TryLookupQualifiedSourceType(expandedName, arity, out sourceType) ||
+            (
+            arity > 0 && !$scope.TryResolveType(expandedName + "`" + arity.ToString(), out _) &&
+                $scope.TryLookupQualifiedSourceType(expandedName, preferredArity: -1, out sourceType)
+        )
+        if !resolved || sourceType == nil {
+            return false
+        }
+        return (
+            IsUserAggregateType(sourceType) || (sourceType is DelegateTypeSymbol && remainder is CallExpressionSyntax)
         ) &&
-            IsUserAggregateType(sourceType) &&
             !binderCtx.HasUnclosedEnclosingTypeParameters(sourceType, getCurrentFunction())
     }
 
@@ -642,7 +648,11 @@ internal partial class ExpressionBinder {
             out _,
             sourceType
         ) {
-            return BoundErrorExpression(remainder)
+            return if remainder is AccessorExpressionSyntax failedAccessor {
+                BindFailedReceiverAccessRecovery(remainder, failedAccessor.RightPart)
+            } else {
+                BoundErrorExpression(remainder)
+            }
         }
         switch remainder {
             case CallExpressionSyntax{Callee: {} callee} call {
