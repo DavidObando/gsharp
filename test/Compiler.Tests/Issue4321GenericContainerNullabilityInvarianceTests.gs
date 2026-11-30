@@ -425,6 +425,142 @@ class MutableConsumer[T] : IComparer[T] {
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "Rejected4321Open_" + name + ".dll")))
     }
 
+    /// PR #6265 review (PRRT_kwDOCzQNb869uJUu, PRRT_kwDOCzQNb869uJVU): closed generic
+    /// receivers preserve fixed nullable base/interface arguments during hierarchy
+    /// projection (`Rows<T> : List<string?>`, `FixedInterfaceRows<T> : IEnumerable<string?>`),
+    /// and disambiguating multi-interface projections preserves exact bounds while
+    /// validating variance against remaining inference bounds (`Hold(List[string], DualNullableComparer)`).
+    @Fact
+    func ClosedGenericHierarchyNullableProjectionAndMixedVarianceInference_CompileVerifyAndRejectInvalid() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        const inferenceContract = `#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+
+namespace Inference4321
+{
+    public sealed class Rows<T> : List<string?> { }
+
+    public sealed class NullableItems<T> : List<T?> { }
+
+    public sealed class FixedInterfaceRows<T> : IEnumerable<string?>
+    {
+        private readonly string?[] _items = new string?[] { "iface", null };
+        public IEnumerator<string?> GetEnumerator() => ((IEnumerable<string?>)_items).GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => _items.GetEnumerator();
+    }
+
+    public sealed class DualNullableComparer : IComparer<string?>, IComparer<int>
+    {
+        public int Compare(string? x, string? y) => string.CompareOrdinal(x, y);
+        public int Compare(int x, int y) => x.CompareTo(y);
+    }
+
+    public sealed class DualNonNullComparer : IComparer<string>, IComparer<int>
+    {
+        public int Compare(string? x, string? y) => string.CompareOrdinal(x, y);
+        public int Compare(int x, int y) => x.CompareTo(y);
+    }
+
+    public sealed class DualNullableSeq : IEnumerable<string?>, IEnumerable<int>
+    {
+        private readonly string?[] _s = new string?[] { "seq", null };
+        private readonly int[] _n = new int[] { 1 };
+        public IEnumerator<string?> GetEnumerator() => ((IEnumerable<string?>)_s).GetEnumerator();
+        IEnumerator<int> IEnumerable<int>.GetEnumerator() => ((IEnumerable<int>)_n).GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => _s.GetEnumerator();
+    }
+
+    public sealed class DualNonNullSeq : IEnumerable<string>, IEnumerable<int>
+    {
+        private readonly string[] _s = new string[] { "seq" };
+        private readonly int[] _n = new int[] { 1 };
+        public IEnumerator<string> GetEnumerator() => ((IEnumerable<string>)_s).GetEnumerator();
+        IEnumerator<int> IEnumerable<int>.GetEnumerator() => ((IEnumerable<int>)_n).GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => _s.GetEnumerator();
+    }
+
+    public static class Api
+    {
+        public static int Hold<T>(List<T> xs, IComparer<T> comparer) =>
+            xs.Count + (comparer.Compare(xs[0], xs[0]) == 0 ? 10 : 0);
+
+        public static int HoldEnum<T>(List<T> xs, IEnumerable<T> seq) =>
+            xs.Count + (seq is IEnumerable<string?> ? 20 : 0);
+
+        public static string? Combine<T>(T seed, IEnumerable<T> seq) =>
+            seed?.ToString();
+    }
+}
+`
+        let contract = fixture.CompileCSharp(inferenceContract, "Inference4321")
+        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray()
+
+        const validSource = `import System
+import System.Collections.Generic
+import System.Linq
+import Inference4321
+
+func Main() {
+    let r = Rows[int32]()
+    r.Add("row")
+    r.Add(nil)
+    let firstRow string? = r.First()
+    let ifaceRows = FixedInterfaceRows[int32]()
+    let firstIface string? = ifaceRows.First()
+    let ni = NullableItems[string]()
+    ni.Add("item")
+    ni.Add(nil)
+    let firstNi string? = ni.First()
+    let xs = List[string]{ "a", "b" }
+    let holdContra = Api.Hold(xs, DualNullableComparer())
+    let ys = List[string?]{ "a", nil }
+    let holdCov = Api.HoldEnum(ys, DualNonNullSeq())
+    let combined = Api.Combine("seed", DualNullableSeq())
+    Console.Write("${firstRow}|${firstIface}|${firstNi}|${holdContra}|${holdCov}|${combined}")
+}
+`
+        let dll = fixture.Compile(validSource, "InferenceValid4321", executable: true, refArgs)
+        IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
+        Assert.Equal(Encoding.UTF8.GetBytes("row|iface|item|12|22|seed"), fixture.RunBytes(dll))
+
+        let rejectedCases = [](Name string, Body string, ExpectedId string){
+            (
+                "closed-generic-fixed-nullable-base-rejects-nonnull-target",
+                "    let r = Rows[int32]()\n    r.Add(nil)\n    let bad string = r.First()",
+                "GS0155"
+            ),
+            (
+                "closed-generic-fixed-nullable-interface-rejects-nonnull-target",
+                "    let r = FixedInterfaceRows[int32]()\n    let bad string = r.First()",
+                "GS0155"
+            ),
+            (
+                "mixed-exact-nullable-and-nonnull-comparer-rejected",
+                "    let ys = List[string?]{ \"a\", nil }\n    let bad = Api.Hold(ys, DualNonNullComparer())",
+                "GS0154"
+            ),
+            (
+                "mixed-exact-nonnull-and-nullable-seq-rejected",
+                "    let xs = List[string]{ \"a\" }\n    let bad = Api.HoldEnum(xs, DualNullableSeq())",
+                "GS0154"
+            )
+        }
+        for (name, body, expectedId) in rejectedCases {
+            let source = "import System\nimport System.Collections.Generic\nimport System.Linq\nimport Inference4321\n\nfunc Check() {\n" +
+                body +
+                "\n}\n"
+            let (code, output) = fixture.TryCompile(source, "InferenceRejected4321_" + name, executable: false, refArgs)
+            Assert.True(code != 0, name + ": expected failure " + expectedId + ", got exit 0:\n" + output)
+            Assert.Contains("error " + expectedId + ":", output, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+            Assert.False(File.Exists(Path.Combine(fixture.Directory, "InferenceRejected4321_" + name + ".dll")))
+        }
+    }
+
     shared {
         private const ContractSource string = `#nullable enable
 using System;

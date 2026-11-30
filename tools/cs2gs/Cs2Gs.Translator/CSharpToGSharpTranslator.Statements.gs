@@ -7050,17 +7050,25 @@ partial class CSharpToGSharpTranslator {
                     mappedResult = PromoteNestedPositions(mappedResult, nilArmResultType, sinkPositions, "")
                 }
                 let nullableResult GTypeReference? = MakeNullable(mappedResult)
+                let nullArmTarget ITypeSymbol? = projectedResultType ?? resultType
                 if (projectedResultType != nil || sinkPositions.Count > 0 || !(whenTrue is DefaultValueExpression)) &&
-                    this.IsNullCompositeArm(conditional.WhenTrue) {
+                    this.IsNullPreservingConstantArm(conditional.WhenTrue, nullArmTarget) {
                     whenTrue = DefaultValueExpression(nullableResult)
                 }
                 if (projectedResultType != nil || sinkPositions.Count > 0 || !(whenFalse is DefaultValueExpression)) &&
-                    this.IsNullCompositeArm(conditional.WhenFalse) {
+                    this.IsNullPreservingConstantArm(conditional.WhenFalse, nullArmTarget) {
                     whenFalse = DefaultValueExpression(nullableResult)
                 }
             }
             return (whenTrue, whenFalse)
         }
+
+        private func IsNullPreservingConstantArm(
+            arm Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            targetType ITypeSymbol?
+        ) bool -> this.IsNullCompositeArm(arm) &&
+            !this.context.SemanticModel.GetConversion(arm).IsUserDefined &&
+            this.GetUserDefinedConversionInputOperator(arm, targetType, out _) == nil
 
         // Value targets need conversion calls, including lifted numeric conversions to `T?` (#5676).
         // `as T?` tests the boxed source type instead of converting its value.

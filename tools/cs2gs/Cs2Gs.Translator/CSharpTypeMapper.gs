@@ -4581,8 +4581,9 @@ class CSharpTypeMapper {
                                 Variance VarianceKind
                             )
                         ](ConstraintPairComparer.Instance)
-                        let activeInProjectionDefs = HashSet[
-                            (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+                        let activeInProjectionMinDepth = Dictionary[
+                            (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
+                            int32
                         ](ConstraintProjectionDefComparer.Instance)
                         TrySatisfyConstraintShape(
                             actualShape,
@@ -4593,7 +4594,7 @@ class CSharpTypeMapper {
                             alreadyNullable,
                             freshPromotions,
                             activePairs,
-                            activeInProjectionDefs,
+                            activeInProjectionMinDepth,
                             out var nominallySatisfied
                         )
                         if !nominallySatisfied {
@@ -5154,8 +5155,9 @@ class CSharpTypeMapper {
                             Variance VarianceKind
                         )
                     ](ConstraintPairComparer.Instance)
-                    let activeInProjectionDefs = HashSet[
-                        (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+                    let activeInProjectionMinDepth = Dictionary[
+                        (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
+                        int32
                     ](ConstraintProjectionDefComparer.Instance)
                     TrySatisfyConstraintShape(
                         nestedShapes[k],
@@ -5166,7 +5168,7 @@ class CSharpTypeMapper {
                         alreadyNullable,
                         freshPromotions,
                         activePairs,
-                        activeInProjectionDefs,
+                        activeInProjectionMinDepth,
                         out var nominallySatisfied
                     )
                     if !nominallySatisfied {
@@ -5535,6 +5537,17 @@ class CSharpTypeMapper {
             return false
         }
 
+        private func ConstraintShapeDepth(shape ConstraintTypeShape) int32 {
+            var maxChild = 0
+            for child in GetConstraintShapeChildren(shape) {
+                let childDepth = ConstraintShapeDepth(child)
+                if childDepth > maxChild {
+                    maxChild = childDepth
+                }
+            }
+            return maxChild + 1
+        }
+
         private func TrySatisfyConstraintShape(
             actual ConstraintTypeShape,
             bound ConstraintTypeShape,
@@ -5554,8 +5567,9 @@ class CSharpTypeMapper {
                     Variance VarianceKind
                 )
             ],
-            activeInProjectionDefs HashSet[
-                (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
+            activeInProjectionMinDepth Dictionary[
+                (ActualDef INamedTypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind),
+                int32
             ],
             out nominallyMatched bool
         ) bool {
@@ -5570,7 +5584,7 @@ class CSharpTypeMapper {
                     alreadyNullable,
                     freshPromotions,
                     activePairs,
-                    activeInProjectionDefs,
+                    activeInProjectionMinDepth,
                     out nominallyMatched
                 )
             }
@@ -5661,7 +5675,7 @@ class CSharpTypeMapper {
                             alreadyNullable,
                             freshPromotions,
                             activePairs,
-                            activeInProjectionDefs,
+                            activeInProjectionMinDepth,
                             out nominallyMatched
                         )
                         return !unfixable && elemMatched
@@ -5675,7 +5689,7 @@ class CSharpTypeMapper {
                         alreadyNullable,
                         freshPromotions,
                         activePairs,
-                        activeInProjectionDefs,
+                        activeInProjectionMinDepth,
                         out nominallyMatched
                     )
                     return !unfixable && elemMatched
@@ -5708,7 +5722,9 @@ class CSharpTypeMapper {
                             return false
                         }
                     }
-                    var addedInProjectionDef = false
+                    var trackedInProjectionDepth = false
+                    var hadPreviousInProjectionDepth = false
+                    var previousInProjectionDepth = 0
                     let inProjectionKey = if crossedContravariance &&
                         !sameDefinition &&
                         actual.Symbol is INamedTypeSymbol actualDefNamed {
@@ -5725,11 +5741,17 @@ class CSharpTypeMapper {
                         )
                     }
                     if crossedContravariance && !sameDefinition && actual.Symbol is INamedTypeSymbol {
-                        if !activeInProjectionDefs.Add(inProjectionKey) {
-                            nominallyMatched = false
-                            return false
+                        let currentBoundDepth = ConstraintShapeDepth(bound)
+                        if activeInProjectionMinDepth.TryGetValue(inProjectionKey, out var prevDepth) {
+                            if currentBoundDepth >= prevDepth {
+                                nominallyMatched = false
+                                return false
+                            }
+                            hadPreviousInProjectionDepth = true
+                            previousInProjectionDepth = prevDepth
                         }
-                        addedInProjectionDef = true
+                        activeInProjectionMinDepth[inProjectionKey] = currentBoundDepth
+                        trackedInProjectionDepth = true
                     }
                     try {
                         let projections = ProjectShapeOntoBound(actual, boundNamed.OriginalDefinition)
@@ -5772,7 +5794,7 @@ class CSharpTypeMapper {
                                     alreadyNullable,
                                     candidateFresh,
                                     activePairs,
-                                    activeInProjectionDefs,
+                                    activeInProjectionMinDepth,
                                     out var slotNominal
                                 )
                                 if !slotNominal {
@@ -5811,8 +5833,12 @@ class CSharpTypeMapper {
                         nominallyMatched = false
                         return false
                     } finally {
-                        if addedInProjectionDef {
-                            activeInProjectionDefs.Remove(inProjectionKey)
+                        if trackedInProjectionDepth {
+                            if hadPreviousInProjectionDepth {
+                                activeInProjectionMinDepth[inProjectionKey] = previousInProjectionDepth
+                            } else {
+                                activeInProjectionMinDepth.Remove(inProjectionKey)
+                            }
                         }
                     }
                 }

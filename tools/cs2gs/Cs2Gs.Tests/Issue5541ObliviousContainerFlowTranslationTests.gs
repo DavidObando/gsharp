@@ -2308,6 +2308,133 @@ LongChainNullable = new ChainHolder<string, ChainNullable69> { Key = p, Value = 
         Assert.Equal(expected, Invoke(translated, "Run"))
     }
 
+    /// PR #6265 review (5e1689d3c): contravariant projection cycle tracking must measure
+    /// structural progress so finite nested `Box<Box<T>> -> IOut<IOut<string?>>` retains
+    /// valid nullable promotion while genuinely cyclic bounds still terminate and roll back.
+    @Fact
+    func Contravariant_Nested_Projection_Progress_Retains_Valid_Nullable_Promotion_And_Terminates_On_Cycle() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+using System.Collections.Generic;
+namespace ContraProgressApi;
+
+public interface IOut<out T> { }
+public interface IIn<in T> { }
+public class Box<T> : IOut<T> { }
+public class ProofOne : IIn<IOut<string?>> { }
+public class ProofTwo : IIn<IOut<IOut<string?>>> { }
+public interface ICycIn<in T> { }
+public class CycBox<T> : ICycIn<CycBox<T>> { }
+public interface IMutualIn<in T> { }
+public class MutualNode : IMutualIn<MutualNode> { }
+
+public static class Api
+{
+    public static IList<T> MakeOne<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn<Box<T>>
+        => new List<T> { value };
+
+    public static IList<T> MakeTwo<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn<Box<Box<T>>>
+        => new List<T> { value };
+
+    public static IEnumerable<T> CycView<T, U>(T value, U box)
+        where T : class?
+        where U : ICycIn<CycBox<T>>
+        => new[] { value };
+
+    public static IEnumerable<T> MutualView<T, U>(T value, U node)
+        where T : class?
+        where U : IMutualIn<MutualNode>
+        => new[] { value };
+}
+`
+        let producerPath = Path.Combine(this.directory, "ContraProgressApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "ContraProgressApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+using ContraProgressApi;
+
+public static class Use
+{
+    static IList<string?> RunOne(string value, ProofOne proof) =>
+        Api.MakeOne<string, ProofOne>(value, proof);
+
+    static IList<string?> RunTwo(string value, ProofTwo proof) =>
+        Api.MakeTwo<string, ProofTwo>(value, proof);
+
+    static IEnumerable<string?> RunCyc(string value, CycBox<string> box) =>
+        Api.CycView<string, CycBox<string>>(value, box);
+
+    static IEnumerable<string?> RunMutual(string value, MutualNode node) =>
+        Api.MutualView<string, MutualNode>(value, node);
+
+    public static int Run(string p)
+    {
+        var l1 = RunOne(p, new ProofOne());
+        l1.Add(null);
+        var l2 = RunTwo(p, new ProofTwo());
+        l2.Add(null);
+        var v3 = RunCyc(p, new CycBox<string>()).First();
+        var v4 = RunMutual(p, new MutualNode()).First();
+        int same = (object.ReferenceEquals(l1[0], p) && l1[1] == null ? 1 : 0)
++ (object.ReferenceEquals(l2[0], p) && l2[1] == null ? 1 : 0)
++ (object.ReferenceEquals(v3, p) ? 1 : 0)
++ (object.ReferenceEquals(v4, p) ? 1 : 0);
+        return same * 10 + p.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseContraProgressCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseContraProgressCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("Api.MakeOne[string?, ProofOne](value, proof)", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakeTwo[string?, ProofTwo](value, proof)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Api.MakeTwo[string, ProofTwo]", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.CycView[string, CycBox[string]](value, box)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Api.CycView[string?, CycBox[string]]", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseContraProgressGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("42", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
     @Fact
     func Transitive_Constructed_Constraint_Preserves_Arguments_With_Compiler_Gap_6296() {
         Directory.CreateDirectory(this.directory)

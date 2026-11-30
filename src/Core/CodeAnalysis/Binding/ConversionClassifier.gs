@@ -2587,6 +2587,15 @@ internal class ConversionClassifier {
                         out var implicitArg
                     ) {
                         rebound = implicitArg
+                    } else if paramIndex != expandedParamsIndex &&
+                        TryRejectClrPlatformContainerArgument(
+                        argument,
+                        parameters[paramIndex],
+                        rejectionTargetType,
+                        rejectionLocation,
+                        out var rejectedArgument
+                    ) {
+                        rebound = rejectedArgument
                     } else if argument.Type != effectiveTargetType &&
                         (parameterConversion.Exists || isExpressionTreeLiteralTarget || isMethodGroupTarget) &&
                         !IsNaturalStructuralDelegateTarget(argument.Type, effectiveTargetType) &&
@@ -2656,15 +2665,6 @@ internal class ConversionClassifier {
                         // the emitter pushed the source type directly and
                         // produced unverifiable IL at imported call sites.
                         rebound = udcArg
-                    } else if paramIndex != expandedParamsIndex &&
-                        TryRejectClrPlatformContainerArgument(
-                        argument,
-                        parameters[paramIndex],
-                        rejectionTargetType,
-                        rejectionLocation,
-                        out var rejectedArgument
-                    ) {
-                        rebound = rejectedArgument
                     } else if substituted != nil &&
                         argument.Type != targetType &&
                         !IsNaturalStructuralDelegateTarget(argument.Type, targetType) &&

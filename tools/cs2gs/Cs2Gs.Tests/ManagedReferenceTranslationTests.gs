@@ -10,9 +10,11 @@ import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import GSharp.Tests
 import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
 import System
 import System.Collections.Generic
+import System.IO
 import System.Linq
 import Xunit
 
@@ -1885,6 +1887,133 @@ public class Probe {
         Assert.Empty(typedDefaultTrueArmFalse.Diagnostics)
         Assert.Null(typedDefaultTrueArmFalse.UnhandledException)
         Assert.Equal(42, typedDefaultTrueArmFalse.Value)
+    }
+
+    @Fact
+    func ConditionalConstantNullArmWithUserDefinedConversionPreservesOperatorAndCallCount() {
+        const producerSource = `#nullable enable
+namespace UserConvNullArmApi;
+
+public sealed class Target
+{
+    public int Value { get; }
+    public Target(int value) { Value = value; }
+}
+
+public sealed class Source
+{
+    public static int Calls;
+    public static implicit operator Target(Source? value)
+    {
+        Calls++;
+        return new Target(value == null ? 42 : 99);
+    }
+}
+`
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-userconv-nullarm-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let producerPath = Path.Combine(tempDir, "UserConvNullArmApi.dll")
+            let references = CSharpProjectLoader.RuntimeReferences()
+            let producerComp = CSharpCompilation.Create(
+                "UserConvNullArmApi",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let producerEmit = producerComp.Emit(producerPath)
+            Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+            const consumerSource = `#nullable enable
+using UserConvNullArmApi;
+public static class Probe
+{
+    public static int RunTrueArm(bool flag)
+    {
+        Source.Calls = 0;
+        Target? value = flag ? default(Source) : new Target(7);
+        return (value?.Value ?? -1) * 10 + Source.Calls;
+    }
+
+    public static int RunFalseArm(bool flag)
+    {
+        Source.Calls = 0;
+        Target? value = flag ? new Target(7) : default(Source);
+        return (value?.Value ?? -1) * 10 + Source.Calls;
+    }
+
+    public static int RunMixedWithNull(bool flag)
+    {
+        Source.Calls = 0;
+        Target? value = flag ? default(Source) : null;
+        return (value?.Value ?? -1) * 10 + Source.Calls;
+    }
+
+    public static int RunMixedWithTypedNull(bool flag)
+    {
+        Source.Calls = 0;
+        Target? value = flag ? default(Source) : (Target?)null;
+        return (value?.Value ?? -1) * 10 + Source.Calls;
+    }
+}
+`
+            let allRefs = List[MetadataReference](references){MetadataReference.CreateFromFile(producerPath)}
+            let project = CSharpProjectLoader.LoadInMemory(
+                [](string, source string){("Consumer.cs", consumerSource)},
+                allRefs
+            )
+            Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+            Assert.Empty(
+                context.Diagnostics.Where(
+                    (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info
+                )
+            )
+            Assert.Contains("Target(default(Source))", text, StringComparison.Ordinal)
+            let evalRefs = []string{producerPath}
+            let rTrue1 = EmittedOracle.Evaluate(text + "\nProbe.RunTrueArm(true)", evalRefs)
+            Assert.Empty(rTrue1.Diagnostics)
+            Assert.Null(rTrue1.UnhandledException)
+            Assert.Equal(421, rTrue1.Value)
+            let rTrue0 = EmittedOracle.Evaluate(text + "\nProbe.RunTrueArm(false)", evalRefs)
+            Assert.Empty(rTrue0.Diagnostics)
+            Assert.Null(rTrue0.UnhandledException)
+            Assert.Equal(70, rTrue0.Value)
+            let rFalse0 = EmittedOracle.Evaluate(text + "\nProbe.RunFalseArm(false)", evalRefs)
+            Assert.Empty(rFalse0.Diagnostics)
+            Assert.Null(rFalse0.UnhandledException)
+            Assert.Equal(421, rFalse0.Value)
+            let rFalse1 = EmittedOracle.Evaluate(text + "\nProbe.RunFalseArm(true)", evalRefs)
+            Assert.Empty(rFalse1.Diagnostics)
+            Assert.Null(rFalse1.UnhandledException)
+            Assert.Equal(70, rFalse1.Value)
+            let rMix1 = EmittedOracle.Evaluate(text + "\nProbe.RunMixedWithNull(true)", evalRefs)
+            Assert.Empty(rMix1.Diagnostics)
+            Assert.Null(rMix1.UnhandledException)
+            Assert.Equal(421, rMix1.Value)
+            let rMix0 = EmittedOracle.Evaluate(text + "\nProbe.RunMixedWithNull(false)", evalRefs)
+            Assert.Empty(rMix0.Diagnostics)
+            Assert.Null(rMix0.UnhandledException)
+            // In C#, `flag ? default(Source) : null` has common type `Source?`, which then
+            // converts to `Target?` via `implicit operator Target(Source?)` on both branches.
+            Assert.Equal(421, rMix0.Value)
+            let rTypedNull1 = EmittedOracle.Evaluate(text + "\nProbe.RunMixedWithTypedNull(true)", evalRefs)
+            Assert.Empty(rTypedNull1.Diagnostics)
+            Assert.Null(rTypedNull1.UnhandledException)
+            Assert.Equal(421, rTypedNull1.Value)
+            let rTypedNull0 = EmittedOracle.Evaluate(text + "\nProbe.RunMixedWithTypedNull(false)", evalRefs)
+            Assert.Empty(rTypedNull0.Diagnostics)
+            Assert.Null(rTypedNull0.UnhandledException)
+            Assert.Equal(-10, rTypedNull0.Value)
+        } finally {
+            if Directory.Exists(tempDir) {
+                Directory.Delete(tempDir, recursive: true)
+            }
+        }
     }
 
     @Fact

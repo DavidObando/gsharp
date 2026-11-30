@@ -6630,6 +6630,9 @@ internal class MemberLookup {
                 TryMapThroughImplemented(imported, openDefinition!!, out typeArguments) {
                 return true
             }
+            if !allowImplementedFallback {
+                return false
+            }
             if declaringType.IsGenericType {
                 typeArguments = declaringType
                     .GetGenericArguments()
@@ -7128,8 +7131,7 @@ internal class MemberLookup {
             }
             if !TypeSymbol.ContainsTypeParameter(source) && !TypeSymbol.ContainsSameCompilationUserType(source) &&
                 GetProjectionReceiverImportedType(source) is {} importedReceiver &&
-                importedReceiver.ClrType is {} receiverClr &&
-                !receiverClr.IsGenericType {
+                importedReceiver.ReifyClosedClrType() is {} receiverClr && !receiverClr.ContainsGenericParameters {
                 var yieldedDeclared = false
                 let seen = HashSet[Type]()
                 for candidate in EnumerateSelfAndInterfaces(receiverClr) {
@@ -8592,7 +8594,18 @@ internal class MemberLookup {
             }
             let fixedArgs = FixSymbolicMethodTypeArguments(openMethod, bounds, out requiresRecoveredInference)
             if bounds.AmbiguousProjection.Any((flag bool) -> flag) {
-                RefineAmbiguousProjectionContracts(openMethod, openParams, symbolicArgTypes, bounds, fixedArgs)
+                if RefineAmbiguousProjectionContracts(
+                    openMethod,
+                    openParams,
+                    symbolicArgTypes,
+                    ArgumentBoundKind,
+                    bounds,
+                    fixedArgs
+                ) {
+                    let refinedArgs = FixSymbolicMethodTypeArguments(openMethod, bounds, out var refinedRequires)
+                    requiresRecoveredInference |= refinedRequires
+                    return refinedArgs
+                }
             }
             return fixedArgs
         }
@@ -8601,9 +8614,10 @@ internal class MemberLookup {
             openMethod MethodInfo,
             openParams[]ParameterInfo,
             symbolicArgTypes ImmutableArray[TypeSymbol?],
+            argumentBoundKind(int32) -> SymbolicInferenceBoundKind,
             bounds SymbolicInferenceBounds,
             fixedArgs[]TypeSymbol?
-        ) {
+        ) bool {
             let pairs = Math.Min(
                 openParams.Length,
                 if symbolicArgTypes.IsDefault {
@@ -8612,10 +8626,23 @@ internal class MemberLookup {
                     symbolicArgTypes.Length
                 }
             )
+            var addedBound = false
             for var i = 0; i < pairs; i++ {
-                let actual = symbolicArgTypes[i]
-                if actual == nil {
+                if symbolicArgTypes[i] is not{} initialActual {
                     continue
+                }
+                var actual TypeSymbol = initialActual
+                while (
+                    actual is NullableTypeSymbol nullableActual && !NullableLifting.IsAnyValueTypeNullable(
+                        nullableActual
+                    )
+                ) ||
+                    actual is PlatformTypeSymbol {
+                    actual = if actual is PlatformTypeSymbol platformActual {
+                        platformActual.UnderlyingType
+                    } else {
+                        (cast[NullableTypeSymbol](actual)).UnderlyingType
+                    }
                 }
                 let paramType = openParams[i].ParameterType
                 let openClr = if paramType.IsByRef {
@@ -8626,6 +8653,7 @@ internal class MemberLookup {
                 if openClr == nil || !openClr.IsGenericType {
                     continue
                 }
+                let openDef = openClr.GetGenericTypeDefinition()
                 let openArgs = openClr.GetGenericArguments()
                 var touchesAmbiguous = false
                 for arg in openArgs {
@@ -8644,10 +8672,7 @@ internal class MemberLookup {
                 }
                 var uniqueMatch ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
                 var matchCount = 0
-                for projection in EnumerateConstructedTypeArgumentsThroughHierarchy(
-                    actual,
-                    openClr.GetGenericTypeDefinition()
-                ) {
+                for projection in EnumerateConstructedTypeArgumentsThroughHierarchy(actual, openDef) {
                     if projection.Length != openArgs.Length {
                         continue
                     }
@@ -8675,21 +8700,51 @@ internal class MemberLookup {
                 if matchCount != 1 {
                     continue
                 }
+                let outerKind = if paramType.IsByRef {
+                    SymbolicInferenceBoundKind.Exact
+                } else {
+                    argumentBoundKind(i)
+                }
+                let layoutParameter = ClrNullability.GetOpenParameterDefinition(openParams[i])
+                let layoutClr = if layoutParameter.ParameterType.IsByRef {
+                    layoutParameter.ParameterType.GetElementType()
+                } else {
+                    layoutParameter.ParameterType
+                }
+                let layoutArgs = if layoutClr != nil &&
+                    layoutClr.IsGenericType &&
+                    !layoutClr.IsGenericTypeDefinition &&
+                    ClrTypeUtilities.AreSame(layoutClr.GetGenericTypeDefinition(), openDef) {
+                    layoutClr.GetGenericArguments()
+                } else {
+                    default([]?Type)
+                }
                 for var a = 0; a < openArgs.Length; a++ {
-                    let openArg = openArgs[a]
-                    if openArg.IsGenericParameter &&
-                        openArg.DeclaringMethod != nil &&
-                        openArg.GenericParameterPosition < fixedArgs.Length &&
-                        fixedArgs[openArg.GenericParameterPosition] is {} fixedSlot &&
-                        !IsSymbolicInferenceConflict(fixedSlot) {
-                        fixedArgs[openArg.GenericParameterPosition] = MergeRecoveredTypeArgument(
-                            fixedSlot,
-                            uniqueMatch[a],
-                            allowBaseWidening: false
-                        )
+                    let argLayout = if layoutArgs != nil && uint32(a) < uint32(layoutArgs.Length) {
+                        layoutArgs[a]
+                    } else {
+                        default(Type?)
                     }
+                    let (nextLayout, nextFlagPosition, nextDelegateLayouts) = ResolveLayoutStep(
+                        argLayout,
+                        GetGenericArgumentFlagPosition(layoutClr, layoutArgs, 0, a),
+                        nil
+                    )
+                    UnifyForMethodTypeArgs(
+                        openArgs[a],
+                        uniqueMatch[a],
+                        openMethod,
+                        bounds,
+                        GetNestedInferenceBoundKind(openDef, a, outerKind),
+                        layoutParameter,
+                        nextLayout,
+                        nextFlagPosition,
+                        nextDelegateLayouts
+                    )
+                    addedBound = true
                 }
             }
+            return addedBound
         }
 
         private func FixSymbolicMethodTypeArguments(
