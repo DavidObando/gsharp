@@ -1646,22 +1646,21 @@ internal partial class OverloadResolver {
         }
     }
 
-    /// Gets the arity of a generic type that the type name of a construction also denotes, or 0 (#6203).
-    /// A name after a receiver (`Shelf.Item[...]`, `Q.Op[...]`) is looked up in the container that the
-    /// receiver gives. A simple name reaches what the binder's lookup gives for each arity, so an alias
-    /// (`type Item = Shelf.Item`) does not reach a generic type of the same name.
-    /// @param syntax The construction.
-    /// @param classType The non-generic type that the construction resolved to.
-    /// @param typeArgumentCount The number of type arguments that the construction gives.
+    /// Gets the arity of a generic type that the type name of a construction or conversion also denotes, or 0 (#6203).
+    /// A name after a receiver (`Shelf.Item[...]`, `Q.Op[...]`) searches the container that the receiver gives.
+    /// A simple name uses the binder lookup for each arity, so an alias does not reach a same-named generic type.
+    /// @param syntax The construction or conversion call.
+    /// @param targetType The non-generic type that the call resolved to.
+    /// @param typeArgumentCount The number of type arguments that the call gives.
     /// @returns The arity, or 0.
     private func GetGenericArityOfConstructedName(
         syntax CallExpressionSyntax,
-        classType StructSymbol,
+        targetType TypeSymbol,
         typeArgumentCount int32
     ) int32 {
         let identifier = syntax.Identifier
         if syntax.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(accessor.RightPart, syntax) {
-            return Scope.GetSameNamedGenericTypeArity(classType, identifier.ValueText, typeArgumentCount)
+            return Scope.GetSameNamedGenericTypeArity(targetType, identifier.ValueText, typeArgumentCount)
         }
         return Scope.GetGenericArityOfName(
             identifier.ValueText,
