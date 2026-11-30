@@ -921,10 +921,15 @@ partial class CSharpToGSharpTranslator {
         private func CoerceReferenceValueTo(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translated GExpression?,
-            targetType ITypeSymbol?
+            targetType ITypeSymbol?,
+            preserveProjectedNestedArrays bool = false
         ) GExpression? {
             let location = expression.GetLocation()
-            let target GTypeReference? = this.typeMapper.Map(targetType, this.context, location)
+            let target GTypeReference? = if preserveProjectedNestedArrays {
+                this.typeMapper.MapProjectedSignatureType(targetType, this.context, location)
+            } else {
+                this.typeMapper.Map(targetType, this.context, location)
+            }
             let conversionOperator IMethodSymbol? = this.GetUserDefinedConversionInputOperator(
                 expression,
                 targetType,

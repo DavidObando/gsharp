@@ -6993,17 +6993,28 @@ partial class CSharpToGSharpTranslator {
             // Mirrors CoerceSwitchArmValue's reference rule for switch
             // arms; each arm is coerced independently.
             if resultType?.IsReferenceType == true && resultType.TypeKind != TypeKind.Error {
-                let effectiveResultType = this.GetManagedReferenceArrayProjectedExpressionType(conditional) ??
-                    resultType
+                let projectedResultType = this.GetManagedReferenceArrayProjectedExpressionType(conditional)
+                let effectiveResultType = projectedResultType ?? resultType
+                let preserveProjectedNestedArrays = projectedResultType != nil
                 if trueType?.IsReferenceType == true &&
                     trueType.TypeKind != TypeKind.Error &&
                     !SymbolEqualityComparer.Default.Equals(trueType, resultType) {
-                    whenTrue = this.CoerceReferenceValueTo(conditional.WhenTrue, whenTrue, effectiveResultType)
+                    whenTrue = this.CoerceReferenceValueTo(
+                        conditional.WhenTrue,
+                        whenTrue,
+                        effectiveResultType,
+                        preserveProjectedNestedArrays
+                    )
                 }
                 if falseType?.IsReferenceType == true &&
                     falseType.TypeKind != TypeKind.Error &&
                     !SymbolEqualityComparer.Default.Equals(falseType, resultType) {
-                    whenFalse = this.CoerceReferenceValueTo(conditional.WhenFalse, whenFalse, effectiveResultType)
+                    whenFalse = this.CoerceReferenceValueTo(
+                        conditional.WhenFalse,
+                        whenFalse,
+                        effectiveResultType,
+                        preserveProjectedNestedArrays
+                    )
                 }
             }
             // A `null` arm (`cond ? value : null`) carries no type of its own, so

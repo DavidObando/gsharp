@@ -159,6 +159,7 @@ class CSharpTypeMapper {
     /// the existing source-authored collision policy to avoid gratuitously
     /// qualifying framework types that share a name across BCL namespaces.
     private var qualifyMetadataImportCollisions bool
+    private var preserveProjectedNestedArrays bool
 
     private var topLevelStatementsEntryPoint IMethodSymbol?
 
@@ -509,7 +510,8 @@ class CSharpTypeMapper {
                 explicitElement,
                 context,
                 location,
-                type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated,
+                this.preserveProjectedNestedArrays
             )
         }
         if type is INamedTypeSymbol genericNamed &&
@@ -976,6 +978,20 @@ class CSharpTypeMapper {
             return $map()
         } finally {
             this.qualifyMetadataImportCollisions = previous
+        }
+    }
+
+    internal func MapProjectedSignatureType(
+        type ITypeSymbol?,
+        context TranslationContext,
+        location Location?
+    ) GTypeReference? {
+        let previous = this.preserveProjectedNestedArrays
+        this.preserveProjectedNestedArrays = true
+        try {
+            return this.Map(type, context, location)
+        } finally {
+            this.preserveProjectedNestedArrays = previous
         }
     }
 
@@ -1933,7 +1949,14 @@ class CSharpTypeMapper {
         }
         if type is IArrayTypeSymbol array {
             let element GTypeReference? = this.Map(array.ElementType, context, location)
-            return CreateMappedArrayType(array, element, context, location, isNullable: false)
+            return CreateMappedArrayType(
+                array,
+                element,
+                context,
+                location,
+                isNullable: false,
+                this.preserveProjectedNestedArrays
+            )
         }
         if type is ITypeParameterSymbol typeParameter {
             return NamedTypeReference(this.Names(context).GetName(typeParameter))
@@ -3399,10 +3422,17 @@ class CSharpTypeMapper {
             element GTypeReference?,
             context TranslationContext,
             location Location?,
-            isNullable bool
+            isNullable bool,
+            preserveProjectedNestedArrays bool = false
         ) ArrayTypeReference {
             var element = element
-            element = ProjectDefaultInitializedManagedReferenceLeaves(array.ElementType, element, context, location)
+            element = ProjectDefaultInitializedManagedReferenceLeaves(
+                array.ElementType,
+                element,
+                context,
+                location,
+                preserveProjectedNestedArrays
+            )
             return ArrayTypeReference(element, array.Rank){IsNullable = isNullable}
         }
 
@@ -3410,18 +3440,14 @@ class CSharpTypeMapper {
             type ITypeSymbol,
             mapped GTypeReference?,
             context TranslationContext,
-            location Location?
+            location Location?,
+            preserveProjectedNestedArrays bool = false
         ) GTypeReference? {
             if IsRecognizedManagedReferenceConsumerType(type, context.Compilation) {
                 return WithNullable(mapped, true)
             }
             if type is IArrayTypeSymbol nested {
-                return if nested
-                    .ElementType
-                    .NullableAnnotation != Microsoft
-                    .CodeAnalysis
-                    .NullableAnnotation
-                    .Annotated &&
+                return if !preserveProjectedNestedArrays &&
                     ContainsManagedReferenceStorage(
                     nested.ElementType,
                     context.Compilation,
@@ -3442,7 +3468,8 @@ class CSharpTypeMapper {
                         tuple.TupleElements[i].Type,
                         mappedTuple.ElementTypes[i],
                         context,
-                        location
+                        location,
+                        preserveProjectedNestedArrays
                     )
                     changed |= !object.ReferenceEquals(projected, mappedTuple.ElementTypes[i])
                     elements.Add(projected!!)

@@ -59,13 +59,15 @@ public class Probe {
 
     @Fact
     func DefaultInitializedJaggedManagedReferenceArraysWidenEveryEnclosingElement() {
-        const source = `using Gsharp.Values;
+        const source = `#nullable enable
+using Gsharp.Values;
 namespace ManagedJaggedArrayTranslation;
 public class Probe {
     public static int Run() {
         var managed = new ManagedRef<int>[1][];
+        var nullableLeaf = new ManagedRef<int>?[1][];
         var ordinary = new int[1][];
-        return managed[0] == null && ordinary.Length == 1 ? 42 : 0;
+        return managed[0] == null && nullableLeaf[0] == null && ordinary.Length == 1 ? 42 : 0;
     }
 }`
         let references = List[MetadataReference](
@@ -81,6 +83,7 @@ public class Probe {
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
         Assert.Empty(context.Diagnostics)
         Assert.Contains("let managed = [1][]?Gsharp.Values.ManagedRef[int32]?", text, StringComparison.Ordinal)
+        Assert.Contains("let nullableLeaf = [1][]?Gsharp.Values.ManagedRef[int32]?", text, StringComparison.Ordinal)
         Assert.Contains("let ordinary = [1][]int32", text, StringComparison.Ordinal)
         let result = EmittedOracle.Evaluate(
             text + "\nProbe.Run()",

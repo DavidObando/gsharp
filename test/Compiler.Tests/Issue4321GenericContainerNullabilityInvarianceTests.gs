@@ -198,6 +198,15 @@ open class BaseControl {}
 class DerivedControl : BaseControl {}
 interface IOutControl[out T] {}
 class OutStringControl : IOutControl[string] {}
+interface IExtendedComparerControl[in T] : IComparer[T] {}
+class MutableConsumerControl[T] : IExtendedComparerControl[T] {
+    var Last T
+    init(last T) { this.Last = last }
+    func Compare(x T, y T) int32 -> 0
+}
+class NonNullComparerControl : IComparer[string] {
+    func Compare(x string, y string) int32 -> 0
+}
 
 func KeepNested[T](v T) System.ValueTuple[(string?, int32), string?, T] -> (Sinks.Rows()[0], "ok", v)
 func KeepLong[T](
@@ -236,10 +245,44 @@ func Main() {
     let arrObjN = cast[[]object?](arrStrN)
     let arrList = []List[string]{xs}
     let arrEnum = cast[[]IEnumerable[string]](arrList)
+    let covNullableFromList IEnumerable[string?] = xs
+    let roFromCovList = cast[IReadOnlyList[string?]](covNullableFromList)
+    let roAsCovList = covNullableFromList as IReadOnlyList[string?]
+    let covNullableFromArr IEnumerable[string?] = arrStr
+    let roFromCovArr = cast[IReadOnlyList[string?]](covNullableFromArr)
+    let roAsCovArr = covNullableFromArr as IReadOnlyList[string?]
+    let covNonNullArr IEnumerable[string] = arrStr
+    let listFromNonNullCov = cast[List[string]](covSrc)
+    let arrFromNonNullCov = cast[[]string](covNonNullArr)
+    let listAsNonNullCov = covSrc as List[string]
+    let arrAsNonNullCov = covNonNullArr as []string
+    let invList IList[string?] = ys
+    let invListBack = cast[List[string?]](invList)
+    let invListAsBack = invList as List[string?]
+    let invArr IList[string?] = arrStrN
+    let invArrBack = cast[[]string?](invArr)
+    let invArrAsBack = invArr as []string?
+    let mutConsumerNullable = MutableConsumerControl[string?](nil)
+    let contraNonNullView IComparer[string] = mutConsumerNullable
+    let extCmpCast = cast[IExtendedComparerControl[string]](contraNonNullView)
+    let extCmpAs = contraNonNullView as IExtendedComparerControl[string]
+    let contraNullableView IComparer[string?] = mutConsumerNullable
+    let mutConsumerBack = cast[MutableConsumerControl[string?]](contraNullableView)
+    let mutConsumerAsBack = contraNullableView as MutableConsumerControl[string?]
+    let concreteCmp = NonNullComparerControl()
+    let concreteCmpView IComparer[string] = concreteCmp
+    let concreteCmpBack = cast[NonNullComparerControl](concreteCmpView)
+    let concreteCmpAsBack = concreteCmpView as NonNullComparerControl
+    let intListN = List[int32?]{nil, 7}
+    let intSeqN IEnumerable[int32?] = intListN
+    let intListBack = cast[List[int32?]](intSeqN)
+    let intCmp = MutableConsumerControl[int32](5)
+    let intCmpView IComparer[int32] = intCmp
+    let intCmpBack = cast[MutableConsumerControl[int32]](intCmpView)
     let kept = KeepNested(7)
     let keptLong = KeepLong(9)
     Console.WriteLine(
-        "${downList[0]}:${downEnum.GetEnumerator().MoveNext()}:${downNullableEnum.GetEnumerator().MoveNext()}:${asSame != nil}:${asUp != nil}:${asDown != nil}:${asNullableEnum != nil}:${fromObject != nil}:${asNull == nil}:${asDerived != nil}:${genericHit != nil}:${outStr != nil}:${object.ReferenceEquals(asCovSame, covSrc)}:${object.ReferenceEquals(asContraSame, cmpNullable)}:${object.ReferenceEquals(arrObj, arrStr)}:${object.ReferenceEquals(arrObjN, arrStrN)}:${object.ReferenceEquals(arrEnum, arrList)}:${kept.Item1.Item1 == nil}:${kept.Item1.Item2}:${kept.Item3}:${keptLong.Item1.Item8 == nil}:${keptLong.Item2}"
+        "${downList[0]}:${downEnum.GetEnumerator().MoveNext()}:${downNullableEnum.GetEnumerator().MoveNext()}:${asSame != nil}:${asUp != nil}:${asDown != nil}:${asNullableEnum != nil}:${fromObject != nil}:${asNull == nil}:${asDerived != nil}:${genericHit != nil}:${outStr != nil}:${object.ReferenceEquals(asCovSame, covSrc)}:${object.ReferenceEquals(asContraSame, cmpNullable)}:${object.ReferenceEquals(arrObj, arrStr)}:${object.ReferenceEquals(arrObjN, arrStrN)}:${object.ReferenceEquals(arrEnum, arrList)}:${kept.Item1.Item1 == nil}:${kept.Item1.Item2}:${kept.Item3}:${keptLong.Item1.Item8 == nil}:${keptLong.Item2}:${object.ReferenceEquals(roFromCovList, xs)}:${object.ReferenceEquals(roAsCovList, xs)}:${object.ReferenceEquals(roFromCovArr, arrStr)}:${object.ReferenceEquals(roAsCovArr, arrStr)}:${object.ReferenceEquals(listFromNonNullCov, xs)}:${object.ReferenceEquals(arrFromNonNullCov, arrStr)}:${object.ReferenceEquals(listAsNonNullCov, xs)}:${object.ReferenceEquals(arrAsNonNullCov, arrStr)}:${object.ReferenceEquals(invListBack, ys)}:${object.ReferenceEquals(invListAsBack, ys)}:${object.ReferenceEquals(invArrBack, arrStrN)}:${object.ReferenceEquals(invArrAsBack, arrStrN)}:${object.ReferenceEquals(extCmpCast, mutConsumerNullable)}:${object.ReferenceEquals(extCmpAs, mutConsumerNullable)}:${object.ReferenceEquals(mutConsumerBack, mutConsumerNullable)}:${object.ReferenceEquals(mutConsumerAsBack, mutConsumerNullable)}:${object.ReferenceEquals(concreteCmpBack, concreteCmp)}:${object.ReferenceEquals(concreteCmpAsBack, concreteCmp)}:${object.ReferenceEquals(intListBack, intListN)}:${object.ReferenceEquals(intCmpBack, intCmp)}"
     )
 }
 `
@@ -252,7 +295,7 @@ func Main() {
         IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
         Assert.Equal(
             Encoding.UTF8.GetBytes(
-                "hi:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:1:7:True:9" +
+                "hi:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:1:7:True:9:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True:True" +
                     Environment.NewLine
             ),
             fixture.RunBytes(dll)
@@ -319,6 +362,12 @@ class NativeDerived[T] : NativeBase[T] {
 class NativePrivBox[T] {
     private var _value T
     init(value T) { _value = value }
+}
+
+class MutableConsumer[T] : IComparer[T] {
+    var Last T
+    init(last T) { this.Last = last }
+    func Compare(x T, y T) int32 -> 0
 }
 
 func Probe(
@@ -575,6 +624,72 @@ func Probe(
                 "    let bad = ys as IEnumerable[string]",
                 "GS0637",
                 "ys as IEnumerable[string]"
+            }
+            yield []object{
+                "checked-downcast-covariant-nullable-enum-to-mutable-list",
+                "    let view IEnumerable[string?] = xs\n    let bad = cast[List[string?]](view)",
+                "GS0155",
+                "view"
+            }
+            yield []object{
+                "as-covariant-nullable-enum-to-mutable-list",
+                "    let view IEnumerable[string?] = xs\n    let bad = view as List[string?]",
+                "GS0637",
+                "view as List[string?]"
+            }
+            yield []object{
+                "checked-downcast-covariant-nullable-readonlylist-to-mutable-list",
+                "    let view IReadOnlyList[string?] = xs\n    let bad = cast[List[string?]](view)",
+                "GS0155",
+                "view"
+            }
+            yield []object{
+                "checked-downcast-covariant-nullable-enum-to-mutable-ilist",
+                "    let view IEnumerable[string?] = xs\n    let bad = cast[IList[string?]](view)",
+                "GS0155",
+                "view"
+            }
+            yield []object{
+                "checked-downcast-covariant-nullable-enum-to-mutable-array",
+                "    let view IEnumerable[string?] = sl\n    let bad = cast[[]string?](view)",
+                "GS0155",
+                "view"
+            }
+            yield []object{
+                "as-covariant-nullable-enum-to-mutable-array",
+                "    let view IEnumerable[string?] = sl\n    let bad = view as []string?",
+                "GS0637",
+                "view as []string?"
+            }
+            yield []object{
+                "checked-downcast-covariant-nullable-readonlylist-to-mutable-array",
+                "    let view IReadOnlyList[string?] = sl\n    let bad = cast[[]string?](view)",
+                "GS0155",
+                "view"
+            }
+            yield []object{
+                "checked-upcast-array-of-nullable-list-to-array-of-nullable-enum",
+                "    let listArrN = []List[string?]{ ys }\n    let bad = cast[[]IEnumerable[string?]](listArrN)",
+                "GS0155",
+                "listArrN"
+            }
+            yield []object{
+                "checked-downcast-contravariant-nonnull-comparer-to-mutable-consumer",
+                "    let c = MutableConsumer[string?](nil)\n    let view IComparer[string] = c\n    let bad = cast[MutableConsumer[string]](view)",
+                "GS0155",
+                "view"
+            }
+            yield []object{
+                "as-contravariant-nonnull-comparer-to-mutable-consumer",
+                "    let c = MutableConsumer[string?](nil)\n    let view IComparer[string] = c\n    let bad = view as MutableConsumer[string]",
+                "GS0637",
+                "view as MutableConsumer[string]"
+            }
+            yield []object{
+                "checked-downcast-contravariant-nonnull-comparer-to-wider-mutable-consumer",
+                "    let c = MutableConsumer[object?](nil)\n    let view IComparer[string] = c\n    let bad = cast[MutableConsumer[object]](view)",
+                "GS0155",
+                "view"
             }
         }
     }

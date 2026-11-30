@@ -3295,7 +3295,17 @@ class Conversion {
             ).IsImplicit
         }
 
-        private func IsCovariantOnlyInterfaceTarget(contractTo TypeSymbol) bool {
+        private func IsCovariantOnlyInterfaceTarget(contractTo TypeSymbol) bool -> IsSingleVarianceInterfaceTarget(
+            contractTo,
+            TypeParameterVariance.Out
+        )
+
+        private func IsContravariantOnlyInterfaceTarget(contractTo TypeSymbol) bool -> IsSingleVarianceInterfaceTarget(
+            contractTo,
+            TypeParameterVariance.In
+        )
+
+        private func IsSingleVarianceInterfaceTarget(contractTo TypeSymbol, expected TypeParameterVariance) bool {
             if !IsInterfaceLikeType(contractTo) {
                 return false
             }
@@ -3304,11 +3314,25 @@ class Conversion {
                 return false
             }
             for var i = 0; i < positions.Length; i++ {
-                if GetPositionVariance(contractTo, i) != TypeParameterVariance.Out {
+                if GetPositionVariance(contractTo, i) != expected {
                     return false
                 }
             }
             return true
+        }
+
+        private func HasReferenceTypeElementPosition(contract TypeSymbol) bool {
+            let positions = contract.GetElementPositions()
+            if positions.IsDefaultOrEmpty {
+                return false
+            }
+            for pos in positions {
+                let bare = UnwrapPlatformAndNullable(pos)
+                if bare != nil && (!bare.IsValueType || HasReferenceTypeElementPosition(bare)) {
+                    return true
+                }
+            }
+            return false
         }
 
         private func HasIncompatibleCheckedUpcastView(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
@@ -3402,6 +3426,8 @@ class Conversion {
                 return false
             }
             let covariantOnlyTarget = IsCovariantOnlyInterfaceTarget(contractTo)
+            let contravariantOnlyTarget = IsContravariantOnlyInterfaceTarget(contractTo)
+            let targetHasErasedRefContract = HasReferenceTypeElementPosition(contractTo)
             for projected in views {
                 if projected.Length != sourceArguments.Length {
                     continue
@@ -3410,45 +3436,72 @@ class Conversion {
                 for var i = 0; i < projected.Length; i++ {
                     let sourceArg = sourceArguments[i]
                     let targetArg = projected[i]
+                    let variance = GetPositionVariance(contractFrom, i)
+                    let sourceBare = UnwrapPlatformAndNullable(sourceArg)
+                    let targetBare = UnwrapPlatformAndNullable(targetArg)
+                    let isReferencePosition = sourceBare != nil &&
+                        targetBare != nil &&
+                        !sourceBare.IsValueType &&
+                        !targetBare.IsValueType
+                    let sourceCanBeNull = sourceArg is NullableTypeSymbol || sourceArg is PlatformTypeSymbol
+                    let targetIsNullable = targetArg is NullableTypeSymbol
                     if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetArg, sourceArg) {
                         if !HaveIdenticalTypeArgumentContracts(targetArg, sourceArg) {
                             viewCompatible = false
                             break
                         }
+                        if isReferencePosition && targetHasErasedRefContract {
+                            // Covariant views (`IEnumerable[string?]`, `IReadOnlyList[string?]`) can
+                            // conceal a non-null invariant backing (`List[string]`, `[]string`), so
+                            // downcasting to a mutable/non-covariant target (`List[string?]`,
+                            // `[]string?`, `IList[string?]`) would allow writing `nil` into non-null
+                            // storage.
+                            if variance == TypeParameterVariance.Out &&
+                                sourceCanBeNull &&
+                                targetIsNullable &&
+                                !covariantOnlyTarget {
+                                viewCompatible = false
+                                break
+                            }
+                            // Contravariant views (`IComparer[string]`) can conceal nullable mutable
+                            // storage (`MutableConsumer[string?]`), so downcasting to a readable
+                            // non-contravariant target (`MutableConsumer[string]`) would expose `nil`
+                            // through a non-null contract.
+                            if variance == TypeParameterVariance.In &&
+                                !sourceCanBeNull &&
+                                !targetIsNullable &&
+                                !contravariantOnlyTarget {
+                                viewCompatible = false
+                                break
+                            }
+                        }
                         continue
                     }
-                    let variance = GetPositionVariance(contractFrom, i)
                     if variance == TypeParameterVariance.Out &&
                         IsReferenceAssignableIgnoringNullability(sourceArg, targetArg) {
-                        let sourceCanBeNull = sourceArg is NullableTypeSymbol || sourceArg is PlatformTypeSymbol
-                        let targetIsNullable = targetArg is NullableTypeSymbol
                         if sourceCanBeNull && !targetIsNullable {
                             viewCompatible = false
                             break
                         }
-                        if targetIsNullable && !covariantOnlyTarget {
+                        if targetIsNullable && !covariantOnlyTarget && targetHasErasedRefContract {
                             viewCompatible = false
                             break
                         }
-                        if HasIncompatibleCheckedDowncastView(
-                            UnwrapPlatformAndNullable(sourceArg),
-                            UnwrapPlatformAndNullable(targetArg)
-                        ) {
+                        if HasIncompatibleCheckedDowncastView(sourceBare, targetBare) {
                             viewCompatible = false
                             break
                         }
                     } else if variance == TypeParameterVariance.In &&
                         IsReferenceAssignableIgnoringNullability(targetArg, sourceArg) {
-                        let sourceCanBeNull = sourceArg is NullableTypeSymbol || sourceArg is PlatformTypeSymbol
-                        let targetIsNullable = targetArg is NullableTypeSymbol
                         if targetIsNullable && !sourceCanBeNull {
                             viewCompatible = false
                             break
                         }
-                        if HasIncompatibleCheckedDowncastView(
-                            UnwrapPlatformAndNullable(targetArg),
-                            UnwrapPlatformAndNullable(sourceArg)
-                        ) {
+                        if !targetIsNullable && !contravariantOnlyTarget && targetHasErasedRefContract {
+                            viewCompatible = false
+                            break
+                        }
+                        if HasIncompatibleCheckedDowncastView(targetBare, sourceBare) {
                             viewCompatible = false
                             break
                         }
