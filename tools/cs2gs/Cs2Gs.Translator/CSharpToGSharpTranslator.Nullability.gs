@@ -12,6 +12,7 @@ import Cs2Gs.Translator.Loading
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
+import Microsoft.CodeAnalysis.FlowAnalysis
 import Microsoft.CodeAnalysis.Operations
 import System
 import System.Collections.Concurrent
@@ -4994,6 +4995,10 @@ partial class CSharpToGSharpTranslator {
             ]()
             var CompilationWrites Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]]? =
             nil
+            var CompilationElementWrites Dictionary[
+                ISymbol,
+                List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]
+            ]? = nil
             var CutoffDepth int32 = int32.MaxValue
         }
 
@@ -5455,6 +5460,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 return this.OperationEnvelopeMayBeNull(conversion.Operand, model, state)
             }
+            if operation.Type?.IsValueType == true && !IsNullableValueType(operation.Type) {
+                return false
+            }
             if IsSuppressedNullableSyntax(operation.Syntax) {
                 return false
             }
@@ -5890,6 +5898,155 @@ partial class CSharpToGSharpTranslator {
                     }
                     return false
                 }
+                case invocation is IInvocationOperation {
+                    let targetMethod = invocation.TargetMethod.OriginalDefinition
+                    if ObliviousNullabilityAnalyzer.TryGetSourceMember(
+                        this.context.Compilation,
+                        targetMethod,
+                        out var owner,
+                        out var source
+                    ) &&
+                        source is IMethodSymbol sourceMethod {
+                        if !object.ReferenceEquals(owner, this.context.Compilation) {
+                            return invocation.Type is IArrayTypeSymbol prodArr &&
+                                (
+                                IsNullableValueType(prodArr.ElementType) ||
+                                    prodArr
+                                    .ElementType
+                                    .NullableAnnotation == Microsoft
+                                    .CodeAnalysis
+                                    .NullableAnnotation
+                                    .Annotated
+                            )
+                        }
+                        return this.EvaluateIntrinsicEnvelopeSymbol(
+                            sourceMethod,
+                            state,
+                            (innerState EnvelopeQueryState) -> {
+                                for part in EnumerateMethodParts(sourceMethod) {
+                                    for reference in part.DeclaringSyntaxReferences {
+                                        let syntax = reference.GetSyntax()
+                                        using let modelScope = this.context.UseSemanticModelForSymbol(
+                                            syntax.SyntaxTree,
+                                            part
+                                        )
+                                        if modelScope == nil {
+                                            continue
+                                        }
+                                        let owningModel = this.context.SemanticModel
+                                        let returned IEnumerable[ExpressionSyntax]? = switch syntax {
+                                            case decl is MethodDeclarationSyntax when !IsIteratorBody(decl, owner!!):
+                                            EnumerateOwnReturnExpressions(decl.ExpressionBody?.Expression, decl.Body)
+                                            case localDecl is LocalFunctionStatementSyntax: EnumerateOwnReturnExpressions(
+                                                localDecl.ExpressionBody?.Expression,
+                                                localDecl.Body
+                                            )
+                                            default: default(IEnumerable[ExpressionSyntax]?)
+                                        }
+                                        if returned == nil {
+                                            continue
+                                        }
+                                        for expr in returned {
+                                            if this.ArrayReferenceHasNullableElement(
+                                                owningModel.GetOperation(expr),
+                                                owningModel,
+                                                innerState
+                                            ) {
+                                                return true
+                                            }
+                                        }
+                                    }
+                                }
+                                return false
+                            },
+                            arrayElement: true
+                        )
+                    }
+                    return invocation.Type is IArrayTypeSymbol extArr &&
+                        (
+                        IsNullableValueType(extArr.ElementType) ||
+                            extArr.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                    )
+                }
+                case propRef is IPropertyReferenceOperation {
+                    let canonicalProp = propRef.Property.OriginalDefinition
+                    if ObliviousNullabilityAnalyzer.TryGetSourceMember(
+                        this.context.Compilation,
+                        canonicalProp,
+                        out var owner,
+                        out var source
+                    ) &&
+                        source is IPropertySymbol sourceProperty {
+                        if !object.ReferenceEquals(owner, this.context.Compilation) {
+                            return propRef.Type is IArrayTypeSymbol prodPropArr &&
+                                (
+                                IsNullableValueType(prodPropArr.ElementType) ||
+                                    prodPropArr
+                                    .ElementType
+                                    .NullableAnnotation == Microsoft
+                                    .CodeAnalysis
+                                    .NullableAnnotation
+                                    .Annotated
+                            )
+                        }
+                        return this.EvaluateIntrinsicEnvelopeSymbol(
+                            sourceProperty,
+                            state,
+                            (innerState EnvelopeQueryState) -> {
+                                for part in EnumeratePropertyParts(sourceProperty) {
+                                    for reference in part.DeclaringSyntaxReferences {
+                                        let syntax = reference.GetSyntax()
+                                        using let modelScope = this.context.UseSemanticModelForSymbol(
+                                            syntax.SyntaxTree,
+                                            part
+                                        )
+                                        if modelScope == nil {
+                                            continue
+                                        }
+                                        let owningModel = this.context.SemanticModel
+                                        let returned IEnumerable[ExpressionSyntax]? = switch syntax {
+                                            case propDecl is PropertyDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
+                                                propDecl.ExpressionBody?.Expression,
+                                                propDecl.AccessorList,
+                                                propDecl.Initializer
+                                            )
+                                            case indexerDecl is IndexerDeclarationSyntax: EnumerateOwnPropertyReturnExpressions(
+                                                indexerDecl.ExpressionBody?.Expression,
+                                                indexerDecl.AccessorList,
+                                                nil
+                                            )
+                                            default: default(IEnumerable[ExpressionSyntax]?)
+                                        }
+                                        if returned == nil {
+                                            continue
+                                        }
+                                        for expr in returned {
+                                            if this.ArrayReferenceHasNullableElement(
+                                                owningModel.GetOperation(expr),
+                                                owningModel,
+                                                innerState
+                                            ) {
+                                                return true
+                                            }
+                                        }
+                                    }
+                                }
+                                return this.ArrayMemberReceivesNullableWriteInCompilation(sourceProperty, innerState)
+                            },
+                            arrayElement: true
+                        )
+                    }
+                    return propRef.Type is IArrayTypeSymbol extPropArr &&
+                        (
+                        IsNullableValueType(extPropArr.ElementType) ||
+                            extPropArr
+                            .ElementType
+                            .NullableAnnotation == Microsoft
+                            .CodeAnalysis
+                            .NullableAnnotation
+                            .Annotated
+                    )
+                }
             }
             let arraySymbol ISymbol? = switch current {
                 case localRef is ILocalReferenceOperation: localRef.Local.OriginalDefinition
@@ -5945,38 +6102,46 @@ partial class CSharpToGSharpTranslator {
                     }
                     if index.ElementWrites.TryGetValue(arraySymbol, out var elemWrites) {
                         for write in elemWrites {
-                            if this.OperationEnvelopeMayBeNull(
-                                owningModel.GetOperation(write),
-                                owningModel,
-                                innerState
-                            ) {
+                            if this.ArrayElementWriteToSymbolMayBeNull(write, arraySymbol, owningModel, innerState) {
                                 return true
                             }
                         }
                     }
                     if arraySymbol is IFieldSymbol && object.ReferenceEquals(scopeOwner, this.context.Compilation) {
-                        let compWrites = this.GetOrBuildCompilationWriteIndex(innerState)
-                        if compWrites.TryGetValue(arraySymbol, out var fieldWrites) {
-                            for entry in fieldWrites {
-                                using let writeModelScope = this.context.UseSemanticModelFor(
-                                    entry.Tree,
-                                    this.context.Compilation
-                                )
-                                let writeModel = this.context.SemanticModel
-                                if this.ArrayReferenceHasNullableElement(
-                                    writeModel.GetOperation(entry.Assignment),
-                                    writeModel,
-                                    innerState
-                                ) {
-                                    return true
-                                }
-                            }
-                        }
+                        return this.ArrayMemberReceivesNullableWriteInCompilation(arraySymbol, innerState)
                     }
                     return false
                 },
                 arrayElement: true
             )
+        }
+
+        private func ArrayMemberReceivesNullableWriteInCompilation(arrayMember ISymbol, state EnvelopeQueryState) bool {
+            let (compWrites, compElemWrites) = this.GetOrBuildCompilationWriteIndices(state)
+            let canonical = arrayMember.OriginalDefinition
+            if compElemWrites.TryGetValue(canonical, out var elemEntries) {
+                for entry in elemEntries {
+                    using let writeModelScope = this.context.UseSemanticModelFor(entry.Tree, this.context.Compilation)
+                    let writeModel = this.context.SemanticModel
+                    if this.ArrayElementWriteToSymbolMayBeNull(entry.Assignment, canonical, writeModel, state) {
+                        return true
+                    }
+                }
+            }
+            if compWrites.TryGetValue(canonical, out var wholeEntries) {
+                for entry in wholeEntries {
+                    using let writeModelScope = this.context.UseSemanticModelFor(entry.Tree, this.context.Compilation)
+                    let writeModel = this.context.SemanticModel
+                    if this.ArrayReferenceHasNullableElement(
+                        writeModel.GetOperation(entry.Assignment),
+                        writeModel,
+                        state
+                    ) {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         // Shared projected-result nullability query for both `await expr` and
@@ -6347,11 +6512,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     if index.Assignments.TryGetValue(canonical, out var assigns) {
                         for assignment in assigns {
-                            if this.OperationEnvelopeMayBeNull(
-                                owningModel.GetOperation(assignment),
-                                owningModel,
-                                innerState
-                            ) {
+                            if this.AssignmentWriteToSymbolMayBeNull(assignment, canonical, owningModel, innerState) {
                                 return true
                             }
                         }
@@ -6359,6 +6520,277 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
             )
+        }
+
+        private func EnumerateDeconstructionTargetSymbols(target IOperation?) sequence[
+            (Symbol ISymbol, IsArrayElement bool)
+        ] {
+            if target == nil {
+                yield break
+            }
+            var current = target
+            while current is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                current = conv.Operand
+            }
+            switch current {
+                case tuple is ITupleOperation {
+                    for element in tuple.Elements {
+                        for entry in this.EnumerateDeconstructionTargetSymbols(element) {
+                            yield entry
+                        }
+                    }
+                }
+                case localRef is ILocalReferenceOperation {
+                    yield (localRef.Local.OriginalDefinition, false)
+                }
+                case paramRef is IParameterReferenceOperation {
+                    yield (paramRef.Parameter.OriginalDefinition, false)
+                }
+                case fieldRef is IFieldReferenceOperation {
+                    yield (fieldRef.Field.OriginalDefinition, false)
+                }
+                case propRef is IPropertyReferenceOperation {
+                    yield (propRef.Property.OriginalDefinition, false)
+                }
+                case arrayElem is IArrayElementReferenceOperation {
+                    let arrSym ISymbol? = switch arrayElem.ArrayReference {
+                        case lr is ILocalReferenceOperation: lr.Local.OriginalDefinition
+                        case fr is IFieldReferenceOperation: fr.Field.OriginalDefinition
+                        case pr is IPropertyReferenceOperation: pr.Property.OriginalDefinition
+                        default: default(ISymbol?)
+                    }
+                    if arrSym != nil {
+                        yield (arrSym, true)
+                    }
+                }
+            }
+        }
+
+        private func DeconstructionElementMatchesSymbol(target IOperation?, symbol ISymbol, ownReceiverOnly bool) bool {
+            if target == nil {
+                return false
+            }
+            var current = target
+            while current is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                current = conv.Operand
+            }
+            let matched = switch current {
+                case localRef is ILocalReferenceOperation: SymbolEqualityComparer.Default.Equals(
+                    localRef.Local.OriginalDefinition,
+                    symbol
+                )
+                case paramRef is IParameterReferenceOperation: SymbolEqualityComparer.Default.Equals(
+                    paramRef.Parameter.OriginalDefinition,
+                    symbol
+                )
+                case fieldRef is IFieldReferenceOperation: SymbolEqualityComparer.Default.Equals(
+                    fieldRef.Field.OriginalDefinition,
+                    symbol
+                )
+                case propRef is IPropertyReferenceOperation: SymbolEqualityComparer.Default.Equals(
+                    propRef.Property.OriginalDefinition,
+                    symbol
+                )
+                default: false
+            }
+            if !matched || !ownReceiverOnly {
+                return matched
+            }
+            if symbol.IsStatic {
+                return true
+            }
+            return switch current {
+                case fieldRef is IFieldReferenceOperation: fieldRef.Instance is IInstanceReferenceOperation
+                case propRef is IPropertyReferenceOperation: propRef.Instance is IInstanceReferenceOperation
+                default: false
+            }
+        }
+
+        private func EvaluateDeconstructionValueForTarget(
+            targetElem IOperation,
+            valueElem IOperation?,
+            model SemanticModel,
+            state EnvelopeQueryState
+        ) bool {
+            if valueElem == nil {
+                return this.TypeMayBeDefaultNull(targetElem.Type)
+            }
+            if targetElem.Type is {} destType && valueElem.Type is {} srcType && !SymbolEqualityComparer.Default.Equals(
+                srcType,
+                destType
+            ) &&
+                model.Compilation is CSharpCompilation csComp {
+                let conv = csComp.ClassifyConversion(srcType, destType)
+                if conv.IsUserDefined && conv.MethodSymbol is {} opMethod {
+                    if opMethod.Parameters.Length == 1 &&
+                        !IsNullableValueType(opMethod.Parameters[0].Type) &&
+                        IsNullableValueType(srcType) &&
+                        this.OperationEnvelopeMayBeNull(valueElem, model, state) {
+                        return true
+                    }
+                    return this.MethodSymbolReturnsNullableEnvelope(opMethod, state)
+                }
+            }
+            return this.OperationEnvelopeMayBeNull(valueElem, model, state)
+        }
+
+        private func DeconstructionWriteToSymbolMayBeNull(
+            targetOp IOperation,
+            valueOp IOperation?,
+            symbol ISymbol,
+            model SemanticModel,
+            state EnvelopeQueryState
+        ) bool {
+            var currentTarget = targetOp
+            while currentTarget is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                currentTarget = conv.Operand
+            }
+            if currentTarget is not ITupleOperation targetTuple {
+                if !this.DeconstructionElementMatchesSymbol(currentTarget, symbol, ownReceiverOnly: false) {
+                    return false
+                }
+                return this.EvaluateDeconstructionValueForTarget(currentTarget, valueOp, model, state)
+            }
+            var unwrappedValue = valueOp
+            while unwrappedValue is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                unwrappedValue = conv.Operand
+            }
+            if unwrappedValue is ITupleOperation valueTuple &&
+                valueTuple.Elements.Length == targetTuple.Elements.Length {
+                for var i = 0; i < targetTuple.Elements.Length; i++ {
+                    if this.DeconstructionWriteToSymbolMayBeNull(
+                        targetTuple.Elements[i],
+                        valueTuple.Elements[i],
+                        symbol,
+                        model,
+                        state
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            }
+            // Non-literal tuple value (variable/call) or custom Deconstruct(out ...).
+            let valueTupleType = unwrappedValue?.Type as INamedTypeSymbol
+            for var i = 0; i < targetTuple.Elements.Length; i++ {
+                let elemTarget = targetTuple.Elements[i]
+                if elemTarget is ITupleOperation {
+                    if this.DeconstructionWriteToSymbolMayBeNull(elemTarget, nil, symbol, model, state) {
+                        return true
+                    }
+                    continue
+                }
+                if !this.DeconstructionElementMatchesSymbol(elemTarget, symbol, ownReceiverOnly: false) {
+                    continue
+                }
+                if valueTupleType != nil && valueTupleType.IsTupleType && i < valueTupleType.TupleElements.Length {
+                    let elemType = valueTupleType.TupleElements[i].Type
+                    if IsNullableValueType(elemType) ||
+                        elemType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                        (
+                        elemType.IsReferenceType &&
+                            elemType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None
+                    ) {
+                        return true
+                    }
+                    continue
+                }
+                if this.TypeMayBeDefaultNull(elemTarget.Type) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ArrayElementWriteToSymbolMayBeNull(
+            assignment AssignmentExpressionSyntax,
+            arraySymbol ISymbol,
+            model SemanticModel,
+            state EnvelopeQueryState
+        ) bool {
+            let op = model.GetOperation(assignment)
+            if op is not IDeconstructionAssignmentOperation deconstruct {
+                return this.OperationEnvelopeMayBeNull(op, model, state)
+            }
+            return this.DeconstructionArrayElementWriteMayBeNull(
+                deconstruct.Target,
+                deconstruct.Value,
+                arraySymbol,
+                model,
+                state
+            )
+        }
+
+        private func DeconstructionArrayElementWriteMayBeNull(
+            targetOp IOperation,
+            valueOp IOperation?,
+            arraySymbol ISymbol,
+            model SemanticModel,
+            state EnvelopeQueryState
+        ) bool {
+            var currentTarget = targetOp
+            while currentTarget is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                currentTarget = conv.Operand
+            }
+            if currentTarget is IArrayElementReferenceOperation elemRef {
+                let arrSym ISymbol? = switch elemRef.ArrayReference {
+                    case lr is ILocalReferenceOperation: lr.Local.OriginalDefinition
+                    case fr is IFieldReferenceOperation: fr.Field.OriginalDefinition
+                    case pr is IPropertyReferenceOperation: pr.Property.OriginalDefinition
+                    default: default(ISymbol?)
+                }
+                if arrSym != nil && SymbolEqualityComparer.Default.Equals(arrSym, arraySymbol) {
+                    return this.EvaluateDeconstructionValueForTarget(elemRef, valueOp, model, state)
+                }
+                return false
+            }
+            if currentTarget is not ITupleOperation targetTuple {
+                return false
+            }
+            var unwrappedValue = valueOp
+            while unwrappedValue is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                unwrappedValue = conv.Operand
+            }
+            if unwrappedValue is ITupleOperation valueTuple &&
+                valueTuple.Elements.Length == targetTuple.Elements.Length {
+                for var i = 0; i < targetTuple.Elements.Length; i++ {
+                    if this.DeconstructionArrayElementWriteMayBeNull(
+                        targetTuple.Elements[i],
+                        valueTuple.Elements[i],
+                        arraySymbol,
+                        model,
+                        state
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            }
+            for elem in targetTuple.Elements {
+                if this.DeconstructionArrayElementWriteMayBeNull(elem, nil, arraySymbol, model, state) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func AssignmentWriteToSymbolMayBeNull(
+            assignment AssignmentExpressionSyntax,
+            symbol ISymbol,
+            model SemanticModel,
+            state EnvelopeQueryState
+        ) bool {
+            let op = model.GetOperation(assignment)
+            if op is IDeconstructionAssignmentOperation deconstruct {
+                return this.DeconstructionWriteToSymbolMayBeNull(
+                    deconstruct.Target,
+                    deconstruct.Value,
+                    symbol,
+                    model,
+                    state
+                )
+            }
+            return this.OperationEnvelopeMayBeNull(op, model, state)
         }
 
         private func GetOrBuildScopeWriteIndex(
@@ -6389,7 +6821,25 @@ partial class CSharpToGSharpTranslator {
                         SyntaxKind.CoalesceAssignmentExpression
                     ) {
                         CompilationMeasurements.Count("translation.cross_project_envelope_scope_node_visits")
-                        if assignment.Left is ElementAccessExpressionSyntax elemAccess {
+                        if assignment.Left is TupleExpressionSyntax && owningModel.GetOperation(
+                            assignment
+                        ) is IDeconstructionAssignmentOperation deconstruct {
+                            for entry in this.EnumerateDeconstructionTargetSymbols(deconstruct.Target) {
+                                if entry.IsArrayElement {
+                                    if !index.ElementWrites.TryGetValue(entry.Symbol, out var elemList) {
+                                        elemList = List[AssignmentExpressionSyntax]()
+                                        index.ElementWrites.Add(entry.Symbol, elemList)
+                                    }
+                                    elemList.Add(assignment)
+                                } else {
+                                    if !index.Assignments.TryGetValue(entry.Symbol, out var list) {
+                                        list = List[AssignmentExpressionSyntax]()
+                                        index.Assignments.Add(entry.Symbol, list)
+                                    }
+                                    list.Add(assignment)
+                                }
+                            }
+                        } else if assignment.Left is ElementAccessExpressionSyntax elemAccess {
                             if owningModel
                                 .GetSymbolInfo(elemAccess.Expression)
                                 .Symbol
@@ -6414,16 +6864,31 @@ partial class CSharpToGSharpTranslator {
             return index
         }
 
-        private func GetOrBuildCompilationWriteIndex(state EnvelopeQueryState) Dictionary[
-            ISymbol,
-            List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]
-        ] {
-            if state.CompilationWrites != nil {
-                return state.CompilationWrites!!
+        private func GetOrBuildCompilationWriteIndices(state EnvelopeQueryState)(
+            Writes Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]],
+            ElementWrites Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]]
+        ) {
+            if state.CompilationWrites != nil && state.CompilationElementWrites != nil {
+                return (state.CompilationWrites!!, state.CompilationElementWrites!!)
             }
             let writes = Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]](
                 SymbolEqualityComparer.Default
             )
+            let elementWrites = Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]](
+                SymbolEqualityComparer.Default
+            )
+            let AddEntry = (
+                targetMap Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]],
+                key ISymbol,
+                assignment AssignmentExpressionSyntax,
+                tree SyntaxTree
+            ) -> {
+                if !targetMap.TryGetValue(key, out var list) {
+                    list = List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]()
+                    targetMap.Add(key, list)
+                }
+                list.Add((assignment, tree))
+            }
             let compilation = this.context.Compilation
             for tree in compilation.SyntaxTrees {
                 using let modelScope = this.context.UseSemanticModelFor(tree, compilation)
@@ -6435,31 +6900,52 @@ partial class CSharpToGSharpTranslator {
                             SyntaxKind.CoalesceAssignmentExpression
                         )
                     ) {
+                        if assignment.Left is TupleExpressionSyntax && owningModel.GetOperation(
+                            assignment
+                        ) is IDeconstructionAssignmentOperation deconstruct {
+                            for entry in this.EnumerateDeconstructionTargetSymbols(deconstruct.Target) {
+                                if entry.Symbol is IPropertySymbol || entry.Symbol is IFieldSymbol {
+                                    if entry.IsArrayElement {
+                                        AddEntry(elementWrites, entry.Symbol, assignment, tree)
+                                    } else {
+                                        AddEntry(writes, entry.Symbol, assignment, tree)
+                                    }
+                                }
+                            }
+                            continue
+                        }
+                        if assignment.Left is ElementAccessExpressionSyntax elemAccess {
+                            let arrRoot ISymbol? = owningModel
+                                .GetSymbolInfo(elemAccess.Expression)
+                                .Symbol
+                                ?.OriginalDefinition
+                            if arrRoot is IPropertySymbol || arrRoot is IFieldSymbol {
+                                AddEntry(elementWrites, arrRoot!!, assignment, tree)
+                            }
+                        }
                         let target ISymbol? = owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition
                         if target is IPropertySymbol || target is IFieldSymbol {
-                            if !writes.TryGetValue(target!!, out var list) {
-                                list = List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]()
-                                writes.Add(target, list)
-                            }
-                            list.Add((assignment, tree))
+                            AddEntry(writes, target!!, assignment, tree)
                         }
                     }
                 }
             }
             state.CompilationWrites = writes
-            return writes
+            state.CompilationElementWrites = elementWrites
+            return (writes, elementWrites)
         }
 
         private func MemberReceivesNullableWriteInCompilation(member ISymbol, state EnvelopeQueryState) bool {
-            let writes = this.GetOrBuildCompilationWriteIndex(state)
+            let (writes, _) = this.GetOrBuildCompilationWriteIndices(state)
             if !writes.TryGetValue(member.OriginalDefinition, out var entries) {
                 return false
             }
             let compilation = this.context.Compilation
+            let canonical = member.OriginalDefinition
             for entry in entries {
                 using let modelScope = this.context.UseSemanticModelFor(entry.Tree, compilation)
                 let owningModel = this.context.SemanticModel
-                if this.OperationEnvelopeMayBeNull(owningModel.GetOperation(entry.Assignment), owningModel, state) {
+                if this.AssignmentWriteToSymbolMayBeNull(entry.Assignment, canonical, owningModel, state) {
                     return true
                 }
             }
@@ -6490,12 +6976,11 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 case property is IPropertySymbol {
-                    if property.IsAbstract ||
-                        property.IsExtern ||
-                        property.IsIndexer ||
-                        property.IsRequired ||
-                        IsSynthesizedParameterBackedProperty(property) {
+                    if property.IsAbstract || property.IsExtern || property.IsIndexer || property.IsRequired {
                         return false
+                    }
+                    if IsSynthesizedParameterBackedProperty(property) {
+                        return property.ContainingType?.TypeKind == TypeKind.Struct
                     }
                     var isAutoProperty = false
                     for part in EnumeratePropertyParts(property) {
@@ -6553,7 +7038,17 @@ partial class CSharpToGSharpTranslator {
             if ctors.IsDefaultOrEmpty {
                 return true
             }
+            var checkedNonCopyCtor = false
             for ctor in ctors {
+                // Record classes synthesize an implicit copy constructor that copies
+                // an already-initialized instance rather than leaving fields default-null.
+                if containingType.IsRecord &&
+                    ctor.IsImplicitlyDeclared &&
+                    ctor.Parameters.Length == 1 &&
+                    SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, containingType) {
+                    continue
+                }
+                checkedNonCopyCtor = true
                 if ctor.IsImplicitlyDeclared || !this.ConstructorDefinitelyAssignsMember(
                     ctor,
                     canonical,
@@ -6563,7 +7058,7 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
             }
-            return false
+            return !checkedNonCopyCtor
         }
 
         private func ConstructorDefinitelyAssignsMember(
@@ -6591,153 +7086,323 @@ partial class CSharpToGSharpTranslator {
                     this.ConstructorDefinitelyAssignsMember(chainedCtor, member, state, visited) {
                     return true
                 }
-                if ctorDecl.ExpressionBody != nil {
-                    return this.ClassifyOwnMemberAssignment(
-                        ctorDecl.ExpressionBody!!.Expression,
-                        member,
-                        state,
-                        owningModel
-                    ) == 1
+                var graph ControlFlowGraph? = nil
+                try {
+                    graph = this.CreateControlFlowGraph(ctorDecl)
+                } catch (ArgumentException) {
+                    graph = nil
                 }
-                if ctorDecl.Body != nil {
-                    let flow = this.AnalyzeDefiniteMemberAssignment(ctorDecl.Body!!, member, state, owningModel)
-                    return !flow.HasUnassignedExit && (!flow.CanFallThrough || flow.AssignedOnFallThrough)
+                if graph != nil {
+                    return this.ControlFlowGraphDefinitelyAssignsMemberNonNull(graph, member, state, owningModel)
                 }
             }
             return false
         }
 
-        // Returns:
-        //  1 = directly assigns own `member` a cycle-independent non-null value (`= nonNull` or `??= nonNull`),
-        // -1 = simple-assigns own `member` a potentially-null or cycle-dependent value (`= maybeNull`),
-        //  0 = unrelated expression or `??= maybeNull` (does not establish non-null nor clear an existing non-null value).
-        private func ClassifyOwnMemberAssignment(
-            expression ExpressionSyntax,
+        // Forward MUST-be-non-null fixed-point over Roslyn's constructor ControlFlowGraph:
+        // handles exhaustive switches, if/else, goto/labels, throw vs normal returns, and
+        // try/catch/finally regions in one shared control-flow pass (#5964).
+        private func ControlFlowGraphDefinitelyAssignsMemberNonNull(
+            graph ControlFlowGraph,
+            member ISymbol,
+            state EnvelopeQueryState,
+            model SemanticModel
+        ) bool {
+            let blockCount = graph.Blocks.Length
+            if blockCount == 0 {
+                return false
+            }
+            let reachable = Enumerable.Repeat(false, blockCount).ToArray()
+            let inNonNull = Enumerable.Repeat(true, blockCount).ToArray()
+            let entryOrdinal = graph.Blocks[0].Ordinal
+            reachable[entryOrdinal] = true
+            inNonNull[entryOrdinal] = false
+
+            let tryCatchEdges = List[(TryEntry int32, CatchEntry int32)]()
+            let regionStack = Stack[ControlFlowRegion]()
+            regionStack.Push(graph.Root)
+            while regionStack.Count != 0 {
+                let region = regionStack.Pop()
+                if region.Kind == ControlFlowRegionKind.TryAndCatch && region.NestedRegions.Length >= 2 {
+                    let tryEntry = region.NestedRegions[0].FirstBlockOrdinal
+                    for var r = 1; r < region.NestedRegions.Length; r++ {
+                        let handler = region.NestedRegions[r]
+                        if handler.Kind == ControlFlowRegionKind.Catch ||
+                            handler.Kind == ControlFlowRegionKind.FilterAndHandler {
+                            tryCatchEdges.Add((tryEntry, handler.FirstBlockOrdinal))
+                        }
+                    }
+                }
+                for nested in region.NestedRegions {
+                    regionStack.Push(nested)
+                }
+            }
+
+            let captureIsOwnMember = HashSet[CaptureId]()
+            let MatchesOwnMember = (target IOperation?) -> {
+                if target == nil {
+                    return false
+                }
+                var cur = target
+                while cur is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                    cur = conv.Operand
+                }
+                if cur is IFlowCaptureReferenceOperation capRef && captureIsOwnMember.Contains(capRef.Id) {
+                    return true
+                }
+                return this.DeconstructionElementMatchesSymbol(cur, member, ownReceiverOnly: true)
+            }
+            let BranchTestsOwnMemberNull = (branchValue IOperation?) -> switch branchValue {
+                case isNull is IIsNullOperation: MatchesOwnMember(isNull.Operand)
+                case bin is IBinaryOperation when bin.OperatorKind == BinaryOperatorKind.Equals:
+                (MatchesOwnMember(bin.LeftOperand) && IsDefinitelyNullOperation(bin.RightOperand)) ||
+                    (MatchesOwnMember(bin.RightOperand) && IsDefinitelyNullOperation(bin.LeftOperand))
+                default: false
+            }
+            let BranchTestsOwnMemberNotNull = (branchValue IOperation?) -> switch branchValue {
+                case bin is IBinaryOperation when bin.OperatorKind == BinaryOperatorKind.NotEquals:
+                (MatchesOwnMember(bin.LeftOperand) && IsDefinitelyNullOperation(bin.RightOperand)) ||
+                    (MatchesOwnMember(bin.RightOperand) && IsDefinitelyNullOperation(bin.LeftOperand))
+                default: false
+            }
+
+            let ApplyOp = (op IOperation, current bool) -> {
+                var assigned = current
+                let opStack = Stack[IOperation]()
+                opStack.Push(op)
+                while opStack.Count != 0 {
+                    let cur = opStack.Pop()
+                    if cur is IAnonymousFunctionOperation || cur is ILocalFunctionOperation {
+                        continue
+                    }
+                    switch cur {
+                        case cap is IFlowCaptureOperation {
+                            if MatchesOwnMember(cap.Value) {
+                                captureIsOwnMember.Add(cap.Id)
+                            }
+                            opStack.Push(cap.Value)
+                        }
+                        case simple is ISimpleAssignmentOperation when MatchesOwnMember(simple.Target) {
+                            let savedCutoff = state.CutoffDepth
+                            state.CutoffDepth = int32.MaxValue
+                            let rhsMayBeNull = this.OperationEnvelopeMayBeNull(simple.Value, model, state)
+                            let rhsCutoff = state.CutoffDepth
+                            state.CutoffDepth = Math.Min(savedCutoff, rhsCutoff)
+                            assigned = !rhsMayBeNull && rhsCutoff == int32.MaxValue
+                        }
+                        case coal is ICoalesceAssignmentOperation when MatchesOwnMember(coal.Target) {
+                            let savedCutoff = state.CutoffDepth
+                            state.CutoffDepth = int32.MaxValue
+                            let rhsMayBeNull = this.OperationEnvelopeMayBeNull(coal.Value, model, state)
+                            let rhsCutoff = state.CutoffDepth
+                            state.CutoffDepth = Math.Min(savedCutoff, rhsCutoff)
+                            if !rhsMayBeNull && rhsCutoff == int32.MaxValue {
+                                assigned = true
+                            }
+                        }
+                        case deconstruct is IDeconstructionAssignmentOperation {
+                            let cls = this.ClassifyOwnMemberDeconstruction(
+                                deconstruct.Target,
+                                deconstruct.Value,
+                                member,
+                                state,
+                                model
+                            )
+                            if cls > 0 {
+                                assigned = true
+                            } else if cls < 0 {
+                                assigned = false
+                            }
+                        }
+                        case arg is IArgumentOperation when
+                        (arg.Parameter?.RefKind == RefKind.Ref || arg.Parameter?.RefKind == RefKind.Out) &&
+                            MatchesOwnMember(arg.Value) {
+                            assigned = false
+                        }
+                        default {
+                            let children = cur.ChildOperations.ToList()
+                            for var c = children.Count - 1; c >= 0; c-- {
+                                opStack.Push(children[c])
+                            }
+                        }
+                    }
+                }
+                return assigned
+            }
+
+            let TransferBlock = (block BasicBlock, start bool) -> {
+                var assigned = start
+                for op in block.Operations {
+                    assigned = ApplyOp(op, assigned)
+                }
+                if block.BranchValue != nil {
+                    assigned = ApplyOp(block.BranchValue, assigned)
+                }
+                return assigned
+            }
+
+            let TransferFinallyRegion = (finallyRegion ControlFlowRegion, start bool) -> {
+                let first = finallyRegion.FirstBlockOrdinal
+                let last = finallyRegion.LastBlockOrdinal
+                var hasBranching = false
+                for var ord = first; ord <= last && ord < blockCount; ord++ {
+                    if graph.Blocks[ord].ConditionalSuccessor != nil {
+                        hasBranching = true
+                        break
+                    }
+                }
+                if hasBranching {
+                    var preserved = start
+                    for var ord = first; ord <= last && ord < blockCount; ord++ {
+                        if !TransferBlock(graph.Blocks[ord], true) {
+                            preserved = false
+                            break
+                        }
+                    }
+                    return preserved
+                }
+                var assigned = start
+                for var ord = first; ord <= last && ord < blockCount; ord++ {
+                    assigned = TransferBlock(graph.Blocks[ord], assigned)
+                }
+                return assigned
+            }
+
+            let PropagateBranch = (branch ControlFlowBranch?, outVal bool) -> {
+                if branch == nil || branch.Destination == nil || branch.Semantics == ControlFlowBranchSemantics.Throw {
+                    return false
+                }
+                var transferred = outVal
+                for finallyRegion in branch.FinallyRegions {
+                    transferred = TransferFinallyRegion(finallyRegion, transferred)
+                }
+                let dest = branch.Destination!!.Ordinal
+                var changed = false
+                if !reachable[dest] {
+                    reachable[dest] = true
+                    inNonNull[dest] = transferred
+                    changed = true
+                } else if inNonNull[dest] && !transferred {
+                    inNonNull[dest] = false
+                    changed = true
+                }
+                return changed
+            }
+
+            var changed = true
+            while changed {
+                changed = false
+                for var ord = 0; ord < blockCount; ord++ {
+                    if !reachable[ord] {
+                        continue
+                    }
+                    let block = graph.Blocks[ord]
+                    let outVal = TransferBlock(block, inNonNull[ord])
+                    var fallThroughVal = outVal
+                    var conditionalVal = outVal
+                    if block.BranchValue != nil {
+                        if block.ConditionKind == ControlFlowConditionKind.WhenTrue {
+                            if BranchTestsOwnMemberNull(block.BranchValue) {
+                                fallThroughVal = true
+                            } else if BranchTestsOwnMemberNotNull(block.BranchValue) {
+                                conditionalVal = true
+                            }
+                        } else if block.ConditionKind == ControlFlowConditionKind.WhenFalse {
+                            if BranchTestsOwnMemberNull(block.BranchValue) {
+                                conditionalVal = true
+                            } else if BranchTestsOwnMemberNotNull(block.BranchValue) {
+                                fallThroughVal = true
+                            }
+                        }
+                    }
+                    if PropagateBranch(block.FallThroughSuccessor, fallThroughVal) {
+                        changed = true
+                    }
+                    if PropagateBranch(block.ConditionalSuccessor, conditionalVal) {
+                        changed = true
+                    }
+                }
+                for edge in tryCatchEdges {
+                    if !reachable[edge.TryEntry] {
+                        continue
+                    }
+                    let catchIn = inNonNull[edge.TryEntry]
+                    if !reachable[edge.CatchEntry] {
+                        reachable[edge.CatchEntry] = true
+                        inNonNull[edge.CatchEntry] = catchIn
+                        changed = true
+                    } else if inNonNull[edge.CatchEntry] && !catchIn {
+                        inNonNull[edge.CatchEntry] = false
+                        changed = true
+                    }
+                }
+            }
+
+            for block in graph.Blocks {
+                if block.Kind == BasicBlockKind.Exit {
+                    return !reachable[block.Ordinal] || inNonNull[block.Ordinal]
+                }
+            }
+            return false
+        }
+
+        private func ClassifyOwnMemberDeconstruction(
+            targetOp IOperation,
+            valueOp IOperation?,
             member ISymbol,
             state EnvelopeQueryState,
             model SemanticModel
         ) int32 {
-            var current = expression
-            while current is ParenthesizedExpressionSyntax paren {
-                current = paren.Expression
+            var currentTarget = targetOp
+            while currentTarget is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                currentTarget = conv.Operand
             }
-            if current is not AssignmentExpressionSyntax assign ||
-                (
-                !assign.IsKind(SyntaxKind.SimpleAssignmentExpression) && !assign.IsKind(
-                    SyntaxKind.CoalesceAssignmentExpression
-                )
-            ) {
-                return 0
+            if currentTarget is not ITupleOperation targetTuple {
+                if !this.DeconstructionElementMatchesSymbol(currentTarget, member, ownReceiverOnly: true) {
+                    return 0
+                }
+                let savedCutoff = state.CutoffDepth
+                state.CutoffDepth = int32.MaxValue
+                let rhsMayBeNull = this.EvaluateDeconstructionValueForTarget(currentTarget, valueOp, model, state)
+                let rhsCutoff = state.CutoffDepth
+                state.CutoffDepth = Math.Min(savedCutoff, rhsCutoff)
+                return if !rhsMayBeNull && rhsCutoff == int32.MaxValue {
+                    1
+                } else {
+                    -1
+                }
             }
-            let isOwnReceiver = if member.IsStatic {
-                assign.Left is IdentifierNameSyntax || assign.Left is MemberAccessExpressionSyntax
-            } else {
-                assign.Left is IdentifierNameSyntax ||
-                    (assign.Left is MemberAccessExpressionSyntax ma && ma.Expression is ThisExpressionSyntax)
+            var unwrappedValue = valueOp
+            while unwrappedValue is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                unwrappedValue = conv.Operand
             }
-            if !isOwnReceiver || !SymbolEqualityComparer.Default.Equals(
-                model.GetSymbolInfo(assign.Left).Symbol?.OriginalDefinition,
-                member
-            ) {
-                return 0
-            }
-            let savedCutoff = state.CutoffDepth
-            state.CutoffDepth = int32.MaxValue
-            let rhsMayBeNull = this.ExpressionEnvelopeMayBeNull(assign.Right, model, state)
-            let rhsCutoff = state.CutoffDepth
-            state.CutoffDepth = Math.Min(savedCutoff, rhsCutoff)
-            if !rhsMayBeNull && rhsCutoff == int32.MaxValue {
-                return 1
-            }
-            return if assign.IsKind(SyntaxKind.SimpleAssignmentExpression) {
-                -1
-            } else {
-                0
-            }
-        }
-
-        private func AnalyzeDefiniteMemberAssignment(
-            statement StatementSyntax,
-            member ISymbol,
-            state EnvelopeQueryState,
-            model SemanticModel
-        )(HasUnassignedExit bool, AssignedOnFallThrough bool, ClearsPriorAssignment bool, CanFallThrough bool) {
-            switch statement {
-                case exprStmt is ExpressionStatementSyntax {
-                    let kind = this.ClassifyOwnMemberAssignment(exprStmt.Expression, member, state, model)
-                    if kind > 0 {
-                        return (false, true, false, true)
+            var result int32 = 0
+            if unwrappedValue is ITupleOperation valueTuple &&
+                valueTuple.Elements.Length == targetTuple.Elements.Length {
+                for var i = 0; i < targetTuple.Elements.Length; i++ {
+                    let elemClass = this.ClassifyOwnMemberDeconstruction(
+                        targetTuple.Elements[i],
+                        valueTuple.Elements[i],
+                        member,
+                        state,
+                        model
+                    )
+                    if elemClass < 0 {
+                        return -1
                     }
-                    if kind < 0 {
-                        return (false, false, true, true)
+                    if elemClass > 0 {
+                        result = 1
                     }
-                    return (false, false, false, true)
                 }
-                case ThrowStatementSyntax {
-                    return (false, true, false, false)
-                }
-                case ReturnStatementSyntax {
-                    return (true, false, false, false)
-                }
-                case block is BlockSyntax {
-                    var assigned = false
-                    var cleared = false
-                    for stmt in block.Statements {
-                        let r = this.AnalyzeDefiniteMemberAssignment(stmt, member, state, model)
-                        if !assigned && r.HasUnassignedExit {
-                            return (true, false, false, false)
-                        }
-                        if !r.CanFallThrough {
-                            return (false, true, false, false)
-                        }
-                        if r.AssignedOnFallThrough {
-                            assigned = true
-                            cleared = false
-                        } else if r.ClearsPriorAssignment {
-                            assigned = false
-                            cleared = true
-                        }
-                    }
-                    return (false, assigned, cleared, true)
-                }
-                case ifStmt is IfStatementSyntax {
-                    let t = this.AnalyzeDefiniteMemberAssignment(ifStmt.Statement, member, state, model)
-                    if ifStmt.Else == nil {
-                        return (t.HasUnassignedExit, false, t.ClearsPriorAssignment, true)
-                    }
-                    let e = this.AnalyzeDefiniteMemberAssignment(ifStmt.Else!!.Statement, member, state, model)
-                    let canFall = t.CanFallThrough || e.CanFallThrough
-                    let assignedOnFall = (!t.CanFallThrough || t.AssignedOnFallThrough) &&
-                        (!e.CanFallThrough || e.AssignedOnFallThrough)
-                    let clears = (t.CanFallThrough && t.ClearsPriorAssignment) ||
-                        (e.CanFallThrough && e.ClearsPriorAssignment)
-                    return (t.HasUnassignedExit || e.HasUnassignedExit, assignedOnFall, clears, canFall)
-                }
-                case tryStmt is TryStatementSyntax {
-                    if tryStmt.Finally != nil {
-                        let fin = this.AnalyzeDefiniteMemberAssignment(tryStmt.Finally!!.Block, member, state, model)
-                        if !fin.HasUnassignedExit && (!fin.CanFallThrough || fin.AssignedOnFallThrough) {
-                            return (false, true, false, fin.CanFallThrough)
-                        }
-                    }
-                    let t = this.AnalyzeDefiniteMemberAssignment(tryStmt.Block, member, state, model)
-                    var hasUnassigned = t.HasUnassignedExit
-                    var canFall = t.CanFallThrough
-                    var assignedOnFall = !t.CanFallThrough || t.AssignedOnFallThrough
-                    var clears = t.CanFallThrough && t.ClearsPriorAssignment
-                    for catchClause in tryStmt.Catches {
-                        let c = this.AnalyzeDefiniteMemberAssignment(catchClause.Block, member, state, model)
-                        hasUnassigned = hasUnassigned || c.HasUnassignedExit
-                        canFall = canFall || c.CanFallThrough
-                        assignedOnFall = assignedOnFall && (!c.CanFallThrough || c.AssignedOnFallThrough)
-                        clears = clears || (c.CanFallThrough && c.ClearsPriorAssignment)
-                    }
-                    return (hasUnassigned, assignedOnFall, clears, canFall)
-                }
-                default {
-                    return (false, false, false, true)
+                return result
+            }
+            for elem in targetTuple.Elements {
+                let elemClass = this.ClassifyOwnMemberDeconstruction(elem, nil, member, state, model)
+                if elemClass < 0 {
+                    return -1
                 }
             }
+            return 0
         }
     }
 }

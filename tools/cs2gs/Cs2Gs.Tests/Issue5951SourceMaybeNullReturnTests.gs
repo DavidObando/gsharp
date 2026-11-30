@@ -2153,6 +2153,56 @@ public sealed class SizedArrayRefElementClearedImpl : ITaskInt
         return tasks[0];
     }
 }
+public sealed class SizedNullableIntArrayAliasedAfterInitImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var vals = new int?[1];
+        vals[0] = 1;
+        var alias = vals;
+        alias[0] = null;
+        return (Task<int>)(object)vals[0];
+    }
+}
+public sealed class GenericDefaultNullableValueBoxImpl : ITaskInt
+{
+    static T Empty<T>() => default(T);
+    public Task<int> Read() => (Task<int>)(object)Empty<int?>();
+}
+public sealed class MethodReturnedSizedArrayImpl : ITaskInt
+{
+    static Task<int>[] Make() => new Task<int>[1];
+    public Task<int> Read() => Make()[0];
+}
+public sealed class PropertyReturnedSizedArrayImpl : ITaskInt
+{
+    static Task<int>[] Items => new Task<int>[1];
+    public Task<int> Read() => Items[0];
+}
+public static class ExternalArrayFieldHolder
+{
+    public static Task<int>[] Tasks = new Task<int>[] { Task.FromResult(1) };
+}
+public static class ExternalArrayFieldMutator
+{
+    public static void Clear() { ExternalArrayFieldHolder.Tasks[0] = null; }
+}
+public sealed class ExternalArrayFieldReadImpl : ITaskInt
+{
+    public Task<int> Read() => ExternalArrayFieldHolder.Tasks[0];
+}
+public static class ExternalArrayPropHolder
+{
+    public static Task<int>[] Tasks { get; } = new Task<int>[] { Task.FromResult(1) };
+}
+public static class ExternalArrayPropMutator
+{
+    public static void Clear() { ExternalArrayPropHolder.Tasks[0] = null; }
+}
+public sealed class ExternalArrayPropReadImpl : ITaskInt
+{
+    public Task<int> Read() => ExternalArrayPropHolder.Tasks[0];
+}
 `
         let positive = TranslateConsumer(positiveSource).Diagnostics
         Assert.NotEmpty(positive)
@@ -2219,7 +2269,25 @@ public sealed class SizedArrayRefElementClearedImpl : ITaskInt
             positive,
             (d TranslationDiagnostic) -> d.Message!!.Contains("SizedArrayRefElementClearedImpl.Read")
         )
-        Assert.Equal(21, positive.Count)
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("SizedNullableIntArrayAliasedAfterInitImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("GenericDefaultNullableValueBoxImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("MethodReturnedSizedArrayImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("PropertyReturnedSizedArrayImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("ExternalArrayFieldReadImpl.Read"))
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("ExternalArrayPropReadImpl.Read"))
+        Assert.Equal(27, positive.Count)
         Assert.All(
             positive,
             (d TranslationDiagnostic) -> {
@@ -2774,6 +2842,61 @@ public sealed class CtorDirectNullFieldImpl : ITaskInt
     public CtorDirectNullFieldImpl() { _current = null; }
     public Task<int> Read() => _current;
 }
+public sealed class LocalTupleDeconstructNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        int? v = 1;
+        (v, _) = ((int?)null, 0);
+        return (Task<int>)(object)v;
+    }
+}
+public sealed class ExternalTupleDeconstructPropTarget : ITaskProp
+{
+    public Task<int> Current { get; set; } = Task.FromResult(1);
+}
+public static class ExternalTupleDeconstructWriter
+{
+    public static void Run(ExternalTupleDeconstructPropTarget t) { (t.Current, _) = (null, 0); }
+}
+public record struct DefaultNullRecordStructImpl(Task<int> Current) : ITaskProp;
+public record UninitializedRecordClassImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public Task<int> Read() => _current;
+}
+public sealed class CtorDeconstructNullFieldImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorDeconstructNullFieldImpl() { (_current, _) = (null, 0); }
+    public Task<int> Read() => _current;
+}
+public sealed class CtorGotoBypassFieldImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorGotoBypassFieldImpl(bool flag)
+    {
+        if (flag) goto done;
+        _current = Task.FromResult(1);
+    done:
+        return;
+    }
+    public Task<int> Read() => _current;
+}
+public sealed class CtorNonExhaustiveSwitchFieldImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorNonExhaustiveSwitchFieldImpl(bool flag)
+    {
+        switch (flag)
+        {
+            case true:
+                _current = Task.FromResult(1);
+                break;
+        }
+    }
+    public Task<int> Read() => _current;
+}
 `
         let positive = TranslateConsumer(positiveSource)
         Assert.NotEmpty(positive)
@@ -2864,7 +2987,32 @@ public sealed class CtorDirectNullFieldImpl : ITaskInt
         Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CtorCoalesceNullFieldImpl.Read"))
         Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CtorSelfAssignFieldImpl.Read"))
         Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CtorDirectNullFieldImpl.Read"))
-        Assert.Equal(30, positive.Count)
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("LocalTupleDeconstructNullImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("ExternalTupleDeconstructPropTarget.Current")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("DefaultNullRecordStructImpl.Current")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("UninitializedRecordClassImpl.Read")
+        )
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("CtorDeconstructNullFieldImpl.Read")
+        )
+        Assert.Contains(positive, (d TranslationDiagnostic) -> d.Message!!.Contains("CtorGotoBypassFieldImpl.Read"))
+        Assert.Contains(
+            positive,
+            (d TranslationDiagnostic) -> d.Message!!.Contains("CtorNonExhaustiveSwitchFieldImpl.Read")
+        )
+        Assert.Equal(37, positive.Count)
         Assert.All(
             positive,
             (d TranslationDiagnostic) -> {
@@ -3203,6 +3351,75 @@ public sealed class SizedArrayReadOnlyLengthClean : ITaskInt
         }
         return tasks[0];
     }
+}
+public sealed class LocalTupleDeconstructNonNullClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        int? v = 1;
+        (v, _) = ((int?)2, 0);
+        return (Task<int>)(object)v;
+    }
+}
+public record CtorInitializedRecordClassClean : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorInitializedRecordClassClean() { _current = Task.FromResult(1); }
+    public Task<int> Read() => _current;
+}
+public sealed class CtorDeconstructInitFieldClean : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorDeconstructInitFieldClean() { (_current, _) = (Task.FromResult(1), 0); }
+    public Task<int> Read() => _current;
+}
+public sealed class GenericDefaultNonNullIntBoxClean : ITaskInt
+{
+    static T Empty<T>() => default(T);
+    public Task<int> Read() => (Task<int>)(object)Empty<int>();
+}
+public sealed class MethodReturnedNonNullArrayClean : ITaskInt
+{
+    static Task<int>[] Make() => new Task<int>[] { Task.FromResult(1) };
+    public Task<int> Read() => Make()[0];
+}
+public sealed class PropertyReturnedNonNullArrayClean : ITaskInt
+{
+    static Task<int>[] Items => new Task<int>[] { Task.FromResult(1) };
+    public Task<int> Read() => Items[0];
+}
+public sealed class CtorExhaustiveSwitchFieldClean : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorExhaustiveSwitchFieldClean(bool flag)
+    {
+        switch (flag)
+        {
+            case true:
+                _current = Task.FromResult(1);
+                break;
+            default:
+                _current = Task.FromResult(2);
+                break;
+        }
+    }
+    public Task<int> Read() => _current;
+}
+public sealed class CtorGotoBothPathsInitFieldClean : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorGotoBothPathsInitFieldClean(bool flag)
+    {
+        if (flag)
+        {
+            _current = Task.FromResult(1);
+            goto done;
+        }
+        _current = Task.FromResult(2);
+    done:
+        return;
+    }
+    public Task<int> Read() => _current;
 }
 `
         Assert.Empty(TranslateConsumer(cleanSource))
@@ -4137,6 +4354,68 @@ class Value : I
 }
 class P { static void Main() { _ = new Value(); } }
 `, "Value.Read")
+            await AssertDriverFailsAtTranslate("tuple-deconstruct-local-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : I
+{
+    public Task<int> Read()
+    {
+        int? v = 1;
+        (v, _) = ((int?)null, 0);
+        return (Task<int>)(object)v;
+    }
+}
+class P { static void Main() { _ = new Value(); } }
+`, "Value.Read")
+            await AssertDriverFailsAtTranslate("record-struct-default-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+record struct Value(Task<int> Current) : IProp;
+class P { static void Main() { _ = default(Value); } }
+`, "Value.Current")
+            await AssertDriverFailsAtTranslate("ctor-goto-bypass-field", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : I
+{
+    readonly Task<int> _current;
+    public Value(bool flag)
+    {
+        if (flag) goto done;
+        _current = Task.FromResult(1);
+    done:
+        return;
+    }
+    public Task<int> Read() => _current;
+}
+class P { static void Main() { _ = new Value(true); } }
+`, "Value.Read")
+            await AssertDriverFailsAtTranslate("method-returned-sized-array-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Value : I
+{
+    static Task<int>[] Make() => new Task<int>[1];
+    public Task<int> Read() => Make()[0];
+}
+class P { static void Main() { _ = new Value(); } }
+`, "Value.Read")
+            await AssertDriverFailsAtTranslate("external-array-element-write-null", extendedLib, `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+static class ArrayHolder { public static Task<int>[] Tasks = new Task<int>[] { Task.FromResult(1) }; }
+class Value : I
+{
+    public Task<int> Read() => ArrayHolder.Tasks[0];
+}
+class P { static void Main() { ArrayHolder.Tasks[0] = null; _ = new Value(); } }
+`, "Value.Read")
 
             // 2-file partial consumer through real cs2gs migrate driver (Consumer.cs has no base list; Z.cs adds : Parent, I).
             await AssertDriverFailsAtTranslate("partial-merged-inherited-null", extendedLib, `
@@ -4241,6 +4520,40 @@ class CtorCoalesceNonNullClean : I
     public CtorCoalesceNonNullClean() { _current ??= Task.FromResult(20); }
     public Task<int> Read() => _current;
 }
+record CtorRecordClassClean : I
+{
+    readonly Task<int> _current;
+    public CtorRecordClassClean() { _current = Task.FromResult(21); }
+    public Task<int> Read() => _current;
+}
+class CtorDeconstructClean : I
+{
+    readonly Task<int> _current;
+    public CtorDeconstructClean() { (_current, _) = (Task.FromResult(22), 0); }
+    public Task<int> Read() => _current;
+}
+class CtorExhaustiveSwitchClean : I
+{
+    readonly Task<int> _current;
+    public CtorExhaustiveSwitchClean(bool flag)
+    {
+        switch (flag)
+        {
+            case true:
+                _current = Task.FromResult(23);
+                break;
+            default:
+                _current = Task.FromResult(24);
+                break;
+        }
+    }
+    public Task<int> Read() => _current;
+}
+class MethodReturnedNonNullArrayDriverClean : I
+{
+    static Task<int>[] Make() => new Task<int>[] { Task.FromResult(25) };
+    public Task<int> Read() => Make()[0];
+}
 class P
 {
     static void Main()
@@ -4262,6 +4575,11 @@ class P
         coalesceProp.Current ??= Task.FromResult(99);
         I sizedFilled = new SizedArrayFilledClean();
         I ctorCoalesce = new CtorCoalesceNonNullClean();
+        I ctorRec = new CtorRecordClassClean();
+        I ctorDeconstruct = new CtorDeconstructClean();
+        I ctorSwitchTrue = new CtorExhaustiveSwitchClean(true);
+        I ctorSwitchFalse = new CtorExhaustiveSwitchClean(false);
+        I methodArrayClean = new MethodReturnedNonNullArrayDriverClean();
         Console.WriteLine(inherited.Read().Result);
         Console.WriteLine(awaited.Read().Result);
         Console.WriteLine(withArg.Read().Result);
@@ -4278,6 +4596,11 @@ class P
         Console.WriteLine(((IProp)coalesceProp).Current.Result);
         Console.WriteLine(sizedFilled.Read().Result);
         Console.WriteLine(ctorCoalesce.Read().Result);
+        Console.WriteLine(ctorRec.Read().Result);
+        Console.WriteLine(ctorDeconstruct.Read().Result);
+        Console.WriteLine(ctorSwitchTrue.Read().Result);
+        Console.WriteLine(ctorSwitchFalse.Read().Result);
+        Console.WriteLine(methodArrayClean.Read().Result);
     }
 }
 `)
@@ -4304,7 +4627,12 @@ class P
                             "17",
                             "18",
                             "19",
-                            "20"
+                            "20",
+                            "21",
+                            "22",
+                            "23",
+                            "24",
+                            "25"
                         }
                     ) +
                         Environment.NewLine
