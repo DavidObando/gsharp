@@ -3108,7 +3108,8 @@ internal partial class ExpressionBinder {
                 classSymbol,
                 syntax.Identifier.ValueText,
                 failedTypeArguments.Arguments.Count,
-                out var expectedArity
+                out var expectedArity,
+                honorStaticMemberHiding: true
             ) {
                 if expectedArity != failedTypeArguments.Arguments.Count {
                     Diagnostics.ReportWrongTypeArgumentCount(
@@ -3131,7 +3132,8 @@ internal partial class ExpressionBinder {
             out var nestedType,
             out var openGenericDefinition,
             out var symbolicTypeArgs,
-            out var constraintFailed
+            out var constraintFailed,
+            honorStaticMemberHiding: true
         ) {
             if constraintFailed {
                 result = BoundErrorExpression(syntax)
@@ -3142,7 +3144,8 @@ internal partial class ExpressionBinder {
                 classSymbol,
                 syntax.Identifier.ValueText,
                 unexpectedTypeArguments.Arguments.Count,
-                out var expectedArity
+                out var expectedArity,
+                honorStaticMemberHiding: true
             ) &&
                 expectedArity != unexpectedTypeArguments.Arguments.Count {
                 Diagnostics.ReportWrongTypeArgumentCount(
@@ -3181,26 +3184,178 @@ internal partial class ExpressionBinder {
         )
     }
 
+    private func CanAccessProtectedClrNestedType(declaringType Type) bool -> binderCtx.HasClrFamilyAccess(
+        declaringType,
+        getCurrentFunction()
+    )
+
+    private func HasVisibleClrStaticMemberBeforeDeclaringType(
+        containingType Type,
+        declaringContainer Type,
+        memberName string
+    ) bool {
+        if object.ReferenceEquals(containingType, declaringContainer) || containingType.IsSameAs(declaringContainer) {
+            return false
+        }
+        const Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
+        var current Type? = containingType
+        while current != nil && !current.IsSameAs(declaringContainer) {
+            let includeInternal = $scope.CanAccessInternalMembers(current.Assembly)
+            let fromDerived = CanAccessProtectedClrNestedType(current)
+            for method in ClrTypeUtilities.SafeGetMethods(current, Flags) {
+                if string.Equals(method.Name, memberName, StringComparison.Ordinal) &&
+                    (
+                    ClrMemberVisibility.IsVisible(method, includeInternal) ||
+                        (fromDerived && ClrMemberVisibility.IsVisibleFromDerived(method, includeInternal))
+                ) {
+                    return true
+                }
+            }
+            for prop_ in ClrTypeUtilities.SafeGetProperties(current, Flags) {
+                if string.Equals(prop_.Name, memberName, StringComparison.Ordinal) &&
+                    (
+                    ClrMemberVisibility.IsVisible(prop_, includeInternal) ||
+                        (
+                        fromDerived &&
+                            (
+                            ClrMemberVisibility.GetDerivedVisibleGetter(prop_, includeInternal) != nil ||
+                                ClrMemberVisibility.GetDerivedVisibleSetter(prop_, includeInternal) != nil
+                        )
+                    )
+                ) {
+                    return true
+                }
+            }
+            for field in ClrTypeUtilities.SafeGetFields(current, Flags) {
+                if string.Equals(field.Name, memberName, StringComparison.Ordinal) &&
+                    (
+                    ClrMemberVisibility.IsVisible(field, includeInternal) ||
+                        (fromDerived && ClrMemberVisibility.IsVisibleFromDerived(field, includeInternal))
+                ) {
+                    return true
+                }
+            }
+            try {
+                if current.GetEvent(memberName, Flags) is {} evt &&
+                    (
+                    ClrMemberVisibility.IsVisible(evt, includeInternal) ||
+                        (fromDerived && ClrMemberVisibility.IsVisibleFromDerived(evt, includeInternal))
+                ) {
+                    return true
+                }
+                current = current.BaseType
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                break
+            }
+        }
+        return false
+    }
+
+    private func TryResolveNestedClrTypeForUseSite(
+        containingType Type?,
+        nestedName string,
+        @NotNullWhen(true) out nestedType Type?,
+        @NotNullWhen(true) out declaringContainer Type?
+    ) bool -> $scope
+        .TryResolveNestedClrType(
+        containingType,
+        nestedName,
+        out nestedType,
+        out declaringContainer,
+        CanAccessProtectedClrNestedType
+    )
+
+    private func TryResolveNestedClrTypeForCall(
+        containingType Type?,
+        simpleName string,
+        arity int32,
+        honorStaticMemberHiding bool,
+        @NotNullWhen(true) out nestedType Type?,
+        @NotNullWhen(true) out declaringContainer Type?
+    ) bool {
+        let metaName = if arity > 0 {
+            simpleName + "`" + arity.ToString()
+        } else {
+            simpleName
+        }
+        if !TryResolveNestedClrTypeForUseSite(containingType, metaName, out nestedType, out declaringContainer) {
+            return false
+        }
+        if honorStaticMemberHiding &&
+            containingType != nil &&
+            declaringContainer != nil &&
+            HasVisibleClrStaticMemberBeforeDeclaringType(containingType, declaringContainer, simpleName) {
+            nestedType = nil
+            declaringContainer = nil
+            return false
+        }
+        return true
+    }
+
+    private func GetEffectiveClrNestedEnclosingArguments(
+        containingType Type,
+        outerReceiver ImportedTypeSymbol?,
+        declaringContainer Type,
+        out enclosingClrArgs[]Type,
+        out enclosingSymbolicArgs ImmutableArray[TypeSymbol],
+        out enclosingHasSymbolic bool
+    ) {
+        MemberLookup.TryGetEffectiveClrNestedEnclosingArguments(
+            containingType,
+            outerReceiver,
+            declaringContainer,
+            out enclosingSymbolicArgs,
+            out enclosingHasSymbolic
+        )
+        if enclosingSymbolicArgs.IsDefaultOrEmpty {
+            enclosingClrArgs = Array.Empty[Type]()
+            return
+        }
+        let projectedClr = [enclosingSymbolicArgs.Length]Type
+        for var i = 0; i < enclosingSymbolicArgs.Length; i++ {
+            let arg = enclosingSymbolicArgs[i]
+            if arg.ClrType == nil {
+                enclosingHasSymbolic = true
+                if ((arg is TupleTypeSymbol or NullableTypeSymbol and {UnderlyingType: TupleTypeSymbol})) &&
+                    MemberLookup.TryProjectErasedClrType(arg, out var projectedTuple) {
+                    projectedClr[i] = $scope.References!!.MapClrTypeToReferences(projectedTuple)!!
+                } else {
+                    projectedClr[i] = $scope.References!!.GetCoreType("System.Object")
+                }
+            } else {
+                projectedClr[i] = (
+                    resolveClrTypeForGenericArg(arg) ?? $scope.References!!.MapClrTypeToReferences(arg.ClrType)
+                )!!
+            }
+        }
+        enclosingClrArgs = projectedClr
+    }
+
     private func TryFindNestedClrTypeExpectedArity(
         classSymbol ImportedClassSymbol,
         nestedName string,
         explicitArity int32,
-        out expectedArity int32
+        out expectedArity int32,
+        isArityBlocked((int32) -> bool)? = nil,
+        honorStaticMemberHiding bool = false
     ) bool {
         let containingType = classSymbol.ClassType
-        let outerArity = if containingType.IsConstructedGenericType {
-            containingType.GetGenericArguments().Length
-        } else {
-            0
-        }
-        if explicitArity > 0 && $scope.References!!.TryResolveNestedType(
+        if explicitArity > 0 &&
+            TryResolveNestedClrTypeForCall(
             containingType,
-            nestedName + "`" + explicitArity.ToString(),
-            out var matchingNested
-        ) &&
-            matchingNested != nil {
+            nestedName,
+            explicitArity,
+            honorStaticMemberHiding,
+            out var matchingNested,
+            out var matchingDeclaring
+        ) {
+            let outerArity = if matchingDeclaring.IsGenericType {
+                matchingDeclaring.GetGenericArguments().Length
+            } else {
+                0
+            }
             let ownArity = matchingNested.GetGenericArguments().Length - outerArity
-            if ownArity >= 0 {
+            if ownArity >= 0 && (isArityBlocked == nil || !isArityBlocked(ownArity)) {
                 expectedArity = ownArity
                 return true
             }
@@ -3208,27 +3363,46 @@ internal partial class ExpressionBinder {
         // A generic nested type of the same name gives its arity before the non-generic nested type
         // gives 0 (#6203), so GS0148 names the generic type, as C# CS0305 does.
         for var arity = 1; arity <= 16; arity++ {
-            if arity != explicitArity && $scope.References!!.TryResolveNestedType(
+            if arity != explicitArity &&
+                TryResolveNestedClrTypeForCall(
                 containingType,
-                nestedName + "`" + arity.ToString(),
-                out var otherNested
-            ) &&
-                otherNested != nil {
+                nestedName,
+                arity,
+                honorStaticMemberHiding,
+                out var otherNested,
+                out var otherDeclaring
+            ) {
+                let outerArity = if otherDeclaring.IsGenericType {
+                    otherDeclaring.GetGenericArguments().Length
+                } else {
+                    0
+                }
                 let ownArity = otherNested.GetGenericArguments().Length - outerArity
-                if ownArity >= 0 {
+                if ownArity >= 0 && (isArityBlocked == nil || !isArityBlocked(ownArity)) {
                     expectedArity = ownArity
                     return true
                 }
             }
         }
-        if $scope.References!!.TryResolveNestedType(containingType, nestedName, out var plainNested) &&
-            plainNested != nil {
+        if TryResolveNestedClrTypeForCall(
+            containingType,
+            nestedName,
+            0,
+            honorStaticMemberHiding,
+            out var plainNested,
+            out var plainDeclaring
+        ) {
+            let outerArity = if plainDeclaring.IsGenericType {
+                plainDeclaring.GetGenericArguments().Length
+            } else {
+                0
+            }
             let ownArity = if plainNested.IsGenericTypeDefinition {
                 plainNested.GetGenericArguments().Length - outerArity
             } else {
                 0
             }
-            if ownArity >= 0 {
+            if ownArity >= 0 && (isArityBlocked == nil || !isArityBlocked(ownArity)) {
                 expectedArity = ownArity
                 return true
             }
@@ -3248,26 +3422,63 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out closedType Type?,
         out openGenericDefinition Type?,
         out symbolicTypeArgs ImmutableArray[TypeSymbol],
-        out constraintFailed bool
+        out constraintFailed bool,
+        honorStaticMemberHiding bool = false
+    ) bool -> TryResolveClosedNestedClrType(
+        classSymbol,
+        nestedName,
+        typeArgumentList,
+        diagnosticLocation,
+        out closedType,
+        out openGenericDefinition,
+        out symbolicTypeArgs,
+        out constraintFailed,
+        out _,
+        honorStaticMemberHiding
+    )
+
+    private func TryResolveClosedNestedClrType(
+        classSymbol ImportedClassSymbol,
+        nestedName string,
+        typeArgumentList TypeArgumentListSyntax?,
+        diagnosticLocation TextLocation,
+        @NotNullWhen(true) out closedType Type?,
+        out openGenericDefinition Type?,
+        out symbolicTypeArgs ImmutableArray[TypeSymbol],
+        out constraintFailed bool,
+        out typeArgumentsFailed bool,
+        honorStaticMemberHiding bool = false
     ) bool {
         closedType = nil
         openGenericDefinition = nil
         symbolicTypeArgs = default(ImmutableArray[TypeSymbol])
         constraintFailed = false
+        typeArgumentsFailed = false
         let containingType = classSymbol.ClassType
         let arity = typeArgumentList?.Arguments.Count ?? 0
         var nestedType Type? = nil
+        var declaringContainer Type? = nil
         if arity > 0 {
-            $scope.References!!.TryResolveNestedType(
+            let _ = TryResolveNestedClrTypeForCall(
                 containingType,
-                nestedName + "`" + arity.ToString(),
-                out nestedType
+                nestedName,
+                arity,
+                honorStaticMemberHiding,
+                out nestedType,
+                out declaringContainer
             )
         }
         if nestedType == nil {
-            $scope.References!!.TryResolveNestedType(containingType, nestedName, out nestedType)
+            let _ = TryResolveNestedClrTypeForCall(
+                containingType,
+                nestedName,
+                0,
+                honorStaticMemberHiding,
+                out nestedType,
+                out declaringContainer
+            )
         }
-        if nestedType == nil {
+        if nestedType == nil || declaringContainer == nil {
             return false
         }
         if !nestedType.IsGenericTypeDefinition {
@@ -3277,11 +3488,16 @@ internal partial class ExpressionBinder {
             closedType = nestedType
             return true
         }
-        let outerClrArgs = if containingType.IsConstructedGenericType {
-            containingType.GetGenericArguments()
-        } else {
-            Array.Empty[Type]()
-        }
+        let outerReceiver = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver
+        GetEffectiveClrNestedEnclosingArguments(
+            containingType,
+            outerReceiver,
+            declaringContainer,
+            out var outerClrArgs,
+            out var outerSymbolicArgs,
+            out var outerHasSymbolic
+        )
+        outerHasSymbolic |= classSymbol.SymbolicReceiver != nil && outerClrArgs.Length > 0
         let totalArity = outerClrArgs.Length + arity
         if nestedType.GetGenericArguments().Length != totalArity {
             return false
@@ -3297,28 +3513,15 @@ internal partial class ExpressionBinder {
                 out innerSymbolicArgs,
                 out innerHasSymbolic
             ) {
+                typeArgumentsFailed = true
                 return false
             }
         }
-        let outerReceiver = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver
-        var outerHasSymbolic = classSymbol.SymbolicReceiver != nil
         let combinedClrArgs = [totalArity]Type
         let combinedSymbolicBuilder = ImmutableArray.CreateBuilder[TypeSymbol](totalArity)
         for var i = 0; i < outerClrArgs.Length; i++ {
             combinedClrArgs[i] = outerClrArgs[i]
-            let outerArg = if outerReceiver != nil &&
-                !outerReceiver.TypeArguments.IsDefaultOrEmpty &&
-                i < outerReceiver.TypeArguments.Length {
-                outerReceiver.TypeArguments[i]
-            } else {
-                TypeSymbol.FromClrTypeWithoutNullability(outerClrArgs[i], NullabilityFreeReason.TypeStructure)
-            }
-            if outerArg.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(outerArg) ||
-                outerArg is TupleTypeSymbol ||
-                TypeSymbol.ContainsNamedTupleElements(outerArg) || TypeSymbol.ContainsSourceArrayShape(outerArg) {
-                outerHasSymbolic = true
-            }
-            combinedSymbolicBuilder.Add(outerArg)
+            combinedSymbolicBuilder.Add(outerSymbolicArgs[i])
         }
         for var i = 0; i < arity; i++ {
             combinedClrArgs[outerClrArgs.Length + i] = innerClrArgs[i]
