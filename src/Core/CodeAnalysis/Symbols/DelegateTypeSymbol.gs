@@ -10,7 +10,6 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
 import System.Threading
-import SystemObject = System.Object
 
 /// Represents a user-declared named delegate type (ADR-0059 / issue #255).
 /// A `delegate Name(...) ` declaration produces a;
@@ -25,12 +24,34 @@ import SystemObject = System.Object
 /// (cref:EquivalentFunctionType) shape exposed below, which projects the
 /// delegate onto an `Action<…>` / `Func<…>` instance.
 class DelegateTypeSymbol : TypeSymbol {
-    private let signatureLock object = SystemObject()
     private var equivalentFunctionType FunctionTypeSymbol?
     private var parameters ImmutableArray[ParameterSymbol]
     private var returnType TypeSymbol
     private var signatureVersion int32
+    private var projectedSignature ProjectedSignatureSnapshot?
     private var declarationSyntax DelegateDeclarationSyntax?
+
+    private sealed class ProjectedSignatureSnapshot {
+        internal var EquivalentFunctionType FunctionTypeSymbol?
+
+        internal init(version int32, parameters ImmutableArray[ParameterSymbol], returnType TypeSymbol) {
+            Version = version
+            Parameters = parameters
+            ReturnType = returnType
+        }
+
+        internal prop Version int32 {
+            get;
+        }
+
+        internal prop Parameters ImmutableArray[ParameterSymbol] {
+            get;
+        }
+
+        internal prop ReturnType TypeSymbol {
+            get;
+        }
+    }
 
     /// Initializes a new instance of the (cref:DelegateTypeSymbol) class.
     /// @param name The delegate type name (the identifier from `type Name = …`).
@@ -73,7 +94,9 @@ class DelegateTypeSymbol : TypeSymbol {
     /// Gets the delegate's named parameters in declaration order.
     prop Parameters ImmutableArray[ParameterSymbol] {
         get {
-            EnsureSignature()
+            if Definition is {} definition {
+                return GetProjectedSignature(definition).Parameters
+            }
             return parameters
         }
     }
@@ -81,7 +104,9 @@ class DelegateTypeSymbol : TypeSymbol {
     /// Gets the delegate's return type ((cref:TypeSymbol.Void) for a void delegate).
     prop ReturnType TypeSymbol {
         get {
-            EnsureSignature()
+            if Definition is {} definition {
+                return GetProjectedSignature(definition).ReturnType
+            }
             return returnType
         }
     }
@@ -168,31 +193,46 @@ class DelegateTypeSymbol : TypeSymbol {
     /// named delegate without per-symbol special-casing.
     prop EquivalentFunctionType FunctionTypeSymbol {
         get {
-            EnsureSignature()
+            if Definition is {} definition {
+                let snapshot = GetProjectedSignature(definition)
+                let cached = Volatile.Read(&snapshot.EquivalentFunctionType)
+                if cached != nil {
+                    return cached
+                }
+                let created = BuildEquivalentFunctionType(snapshot.Parameters, snapshot.ReturnType)
+                return Interlocked.CompareExchange(&snapshot.EquivalentFunctionType, created, nil) ?? created
+            }
             let cached = Volatile.Read(&equivalentFunctionType)
             if cached != nil {
                 return cached
             }
-            let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](Parameters.Length)
-            let variadicBuilder = ImmutableArray.CreateBuilder[bool](Parameters.Length)
-            var anyVariadic = false
-            for p in Parameters {
-                paramTypes.Add(p.Type)
-                variadicBuilder.Add(p.IsVariadic)
-                anyVariadic |= p.IsVariadic
-            }
-            // ADR-0102 follow-up / issue #818: a named delegate with a
-            // trailing variadic parameter materialises a variadic
-            // FunctionTypeSymbol so callers that take a `(T, ...U) -> R`
-            // typed value and a named delegate value share identity.
-            let variadicFlags = if anyVariadic {
-                variadicBuilder.MoveToImmutable()
-            } else {
-                default(ImmutableArray[bool])
-            }
-            let created = FunctionTypeSymbol.Get(paramTypes.MoveToImmutable(), variadicFlags, ReturnType)
+            let created = BuildEquivalentFunctionType(parameters, returnType)
             return Interlocked.CompareExchange(&equivalentFunctionType, created, nil) ?? created
         }
+    }
+
+    private func BuildEquivalentFunctionType(
+        sigParameters ImmutableArray[ParameterSymbol],
+        sigReturnType TypeSymbol
+    ) FunctionTypeSymbol {
+        let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](sigParameters.Length)
+        let variadicBuilder = ImmutableArray.CreateBuilder[bool](sigParameters.Length)
+        var anyVariadic = false
+        for p in sigParameters {
+            paramTypes.Add(p.Type)
+            variadicBuilder.Add(p.IsVariadic)
+            anyVariadic |= p.IsVariadic
+        }
+        // ADR-0102 follow-up / issue #818: a named delegate with a
+        // trailing variadic parameter materialises a variadic
+        // FunctionTypeSymbol so callers that take a `(T, ...U) -> R`
+        // typed value and a named delegate value share identity.
+        let variadicFlags = if anyVariadic {
+            variadicBuilder.MoveToImmutable()
+        } else {
+            default(ImmutableArray[bool])
+        }
+        return FunctionTypeSymbol.Get(paramTypes.MoveToImmutable(), variadicFlags, sigReturnType)
     }
 
     /// Attaches the delegate's generic type parameters (issue #1503). Called
@@ -222,28 +262,12 @@ class DelegateTypeSymbol : TypeSymbol {
         Volatile.Write(&equivalentFunctionType, default(FunctionTypeSymbol?))
     }
 
-    private func EnsureSignature() {
-        if Definition is not{} definition {
-            return
+    private func GetProjectedSignature(definition DelegateTypeSymbol) ProjectedSignatureSnapshot {
+        let currentVersion = Volatile.Read(&definition.signatureVersion)
+        let existing = Volatile.Read(&projectedSignature)
+        if existing != nil && existing.Version == currentVersion {
+            return existing
         }
-        let targetVersion = Volatile.Read(&definition.signatureVersion)
-        if Volatile.Read(&signatureVersion) == targetVersion {
-            return
-        }
-        lock signatureLock {
-            let currentVersion = Volatile.Read(&definition.signatureVersion)
-            if signatureVersion == currentVersion {
-                return
-            }
-            // Declaration shells may be constructed before SetSignature runs.
-            // Reproject those instances when the definition's signature changes.
-            ProjectSignature(definition)
-            Volatile.Write(&equivalentFunctionType, default(FunctionTypeSymbol?))
-            Volatile.Write(&signatureVersion, currentVersion)
-        }
-    }
-
-    private func ProjectSignature(definition DelegateTypeSymbol) {
         let subst = Dictionary[TypeParameterSymbol, TypeSymbol](definition.TypeParameters.Length)
         for var i = 0; i < definition.TypeParameters.Length && i < TypeArguments.Length; i++ {
             subst[definition.TypeParameters[i]] = TypeArguments[i]
@@ -257,8 +281,17 @@ class DelegateTypeSymbol : TypeSymbol {
             }
             substitutedParameters.Add(clone)
         }
-        parameters = substitutedParameters.MoveToImmutable()
-        returnType = StructSymbol.SubstituteTypeParameters(definition.ReturnType, subst)!!
+        let projectedReturn = StructSymbol.SubstituteTypeParameters(definition.ReturnType, subst)!!
+        let snapshot = ProjectedSignatureSnapshot(
+            currentVersion,
+            substitutedParameters.MoveToImmutable(),
+            projectedReturn
+        )
+        let prior = Interlocked.CompareExchange(&projectedSignature, snapshot, existing)
+        if prior != nil && !object.ReferenceEquals(prior, existing) && prior.Version == currentVersion {
+            return prior
+        }
+        return snapshot
     }
 
     shared {

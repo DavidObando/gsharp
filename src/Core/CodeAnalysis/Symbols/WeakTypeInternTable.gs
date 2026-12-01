@@ -82,15 +82,11 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
 
     /// Gets or creates the interned symbol for a non-empty sequence of type keys and an optional suffix.
     internal func GetOrAddWithSuffix(keys ImmutableArray[TypeSymbol], suffix string?, factory() -> TValue) TValue {
-        var node = Volatile.Read(&roots).GetValue(CanonicalKey(keys[0]), CreateNodeCallback)
-        for var i = 1; i < keys.Length; i++ {
-            node = node.GetChild(CanonicalKey(keys[i]))
+        var node Node? = nil
+        for var i = 0; i < keys.Length; i++ {
+            node = StepType(node, keys[i])
         }
-        return if suffix == nil {
-            GetOrAddDirect(node, factory)
-        } else {
-            GetOrAddNamed(node, suffix, factory)
-        }
+        return ResolveLeaf(node!!, suffix, factory)
     }
 
     /// Gets or creates the interned symbol for a root object, type keys, and an optional suffix discriminator.
@@ -100,17 +96,17 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         suffix string?,
         factory() -> TValue
     ) TValue {
-        var node = Volatile.Read(&roots).GetValue(CanonicalKey(root), CreateNodeCallback)
+        var node = if root is TypeSymbol rootType {
+            StepType(nil, rootType)
+        } else {
+            StepKey(nil, root)
+        }
         if !keys.IsDefaultOrEmpty {
             for key in keys {
-                node = node.GetChild(CanonicalKey(key))
+                node = StepType(node, key)
             }
         }
-        return if suffix == nil {
-            GetOrAddDirect(node, factory)
-        } else {
-            GetOrAddNamed(node, suffix, factory)
-        }
+        return ResolveLeaf(node, suffix, factory)
     }
 
     /// Gets or creates the interned symbol for a root object, type keys, CLR type keys, and an optional suffix.
@@ -121,17 +117,30 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         suffix string?,
         factory() -> TValue
     ) TValue {
-        var node = Volatile.Read(&roots).GetValue(CanonicalKey(root), CreateNodeCallback)
+        var node = if root is TypeSymbol rootType {
+            StepType(nil, rootType)
+        } else {
+            StepKey(nil, root)
+        }
         if !keys.IsDefaultOrEmpty {
             for key in keys {
-                node = node.GetChild(CanonicalKey(key))
+                node = StepType(node, key)
             }
         }
         if !extraKeys.IsDefaultOrEmpty {
             for extra in extraKeys {
-                node = node.GetChild(extra ?? NullKeySentinel)
+                node = StepKey(node, extra ?? NullKeySentinel)
             }
         }
+        return ResolveLeaf(node, suffix, factory)
+    }
+
+    /// Replaces the root table so every cached entry is evicted immediately.
+    internal func Clear() {
+        Volatile.Write(&roots, ConditionalWeakTable[object, Node]())
+    }
+
+    private func ResolveLeaf(node Node, suffix string?, factory() -> TValue) TValue {
         return if suffix == nil {
             GetOrAddDirect(node, factory)
         } else {
@@ -139,9 +148,137 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         }
     }
 
-    /// Replaces the root table so every cached entry is evicted immediately.
-    internal func Clear() {
-        Volatile.Write(&roots, ConditionalWeakTable[object, Node]())
+    private func StepKey(current Node?, key object) Node {
+        return if current == nil {
+            Volatile.Read(&roots).GetValue(key, CreateNodeCallback)
+        } else {
+            current.GetChild(key)
+        }
+    }
+
+    // Walks existing leaf lifetime-anchor symbols when a type contains uninterned wrappers
+    // (NullabilityAnnotatedTypeSymbol or PinnedTypeSymbol) at any depth, so structurally equal
+    // nested annotations land on one trie node while remaining weakly rooted to live symbols.
+    private func StepType(current Node?, type TypeSymbol?) Node {
+        if type == nil {
+            return StepKey(current, NullKeySentinel)
+        }
+        if !NeedsStructuralSuffix(type) {
+            return StepKey(current, type)
+        }
+        switch type {
+            case annotated is NullabilityAnnotatedTypeSymbol {
+                return StepType(current, annotated.BaseType)
+            }
+            case pinned is PinnedTypeSymbol {
+                return StepType(current, pinned.UnderlyingType)
+            }
+            case nullable is NullableTypeSymbol {
+                return StepType(current, nullable.UnderlyingType)
+            }
+            case platform is PlatformTypeSymbol {
+                return StepType(current, platform.UnderlyingType)
+            }
+            case byRef is ByRefTypeSymbol {
+                return StepType(current, byRef.PointeeType)
+            }
+            case pointer is PointerTypeSymbol {
+                return StepType(current, pointer.PointeeType)
+            }
+            case slice is SliceTypeSymbol {
+                return StepType(current, slice.ElementType)
+            }
+            case array is ArrayTypeSymbol {
+                return StepType(current, array.ElementType)
+            }
+            case rectangular is RectangularArrayTypeSymbol {
+                return StepType(current, rectangular.ElementType)
+            }
+            case sequence_ is SequenceTypeSymbol {
+                return StepType(current, sequence_.ElementType)
+            }
+            case asyncSequence is AsyncSequenceTypeSymbol {
+                return StepType(current, asyncSequence.ElementType)
+            }
+            case channel is ChannelTypeSymbol {
+                return StepType(current, channel.ElementType)
+            }
+            case map_ is MapTypeSymbol {
+                return StepType(StepType(current, map_.KeyType), map_.ValueType)
+            }
+            case tuple is TupleTypeSymbol {
+                var next = current
+                for elem in tuple.ElementTypes {
+                    next = StepType(next, elem)
+                }
+                return next ?? StepKey(current, NullKeySentinel)
+            }
+            case fn is FunctionTypeSymbol {
+                if !fn.Parameters.IsDefaultOrEmpty {
+                    return StepKey(current, fn)
+                }
+                var next = StepType(current, fn.ReturnType)
+                for paramType in fn.ParameterTypes {
+                    next = StepType(next, paramType)
+                }
+                return next
+            }
+            case fp is FunctionPointerTypeSymbol {
+                var next = StepType(current, fp.ReturnType)
+                for paramType in fp.ParameterTypes {
+                    next = StepType(next, paramType)
+                }
+                for conv in fp.UnmanagedConventionClrTypes {
+                    next = StepKey(next, conv ?? NullKeySentinel)
+                }
+                return next
+            }
+            case imported is ImportedTypeSymbol {
+                var next = StepKey(current, imported.Type)
+                next = StepKey(next, imported.OpenDefinition ?? NullKeySentinel)
+                for arg in imported.TypeArguments {
+                    next = StepType(next, arg)
+                }
+                return next
+            }
+            case structure is StructSymbol {
+                var next = StepKey(current, structure.Definition ?? structure)
+                for arg in structure.EnclosingTypeArguments {
+                    next = StepType(next, arg)
+                }
+                for arg in structure.TypeArguments {
+                    next = StepType(next, arg)
+                }
+                return next
+            }
+            case iface is InterfaceSymbol {
+                var next = StepKey(current, iface.Definition ?? iface)
+                for arg in iface.EnclosingTypeArguments {
+                    next = StepType(next, arg)
+                }
+                for arg in iface.TypeArguments {
+                    next = StepType(next, arg)
+                }
+                return next
+            }
+            case enumeration is EnumSymbol {
+                var next = StepKey(current, enumeration.Definition ?? enumeration)
+                for arg in enumeration.EnclosingTypeArguments {
+                    next = StepType(next, arg)
+                }
+                return next
+            }
+            case del is DelegateTypeSymbol {
+                var next = StepKey(current, del.Definition ?? del)
+                for arg in del.TypeArguments {
+                    next = StepType(next, arg)
+                }
+                return next
+            }
+            default {
+                return StepKey(current, type)
+            }
+        }
     }
 
     private func GetOrAddDirect(node Node, factory() -> TValue) TValue {
@@ -187,31 +324,88 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         private let CreateNodeCallback ConditionalWeakTable[object, Node].CreateValueCallback = (_ object) -> Node()
         private let NullKeySentinel object = SystemObject()
 
-        private func CanonicalKey(key object?) object {
-            if key == nil {
-                return NullKeySentinel
-            }
-            var current = key
-            while true {
-                if current is NullabilityAnnotatedTypeSymbol annotated {
-                    current = annotated.BaseType
-                } else if current is PinnedTypeSymbol pinned {
-                    current = pinned.UnderlyingType
-                } else {
-                    return current
-                }
-            }
-        }
-
         internal func NeedsStructuralSuffix(type TypeSymbol?) bool {
             if type == nil {
                 return false
             }
-            if type is NullabilityAnnotatedTypeSymbol or PinnedTypeSymbol {
-                return true
+            switch type {
+                case NullabilityAnnotatedTypeSymbol, PinnedTypeSymbol {
+                    return true
+                }
+                case nullable is NullableTypeSymbol {
+                    return NeedsStructuralSuffix(nullable.UnderlyingType)
+                }
+                case platform is PlatformTypeSymbol {
+                    return NeedsStructuralSuffix(platform.UnderlyingType)
+                }
+                case byRef is ByRefTypeSymbol {
+                    return NeedsStructuralSuffix(byRef.PointeeType)
+                }
+                case pointer is PointerTypeSymbol {
+                    return NeedsStructuralSuffix(pointer.PointeeType)
+                }
+                case slice is SliceTypeSymbol {
+                    return NeedsStructuralSuffix(slice.ElementType)
+                }
+                case array is ArrayTypeSymbol {
+                    return NeedsStructuralSuffix(array.ElementType)
+                }
+                case rectangular is RectangularArrayTypeSymbol {
+                    return NeedsStructuralSuffix(rectangular.ElementType)
+                }
+                case sequence_ is SequenceTypeSymbol {
+                    return NeedsStructuralSuffix(sequence_.ElementType)
+                }
+                case asyncSequence is AsyncSequenceTypeSymbol {
+                    return NeedsStructuralSuffix(asyncSequence.ElementType)
+                }
+                case channel is ChannelTypeSymbol {
+                    return NeedsStructuralSuffix(channel.ElementType)
+                }
+                case map_ is MapTypeSymbol {
+                    return NeedsStructuralSuffix(map_.KeyType) || NeedsStructuralSuffix(map_.ValueType)
+                }
+                case tuple is TupleTypeSymbol {
+                    return AnyNeedsStructuralSuffix(tuple.ElementTypes)
+                }
+                case fn is FunctionTypeSymbol {
+                    if !fn.Parameters.IsDefaultOrEmpty {
+                        return false
+                    }
+                    return NeedsStructuralSuffix(fn.ReturnType) || AnyNeedsStructuralSuffix(fn.ParameterTypes)
+                }
+                case fp is FunctionPointerTypeSymbol {
+                    return NeedsStructuralSuffix(fp.ReturnType) || AnyNeedsStructuralSuffix(fp.ParameterTypes)
+                }
+                case imported is ImportedTypeSymbol {
+                    return AnyNeedsStructuralSuffix(imported.TypeArguments)
+                }
+                case structure is StructSymbol {
+                    return AnyNeedsStructuralSuffix(structure.EnclosingTypeArguments) ||
+                        AnyNeedsStructuralSuffix(structure.TypeArguments)
+                }
+                case iface is InterfaceSymbol {
+                    return AnyNeedsStructuralSuffix(iface.EnclosingTypeArguments) ||
+                        AnyNeedsStructuralSuffix(iface.TypeArguments)
+                }
+                case enumeration is EnumSymbol {
+                    return AnyNeedsStructuralSuffix(enumeration.EnclosingTypeArguments)
+                }
+                case del is DelegateTypeSymbol {
+                    return AnyNeedsStructuralSuffix(del.TypeArguments)
+                }
+                default {
+                    return false
+                }
             }
-            for element in type.GetElementPositions() {
-                if NeedsStructuralSuffix(element) {
+        }
+
+        private func AnyNeedsStructuralSuffix(types ImmutableArray[TypeSymbol]) bool {
+            if types.IsDefaultOrEmpty {
+                return false
+            }
+            for item in types {
+                if NeedsStructuralSuffix(item) {
                     return true
                 }
             }

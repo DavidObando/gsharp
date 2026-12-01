@@ -261,6 +261,145 @@ func BuildSummary(box Box[RecordItem]) string {
     }
 
     @Fact
+    func Issue6273_ConcurrentMutuallyRecursiveInterfaceConstruction_DoesNotDeadlockAndConverges() {
+        // #6273 / #3905: concurrent first construction of mutually recursive interfaces
+        // (`IA[T].ToB() IB[T]` and `IB[T].ToA() IA[T]`) must not deadlock and must converge
+        // on identical substituted method symbols across all threads.
+        let source = `package Mutual
+
+interface IA[T] {
+    func ToB() IB[T];
+}
+
+interface IB[T] {
+    func ToA() IA[T];
+}
+`
+        const rounds = 20
+        const threadsPerSide = 4
+        let totalThreads = threadsPerSide * 2
+        for var round = 0; round < rounds; round++ {
+            let tree = SyntaxTree.Parse(SourceText.From(source, "Mutual_${round}.gs"))
+            using let compilation = Compilation(tree)
+            let globalScope = compilation.GlobalScope
+            let iA = globalScope.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IA")
+            let iB = globalScope.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IB")
+            let typeArgs = ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+
+            let barrier = Barrier(totalThreads)
+            let aResults = [threadsPerSide]FunctionSymbol?
+            let bResults = [threadsPerSide]FunctionSymbol?
+            let errors = ConcurrentBag[Exception]()
+            let tasks = [totalThreads]Task
+
+            for var i = 0; i < threadsPerSide; i++ {
+                let slot = i
+                tasks[slot] = Task.Run(
+                    () -> {
+                        try {
+                            barrier.SignalAndWait(TimeSpan.FromSeconds(5))
+                            let constructedA = InterfaceSymbol.Construct(iA, typeArgs)
+                            aResults[slot] = constructedA.Methods[0]
+                        } catch (ex Exception) {
+                            errors.Add(ex)
+                        }
+                    }
+                )
+                tasks[threadsPerSide + slot] = Task.Run(
+                    () -> {
+                        try {
+                            barrier.SignalAndWait(TimeSpan.FromSeconds(5))
+                            let constructedB = InterfaceSymbol.Construct(iB, typeArgs)
+                            bResults[slot] = constructedB.Methods[0]
+                        } catch (ex Exception) {
+                            errors.Add(ex)
+                        }
+                    }
+                )
+            }
+
+            let finished = Task.WaitAll(tasks, TimeSpan.FromSeconds(10))
+            Assert.True(finished, "Mutually recursive interface construction deadlocked on round $round.")
+            Assert.Empty(errors)
+            Assert.NotNull(aResults[0])
+            Assert.NotNull(bResults[0])
+            for var i = 1; i < threadsPerSide; i++ {
+                Assert.Same(aResults[0], aResults[i])
+                Assert.Same(bResults[0], bResults[i])
+            }
+        }
+    }
+
+    @Fact
+    func Issue6275_NestedNullabilityAnnotatedWrappers_PreserveCanonicalIdentityAndCollect() {
+        using let resolver = ReferenceResolver.Default()
+        let refs = VerifyNestedAnnotationIdentityAndDrop(resolver)
+        ForceFullGc()
+        Assert.False(refs.Tuple.IsAlive, "TupleTypeSymbol with nested annotation was retained after drop.")
+        Assert.False(refs.Function.IsAlive, "FunctionTypeSymbol with nested annotation was retained after drop.")
+        Assert.False(refs.FunctionPointer.IsAlive, "FunctionPointerTypeSymbol with nested annotation was retained.")
+        Assert.False(refs.Struct.IsAlive, "Source StructSymbol under nested annotation was retained after drop.")
+        GC.KeepAlive(resolver)
+    }
+
+    @MethodImpl(MethodImplOptions.NoInlining)
+    private func VerifyNestedAnnotationIdentityAndDrop(resolver ReferenceResolver)(
+        Tuple WeakReference,
+        Function WeakReference,
+        FunctionPointer WeakReference,
+        Struct WeakReference
+    ) {
+        let tree = SyntaxTree.Parse(SourceText.From(RichModelSource, "NestedAnn.gs"))
+        using let compilation = Compilation(resolver, tree)
+        Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        let recordItem = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "RecordItem")
+        let flags = ImmutableArray.Create(uint8(1), uint8(2))
+
+        // Wrap two distinct NullabilityAnnotatedTypeSymbol instances with identical flags in SliceTypeSymbol
+        // and NullableTypeSymbol; structural interning must preserve canonical identity across GC.
+        let ann1 = NullabilityAnnotatedTypeSymbol(recordItem, flags)
+        let ann2 = NullabilityAnnotatedTypeSymbol(recordItem, flags)
+        let slice1 = SliceTypeSymbol.Get(ann1)
+        let slice2 = SliceTypeSymbol.Get(ann2)
+        let nullable1 = NullableTypeSymbol.Get(ann1)
+        let nullable2 = NullableTypeSymbol.Get(ann2)
+
+        let tuple1 = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](slice1, TypeSymbol.Int32))
+        let fn1 = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](nullable1), slice1)
+        let fnPtr1 = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](slice1), nullable1)
+
+        // Force GC while live: trie anchor objects must remain alive so canonical identity holds.
+        ForceFullGc()
+
+        let tuple2 = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](slice2, TypeSymbol.Int32))
+        let fn2 = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](nullable2), slice2)
+        let fnPtr2 = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](slice2), nullable2)
+
+        Assert.Same(tuple1, tuple2)
+        Assert.Same(fn1, fn2)
+        Assert.Same(fnPtr1, fnPtr2)
+
+        // Also verify CLR imported type (List<string>) with nested NullabilityAnnotatedTypeSymbol wrappers.
+        let clrList = ImportedTypeSymbol.GetWithoutNullability(
+            typeof(List[string]),
+            NullabilityFreeReason.TypeStructure
+        )
+        let clrSlice1 = SliceTypeSymbol.Get(NullabilityAnnotatedTypeSymbol(clrList, flags))
+        let clrSlice2 = SliceTypeSymbol.Get(NullabilityAnnotatedTypeSymbol(clrList, flags))
+        let clrTuple1 = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](clrSlice1, TypeSymbol.Int32))
+        let clrTuple2 = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](clrSlice2, TypeSymbol.Int32))
+        Assert.Same(clrTuple1, clrTuple2)
+
+        // Distinct nullability flags must remain distinct symbols.
+        let differentFlags = ImmutableArray.Create(uint8(1), uint8(1))
+        let sliceDiff = SliceTypeSymbol.Get(NullabilityAnnotatedTypeSymbol(recordItem, differentFlags))
+        let tupleDiff = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](sliceDiff, TypeSymbol.Int32))
+        Assert.NotSame(tuple1, tupleDiff)
+
+        return (WeakReference(tuple1), WeakReference(fn1), WeakReference(fnPtr1), WeakReference(recordItem))
+    }
+
+    @Fact
     func Issue6273_ConcurrentLazyDataAndConstructedMemberReads_ReturnIdenticalSymbols() {
         let tree = SyntaxTree.Parse(SourceText.From(RichModelSource, "Demo.gs"))
         using let compilation = Compilation(tree)

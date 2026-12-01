@@ -254,7 +254,16 @@ class FunctionTypeSymbol : TypeSymbol {
             // same symbol instances, while concrete delegate types (keyed by their
             // stable type names) stay shared across the whole program.
             let effectiveReturn = returnType ?? TypeSymbol.Void
-            var needsSuffix = hasVariadicFlags || WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(
+            var hasAnyVariadic = false
+            if hasVariadicFlags {
+                for var i = 0; i < isVariadic.Length; i++ {
+                    if isVariadic[i] {
+                        hasAnyVariadic = true
+                        break
+                    }
+                }
+            }
+            var needsSuffix = hasAnyVariadic || WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(
                 effectiveReturn
             )
             if !needsSuffix {
@@ -273,7 +282,7 @@ class FunctionTypeSymbol : TypeSymbol {
                     if i > 0 {
                         keyBuilder.Append(',')
                     }
-                    if (hasVariadicFlags && isVariadic[i]) {
+                    if (hasAnyVariadic && isVariadic[i]) {
                         keyBuilder.Append("...")
                     }
                     AppendIdentityKey(keyBuilder, parameterTypes[i])
@@ -282,7 +291,7 @@ class FunctionTypeSymbol : TypeSymbol {
                 AppendIdentityKey(keyBuilder, effectiveReturn)
                 suffix = keyBuilder.ToString()
             }
-            let normalizedFlags = if hasVariadicFlags {
+            let normalizedFlags = if hasAnyVariadic {
                 isVariadic
             } else {
                 ImmutableArray[bool].Empty
@@ -337,6 +346,7 @@ class FunctionTypeSymbol : TypeSymbol {
             if type != nil &&
                 !(type is TypeParameterSymbol) &&
                 !(type is FunctionTypeSymbol) &&
+                !WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(type) &&
                 TypeSymbol.ContainsSameCompilationUserType(type) {
                 let uid = int64(UserTypeIds.GetValue(type, (_ TypeSymbol) -> NextTypeParameterId()))
                 builder.Append("!ut").Append(uid)

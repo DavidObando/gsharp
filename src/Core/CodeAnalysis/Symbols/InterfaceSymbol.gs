@@ -36,20 +36,48 @@ class InterfaceSymbol : TypeSymbol {
 
     // ADR-0087 R5 / issue #765: constructed instances of a generic interface
     // may be created (e.g. as a base type on a class declaration) BEFORE the
-    // definition's member-binding pass has run. <see cref="EnsureMembersResolved"/>
-    // detects the staleness on the accessor hot-paths and re-substitutes
-    // lazily so call-site dispatch through a constructed interface
-    // (e.g. <c>IBox[int32].Get()</c>) succeeds.
-    private var membersResolved bool
+    // definition's member-binding pass has run. GetResolvedMembers detects
+    // staleness lock-free and publishes one immutable snapshot via CAS (#6273),
+    // avoiding per-instance locks that could deadlock on mutually recursive
+    // generic interfaces (#3905).
     private var signatureVersion int32
-    private var resolvedSignatureVersion int32 = -1
-    private let resolveGate object = SystemObject()
+    private var resolvedMembers ResolvedMembersSnapshot?
 
-    // Issue #3905: the managed thread currently substituting this instance's
-    // member tables, or 0 when none is. Guards <see cref="TryResolveMembers"/>
-    // against re-entering itself on the same thread through a
-    // mutually-referential generic type.
-    private var resolvingThreadId int32
+    private sealed class ResolvedMembersSnapshot {
+        internal init(
+            version int32,
+            methods ImmutableArray[FunctionSymbol],
+            staticMethods ImmutableArray[FunctionSymbol],
+            privateMethods ImmutableArray[FunctionSymbol],
+            staticPrivateMethods ImmutableArray[FunctionSymbol]
+        ) {
+            Version = version
+            Methods = methods
+            StaticMethods = staticMethods
+            PrivateMethods = privateMethods
+            StaticPrivateMethods = staticPrivateMethods
+        }
+
+        internal prop Version int32 {
+            get;
+        }
+
+        internal prop Methods ImmutableArray[FunctionSymbol] {
+            get;
+        }
+
+        internal prop StaticMethods ImmutableArray[FunctionSymbol] {
+            get;
+        }
+
+        internal prop PrivateMethods ImmutableArray[FunctionSymbol] {
+            get;
+        }
+
+        internal prop StaticPrivateMethods ImmutableArray[FunctionSymbol] {
+            get;
+        }
+    }
 
     /// Initializes a new instance of the (cref:InterfaceSymbol) class.
     /// @param name The interface type name.
@@ -139,7 +167,9 @@ class InterfaceSymbol : TypeSymbol {
     /// (cref:SetMethods).
     prop Methods ImmutableArray[FunctionSymbol] {
         get {
-            EnsureMembersResolved()
+            if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+                return GetResolvedMembers()?.Methods ?? methods
+            }
             return methods
         }
         private set -> methods = value
@@ -149,7 +179,9 @@ class InterfaceSymbol : TypeSymbol {
     /// Populated by the binder via (cref:SetStaticMethods).
     prop StaticMethods ImmutableArray[FunctionSymbol] {
         get {
-            EnsureMembersResolved()
+            if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+                return GetResolvedMembers()?.StaticMethods ?? staticMethods
+            }
             return staticMethods
         }
         private set -> staticMethods = value
@@ -163,7 +195,9 @@ class InterfaceSymbol : TypeSymbol {
     /// (cref:SetPrivateMethods).
     prop PrivateMethods ImmutableArray[FunctionSymbol] {
         get {
-            EnsureMembersResolved()
+            if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+                return GetResolvedMembers()?.PrivateMethods ?? privateMethods
+            }
             return privateMethods
         }
         private set -> privateMethods = value
@@ -177,7 +211,9 @@ class InterfaceSymbol : TypeSymbol {
     /// (cref:SetStaticPrivateMethods).
     prop StaticPrivateMethods ImmutableArray[FunctionSymbol] {
         get {
-            EnsureMembersResolved()
+            if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+                return GetResolvedMembers()?.StaticPrivateMethods ?? staticPrivateMethods
+            }
             return staticPrivateMethods
         }
         private set -> staticPrivateMethods = value
@@ -619,15 +655,7 @@ class InterfaceSymbol : TypeSymbol {
     /// `internal` (ADR-0112 A9) so (cref:TypeMemberModel) can guarantee the same
     /// resolution the per-accessor getters perform before enumerating member tables directly.
     internal func EnsureMembersResolved() {
-        if Volatile.Read(&membersResolved) {
-            if Definition is not{} definition || object.ReferenceEquals(definition, this) {
-                return
-            }
-            if Volatile.Read(&resolvedSignatureVersion) == Volatile.Read(&definition.signatureVersion) {
-                return
-            }
-        }
-        TryResolveMembers()
+        let _ = GetResolvedMembers()
     }
 
     /// Substitutes a member type through this interface construction.
@@ -685,24 +713,32 @@ class InterfaceSymbol : TypeSymbol {
         return subst
     }
 
-    private func TryResolveMembers() {
+    private func GetResolvedMembers() ResolvedMembersSnapshot? {
         // Only constructed instances need substitution. Definitions return
         // their own pre-populated member lists.
-        if Definition == nil || object.ReferenceEquals(Definition, this) {
-            Volatile.Write(&membersResolved, true)
-            return
+        if Definition is not{} definition || object.ReferenceEquals(definition, this) {
+            return nil
         }
-        let definition = Definition
-        lock resolveGate {
-            let currentVersion = Volatile.Read(&definition.signatureVersion)
-            if Volatile.Read(&membersResolved) && Volatile.Read(&resolvedSignatureVersion) == currentVersion {
-                return
-            }
-            // Issue #3905: Monitor locks re-enter on the same thread, so guard
-            // same-thread recursive substitution through mutually-referential generics.
-            if resolvingThreadId == Environment.CurrentManagedThreadId {
-                return
-            }
+        let currentVersion = Volatile.Read(&definition.signatureVersion)
+        let existing = Volatile.Read(&resolvedMembers)
+        if existing != nil && existing.Version == currentVersion {
+            return existing
+        }
+        let active = activeMemberResolutions ?? {
+            let created = HashSet[InterfaceSymbol](ReferenceEqualityComparer.Instance)
+            activeMemberResolutions = created
+            created
+        }
+        // Issue #3905: per-thread cycle guard stops re-entrant substitution of
+        // mutually-referential generic interfaces without holding any lock.
+        if !active.Add(this) {
+            return existing
+        }
+        var builtMethods = ImmutableArray[FunctionSymbol].Empty
+        var builtStatic = ImmutableArray[FunctionSymbol].Empty
+        var builtPriv = ImmutableArray[FunctionSymbol].Empty
+        var builtStaticPriv = ImmutableArray[FunctionSymbol].Empty
+        try {
             let defMethods = definition.Methods
             let defStatic = definition.StaticMethods
             let defPriv = definition.PrivateMethods
@@ -713,48 +749,52 @@ class InterfaceSymbol : TypeSymbol {
                 (!defPriv.IsDefaultOrEmpty) ||
                 (!defStaticPriv.IsDefaultOrEmpty)
             if !defHasAnything {
-                return
+                return existing
             }
-            resolvingThreadId = Environment.CurrentManagedThreadId
-            try {
-                let subst = GetTypeSubstitution()
-                if !defMethods.IsDefaultOrEmpty {
-                    let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defMethods.Length)
-                    for m in defMethods {
-                        builder.Add(SubstituteMethod(m, subst, this, isStatic: false, isPrivate: false, mapClrType))
-                    }
-                    methods = builder.MoveToImmutable()
+            let subst = GetTypeSubstitution()
+            if !defMethods.IsDefaultOrEmpty {
+                let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defMethods.Length)
+                for m in defMethods {
+                    builder.Add(SubstituteMethod(m, subst, this, isStatic: false, isPrivate: false, mapClrType))
                 }
-                if !defStatic.IsDefaultOrEmpty {
-                    let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defStatic.Length)
-                    for m in defStatic {
-                        builder.Add(SubstituteMethod(m, subst, this, isStatic: true, isPrivate: false, mapClrType))
-                    }
-                    staticMethods = builder.MoveToImmutable()
-                }
-                if !defPriv.IsDefaultOrEmpty {
-                    let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defPriv.Length)
-                    for m in defPriv {
-                        builder.Add(SubstituteMethod(m, subst, this, isStatic: false, isPrivate: true, mapClrType))
-                    }
-                    privateMethods = builder.MoveToImmutable()
-                }
-                if !defStaticPriv.IsDefaultOrEmpty {
-                    let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defStaticPriv.Length)
-                    for m in defStaticPriv {
-                        builder.Add(SubstituteMethod(m, subst, this, isStatic: true, isPrivate: true, mapClrType))
-                    }
-                    staticPrivateMethods = builder.MoveToImmutable()
-                }
-            } finally {
-                resolvingThreadId = 0
+                builtMethods = builder.MoveToImmutable()
             }
-            Volatile.Write(&resolvedSignatureVersion, currentVersion)
-            Volatile.Write(&membersResolved, true)
+            if !defStatic.IsDefaultOrEmpty {
+                let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defStatic.Length)
+                for m in defStatic {
+                    builder.Add(SubstituteMethod(m, subst, this, isStatic: true, isPrivate: false, mapClrType))
+                }
+                builtStatic = builder.MoveToImmutable()
+            }
+            if !defPriv.IsDefaultOrEmpty {
+                let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defPriv.Length)
+                for m in defPriv {
+                    builder.Add(SubstituteMethod(m, subst, this, isStatic: false, isPrivate: true, mapClrType))
+                }
+                builtPriv = builder.MoveToImmutable()
+            }
+            if !defStaticPriv.IsDefaultOrEmpty {
+                let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defStaticPriv.Length)
+                for m in defStaticPriv {
+                    builder.Add(SubstituteMethod(m, subst, this, isStatic: true, isPrivate: true, mapClrType))
+                }
+                builtStaticPriv = builder.MoveToImmutable()
+            }
+        } finally {
+            active.Remove(this)
         }
+        let snapshot = ResolvedMembersSnapshot(currentVersion, builtMethods, builtStatic, builtPriv, builtStaticPriv)
+        let prior = Interlocked.CompareExchange(&resolvedMembers, snapshot, existing)
+        if prior != nil && !object.ReferenceEquals(prior, existing) && prior.Version == currentVersion {
+            return prior
+        }
+        return snapshot
     }
 
     shared {
+        @ThreadStatic
+        private var activeMemberResolutions HashSet[InterfaceSymbol]?
+
         private let NestedGenericSeparator object = SystemObject()
         private let ConstructedCache WeakTypeInternTable[InterfaceSymbol] = WeakTypeInternTable[InterfaceSymbol]()
         private let ConstructedNestedCache WeakTypeInternTable[InterfaceSymbol] = WeakTypeInternTable[InterfaceSymbol]()
