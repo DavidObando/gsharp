@@ -7,12 +7,13 @@ package GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Syntax
 import System
-import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics
 import System.Diagnostics.CodeAnalysis
 import System.Linq
+import System.Threading
+import SystemObject = System.Object
 
 /// Represents a user-defined interface type (Phase 3.B.4 / ADR-0018).
 /// Interfaces are CLR reference types (TypeAttributes.Interface | Abstract)
@@ -42,6 +43,7 @@ class InterfaceSymbol : TypeSymbol {
     private var membersResolved bool
     private var signatureVersion int32
     private var resolvedSignatureVersion int32 = -1
+    private let resolveGate object = SystemObject()
 
     // Issue #3905: the managed thread currently substituting this instance's
     // member tables, or 0 when none is. Guards <see cref="TryResolveMembers"/>
@@ -604,11 +606,11 @@ class InterfaceSymbol : TypeSymbol {
     /// @param declaration The corresponding declaration in the re-parsed tree.
     internal func RepointDeclaration(declaration InterfaceDeclarationSyntax) {
         Declaration = declaration
-        signatureVersion++
+        Interlocked.Increment(&signatureVersion)
     }
 
     internal func NotifyParameterDefaultAttached() {
-        signatureVersion++
+        Interlocked.Increment(&signatureVersion)
     }
 
     /// Ensures the lazy member tables ((cref:Methods), (cref:StaticMethods),
@@ -617,12 +619,13 @@ class InterfaceSymbol : TypeSymbol {
     /// `internal` (ADR-0112 A9) so (cref:TypeMemberModel) can guarantee the same
     /// resolution the per-accessor getters perform before enumerating member tables directly.
     internal func EnsureMembersResolved() {
-        if membersResolved &&
-            (
-            Definition == nil || object.ReferenceEquals(Definition, this) ||
-                resolvedSignatureVersion == Definition.signatureVersion
-        ) {
-            return
+        if Volatile.Read(&membersResolved) {
+            if Definition is not{} definition || object.ReferenceEquals(definition, this) {
+                return
+            }
+            if Volatile.Read(&resolvedSignatureVersion) == Volatile.Read(&definition.signatureVersion) {
+                return
+            }
         }
         TryResolveMembers()
     }
@@ -686,90 +689,76 @@ class InterfaceSymbol : TypeSymbol {
         // Only constructed instances need substitution. Definitions return
         // their own pre-populated member lists.
         if Definition == nil || object.ReferenceEquals(Definition, this) {
-            membersResolved = true
+            Volatile.Write(&membersResolved, true)
             return
         }
         let definition = Definition
-        // Issue #3905: substituting this instance's members can, through a
-        // mutually-referential generic type, come back round and read one of
-        // this instance's member tables. That read must not restart the
-        // substitution that is already in flight on this thread — it would
-        // recurse until the stack overflowed. Returning early leaves the
-        // re-entrant reader with the (still empty) tables, which is the same
-        // "members aren't populated yet; try again later" state the method
-        // already produces for a definition whose body has not been bound; the
-        // outer call completes the tables and the next read observes them. The
-        // guard is per-thread so a genuinely concurrent resolution on another
-        // thread still proceeds, exactly as it did before.
-        if resolvingThreadId == Environment.CurrentManagedThreadId {
-            return
+        lock resolveGate {
+            let currentVersion = Volatile.Read(&definition.signatureVersion)
+            if Volatile.Read(&membersResolved) && Volatile.Read(&resolvedSignatureVersion) == currentVersion {
+                return
+            }
+            // Issue #3905: Monitor locks re-enter on the same thread, so guard
+            // same-thread recursive substitution through mutually-referential generics.
+            if resolvingThreadId == Environment.CurrentManagedThreadId {
+                return
+            }
+            let defMethods = definition.Methods
+            let defStatic = definition.StaticMethods
+            let defPriv = definition.PrivateMethods
+            let defStaticPriv = definition.StaticPrivateMethods
+            // Members aren't populated yet on the definition; try again later.
+            let defHasAnything = (!defMethods.IsDefaultOrEmpty) ||
+                (!defStatic.IsDefaultOrEmpty) ||
+                (!defPriv.IsDefaultOrEmpty) ||
+                (!defStaticPriv.IsDefaultOrEmpty)
+            if !defHasAnything {
+                return
+            }
+            resolvingThreadId = Environment.CurrentManagedThreadId
+            try {
+                let subst = GetTypeSubstitution()
+                if !defMethods.IsDefaultOrEmpty {
+                    let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defMethods.Length)
+                    for m in defMethods {
+                        builder.Add(SubstituteMethod(m, subst, this, isStatic: false, isPrivate: false, mapClrType))
+                    }
+                    methods = builder.MoveToImmutable()
+                }
+                if !defStatic.IsDefaultOrEmpty {
+                    let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defStatic.Length)
+                    for m in defStatic {
+                        builder.Add(SubstituteMethod(m, subst, this, isStatic: true, isPrivate: false, mapClrType))
+                    }
+                    staticMethods = builder.MoveToImmutable()
+                }
+                if !defPriv.IsDefaultOrEmpty {
+                    let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defPriv.Length)
+                    for m in defPriv {
+                        builder.Add(SubstituteMethod(m, subst, this, isStatic: false, isPrivate: true, mapClrType))
+                    }
+                    privateMethods = builder.MoveToImmutable()
+                }
+                if !defStaticPriv.IsDefaultOrEmpty {
+                    let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defStaticPriv.Length)
+                    for m in defStaticPriv {
+                        builder.Add(SubstituteMethod(m, subst, this, isStatic: true, isPrivate: true, mapClrType))
+                    }
+                    staticPrivateMethods = builder.MoveToImmutable()
+                }
+            } finally {
+                resolvingThreadId = 0
+            }
+            Volatile.Write(&resolvedSignatureVersion, currentVersion)
+            Volatile.Write(&membersResolved, true)
         }
-        let defMethods = definition.Methods
-        let defStatic = definition.StaticMethods
-        let defPriv = definition.PrivateMethods
-        let defStaticPriv = definition.StaticPrivateMethods
-        // Members aren't populated yet on the definition; try again later.
-        let defHasAnything = (!defMethods.IsDefaultOrEmpty) ||
-            (!defStatic.IsDefaultOrEmpty) ||
-            (!defPriv.IsDefaultOrEmpty) ||
-            (!defStaticPriv.IsDefaultOrEmpty)
-        if !defHasAnything {
-            return
-        }
-        resolvingThreadId = Environment.CurrentManagedThreadId
-        try {
-            let subst = GetTypeSubstitution()
-            if !defMethods.IsDefaultOrEmpty {
-                let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defMethods.Length)
-                for m in defMethods {
-                    builder.Add(SubstituteMethod(m, subst, this, isStatic: false, isPrivate: false, mapClrType))
-                }
-                Methods = builder.MoveToImmutable()
-            }
-            if !defStatic.IsDefaultOrEmpty {
-                let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defStatic.Length)
-                for m in defStatic {
-                    builder.Add(SubstituteMethod(m, subst, this, isStatic: true, isPrivate: false, mapClrType))
-                }
-                StaticMethods = builder.MoveToImmutable()
-            }
-            if !defPriv.IsDefaultOrEmpty {
-                let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defPriv.Length)
-                for m in defPriv {
-                    builder.Add(SubstituteMethod(m, subst, this, isStatic: false, isPrivate: true, mapClrType))
-                }
-                PrivateMethods = builder.MoveToImmutable()
-            }
-            if !defStaticPriv.IsDefaultOrEmpty {
-                let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defStaticPriv.Length)
-                for m in defStaticPriv {
-                    builder.Add(SubstituteMethod(m, subst, this, isStatic: true, isPrivate: true, mapClrType))
-                }
-                StaticPrivateMethods = builder.MoveToImmutable()
-            }
-        } finally {
-            resolvingThreadId = 0
-        }
-        resolvedSignatureVersion = definition.signatureVersion
-        membersResolved = true
     }
 
     shared {
-        private let ConstructedCache ConcurrentDictionary[
-            (Def InterfaceSymbol, Args TypeArgsKey),
-            InterfaceSymbol
-        ] = ConcurrentDictionary[(Def InterfaceSymbol, Args TypeArgsKey), InterfaceSymbol]()
-
-        private let ConstructedNestedCache ConcurrentDictionary[
-            (Def InterfaceSymbol, EnclosingArgs TypeArgsKey),
-            InterfaceSymbol
-        ] = ConcurrentDictionary[(Def InterfaceSymbol, EnclosingArgs TypeArgsKey), InterfaceSymbol]()
-
-        private let ConstructedNestedGenericCache ConcurrentDictionary[
-            (Def InterfaceSymbol, EnclosingArgs TypeArgsKey, OwnArgs TypeArgsKey),
-            InterfaceSymbol
-        ] = ConcurrentDictionary[
-            (Def InterfaceSymbol, EnclosingArgs TypeArgsKey, OwnArgs TypeArgsKey),
+        private let NestedGenericSeparator object = SystemObject()
+        private let ConstructedCache WeakTypeInternTable[InterfaceSymbol] = WeakTypeInternTable[InterfaceSymbol]()
+        private let ConstructedNestedCache WeakTypeInternTable[InterfaceSymbol] = WeakTypeInternTable[InterfaceSymbol]()
+        private let ConstructedNestedGenericCache WeakTypeInternTable[InterfaceSymbol] = WeakTypeInternTable[
             InterfaceSymbol
         ]()
 
@@ -805,25 +794,13 @@ class InterfaceSymbol : TypeSymbol {
                 return definition
             }
             let def = definition.Definition ?? definition
-            let cacheKey = (def, BuildArgsKey(typeArguments))
-            if ConstructedCache.TryGetValue(cacheKey, out var cached) {
-                return cached
-            }
-            // Issue #3905: publish the (member-less) instance BEFORE resolving its
-            // members. Member substitution can construct other generic types whose
-            // own members mention this very construction — mutually-referential
-            // generic types such as `interface ICore[T] { func Register(node
-            // Node[T]) }` paired with `class Node[T] { var Core ICore[T] }`, or two
-            // interfaces that name each other. Resolving inside the
-            // `ConcurrentDictionary.GetOrAdd` factory meant the entry for this key
-            // was still unpublished when the recursive request arrived (GetOrAdd
-            // gives no re-entrancy protection and does not promise the factory runs
-            // once), so gsc recursed until the stack overflowed and the process
-            // died with no diagnostics at all. Publishing first makes the recursive
-            // request a cache hit that returns this instance, and the members it
-            // still needs resolve lazily on first access via EnsureMembersResolved.
-            let instance = CreateConstructed(def, typeArguments, mapClrType)
-            let published = ConstructedCache.GetOrAdd(cacheKey, instance)
+            // Issue #3905: publish the member-less instance before resolving its members
+            // so mutually-referential generic types hit the cache instead of recursing.
+            let published = ConstructedCache.GetOrAdd(
+                def,
+                typeArguments,
+                () -> CreateConstructed(def, typeArguments, mapClrType)
+            )
             published.EnsureMembersResolved()
             return published
         }
@@ -844,18 +821,17 @@ class InterfaceSymbol : TypeSymbol {
                 return nestedDefinition
             }
             let def = nestedDefinition.Definition ?? nestedDefinition
-            let cacheKey = (def, BuildArgsKey(enclosingTypeArguments))
-            if ConstructedNestedCache.TryGetValue(cacheKey, out var cached) {
-                return cached
-            }
-            let instance = InterfaceSymbol(
+            let published = ConstructedNestedCache.GetOrAdd(
                 def,
-                ImmutableArray[TypeSymbol].Empty,
-                def.Name,
-                mapClrType,
-                enclosingTypeArguments
+                enclosingTypeArguments,
+                () -> InterfaceSymbol(
+                    def,
+                    ImmutableArray[TypeSymbol].Empty,
+                    def.Name,
+                    mapClrType,
+                    enclosingTypeArguments
+                )
             )
-            let published = ConstructedNestedCache.GetOrAdd(cacheKey, instance)
             published.EnsureMembersResolved()
             return published
         }
@@ -884,17 +860,20 @@ class InterfaceSymbol : TypeSymbol {
                 return Construct(nestedDefinition.Definition ?? nestedDefinition, ownTypeArguments, mapClrType)!!
             }
             let def = nestedDefinition.Definition ?? nestedDefinition
-            let cacheKey = (def, BuildArgsKey(enclosingTypeArguments), BuildArgsKey(ownTypeArguments))
-            if ConstructedNestedGenericCache.TryGetValue(cacheKey, out var cached) {
-                return cached
-            }
-            let argParts = [ownTypeArguments.Length]string
-            for var i = 0; i < ownTypeArguments.Length; i++ {
-                argParts[i] = ownTypeArguments[i].Name
-            }
-            let constructedName = "${def.Name}[${string.Join(", ", argParts)}]"
-            let instance = InterfaceSymbol(def, ownTypeArguments, constructedName, mapClrType, enclosingTypeArguments)
-            let published = ConstructedNestedGenericCache.GetOrAdd(cacheKey, instance)
+            let published = ConstructedNestedGenericCache.GetOrAdd(
+                def,
+                enclosingTypeArguments,
+                NestedGenericSeparator,
+                ownTypeArguments,
+                () -> {
+                    let argParts = [ownTypeArguments.Length]string
+                    for var i = 0; i < ownTypeArguments.Length; i++ {
+                        argParts[i] = ownTypeArguments[i].Name
+                    }
+                    let constructedName = "${def.Name}[${string.Join(", ", argParts)}]"
+                    return InterfaceSymbol(def, ownTypeArguments, constructedName, mapClrType, enclosingTypeArguments)
+                }
+            )
             published.EnsureMembersResolved()
             return published
         }
@@ -1000,8 +979,6 @@ class InterfaceSymbol : TypeSymbol {
             ConstructedNestedCache.Clear()
             ConstructedNestedGenericCache.Clear()
         }
-
-        private func BuildArgsKey(typeArguments ImmutableArray[TypeSymbol]) TypeArgsKey -> TypeArgsKey(typeArguments)
 
         private func CreateConstructed(
             definition InterfaceSymbol,

@@ -481,12 +481,13 @@ partial class SemanticModel {
         let builder = ImmutableArray.CreateBuilder[TypeSymbol?](typeArgList.Arguments.Count)
         let function = GetEnclosingSymbol(position, cancellationToken) as FunctionSymbol
         let localTypeParameters = EnclosingLocalFunctionTypeParameters(position)
-        let references = compilation.References ?? ReferenceResolver.Default()
+        let globalScope = compilation.GlobalScope
+        let references = compilation.References ?? globalScope.References ?? ReferenceResolver.Default()
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         for argClause in typeArgList.Arguments {
             builder.Add(
                 Binder.BindSpeculativeTypeClause(
-                    compilation.GlobalScope,
+                    globalScope,
                     references,
                     function,
                     argClause,
@@ -866,6 +867,7 @@ partial class SemanticModel {
             expectedType = nil
             return true
         }
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         var methodTypeArgs = default(ImmutableArray[TypeSymbol?])
         if isGenericMethod && openMethodInfo != nil {
             let genericArity = openMethodInfo.GetGenericArguments().Length

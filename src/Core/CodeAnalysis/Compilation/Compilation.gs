@@ -28,12 +28,25 @@ import GSharp.Core.CodeAnalysis.Lowering.Async
 import System.Globalization
 import System.Runtime.CompilerServices
 
-/// Chained compilation facilities.
-open class Compilation {
+/// Represents a G# compilation over a fixed set of syntax trees and references.
+/// @remarks Concurrency contract (#6273, ADR-0212 §8, ADR-0223 D5): configure compilation options
+/// before the first semantic query. After configuration, read-only queries — (cref:GetDiagnostics),
+/// (cref:GetDeclarationDiagnostics), (cref:GetBodyDiagnostics), (cref:GetTypeByMetadataName),
+/// (cref:GetSemanticModel), (cref:GlobalScope), (cref:BoundProgram), and every read-only query on
+/// its (cref:SemanticModel) instances — are safe for concurrent use from multiple threads. Lazy
+/// binds run single-flight under the build gate. Concurrent (cref:Emit()) calls on one compilation
+/// are not supported.
+///
+/// Ownership and lifetime (#6275): call (cref:Dispose) when finished with a compilation to release
+/// its bound global scope, bound program, diagnostics, and semantic model caches. A caller-supplied
+/// (cref:ReferenceResolver) is borrowed by default and stays usable after (cref:Dispose); pass
+/// `ownsReferences: true` to transfer resolver disposal to the compilation.
+open class Compilation : IDisposable {
     private let semanticModels ConditionalWeakTable[SyntaxTree, SemanticModel] = ConditionalWeakTable[
         SyntaxTree,
         SemanticModel
     ]()
+    private let ownsReferences bool
     private var globalScope BoundGlobalScope?
     private var boundProgram BoundProgram?
     private var diagnosticSuppressions DiagnosticSuppressionMap?
@@ -50,6 +63,7 @@ open class Compilation {
     // Set when ReplaceSyntaxTree re-points this compilation's symbols at a successor's tree.
     // A second re-point would map the wrong declarations, so a retired compilation never reuses.
     private var retired bool
+    private var disposed bool
     internal let FailedCalls ConcurrentDictionary[SyntaxNode, BoundErrorExpression] = ConcurrentDictionary[
         SyntaxNode,
         BoundErrorExpression
@@ -63,19 +77,76 @@ open class Compilation {
     /// Initializes a new instance of the (cref:Compilation) class.
     /// @param syntaxTrees The syntax trees.
     convenience init(syntaxTrees ...SyntaxTree) {
-        init(nil, syntaxTrees)
+        init(nil, ownsReferences: false, syntaxTrees)
     }
 
     /// Initializes a new instance of the (cref:Compilation) class with
-    /// an explicit reference resolver.
+    /// a borrowed (cref:ReferenceResolver).
+    /// @remarks The caller retains ownership of [`references`](paramref): calling (cref:Dispose)
+    /// releases this compilation's caches and leaves [`references`](paramref) open so other
+    /// compilations can share it (#6275).
     /// @param references The reference resolver to use for imported CLR type lookups.
     /// @param syntaxTrees The syntax trees.
-    init(references ReferenceResolver?, syntaxTrees ...SyntaxTree) {
+    convenience init(references ReferenceResolver?, syntaxTrees ...SyntaxTree) {
+        init(references, ownsReferences: false, syntaxTrees)
+    }
+
+    /// Initializes a new instance of the (cref:Compilation) class with an explicit
+    /// (cref:ReferenceResolver) and ownership choice (#6275).
+    /// @remarks When [`ownsReferences`](paramref) is `true`, calling (cref:Dispose) on this
+    /// compilation also disposes [`references`](paramref). Successor compilations created from
+    /// this compilation borrow [`references`](paramref) and never dispose it.
+    /// @param references The reference resolver to use for imported CLR type lookups.
+    /// @param ownsReferences `true` to dispose [`references`](paramref) when this compilation is disposed;
+    /// `false` when the caller owns and shares [`references`](paramref).
+    /// @param syntaxTrees The syntax trees.
+    init(references ReferenceResolver?, ownsReferences bool, syntaxTrees ...SyntaxTree) {
         SyntaxTrees = syntaxTrees.ToImmutableArray()
         References = references
+        this.ownsReferences = ownsReferences
         ImplicitSystemImport = true
         EmbeddedResources = ImmutableArray[(Name string, Data[]uint8, IsPublic bool)].Empty
         debugInformation = CloneDebugInformation(nil)
+    }
+
+    /// Releases compilation-owned caches, bound trees, diagnostics, and semantic models (#6275).
+    /// @remarks Safe to call more than once. Disposes (cref:References) only when this
+    /// compilation was created with `ownsReferences: true`; a borrowed shared resolver stays
+    /// usable for other compilations. Do not call while another thread queries this compilation.
+    func Dispose() {
+        var shouldDisposeReferences = false
+        buildGate.Wait()
+        try {
+            if Volatile.Read(&disposed) {
+                return
+            }
+            Volatile.Write(&disposed, true)
+            Volatile.Write(&this.bindingGeneration, this.bindingGeneration + 1)
+            Volatile.Write[BoundGlobalScope?](&this.globalScope, nil)
+            Volatile.Write[BoundProgram?](&this.boundProgram, nil)
+            ReusedGlobalScope = nil
+            DirtyBodyTrees = nil
+            Volatile.Write[DiagnosticSuppressionMap?](&this.diagnosticSuppressions, nil)
+            Volatile.Write[DiagnosticList?](&this.declarationDiagnostics, nil)
+            Volatile.Write[DiagnosticList?](&this.bodyDiagnostics, nil)
+            Volatile.Write[DiagnosticList?](&this.allDiagnostics, nil)
+            Interlocked.Exchange(&conditionalCompilation, nil)
+            FailedCalls.Clear()
+            semanticModels.Clear()
+            bodyCache = nil
+            shouldDisposeReferences = ownsReferences
+        } finally {
+            buildGate.Release()
+        }
+        if shouldDisposeReferences {
+            References?.Dispose()
+        }
+    }
+
+    private func ThrowIfDisposed() {
+        if Volatile.Read(&disposed) {
+            throw ObjectDisposedException("Compilation")
+        }
     }
 
     /// Gets the syntax trees.
@@ -350,10 +421,13 @@ open class Compilation {
     /// (cref:ApplySourceSuppressions) filters the compiler's own.
     prop DiagnosticSuppressions DiagnosticSuppressionMap {
         get {
-            if diagnosticSuppressions == nil {
-                Interlocked.CompareExchange(&diagnosticSuppressions, DiagnosticSuppressionMap.Build(SyntaxTrees), nil)
+            ThrowIfDisposed()
+            let existing = Volatile.Read(&diagnosticSuppressions)
+            if existing != nil {
+                return existing
             }
-            return diagnosticSuppressions!!
+            let created = DiagnosticSuppressionMap.Build(SyntaxTrees)
+            return Interlocked.CompareExchange(&diagnosticSuppressions, created, nil) ?? created
         }
     }
 
@@ -381,6 +455,7 @@ open class Compilation {
     /// @param cancellationToken Cancels this caller's wait for a build in flight. It never cancels the build,
     /// which runs under (cref:WorkBudget)'s token (ADR-0212 §8).
     internal func GetGlobalScope(cancellationToken CancellationToken) BoundGlobalScope {
+        ThrowIfDisposed()
         let published = Volatile.Read[BoundGlobalScope?](&this.globalScope)
         if published != nil {
             return published
@@ -416,6 +491,7 @@ open class Compilation {
     /// @param cancellationToken Cancels this caller's wait for a build in flight, never the build itself.
     internal func GetBoundProgram(cancellationToken CancellationToken) BoundProgram {
         while true {
+            ThrowIfDisposed()
             let published = Volatile.Read[BoundProgram?](&this.boundProgram)
             if published != nil {
                 return published
@@ -534,6 +610,7 @@ open class Compilation {
     // Must run while the build gate is held. A build needs a live lifetime token and a compilation
     // that no successor re-pointed: both cases throw (ADR-0212 §8, Q7).
     private func ThrowIfCannotBuild_Locked() {
+        ThrowIfDisposed()
         WorkBudget.CancellationToken.ThrowIfCancellationRequested()
         if retired {
             throw OperationCanceledException("A successor compilation retired this compilation.")
@@ -563,7 +640,7 @@ open class Compilation {
     /// cannot build: a successor retired it or its lifetime token is cancelled (ADR-0227 D4).
     internal func TryEnterBuildGate(cancellationToken CancellationToken) bool {
         buildGate.Wait(cancellationToken)
-        if retired || WorkBudget.CancellationToken.IsCancellationRequested {
+        if Volatile.Read(&disposed) || retired || WorkBudget.CancellationToken.IsCancellationRequested {
             buildGate.Release()
             return false
         }
@@ -597,6 +674,7 @@ open class Compilation {
         Diagnostic
     ] {
         while true {
+            ThrowIfDisposed()
             let published = Volatile.Read[DiagnosticList?](&this.declarationDiagnostics)
             if published != nil {
                 return published.Items
@@ -632,6 +710,7 @@ open class Compilation {
         Diagnostic
     ] {
         while true {
+            ThrowIfDisposed()
             let published = Volatile.Read[DiagnosticList?](&this.bodyDiagnostics)
             if published != nil {
                 return published.Items
@@ -666,6 +745,7 @@ open class Compilation {
     /// @returns The diagnostics, or an empty array.
     func GetDiagnostics(cancellationToken CancellationToken = default(CancellationToken)) ImmutableArray[Diagnostic] {
         while true {
+            ThrowIfDisposed()
             let published = Volatile.Read[DiagnosticList?](&this.allDiagnostics)
             if published != nil {
                 return published.Items
@@ -770,6 +850,7 @@ open class Compilation {
     /// @param newTree The tree that replaces it.
     /// @returns The successor compilation.
     func ReplaceSyntaxTree(oldTree SyntaxTree, newTree SyntaxTree) Compilation {
+        ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(oldTree, paramName: "oldTree")
         ArgumentNullException.ThrowIfNull(newTree, paramName: "newTree")
         let index = SyntaxTrees.IndexOf(oldTree)
@@ -822,6 +903,7 @@ open class Compilation {
     /// @param trees The trees to add. None may already be part of this compilation.
     /// @returns The successor compilation.
     func AddSyntaxTrees(trees ...SyntaxTree) Compilation {
+        ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(trees, paramName: "trees")
         var next = SyntaxTrees
         for tree in trees {
@@ -840,6 +922,7 @@ open class Compilation {
     /// @param trees The trees to remove. All must be part of this compilation.
     /// @returns The successor compilation.
     func RemoveSyntaxTrees(trees ...SyntaxTree) Compilation {
+        ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(trees, paramName: "trees")
         var next = SyntaxTrees
         for tree in trees {
@@ -862,6 +945,7 @@ open class Compilation {
     /// @param newTree The tree that replaces it.
     /// @returns The snapshot compilation.
     func WithReplacedSyntaxTree(oldTree SyntaxTree, newTree SyntaxTree) Compilation {
+        ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(oldTree, paramName: "oldTree")
         ArgumentNullException.ThrowIfNull(newTree, paramName: "newTree")
         let index = SyntaxTrees.IndexOf(oldTree)
@@ -880,6 +964,7 @@ open class Compilation {
     /// @param newTrees The replacements, one for each old tree.
     /// @returns The snapshot compilation.
     func WithReplacedSyntaxTrees(oldTrees ImmutableArray[SyntaxTree], newTrees ImmutableArray[SyntaxTree]) Compilation {
+        ThrowIfDisposed()
         if oldTrees.IsDefault || newTrees.IsDefault || oldTrees.Length != newTrees.Length {
             throw ArgumentException("Give one new tree for each old tree.", "newTrees")
         }
@@ -978,6 +1063,7 @@ open class Compilation {
         previous PrefixBindResult?,
         cancellationToken CancellationToken = default(CancellationToken)
     ) PrefixBindResult {
+        ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(tree, paramName: "tree")
         ArgumentNullException.ThrowIfNull(options, paramName: "options")
         let index = SyntaxTrees.IndexOf(tree)
@@ -1207,6 +1293,7 @@ open class Compilation {
     /// @param syntaxTree A tree belonging to this compilation.
     /// @returns The semantic model for the tree.
     func GetSemanticModel(syntaxTree SyntaxTree) SemanticModel {
+        ThrowIfDisposed()
         if !SyntaxTrees.Contains(syntaxTree) {
             throw ArgumentException("The syntax tree is not part of this compilation.", "syntaxTree")
         }
@@ -1216,6 +1303,7 @@ open class Compilation {
     /// Emits a tree for this program to the specified writer.
     /// @param writer The writer.
     func EmitTree(writer TextWriter) {
+        ThrowIfDisposed()
         let program = BoundProgram
         if program.Statement.Statements.Any() {
             BoundNodePrinter.WriteTo(program.Statement, writer)
@@ -1235,6 +1323,7 @@ open class Compilation {
     /// current working directory.
     /// @returns An emit result.
     func Emit() EmitResult {
+        ThrowIfDisposed()
         // ADR-0186: see the stream-based overload.
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         let (lowered, program, diagnostics) = PrepareForEmit()
@@ -1336,6 +1425,7 @@ open class Compilation {
         assemblyVersion string? = nil,
         targetFrameworkMoniker string? = nil
     ) EmitResult {
+        ThrowIfDisposed()
         let effectiveAssemblyName = assemblyName ?? AssemblyName
         AssemblyName = effectiveAssemblyName
         // ADR-0186: emit re-reads declaration nullability through
@@ -1613,6 +1703,15 @@ open class Compilation {
     }
 
     shared {
+        /// Clears process-wide symbol, metadata, reflection, and reference-index caches (#6275).
+        /// @remarks Most hosts do not need this method because weak symbol and reflection caches
+        /// reclaim entries automatically when compilations and resolvers are dropped. Call it only
+        /// when no compilation or (cref:SemanticModel) is actively running to reclaim bounded
+        /// process-wide reference byte and index caches.
+        func ClearProcessCaches() {
+            ReferenceResolver.ClearAllProcessCaches()
+        }
+
         /// Creates a GS9998 diagnostic for an unexpected compiler exception.
         /// @param ex The exception that escaped the compiler pipeline.
         /// @returns A diagnostic anchored at an (cref:EmitDiagnosticException) source

@@ -15,6 +15,7 @@ import System.IO
 import System.Linq
 import System.Linq.Expressions
 import System.Reflection
+import System.Threading
 
 /// Represents a syntax node in the language.
 abstract class SyntaxNode {
@@ -59,8 +60,9 @@ abstract class SyntaxNode {
             // through this property, so the computed span is cached after the first access
             // (issue #1675). The few parser-time mutations of child-bearing properties clear the
             // cache through InvalidateCachedSpan().
-            if cachedSpan != nil {
-                return cachedSpan!!.Value
+            let box = Volatile.Read(&cachedSpan)
+            if box != nil {
+                return box.Value
             }
             return ComputeSpan(0)
         }
@@ -238,16 +240,19 @@ abstract class SyntaxNode {
     /// builds the sorted array instead (cref:CachedChildren).
     /// @returns `true` when (cref:ChildCount) and (cref:GetChild) read the properties.
     internal func InPlaceOrdered() bool {
-        let state = childOrder
+        let state = Volatile.Read(&childOrder)
         if state != 0 {
             return state == 1
         }
         let ordered = PropertyOrderIsSourceOrder()
-        childOrder = if ordered {
-            1
-        } else {
-            2
-        }
+        Volatile.Write(
+            &childOrder,
+            if ordered {
+                1
+            } else {
+                2
+            }
+        )
         if !ordered {
             // Only the rare inversion is counted: a count for every node would cost more than the check.
             CompilationMeasurements.Count("syntax.child-order-inversions")
@@ -266,13 +271,13 @@ abstract class SyntaxNode {
     /// (cref:InvalidateCachedSpan) when it assigns a child-bearing property after construction.
     /// @returns The children.
     internal func CachedChildren() ImmutableArray[SyntaxNode] {
-        let box = childrenBox
+        let box = Volatile.Read(&childrenBox)
         if box != nil {
             return box.Items
         }
         let built = BuildChildren()
         CompilationMeasurements.Count("syntax.child-projections")
-        childrenBox = ChildrenBox(built)
+        Volatile.Write(&childrenBox, ChildrenBox(built))
         return built
     }
 
@@ -464,12 +469,12 @@ abstract class SyntaxNode {
         } else {
             TextSpan(0, 0)
         }
-        cachedSpan = SpanBox(computed)
-        if !unsorted.IsDefault && childrenBox == nil {
+        Volatile.Write(&cachedSpan, SpanBox(computed))
+        if !unsorted.IsDefault && Volatile.Read(&childrenBox) == nil {
             // The spans of all children are known now, so the sort does not recurse. Publishing
             // the sorted children saves building them again on the first child lookup.
             CompilationMeasurements.Count("syntax.child-projections")
-            childrenBox = ChildrenBox(SortBySourcePosition(unsorted))
+            Volatile.Write(&childrenBox, ChildrenBox(SortBySourcePosition(unsorted)))
         }
         return computed
     }

@@ -19,10 +19,16 @@ import System.Runtime.CompilerServices
 import System.Threading
 
 /// Per-tree semantic queries over a bound compilation: syntax → symbol,
-/// syntax → bound node, and syntax → type resolution (ADR-0169). Obtained via
-/// (cref:Compilation.Compilation.GetSemanticModel(SyntaxTree)); the
-/// underlying (cref:Binding.BoundProgram) is the compilation's cached
-/// instance, so constructing a model never re-binds.
+/// syntax → bound node, and syntax → type resolution (ADR-0169).
+/// @remarks Obtain a model from (cref:Compilation.Compilation.GetSemanticModel(SyntaxTree)).
+/// The model shares the compilation's cached (cref:Binding.BoundProgram), so constructing a model
+/// does not re-bind.
+///
+/// Concurrency contract (#6273): read-only queries on one (cref:SemanticModel) and across
+/// multiple models of the same (cref:Compilation.Compilation) are safe for concurrent use from
+/// multiple threads. First-use index construction is single-flight under the compilation build
+/// gate; after publication, queries read immutable snapshots and thread-safe caches. Do not call
+/// (cref:Compilation.Compilation.Dispose) or mutate compilation options while queries run.
 partial class SemanticModel {
     private let compilation Compilation
     private let syntaxTree SyntaxTree

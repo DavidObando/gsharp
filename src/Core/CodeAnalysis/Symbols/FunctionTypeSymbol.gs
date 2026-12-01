@@ -152,10 +152,7 @@ class FunctionTypeSymbol : TypeSymbol {
             return false
         }
 
-        private let Cache ConcurrentDictionary[string, FunctionTypeSymbol] = ConcurrentDictionary[
-            string,
-            FunctionTypeSymbol
-        ]()
+        private let Cache WeakTypeInternTable[FunctionTypeSymbol] = WeakTypeInternTable[FunctionTypeSymbol]()
         private let TypeParameterIds ConditionalWeakTable[TypeParameterSymbol, object] = ConditionalWeakTable[
             TypeParameterSymbol,
             object
@@ -256,28 +253,45 @@ class FunctionTypeSymbol : TypeSymbol {
             // open delegate type is shared only when its type parameters are the
             // same symbol instances, while concrete delegate types (keyed by their
             // stable type names) stay shared across the whole program.
-            let keyBuilder = StringBuilder()
-            keyBuilder.Append('(')
-            for var i = 0; i < parameterTypes.Length; i++ {
-                if i > 0 {
-                    keyBuilder.Append(',')
+            let effectiveReturn = returnType ?? TypeSymbol.Void
+            var needsSuffix = hasVariadicFlags || WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(
+                effectiveReturn
+            )
+            if !needsSuffix {
+                for var i = 0; i < parameterTypes.Length; i++ {
+                    if WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(parameterTypes[i]) {
+                        needsSuffix = true
+                        break
+                    }
                 }
-                if (hasVariadicFlags && isVariadic[i]) {
-                    keyBuilder.Append("...")
-                }
-                AppendIdentityKey(keyBuilder, parameterTypes[i])
             }
-            keyBuilder.Append(")->")
-            AppendIdentityKey(keyBuilder, returnType ?? TypeSymbol.Void)
-            let cacheKey = keyBuilder.ToString()
+            var suffix string? = nil
+            if needsSuffix {
+                let keyBuilder = StringBuilder()
+                keyBuilder.Append('(')
+                for var i = 0; i < parameterTypes.Length; i++ {
+                    if i > 0 {
+                        keyBuilder.Append(',')
+                    }
+                    if (hasVariadicFlags && isVariadic[i]) {
+                        keyBuilder.Append("...")
+                    }
+                    AppendIdentityKey(keyBuilder, parameterTypes[i])
+                }
+                keyBuilder.Append(")->")
+                AppendIdentityKey(keyBuilder, effectiveReturn)
+                suffix = keyBuilder.ToString()
+            }
             let normalizedFlags = if hasVariadicFlags {
                 isVariadic
             } else {
                 ImmutableArray[bool].Empty
             }
-            return Cache.GetOrAdd(
-                cacheKey,
-                (_ string) -> FunctionTypeSymbol(name, parameterTypes, normalizedFlags, returnType ?? TypeSymbol.Void)
+            return Cache.GetOrAddWithSuffix(
+                effectiveReturn,
+                parameterTypes,
+                suffix,
+                () -> FunctionTypeSymbol(name, parameterTypes, normalizedFlags, effectiveReturn)
             )
         }
 

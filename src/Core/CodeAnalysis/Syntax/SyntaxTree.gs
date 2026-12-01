@@ -69,13 +69,12 @@ open class SyntaxTree {
     /// @param node A node belonging to this tree.
     /// @returns The parent node, or null for the root.
     func GetParent(node SyntaxNode) SyntaxNode? {
-        var index Dictionary[SyntaxNode, SyntaxNode]? = parents
+        var index = Volatile.Read(&parents)
         if index == nil {
-            index = BuildParentIndex()
-            Interlocked.CompareExchange(&parents, index, nil)
-            index = parents
+            let built = BuildParentIndex()
+            index = Interlocked.CompareExchange(&parents, built, nil) ?? built
         }
-        return if index!!.TryGetValue(node, out var parent) {
+        return if index.TryGetValue(node, out var parent) {
             parent
         } else {
             default(SyntaxNode?)
@@ -87,10 +86,12 @@ open class SyntaxTree {
     /// @param node The declaration syntax node.
     /// @returns The joined documentation block text, or `null`.
     internal func GetDocumentation(node SyntaxNode) string? {
-        if documentationTable == nil {
-            documentationTable = DocumentationAttacher.Attach(this)
+        var table = Volatile.Read(&documentationTable)
+        if table == nil {
+            let built = DocumentationAttacher.Attach(this)
+            table = Interlocked.CompareExchange(&documentationTable, built, nil) ?? built
         }
-        return if documentationTable!!.TryGetValue(node, out var doc) {
+        return if table.TryGetValue(node, out var doc) {
             doc
         } else {
             default(string?)

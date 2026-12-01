@@ -5,7 +5,8 @@
 package GSharp.Core.CodeAnalysis.Symbols
 
 import System
-import System.Collections.Concurrent
+import System.Runtime.CompilerServices
+import System.Threading
 
 /// Phase 3.C.1 / ADR-0001: wraps an underlying (cref:TypeSymbol) to
 /// indicate that values of this type may be the absence-of-value (nil).
@@ -23,10 +24,12 @@ class NullableTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private let Cache ConcurrentDictionary[TypeSymbol, NullableTypeSymbol] = ConcurrentDictionary[
+        private var cache ConditionalWeakTable[TypeSymbol, NullableTypeSymbol] = ConditionalWeakTable[
             TypeSymbol,
             NullableTypeSymbol
         ]()
+        private let CreateCallback ConditionalWeakTable[TypeSymbol, NullableTypeSymbol].CreateValueCallback =
+        (t TypeSymbol) -> NullableTypeSymbol(t)
 
         /// Returns the cached (cref:NullableTypeSymbol) wrapping the given underlying type.
         /// @param underlyingType The non-nullable underlying type.
@@ -53,7 +56,7 @@ class NullableTypeSymbol : TypeSymbol {
             if underlyingType is PlatformTypeSymbol platform {
                 underlyingType = platform.UnderlyingType
             }
-            return Cache.GetOrAdd(underlyingType, (t TypeSymbol) -> NullableTypeSymbol(t))
+            return Volatile.Read(&cache).GetValue(underlyingType, CreateCallback)
         }
 
         /// Issue #530: returns the effective CLR (cref:Type) to use when
@@ -72,7 +75,7 @@ class NullableTypeSymbol : TypeSymbol {
         /// (cref:ReferenceResolver.Dispose) to release stale
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Cache.Clear()
+        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, NullableTypeSymbol]())
 
         /// Issue #1212: a nullable array/slice must render with the `?` bound to
         /// the array itself (`[]?T` / `[N]?T`) so its display name is distinct

@@ -6,10 +6,10 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import GSharp.Core.CodeAnalysis.Syntax
 import System
-import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
+import System.Threading
 import SystemObject = System.Object
 
 /// Represents a user-declared named delegate type (ADR-0059 / issue #255).
@@ -104,7 +104,7 @@ class DelegateTypeSymbol : TypeSymbol {
     internal func RepointDeclaration(declaration DelegateDeclarationSyntax) {
         declarationSyntax = declaration
         ParameterSymbol.RepointDeclarations(parameters, declaration.Parameters)
-        signatureVersion++
+        Interlocked.Increment(&signatureVersion)
     }
 
     /// ```xmldoc
@@ -169,27 +169,29 @@ class DelegateTypeSymbol : TypeSymbol {
     prop EquivalentFunctionType FunctionTypeSymbol {
         get {
             EnsureSignature()
-            if equivalentFunctionType == nil {
-                let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](Parameters.Length)
-                let variadicBuilder = ImmutableArray.CreateBuilder[bool](Parameters.Length)
-                var anyVariadic = false
-                for p in Parameters {
-                    paramTypes.Add(p.Type)
-                    variadicBuilder.Add(p.IsVariadic)
-                    anyVariadic |= p.IsVariadic
-                }
-                // ADR-0102 follow-up / issue #818: a named delegate with a
-                // trailing variadic parameter materialises a variadic
-                // FunctionTypeSymbol so callers that take a `(T, ...U) -> R`
-                // typed value and a named delegate value share identity.
-                let variadicFlags = if anyVariadic {
-                    variadicBuilder.MoveToImmutable()
-                } else {
-                    default(ImmutableArray[bool])
-                }
-                equivalentFunctionType = FunctionTypeSymbol.Get(paramTypes.MoveToImmutable(), variadicFlags, ReturnType)
+            let cached = Volatile.Read(&equivalentFunctionType)
+            if cached != nil {
+                return cached
             }
-            return equivalentFunctionType!!
+            let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](Parameters.Length)
+            let variadicBuilder = ImmutableArray.CreateBuilder[bool](Parameters.Length)
+            var anyVariadic = false
+            for p in Parameters {
+                paramTypes.Add(p.Type)
+                variadicBuilder.Add(p.IsVariadic)
+                anyVariadic |= p.IsVariadic
+            }
+            // ADR-0102 follow-up / issue #818: a named delegate with a
+            // trailing variadic parameter materialises a variadic
+            // FunctionTypeSymbol so callers that take a `(T, ...U) -> R`
+            // typed value and a named delegate value share identity.
+            let variadicFlags = if anyVariadic {
+                variadicBuilder.MoveToImmutable()
+            } else {
+                default(ImmutableArray[bool])
+            }
+            let created = FunctionTypeSymbol.Get(paramTypes.MoveToImmutable(), variadicFlags, ReturnType)
+            return Interlocked.CompareExchange(&equivalentFunctionType, created, nil) ?? created
         }
     }
 
@@ -216,23 +218,28 @@ class DelegateTypeSymbol : TypeSymbol {
             parameters
         }
         this.returnType = returnType ?? TypeSymbol.Void
-        signatureVersion++
-        equivalentFunctionType = nil
+        Interlocked.Increment(&signatureVersion)
+        Volatile.Write(&equivalentFunctionType, default(FunctionTypeSymbol?))
     }
 
     private func EnsureSignature() {
         if Definition is not{} definition {
             return
         }
+        let targetVersion = Volatile.Read(&definition.signatureVersion)
+        if Volatile.Read(&signatureVersion) == targetVersion {
+            return
+        }
         lock signatureLock {
-            if signatureVersion == definition.signatureVersion {
+            let currentVersion = Volatile.Read(&definition.signatureVersion)
+            if signatureVersion == currentVersion {
                 return
             }
             // Declaration shells may be constructed before SetSignature runs.
             // Reproject those instances when the definition's signature changes.
             ProjectSignature(definition)
-            signatureVersion = definition.signatureVersion
-            equivalentFunctionType = nil
+            Volatile.Write(&equivalentFunctionType, default(FunctionTypeSymbol?))
+            Volatile.Write(&signatureVersion, currentVersion)
         }
     }
 
@@ -255,10 +262,7 @@ class DelegateTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private let ConstructedCache ConcurrentDictionary[
-            (Definition DelegateTypeSymbol, ArgsKey TypeArgsKey),
-            DelegateTypeSymbol
-        ] = ConcurrentDictionary[(Definition DelegateTypeSymbol, ArgsKey TypeArgsKey), DelegateTypeSymbol]()
+        private let ConstructedCache WeakTypeInternTable[DelegateTypeSymbol] = WeakTypeInternTable[DelegateTypeSymbol]()
 
         /// Constructs a closed instance of a generic delegate definition with the
         /// supplied type arguments (issue #1503). The delegate's parameter and
@@ -278,10 +282,10 @@ class DelegateTypeSymbol : TypeSymbol {
             if definition == nil || !definition.IsGenericDefinition {
                 return definition
             }
-            let key = BuildArgsKey(typeArguments)
             return ConstructedCache.GetOrAdd(
-                (definition, key),
-                (_(Definition DelegateTypeSymbol, ArgsKey TypeArgsKey)) -> CreateConstructed(definition, typeArguments)
+                definition,
+                typeArguments,
+                () -> CreateConstructed(definition, typeArguments)
             )
         }
 
@@ -291,8 +295,6 @@ class DelegateTypeSymbol : TypeSymbol {
         /// a disposed metadata load context that would otherwise pin the
         /// context's memory indefinitely.
         internal func ClearCache() -> ConstructedCache.Clear()
-
-        private func BuildArgsKey(typeArguments ImmutableArray[TypeSymbol]) TypeArgsKey -> TypeArgsKey(typeArguments)
 
         private func CreateConstructed(
             definition DelegateTypeSymbol,

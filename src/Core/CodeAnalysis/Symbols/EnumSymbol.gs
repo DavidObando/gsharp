@@ -157,10 +157,7 @@ class EnumSymbol : TypeSymbol {
     }
 
     shared {
-        private let ConstructedNestedCache ConcurrentDictionary[
-            (Definition EnumSymbol, EnclosingArgs TypeArgsKey),
-            EnumSymbol
-        ] = ConcurrentDictionary[(Definition EnumSymbol, EnclosingArgs TypeArgsKey), EnumSymbol]()
+        private let ConstructedNestedCache WeakTypeInternTable[EnumSymbol] = WeakTypeInternTable[EnumSymbol]()
 
         /// Constructs a nested enum reference over its enclosing type arguments.
         /// @param nestedDefinition The open nested enum declaration.
@@ -175,13 +172,10 @@ class EnumSymbol : TypeSymbol {
                 return nestedDefinition
             }
             let def = nestedDefinition.Definition ?? nestedDefinition
-            let key = TypeArgsKey(enclosingTypeArguments)
             return ConstructedNestedCache.GetOrAdd(
-                (def, key),
-                (_(Definition EnumSymbol, EnclosingArgs TypeArgsKey)) -> CreateConstructedNested(
-                    def,
-                    enclosingTypeArguments
-                )
+                def,
+                enclosingTypeArguments,
+                () -> CreateConstructedNested(def, enclosingTypeArguments)
             )
         }
 
