@@ -6273,6 +6273,180 @@ public sealed class TransitiveOverrideFormalImpl : ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_ReadsForeachVariablesFromTheirSequence() {
+        AssertEnvelopeRejected("ForeachDefaultElementImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ForeachDefaultElementImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        foreach (var task in new Task<int>[1]) return task;
+        return Task.FromResult(1);
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ForeachFilledElementClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        foreach (var task in new Task<int>[] { Task.FromResult(1) }) return task;
+        return Task.FromResult(2);
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_ChecksCollectionExpressionConstruction() {
+        AssertEnvelopeRejected("CustomCollectionConstructionImpl", `
+#nullable disable
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+class Bag : List<Task<int>> { public Bag() { Add(null); } }
+public sealed class CustomCollectionConstructionImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. (Bag)[]];
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class FrameworkCollectionConstructionClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. (List<Task<int>>)[Task.FromResult(1)]];
+        return tasks[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_TracesMemorySpanViewsToTheirReceiver() {
+        AssertEnvelopeRejected("MemorySpanDefaultImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class MemorySpanDefaultImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new Memory<Task<int>>(new Task<int>[1]).Span];
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class MemorySpanFilledClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new Memory<Task<int>>(new Task<int>[] { Task.FromResult(1) }).Span];
+        return tasks[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_ChecksFinallyExposureFromExceptionalTryStates() {
+        AssertEnvelopeRejected("FinallyAfterThrowingTryImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class FinallyAfterThrowingTryImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    static void FailIf(bool fail) { if (fail) throw new System.Exception(); }
+    public FinallyAfterThrowingTryImpl(bool fail)
+    {
+        try
+        {
+            FailIf(fail);
+            _current = Task.FromResult(1);
+        }
+        finally
+        {
+            System.Console.WriteLine(Read() == null);
+        }
+    }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class FinallyAfterAssignedTryClean : ITaskInt
+{
+    readonly Task<int> _current;
+    static void FailIf(bool fail) { if (fail) throw new System.Exception(); }
+    public FinallyAfterAssignedTryClean(bool fail)
+    {
+        _current = Task.FromResult(1);
+        try { FailIf(fail); }
+        finally { System.Console.WriteLine(Read() == null); }
+    }
+    public Task<int> Read() => _current;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_RefinesMemberNullTestsInsideFinally() {
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class FinallyCoalesceAssignClean : ITaskInt
+{
+    readonly Task<int> _current;
+    public FinallyCoalesceAssignClean()
+    {
+        try { }
+        finally { _current ??= Task.FromResult(1); }
+    }
+    public Task<int> Read() => _current;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_AllowsExplicitObjectBaseInitializers() {
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class ExplicitObjectBase { public ExplicitObjectBase() : base() { } }
+public sealed class ExplicitObjectBaseClean : ExplicitObjectBase, ITaskInt
+{
+    readonly Task<int> _current;
+    public ExplicitObjectBaseClean() { _current = Task.FromResult(1); }
+    public Task<int> Read() => _current;
+}
+`)
+    }
+
+    @Fact
     async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
         let compiler = LiteralConstructionRuntimeParity.FindCompiler()
         let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))

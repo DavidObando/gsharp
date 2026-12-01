@@ -6038,6 +6038,12 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
                 case collection is ICollectionExpressionOperation {
+                    // A custom constructor, `Add` method, or collection builder can add elements.
+                    if collection.Type is not IArrayTypeSymbol &&
+                        collection.ConstructMethod != nil &&
+                        !this.IsTrustedFrameworkMember(collection.ConstructMethod) {
+                        return this.SequenceElementMayBeNull(collection.Type, declaredContract: false)
+                    }
                     for element in collection.Elements {
                         if element is ISpreadOperation spread {
                             if this.SpreadOperandHasNullableElement(spread.Operand, model, state) {
@@ -6262,6 +6268,17 @@ partial class CSharpToGSharpTranslator {
                 case creation is IObjectCreationOperation {
                     return this.ObjectCreationHasNullableElement(creation, model, state)
                 }
+                case viewProp is IPropertyReferenceOperation when
+                viewProp.Property.Name == "Span" && this.IsTrustedFrameworkMember(viewProp.Property) &&
+                    this.EffectTypeName(viewProp.Property.ContainingType) is (
+                    "System.Memory`1" or "System.ReadOnlyMemory`1"
+                ) {
+                    return viewProp.Instance == nil || this.SpreadOperandHasNullableElement(
+                        viewProp.Instance,
+                        model,
+                        state
+                    )
+                }
             }
             if current.Type is IArrayTypeSymbol {
                 return this.ArrayReferenceHasNullableElement(current, model, state)
@@ -6284,10 +6301,7 @@ partial class CSharpToGSharpTranslator {
             model SemanticModel,
             state EnvelopeQueryState?
         ) bool {
-            let IsTrustedFrameworkMethod = (method IMethodSymbol?) -> method != nil &&
-                method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-                this.IsTrustedFrameworkAssembly(method.ContainingAssembly)
-            if !IsTrustedFrameworkMethod(creation.Constructor) {
+            if !this.IsTrustedFrameworkMember(creation.Constructor) {
                 return this.SequenceElementMayBeNull(creation.Type, declaredContract: false)
             }
             // An argument of the element type is one element; a sequence argument supplies elements.
@@ -6309,7 +6323,7 @@ partial class CSharpToGSharpTranslator {
             if creation.Initializer is {} objInit {
                 for initOp in objInit.Initializers {
                     if initOp is IInvocationOperation addOp {
-                        if !IsTrustedFrameworkMethod(addOp.TargetMethod) {
+                        if !this.IsTrustedFrameworkMember(addOp.TargetMethod) {
                             return this.SequenceElementMayBeNull(creation.Type, declaredContract: false)
                         }
                         for addArgument in addOp.Arguments {
@@ -6838,6 +6852,26 @@ partial class CSharpToGSharpTranslator {
                             )
                         ) {
                             return true
+                        }
+                    }
+                    // A foreach variable holds the elements of its sequence (#5964).
+                    if canonical is ILocalSymbol loopLocal {
+                        for reference in loopLocal.DeclaringSyntaxReferences {
+                            let declaration = reference.GetSyntax()
+                            if declaration is ForEachStatementSyntax loop {
+                                using let loopModel = this.context.UseSemanticModelForSymbol(loop.SyntaxTree, loopLocal)
+                                return loopModel == nil || this.SpreadOperandHasNullableElement(
+                                    this.context.SemanticModel.GetOperation(loop.Expression),
+                                    this.context.SemanticModel,
+                                    innerState
+                                )
+                            }
+                            if declaration.Ancestors().Any(
+                                (a SyntaxNode) -> a is ForEachVariableStatementSyntax deconstructLoop &&
+                                    deconstructLoop.Variable.Span.Contains(declaration.Span)
+                            ) {
+                                return this.TypeMayBeDefaultNull(loopLocal.Type)
+                            }
                         }
                     }
                     let scope_ = this.GetNullabilityScope(canonical)
@@ -7891,6 +7925,10 @@ partial class CSharpToGSharpTranslator {
                 }
             }
         }
+
+        private func IsTrustedFrameworkMember(member ISymbol?) bool -> member != nil &&
+            member.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+            this.IsTrustedFrameworkAssembly(member.ContainingAssembly)
 
         // Framework identity uses the canonical trusted effect image model, not assembly names (#5964).
         private func IsTrustedFrameworkAssembly(assembly IAssemblySymbol?) bool -> assembly != nil &&
@@ -9004,13 +9042,39 @@ partial class CSharpToGSharpTranslator {
                 return assigned
             }
 
+            // A null test of the member proves it on the branch where the test fails. Every pass,
+            // including finally regions, uses this one edge transfer (#5964).
+            let RefineBranch = (block BasicBlock, outVal bool, conditional bool) -> {
+                if block.BranchValue == nil {
+                    return outVal
+                }
+                let testsNull = BranchTestsOwnMemberNull(block.BranchValue)
+                let testsNotNull = !testsNull && BranchTestsOwnMemberNotNull(block.BranchValue)
+                let takenWhenTrue = (block.ConditionKind == ControlFlowConditionKind.WhenTrue) == conditional
+                return outVal ||
+                    (
+                    block.ConditionKind != ControlFlowConditionKind.None &&
+                        ((testsNull && !takenWhenTrue) || (testsNotNull && takenWhenTrue))
+                )
+            }
+            let BranchState = (block BasicBlock, inVal bool, branch ControlFlowBranch) -> RefineBranch(
+                block,
+                TransferBlock(block, inVal),
+                object.ReferenceEquals(branch, block.ConditionalSuccessor)
+            )
             let PropagateBranch = (branch ControlFlowBranch?, outVal bool) -> {
                 if branch == nil || branch.Destination == nil || branch.Semantics == ControlFlowBranchSemantics.Throw {
                     return false
                 }
                 var transferred = outVal
                 for finallyRegion in branch.FinallyRegions {
-                    transferred = this.TransferEnvelopeFinallyRegion(graph, finallyRegion, transferred, TransferBlock)
+                    transferred = this.TransferEnvelopeFinallyRegion(
+                        graph,
+                        finallyRegion,
+                        transferred,
+                        TransferBlock,
+                        BranchState
+                    )
                 }
                 let dest = branch.Destination!!.Ordinal
                 var changed = false
@@ -9034,23 +9098,8 @@ partial class CSharpToGSharpTranslator {
                     }
                     let block = graph.Blocks[ord]
                     let outVal = TransferBlock(block, inNonNull[ord])
-                    var fallThroughVal = outVal
-                    var conditionalVal = outVal
-                    if block.BranchValue != nil {
-                        if block.ConditionKind == ControlFlowConditionKind.WhenTrue {
-                            if BranchTestsOwnMemberNull(block.BranchValue) {
-                                fallThroughVal = true
-                            } else if BranchTestsOwnMemberNotNull(block.BranchValue) {
-                                conditionalVal = true
-                            }
-                        } else if block.ConditionKind == ControlFlowConditionKind.WhenFalse {
-                            if BranchTestsOwnMemberNull(block.BranchValue) {
-                                conditionalVal = true
-                            } else if BranchTestsOwnMemberNotNull(block.BranchValue) {
-                                fallThroughVal = true
-                            }
-                        }
-                    }
+                    let fallThroughVal = RefineBranch(block, outVal, false)
+                    let conditionalVal = RefineBranch(block, outVal, true)
                     if PropagateBranch(block.FallThroughSuccessor, fallThroughVal) {
                         changed = true
                     }
@@ -9089,6 +9138,20 @@ partial class CSharpToGSharpTranslator {
             }
             var exposedBeforeInit = false
             let visiting = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
+            let TryRegionMustState = (finallyRegion ControlFlowRegion) -> {
+                let enclosing = finallyRegion.EnclosingRegion
+                if enclosing == nil || enclosing.NestedRegions.IsEmpty {
+                    return false
+                }
+                let tryRegion = enclosing.NestedRegions[0]
+                var must = true
+                for var tryOrd = tryRegion.FirstBlockOrdinal; tryOrd <= tryRegion.LastBlockOrdinal; tryOrd++ {
+                    if reachable[tryOrd] {
+                        must = must && inNonNull[tryOrd]
+                    }
+                }
+                return must
+            }
             let CheckBlockExposure = (blk BasicBlock, startAssigned bool) -> {
                 if exposedBeforeInit {
                     return
@@ -9126,52 +9189,32 @@ partial class CSharpToGSharpTranslator {
                 if exposedBeforeInit {
                     return false
                 }
-                let outVal = TransferBlock(block, inNonNull[ord])
-                var fallThroughVal = outVal
-                var conditionalVal = outVal
-                if block.BranchValue != nil {
-                    if block.ConditionKind == ControlFlowConditionKind.WhenTrue {
-                        if BranchTestsOwnMemberNull(block.BranchValue) {
-                            fallThroughVal = true
-                        } else if BranchTestsOwnMemberNotNull(block.BranchValue) {
-                            conditionalVal = true
-                        }
-                    } else if block.ConditionKind == ControlFlowConditionKind.WhenFalse {
-                        if BranchTestsOwnMemberNull(block.BranchValue) {
-                            conditionalVal = true
-                        } else if BranchTestsOwnMemberNotNull(block.BranchValue) {
-                            fallThroughVal = true
-                        }
+                for successor in[]ControlFlowBranch? {block.FallThroughSuccessor, block.ConditionalSuccessor} {
+                    if successor == nil {
+                        continue
                     }
-                }
-                if block.FallThroughSuccessor is {} ftSucc {
-                    var ftState = fallThroughVal
-                    for finallyRegion in ftSucc.FinallyRegions {
-                        ftState = this.TransferEnvelopeFinallyRegion(
+                    var state = BranchState(block, inNonNull[ord], successor)
+                    for finallyRegion in successor.FinallyRegions {
+                        // An exception in the try region can enter the finally region from any
+                        // try state, so exposure checks start from the weakest one.
+                        this.TransferEnvelopeFinallyRegion(
                             graph,
                             finallyRegion,
-                            ftState,
+                            state && TryRegionMustState(finallyRegion),
                             TransferBlock,
+                            BranchState,
                             CheckBlockExposure
                         )
                         if exposedBeforeInit {
                             return false
                         }
-                    }
-                }
-                if block.ConditionalSuccessor is {} condSucc {
-                    var condState = conditionalVal
-                    for finallyRegion in condSucc.FinallyRegions {
-                        condState = this.TransferEnvelopeFinallyRegion(
+                        state = this.TransferEnvelopeFinallyRegion(
                             graph,
                             finallyRegion,
-                            condState,
+                            state,
                             TransferBlock,
-                            CheckBlockExposure
+                            BranchState
                         )
-                        if exposedBeforeInit {
-                            return false
-                        }
                     }
                 }
             }
@@ -9225,7 +9268,9 @@ partial class CSharpToGSharpTranslator {
                         body = cast[SyntaxNode?](accessor.Body) ?? accessor.ExpressionBody
                     }
                     case ctorDecl is ConstructorDeclarationSyntax {
-                        if ctorDecl.Initializer != nil || hasOpaqueBaseCall {
+                        if hasOpaqueBaseCall || ctorDecl.Initializer?.IsKind(
+                            SyntaxKind.ThisConstructorInitializer
+                        ) == true {
                             return true
                         }
                         body = cast[SyntaxNode?](ctorDecl.Body) ?? ctorDecl.ExpressionBody
@@ -9500,6 +9545,7 @@ partial class CSharpToGSharpTranslator {
             region ControlFlowRegion,
             start bool,
             transferBlock Func[BasicBlock, bool, bool],
+            branchState Func[BasicBlock, bool, ControlFlowBranch, bool],
             onConvergedBlock Action[BasicBlock, bool]? = nil
         ) bool {
             let first = region.FirstBlockOrdinal
@@ -9530,7 +9576,7 @@ partial class CSharpToGSharpTranslator {
                     if nested.FirstBlockOrdinal >= first &&
                         nested.LastBlockOrdinal <= last &&
                         (nested.FirstBlockOrdinal != first || nested.LastBlockOrdinal != last) {
-                        result = this.TransferEnvelopeFinallyRegion(graph, nested, result, transferBlock)
+                        result = this.TransferEnvelopeFinallyRegion(graph, nested, result, transferBlock, branchState)
                     }
                 }
                 return result
@@ -9547,7 +9593,6 @@ partial class CSharpToGSharpTranslator {
                         continue
                     }
                     let block = graph.Blocks[ordinal]
-                    let outgoing = transferBlock(block, incoming[ordinal])
                     for branch in Branches(block) {
                         if branch == nil || branch.Destination == nil {
                             continue
@@ -9556,7 +9601,7 @@ partial class CSharpToGSharpTranslator {
                         if destination < first || destination > last {
                             continue
                         }
-                        let value = TransferBranch(branch, outgoing)
+                        let value = TransferBranch(branch, branchState(block, incoming[ordinal], branch))
                         if !reachable[destination] {
                             reachable[destination] = true
                             incoming[destination] = value
@@ -9579,11 +9624,11 @@ partial class CSharpToGSharpTranslator {
                 if onConvergedBlock != nil {
                     onConvergedBlock(block, incoming[ordinal])
                 }
-                let outgoing = transferBlock(block, incoming[ordinal])
                 for branch in Branches(block) {
                     if branch == nil {
                         continue
                     }
+                    let outgoing = branchState(block, incoming[ordinal], branch)
                     if onConvergedBlock != nil {
                         var nestedVal = outgoing
                         for nested in branch.FinallyRegions {
@@ -9595,6 +9640,7 @@ partial class CSharpToGSharpTranslator {
                                     nested,
                                     nestedVal,
                                     transferBlock,
+                                    branchState,
                                     onConvergedBlock
                                 )
                             }
