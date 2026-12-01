@@ -592,6 +592,22 @@ class FunctionSymbol : Symbol {
         if AssociatedSymbol is {} associated {
             clone.AssociatedSymbol = overlay.MaterializeSymbol_Locked(associated)
         }
+        if OverriddenMethod is {} overridden {
+            clone.OverriddenMethod = overlay.MaterializeSymbol_Locked(overridden) as FunctionSymbol ?? overridden
+        }
+        if ExternalOverrideContainingType is {} extOverrideOwner {
+            clone.ExternalOverrideContainingType = overlay.MaterializeType_Locked(extOverrideOwner)
+        }
+        if ExplicitInterfaceMember is {} explicitMember {
+            clone.ExplicitInterfaceMember = overlay.MaterializeSymbol_Locked(explicitMember) as FunctionSymbol ??
+                explicitMember
+        }
+        if ExplicitInterfaceClauseTarget is {} clauseTarget {
+            clone.ExplicitInterfaceClauseTarget = overlay.MaterializeType_Locked(clauseTarget)
+        }
+        if ExplicitInterfaceSlotContainingType is {} slotOwner {
+            clone.ExplicitInterfaceSlotContainingType = overlay.MaterializeType_Locked(slotOwner)
+        }
         clone.RemapContainingTypeForForkView(overlay)
         let sm = overlay.TryGetStateMachineType(this)
         if sm.HasValue {

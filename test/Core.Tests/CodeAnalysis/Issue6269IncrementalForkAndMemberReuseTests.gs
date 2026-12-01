@@ -2127,6 +2127,304 @@ class Service {
         Assert.DoesNotContain(baseItemAfter.Methods, (m FunctionSymbol) -> m.Name == "Added")
     }
 
+    @Fact
+    func Fork_EnablingRecordMemberGroupsWhenBaseDisabled_RebindsBodiesAndReturnsCompleteMemberGroups() {
+        let aTree = Parse("A.gs", "package P\nfunc A() int32 {\n    return 1\n}\n")
+        let overloadsTree = Parse("Overloads.gs", `package P
+func F(x int32) {
+}
+
+func F(s string) {
+}
+`)
+        let consumerTree = Parse("Consumer.gs", `package P
+func Use() {
+    F(1)
+    F(true)
+}
+`)
+        // Base is bound with RecordMemberGroups = false (the default).
+        let baseComp = Compilation(aTree, overloadsTree, consumerTree){IsLibrary = true}
+        let _ = baseComp.GetDiagnostics()
+
+        let editedA = Parse("A.gs", "package P\nfunc A() int32 {\n    return 2\n}\n")
+        let fork = baseComp.Fork(aTree, editedA)
+        fork.RecordMemberGroups = true
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+
+        let fresh = Compilation(editedA, overloadsTree, consumerTree){IsLibrary = true, RecordMemberGroups = true}
+        let calls = consumerTree.Root.DescendantNodes().OfType[CallExpressionSyntax]().ToArray()
+        Assert.Equal(2, calls.Length)
+
+        let forkModel = fork.GetSemanticModel(consumerTree)
+        let freshModel = fresh.GetSemanticModel(consumerTree)
+
+        let forkValidGroup = forkModel.GetMemberGroup(calls[0])
+        let freshValidGroup = freshModel.GetMemberGroup(calls[0])
+        Assert.Equal(2, freshValidGroup.Length)
+        Assert.Equal(2, forkValidGroup.Length)
+
+        let forkFailedGroup = forkModel.GetMemberGroup(calls[1])
+        let freshFailedGroup = freshModel.GetMemberGroup(calls[1])
+        Assert.Equal(2, freshFailedGroup.Length)
+        Assert.Equal(2, forkFailedGroup.Length)
+    }
+
+    @Fact
+    func Fork_BodyOnlyEdit_OverrideAndExplicitInterfaceLinksExposeForkTree() {
+        let baseTree = Parse("Base.gs", `package P
+open class Base {
+    open func M() int32 {
+        return 1
+    }
+    open prop P int32 {
+        get {
+            return 1
+        }
+    }
+    open event E () -> void
+}
+
+interface I {
+    func IM() int32;
+    prop IP int32 {
+        get;
+    }
+    event IE () -> void
+}
+`)
+        let derivedTree = Parse("Derived.gs", `package P
+class Derived : Base {
+    override func M() int32 {
+        return 2
+    }
+    override prop P int32 {
+        get {
+            return 2
+        }
+    }
+    override event E () -> void
+}
+
+class Impl : I {
+    private func (I) IM() int32 {
+        return 3
+    }
+    private prop (I) IP int32 {
+        get {
+            return 3
+        }
+    }
+    private event (I) IE () -> void {
+        add {
+        }
+        remove {
+        }
+    }
+}
+`)
+        let baseComp = Compilation(baseTree, derivedTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedBase = Parse("Base.gs", `package P
+open class Base {
+    open func M() int32 {
+        return 10
+    }
+    open prop P int32 {
+        get {
+            return 10
+        }
+    }
+    open event E () -> void
+}
+
+interface I {
+    func IM() int32;
+    prop IP int32 {
+        get;
+    }
+    event IE () -> void
+}
+`)
+        let fork = baseComp.Fork(baseTree, editedBase)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+        Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let forkDerived = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Derived"))
+        let derivedMethod = Assert.Single(forkDerived.GetMethods("M"))
+        Assert.NotNull(derivedMethod.OverriddenMethod)
+        Assert.Same(editedBase, derivedMethod.OverriddenMethod!!.Declaration!!.SyntaxTree)
+
+        let derivedProp = Assert.Single(forkDerived.Properties)
+        Assert.NotNull(derivedProp.OverriddenProperty)
+        Assert.Same(editedBase, derivedProp.OverriddenProperty!!.Declaration!!.SyntaxTree)
+
+        let derivedEvent = Assert.Single(forkDerived.Events)
+        Assert.NotNull(derivedEvent.OverriddenEvent)
+        Assert.Same(editedBase, derivedEvent.OverriddenEvent!!.Declaration!!.SyntaxTree)
+
+        let forkImpl = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Impl"))
+        let implMethod = forkImpl.Methods.Single((m FunctionSymbol) -> m.ExplicitInterfaceMember != nil)
+        Assert.Same(editedBase, implMethod.ExplicitInterfaceMember!!.Declaration!!.SyntaxTree)
+        let methodClauseTarget = Assert.IsType[InterfaceSymbol](implMethod.ExplicitInterfaceClauseTarget)
+        Assert.Same(editedBase, methodClauseTarget.Declaration.SyntaxTree)
+
+        let implProp = Assert.Single(forkImpl.Properties)
+        Assert.NotNull(implProp.ExplicitInterfaceMember)
+        Assert.Same(editedBase, implProp.ExplicitInterfaceMember!!.Declaration!!.SyntaxTree)
+        let propClauseTarget = Assert.IsType[InterfaceSymbol](implProp.ExplicitInterfaceClauseTarget)
+        Assert.Same(editedBase, propClauseTarget.Declaration.SyntaxTree)
+
+        let implEvent = Assert.Single(forkImpl.Events)
+        Assert.NotNull(implEvent.ExplicitInterfaceMember)
+        Assert.Same(editedBase, implEvent.ExplicitInterfaceMember!!.Declaration!!.SyntaxTree)
+        let eventClauseTarget = Assert.IsType[InterfaceSymbol](implEvent.ExplicitInterfaceClauseTarget)
+        Assert.Same(editedBase, eventClauseTarget.Declaration.SyntaxTree)
+    }
+
+    @Fact
+    func Fork_FieldInitializerMaps_KeyedByForkViewFieldsBeforeAndAfterBinding() {
+        let typesTree = Parse("Types.gs", `package P
+class Widget {
+    var Inst int32 = 1
+    shared {
+        var Stat int32 = 2
+    }
+    func Ping() int32 {
+        return Inst + Stat
+    }
+}
+
+interface IWidget {
+    shared {
+        var IStat int32 = 3
+    }
+    func Tag() int32;
+}
+`)
+        let otherTree = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 1\n}\n")
+        let baseComp = Compilation(typesTree, otherTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedTypes = Parse("Types.gs", `package P
+class Widget {
+    var Inst int32 = 1
+    shared {
+        var Stat int32 = 2
+    }
+    func Ping() int32 {
+        return Inst + Stat + 10
+    }
+}
+
+interface IWidget {
+    shared {
+        var IStat int32 = 3
+    }
+    func Tag() int32;
+}
+`)
+        let fork = baseComp.Fork(typesTree, editedTypes)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+
+        // Query BEFORE GetDiagnostics() so view caches are inspected prior to body binding.
+        let forkWidget = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Widget"))
+        let forkIWidget = Assert.IsType[InterfaceSymbol](fork.GetTypeByMetadataName("P.IWidget"))
+        let instField = Assert.Single(forkWidget.Fields)
+        let statField = Assert.Single(forkWidget.StaticFields)
+        let ifaceStatField = Assert.Single(forkIWidget.StaticFields)
+        Assert.True(forkWidget.InstanceFieldInitializers.ContainsKey(instField))
+        Assert.True(forkWidget.StaticFieldInitializers.ContainsKey(statField))
+        Assert.True(forkIWidget.StaticFieldInitializers.ContainsKey(ifaceStatField))
+
+        // Trigger body binding which publishes updated overlay initializer maps.
+        Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        Assert.True(forkWidget.InstanceFieldInitializers.ContainsKey(instField))
+        Assert.True(forkWidget.StaticFieldInitializers.ContainsKey(statField))
+        Assert.True(forkIWidget.StaticFieldInitializers.ContainsKey(ifaceStatField))
+
+        // Base field initializer maps remain keyed by base fields.
+        let baseWidget = Assert.IsType[StructSymbol](baseComp.GetTypeByMetadataName("P.Widget"))
+        Assert.True(baseWidget.InstanceFieldInitializers.ContainsKey(Assert.Single(baseWidget.Fields)))
+        Assert.True(baseWidget.StaticFieldInitializers.ContainsKey(Assert.Single(baseWidget.StaticFields)))
+    }
+
+    @Fact
+    func Fork_ImportedGenericAndFunctionPointerTypes_ExposeMaterializedForkTypeAndUnwrap() {
+        let serviceTree = Parse("Service.gs", `package P
+class Service {
+    func Existing() int32 {
+        return 1
+    }
+    private func ToRemove() int32 {
+        return 0
+    }
+}
+`)
+        let consumerSource = `package P
+import System.Collections.Generic
+
+class Consumer {
+    var Items List[Service] = List[Service]()
+    unsafe func Ptr() *func() Service {
+        let probe = Items
+        return nil
+    }
+}
+`
+        let consumerTree = Parse("Consumer.gs", consumerSource)
+        let baseComp = Compilation(serviceTree, consumerTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedService = Parse("Service.gs", `package P
+class Service {
+    func Existing() int32 {
+        return Added()
+    }
+    private func Added() int32 {
+        return 2
+    }
+}
+`)
+        let fork = baseComp.Fork(serviceTree, editedService)
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, fork.IncrementalReuse!!.Kind)
+        Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let forkConsumer = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Consumer"))
+        let itemsField = Assert.Single(forkConsumer.Fields)
+        let listType = Assert.IsType[ImportedTypeSymbol](itemsField.Type)
+        Assert.NotNull(listType.OpenDefinition)
+        let listArg = Assert.IsType[StructSymbol](Assert.Single(listType.TypeArguments))
+        Assert.Same(editedService, listArg.Declaration!!.SyntaxTree)
+        Assert.Contains(listArg.Methods, (m FunctionSymbol) -> m.Name == "Added")
+        Assert.DoesNotContain(listArg.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+
+        let ptrMethod = Assert.Single(forkConsumer.GetMethods("Ptr"))
+        let fnPtrType = Assert.IsType[FunctionPointerTypeSymbol](ptrMethod.Type)
+        Assert.True(fnPtrType.IsManaged)
+        let fnPtrRet = Assert.IsType[StructSymbol](fnPtrType.ReturnType)
+        Assert.Same(editedService, fnPtrRet.Declaration!!.SyntaxTree)
+        Assert.Contains(fnPtrRet.Methods, (m FunctionSymbol) -> m.Name == "Added")
+        Assert.DoesNotContain(fnPtrRet.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+
+        // Round-trip materialized List[Service] back into LookupMembers.
+        let pos = consumerSource.IndexOf("let probe", StringComparison.Ordinal)
+        let listMembers = fork.GetSemanticModel(consumerTree).LookupMembers(pos, listType)
+        Assert.Contains(listMembers, (m Symbol) -> m.Name == "Add")
+
+        // Base Consumer still exposes base Service in both List[Service] and *func() Service.
+        let baseConsumer = Assert.IsType[StructSymbol](baseComp.GetTypeByMetadataName("P.Consumer"))
+        let baseListArg = Assert.IsType[StructSymbol](
+            Assert.Single(Assert.IsType[ImportedTypeSymbol](Assert.Single(baseConsumer.Fields).Type).TypeArguments)
+        )
+        Assert.Same(serviceTree, baseListArg.Declaration!!.SyntaxTree)
+        let baseFnPtrRet = Assert.IsType[StructSymbol](
+            Assert.IsType[FunctionPointerTypeSymbol](Assert.Single(baseConsumer.GetMethods("Ptr")).Type).ReturnType
+        )
+        Assert.Same(serviceTree, baseFnPtrRet.Declaration!!.SyntaxTree)
+    }
+
     private func ReadSynthesizedDelegateNames(peBytes[]uint8)[]string {
         return ReadAllTypeDefNames(peBytes).Where(
             (name string) -> name.StartsWith("<>RefFunc", StringComparison.Ordinal)

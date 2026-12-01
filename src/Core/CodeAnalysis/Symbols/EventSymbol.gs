@@ -108,6 +108,22 @@ class EventSymbol : Symbol {
         if BackingField is {} backing {
             clone.BackingField = overlay.MaterializeSymbol_Locked(backing) as FieldSymbol ?? backing
         }
+        if OverriddenEvent is {} overridden {
+            clone.OverriddenEvent = overlay.MaterializeSymbol_Locked(overridden) as EventSymbol ?? overridden
+        }
+        if ExternalOverrideContainingType is {} extOverrideOwner {
+            clone.ExternalOverrideContainingType = overlay.MaterializeType_Locked(extOverrideOwner)
+        }
+        if ExplicitInterfaceMember is {} explicitMember {
+            clone.ExplicitInterfaceMember = overlay.MaterializeSymbol_Locked(explicitMember) as EventSymbol ??
+                explicitMember
+        }
+        if ExplicitInterfaceClauseTarget is {} clauseTarget {
+            clone.ExplicitInterfaceClauseTarget = overlay.MaterializeType_Locked(clauseTarget)
+        }
+        if ExplicitInterfaceSlotContainingType is {} slotOwner {
+            clone.ExplicitInterfaceSlotContainingType = overlay.MaterializeType_Locked(slotOwner)
+        }
         clone.RemapContainingTypeForForkView(overlay)
         let accessors = overlay.TryGetEventAccessors(this)
         if accessors.HasValue {

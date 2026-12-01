@@ -289,6 +289,25 @@ class InterfaceSymbol : TypeSymbol {
 
     private var forkViewOverlay SymbolMemberOverlay?
     private var forkViewOriginal InterfaceSymbol?
+    private var materializedStaticFieldInitializers FieldInitializerMapSnapshot?
+
+    private sealed class FieldInitializerMapSnapshot {
+        internal init(
+            source ImmutableDictionary[FieldSymbol, BoundExpression],
+            materialized ImmutableDictionary[FieldSymbol, BoundExpression]
+        ) {
+            Source = source
+            Materialized = materialized
+        }
+
+        internal prop Source ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+
+        internal prop Materialized ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+    }
 
     /// Gets the bound initializer expressions for interface static fields with
     /// non-default values (issue #1030). Keyed by field symbol; run in the
@@ -302,13 +321,23 @@ class InterfaceSymbol : TypeSymbol {
     prop StaticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
             let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            var raw = _staticFieldInitializers
             if overlay != nil {
                 let overlaid = overlay.TryGetInterfaceStaticFieldInitializers(forkViewOriginal ?? this)
                 if overlaid.HasValue {
-                    return overlaid.Initializers
+                    raw = overlaid.Initializers
                 }
             }
-            return _staticFieldInitializers
+            if forkViewOverlay is {} viewOverlay && raw.Count > 0 {
+                let cached = Volatile.Read(&materializedStaticFieldInitializers)
+                if cached != nil && object.ReferenceEquals(cached.Source, raw) {
+                    return cached.Materialized
+                }
+                let remapped = viewOverlay.MaterializeFieldInitializerMap(raw)
+                Volatile.Write(&materializedStaticFieldInitializers, FieldInitializerMapSnapshot(raw, remapped))
+                return remapped
+            }
+            return raw
         }
         private set {
             _staticFieldInitializers = value
@@ -612,6 +641,7 @@ class InterfaceSymbol : TypeSymbol {
         if staticInits.HasValue {
             clone._staticFieldInitializers = staticInits.Initializers
         }
+        clone.materializedStaticFieldInitializers = nil
         clone.resolvedMembers = nil
         return clone
     }

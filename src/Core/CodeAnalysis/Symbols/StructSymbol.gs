@@ -621,6 +621,26 @@ class StructSymbol : TypeSymbol {
 
     private var forkViewOverlay SymbolMemberOverlay?
     private var forkViewOriginal StructSymbol?
+    private var materializedStaticFieldInitializers FieldInitializerMapSnapshot?
+    private var materializedInstanceFieldInitializers FieldInitializerMapSnapshot?
+
+    private sealed class FieldInitializerMapSnapshot {
+        internal init(
+            source ImmutableDictionary[FieldSymbol, BoundExpression],
+            materialized ImmutableDictionary[FieldSymbol, BoundExpression]
+        ) {
+            Source = source
+            Materialized = materialized
+        }
+
+        internal prop Source ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+
+        internal prop Materialized ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+    }
 
     /// Gets the bound initializer expressions for static fields with non-default values (Issue #262). Keyed
     /// by field symbol.
@@ -632,13 +652,23 @@ class StructSymbol : TypeSymbol {
     prop StaticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
             let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            var raw = _staticFieldInitializers
             if overlay != nil {
                 let overlaid = overlay.TryGetStructStaticFieldInitializers(forkViewOriginal ?? this)
                 if overlaid.HasValue {
-                    return overlaid.Initializers
+                    raw = overlaid.Initializers
                 }
             }
-            return _staticFieldInitializers
+            if forkViewOverlay is {} viewOverlay && raw.Count > 0 {
+                let cached = Volatile.Read(&materializedStaticFieldInitializers)
+                if cached != nil && object.ReferenceEquals(cached.Source, raw) {
+                    return cached.Materialized
+                }
+                let remapped = viewOverlay.MaterializeFieldInitializerMap(raw)
+                Volatile.Write(&materializedStaticFieldInitializers, FieldInitializerMapSnapshot(raw, remapped))
+                return remapped
+            }
+            return raw
         }
         private set {
             _staticFieldInitializers = value
@@ -655,13 +685,23 @@ class StructSymbol : TypeSymbol {
     prop InstanceFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
             let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            var raw = _instanceFieldInitializers
             if overlay != nil {
                 let overlaid = overlay.TryGetStructInstanceFieldInitializers(forkViewOriginal ?? this)
                 if overlaid.HasValue {
-                    return overlaid.Initializers
+                    raw = overlaid.Initializers
                 }
             }
-            return _instanceFieldInitializers
+            if forkViewOverlay is {} viewOverlay && raw.Count > 0 {
+                let cached = Volatile.Read(&materializedInstanceFieldInitializers)
+                if cached != nil && object.ReferenceEquals(cached.Source, raw) {
+                    return cached.Materialized
+                }
+                let remapped = viewOverlay.MaterializeFieldInitializerMap(raw)
+                Volatile.Write(&materializedInstanceFieldInitializers, FieldInitializerMapSnapshot(raw, remapped))
+                return remapped
+            }
+            return raw
         }
         private set {
             _instanceFieldInitializers = value
@@ -1780,6 +1820,8 @@ class StructSymbol : TypeSymbol {
         if instanceFieldInits.HasValue {
             clone._instanceFieldInitializers = instanceFieldInits.Initializers
         }
+        clone.materializedStaticFieldInitializers = nil
+        clone.materializedInstanceFieldInitializers = nil
         clone.substitutionMap = nil
         clone.instanceMethodsIndex = nil
         clone.staticMethodsIndex = nil

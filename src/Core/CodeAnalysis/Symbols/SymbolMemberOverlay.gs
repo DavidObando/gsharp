@@ -436,6 +436,29 @@ internal class SymbolMemberOverlay {
                     FunctionTypeSymbol.Get(unwrappedParams, fn.IsVariadic, unwrappedRet)
                 }
             }
+            case imp is ImportedTypeSymbol {
+                if imp.TypeArguments.IsDefaultOrEmpty {
+                    return type
+                }
+                let unwrappedArgs = UnwrapTypeArray_Locked(imp.TypeArguments)
+                return if unwrappedArgs.Equals(imp.TypeArguments) {
+                    type
+                } else {
+                    ImportedTypeSymbol.GetConstructed(imp.Type, imp.OpenDefinition, unwrappedArgs)
+                }
+            }
+            case fp is FunctionPointerTypeSymbol {
+                let unwrappedParams = UnwrapTypeArray_Locked(fp.ParameterTypes)
+                let unwrappedRet = UnwrapType_Locked(fp.ReturnType)
+                return if unwrappedParams.Equals(fp.ParameterTypes) && object.ReferenceEquals(
+                    unwrappedRet,
+                    fp.ReturnType
+                ) {
+                    type
+                } else {
+                    fp.WithSignature(unwrappedParams, unwrappedRet)
+                }
+            }
             default {
                 return type
             }
@@ -517,6 +540,30 @@ internal class SymbolMemberOverlay {
             builder.MoveToImmutable()
         } else {
             interfaces
+        }
+    }
+
+    internal func MaterializeFieldInitializerMap(
+        initializers ImmutableDictionary[FieldSymbol, BoundExpression]
+    ) ImmutableDictionary[FieldSymbol, BoundExpression] {
+        if initializers.Count == 0 {
+            return initializers
+        }
+        lock materializeGate {
+            var changed = false
+            let builder = ImmutableDictionary.CreateBuilder[FieldSymbol, BoundExpression]()
+            for kv in initializers {
+                let materializedKey = MaterializeSymbol_Locked(kv.Key) as FieldSymbol ?? kv.Key
+                if !object.ReferenceEquals(materializedKey, kv.Key) {
+                    changed = true
+                }
+                builder[materializedKey] = kv.Value
+            }
+            return if changed {
+                builder.ToImmutable()
+            } else {
+                initializers
+            }
         }
     }
 
@@ -889,6 +936,26 @@ internal class SymbolMemberOverlay {
                     FunctionTypeSymbol.Get(paramTypes, fn.IsVariadic, retType)
                 }
             }
+            case imp is ImportedTypeSymbol {
+                if imp.TypeArguments.IsDefaultOrEmpty {
+                    return type
+                }
+                let args = MaterializeTypeArray_Locked(imp.TypeArguments)
+                return if args.Equals(imp.TypeArguments) {
+                    type
+                } else {
+                    ImportedTypeSymbol.GetConstructed(imp.Type, imp.OpenDefinition, args)
+                }
+            }
+            case fp is FunctionPointerTypeSymbol {
+                let paramTypes = MaterializeTypeArray_Locked(fp.ParameterTypes)
+                let retType = MaterializeType_Locked(fp.ReturnType) ?? fp.ReturnType
+                return if paramTypes.Equals(fp.ParameterTypes) && object.ReferenceEquals(retType, fp.ReturnType) {
+                    type
+                } else {
+                    fp.WithSignature(paramTypes, retType)
+                }
+            }
             default {
                 return type
             }
@@ -1199,6 +1266,29 @@ internal class SymbolMemberOverlay {
                 }
                 return false
             }
+            case imp is ImportedTypeSymbol {
+                if !imp.TypeArguments.IsDefaultOrEmpty {
+                    for arg in imp.TypeArguments {
+                        if NeedsTypeMaterialization(arg, seen) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+            case fp is FunctionPointerTypeSymbol {
+                if NeedsTypeMaterialization(fp.ReturnType, seen) {
+                    return true
+                }
+                if !fp.ParameterTypes.IsDefaultOrEmpty {
+                    for param in fp.ParameterTypes {
+                        if NeedsTypeMaterialization(param, seen) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
             default {
                 return false
             }
@@ -1210,7 +1300,18 @@ internal class SymbolMemberOverlay {
             return false
         }
         if HasMappedSyntax(fn.RawDeclaration) || stateMachineTypes.ContainsKey(fn) ||
-            NeedsTypeMaterialization(fn.Type, seen) {
+            NeedsTypeMaterialization(fn.Type, seen) ||
+            NeedsTypeMaterialization(fn.ExplicitInterfaceClauseTarget, seen) ||
+            NeedsTypeMaterialization(fn.ExplicitInterfaceSlotContainingType, seen) ||
+            NeedsTypeMaterialization(fn.ExternalOverrideContainingType, seen) ||
+            (
+            fn.OverriddenMethod is {} ov &&
+                (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType, seen))
+        ) ||
+            (
+            fn.ExplicitInterfaceMember is {} em &&
+                (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType, seen))
+        ) {
             return true
         }
         for param in fn.Parameters {
@@ -1223,7 +1324,18 @@ internal class SymbolMemberOverlay {
 
     private func PropertyNeedsTypeMaterialization(prop PropertySymbol, seen HashSet[TypeSymbol]) bool {
         if HasMappedSyntax(prop.RawDeclaration) || propertyAccessors.ContainsKey(prop) ||
-            NeedsTypeMaterialization(prop.Type, seen) {
+            NeedsTypeMaterialization(prop.Type, seen) ||
+            NeedsTypeMaterialization(prop.ExplicitInterfaceClauseTarget, seen) ||
+            NeedsTypeMaterialization(prop.ExplicitInterfaceSlotContainingType, seen) ||
+            NeedsTypeMaterialization(prop.ExternalOverrideContainingType, seen) ||
+            (
+            prop.OverriddenProperty is {} ov &&
+                (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType, seen))
+        ) ||
+            (
+            prop.ExplicitInterfaceMember is {} em &&
+                (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType, seen))
+        ) {
             return true
         }
         for param in prop.Parameters {
@@ -1248,6 +1360,17 @@ internal class SymbolMemberOverlay {
                     NeedsTypeMaterialization(fn.ExtensionReceiverType) ||
                     NeedsTypeMaterialization(fn.RawAnchoredContainingType) ||
                     NeedsTypeMaterialization(fn.Type) ||
+                    NeedsTypeMaterialization(fn.ExplicitInterfaceClauseTarget) ||
+                    NeedsTypeMaterialization(fn.ExplicitInterfaceSlotContainingType) ||
+                    NeedsTypeMaterialization(fn.ExternalOverrideContainingType) ||
+                    (
+                    fn.OverriddenMethod is {} ov &&
+                        (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType))
+                ) ||
+                    (
+                    fn.ExplicitInterfaceMember is {} em &&
+                        (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType))
+                ) ||
                     (fn.ThisParameter is {} tp && NeedsTypeMaterialization(tp.Type)) ||
                     (
                     fn.ExplicitReceiverParameter is {} erp &&
@@ -1276,7 +1399,18 @@ internal class SymbolMemberOverlay {
             case prop is PropertySymbol {
                 if HasMappedSyntax(prop.RawDeclaration) || propertyAccessors.ContainsKey(prop) ||
                     NeedsTypeMaterialization(prop.RawAnchoredContainingType) ||
-                    NeedsTypeMaterialization(prop.Type) {
+                    NeedsTypeMaterialization(prop.Type) ||
+                    NeedsTypeMaterialization(prop.ExplicitInterfaceClauseTarget) ||
+                    NeedsTypeMaterialization(prop.ExplicitInterfaceSlotContainingType) ||
+                    NeedsTypeMaterialization(prop.ExternalOverrideContainingType) ||
+                    (
+                    prop.OverriddenProperty is {} ov &&
+                        (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType))
+                ) ||
+                    (
+                    prop.ExplicitInterfaceMember is {} em &&
+                        (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType))
+                ) {
                     return true
                 }
                 for param in prop.Parameters {
@@ -1289,7 +1423,18 @@ internal class SymbolMemberOverlay {
             case ev is EventSymbol {
                 return HasMappedSyntax(ev.RawDeclaration) || eventAccessors.ContainsKey(ev) ||
                     NeedsTypeMaterialization(ev.RawAnchoredContainingType) ||
-                    NeedsTypeMaterialization(ev.Type)
+                    NeedsTypeMaterialization(ev.Type) ||
+                    NeedsTypeMaterialization(ev.ExplicitInterfaceClauseTarget) ||
+                    NeedsTypeMaterialization(ev.ExplicitInterfaceSlotContainingType) ||
+                    NeedsTypeMaterialization(ev.ExternalOverrideContainingType) ||
+                    (
+                    ev.OverriddenEvent is {} ov &&
+                        (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType))
+                ) ||
+                    (
+                    ev.ExplicitInterfaceMember is {} em &&
+                        (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType))
+                )
             }
             case alias is TypeAliasSymbol {
                 return HasMappedSyntax(alias.RawDeclaration) || NeedsTypeMaterialization(alias.Target)

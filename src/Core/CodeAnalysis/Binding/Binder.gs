@@ -9088,6 +9088,7 @@ partial class Binder {
                 OrderedFunctions = orderedFunctions,
                 BodyDiagnostics = recordedBodyDiagnostics,
                 BodyFailedCalls = recordedBodyFailedCalls,
+                RecordedMemberGroups = CallCandidateRecorder.IsEnabled,
                 Imports = globalScope.Imports,
                 FriendAssemblies = globalScope.FriendAssemblies,
                 AssemblyAttributes = globalScope.AssemblyAttributes,
@@ -9286,9 +9287,12 @@ partial class Binder {
                 // register synthesized types and bodies on the pass scope, so they must bind again.
                 let cacheable = !ContainsSyntheticBodySideEffects(bodySyntax)
                 // Direct read-only reuse from an immutable base BoundProgram avoids SHA-256 hashing (#6269).
+                // When member-group recording is enabled on the fork, only reuse base bodies that were
+                // also bound with recording enabled so GetMemberGroup retains full overload/failed-call data.
                 if !isDirty &&
                     cacheable &&
                     baseProgram != nil &&
+                    (!CallCandidateRecorder.IsEnabled || baseProgram.RecordedMemberGroups) &&
                     baseProgram.BodyDiagnostics is {} baseBodyDiags &&
                     baseProgram.Functions.TryGetValue(member, out var baseBody) && baseBodyDiags.TryGetValue(
                     member,
@@ -9561,6 +9565,7 @@ partial class Binder {
                 if !boundBodies.ContainsKey(function) && seen.Add(function) && function.Declaration?.Body is {} body {
                     if !bodyOptions.IsDirty(body.SyntaxTree, function) &&
                         bodyOptions.BaseProgram is {} baseProgram &&
+                        (!CallCandidateRecorder.IsEnabled || baseProgram.RecordedMemberGroups) &&
                         baseProgram.Functions.ContainsKey(function) && !ContainsSyntheticBodySideEffects(body) {
                         return
                     }

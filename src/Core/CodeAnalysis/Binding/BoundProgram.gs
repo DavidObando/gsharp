@@ -422,6 +422,13 @@ class BoundProgram {
         init;
     }
 
+    /// Gets a value indicating whether member-group recording was enabled when this program's bodies
+    /// were bound (#6269).
+    internal prop RecordedMemberGroups bool {
+        get;
+        init;
+    }
+
     internal prop Initializers ImmutableDictionary[(Owner Symbol, Static bool), BoundInitializationPlan] {
         get {
             return _initializers
