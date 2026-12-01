@@ -6331,6 +6331,25 @@ partial class CSharpToGSharpTranslator {
                 !object.ReferenceEquals(owner, this.context.Compilation) {
                 return this.SequenceElementMayBeNull(type, declaredContract: true)
             }
+            // Returned expressions prove contents only for one fixed body. An override can
+            // return other contents, and a non-array backing store can change after it is set.
+            if HasOpenDispatch(source) ||
+                (
+                type is not IArrayTypeSymbol &&
+                    source is IPropertySymbol storedProperty &&
+                    storedProperty
+                    .ContainingType
+                    .GetMembers()
+                    .OfType[IFieldSymbol]()
+                    .Any(
+                    (backing IFieldSymbol) -> SymbolEqualityComparer.Default.Equals(
+                        backing.AssociatedSymbol,
+                        storedProperty
+                    )
+                )
+            ) {
+                return this.SequenceElementMayBeNull(type, declaredContract: false)
+            }
             return this.EvaluateIntrinsicEnvelopeSymbol(
                 source,
                 state,
@@ -6392,33 +6411,24 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        private func IsSequenceType(type ITypeSymbol?) bool {
-            if type == nil || type.SpecialType == SpecialType.System_String {
-                return false
-            }
-            return type is IArrayTypeSymbol ||
-                type.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T ||
-                type.AllInterfaces.Any(
-                (i INamedTypeSymbol) -> i.OriginalDefinition.SpecialType ==
-                SpecialType.System_Collections_Generic_IEnumerable_T
-            ) ||
-                (type is INamedTypeSymbol named && named.IsRefLikeType && named.TypeArguments.Length == 1)
-        }
+        // Issue #5964: C# binds a virtual call to the least-overridden member, so its
+        // declaration body does not decide the runtime callee.
+        private func HasOpenDispatch(symbol ISymbol) bool -> !symbol.IsStatic &&
+            (
+            symbol.IsVirtual ||
+                symbol.IsAbstract ||
+                symbol.IsOverride ||
+                symbol.ContainingType?.TypeKind == TypeKind.Interface
+        )
+
+        private func IsSequenceType(type ITypeSymbol?) bool -> type != nil &&
+            type.SpecialType != SpecialType.System_String &&
+            GetCollectionTargetElementType(type) != nil
 
         // A declared contract trusts non-annotated elements (ADR-0186). An unknown
         // source trusts only stated non-null elements.
         private func SequenceElementMayBeNull(type ITypeSymbol?, declaredContract bool) bool {
-            let elementType ITypeSymbol? = switch type {
-                case array is IArrayTypeSymbol: array.ElementType
-                case named is INamedTypeSymbol when named.TypeArguments.Length == 1: named.TypeArguments[0]
-                default: type
-                    ?.AllInterfaces
-                    .FirstOrDefault(
-                    (i INamedTypeSymbol) -> i.OriginalDefinition.SpecialType ==
-                    SpecialType.System_Collections_Generic_IEnumerable_T
-                )
-                    ?.TypeArguments[0]
-            }
+            let elementType = GetCollectionTargetElementType(type)
             if elementType == nil {
                 return !declaredContract
             }
@@ -8398,8 +8408,16 @@ partial class CSharpToGSharpTranslator {
             // arguments and callback bindings differ between calls to one callee.
             // A negative result never covers another escape. Only marked escapes
             // stop the walk: one marking pass marks every alias that the seed reaches.
+            // A callable result node stands for each array that a call returns, so it is
+            // expanded to its returned storage but never marked as escaped storage itself.
+            let expandedResults = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let MarkEscaped = (symbol ISymbol) -> if symbol is IMethodSymbol {
+                expandedResults.Add(symbol)
+            } else {
+                index.ArrayContentEscapes.Add(symbol)
+            }
             for escape in pendingEscapes {
-                if index.ArrayContentEscapes.Contains(escape.Symbol) {
+                if index.ArrayContentEscapes.Contains(escape.Symbol) || expandedResults.Contains(escape.Symbol) {
                     continue
                 }
                 using let escapeModelScope = this.context.UseSemanticModelFor(escape.Tree, compilation)
@@ -8412,14 +8430,14 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 let queue = Queue[ISymbol]()
-                index.ArrayContentEscapes.Add(escape.Symbol)
+                MarkEscaped(escape.Symbol)
                 queue.Enqueue(escape.Symbol)
                 while queue.Count != 0 {
                     let current = queue.Dequeue()
                     if aliasSources.TryGetValue(current, out var sources) {
                         for src in sources {
                             CompilationMeasurements.Count("translation.cross_project_envelope_alias_edge_visits")
-                            if index.ArrayContentEscapes.Add(src) {
+                            if MarkEscaped(src) {
                                 queue.Enqueue(src)
                             }
                         }
@@ -8434,7 +8452,7 @@ partial class CSharpToGSharpTranslator {
                         ?.OriginalDefinition
                     if fallbackOwner != nil && !SymbolEqualityComparer.Default.Equals(fallbackOwner, current) {
                         CompilationMeasurements.Count("translation.cross_project_envelope_alias_edge_visits")
-                        if index.ArrayContentEscapes.Add(fallbackOwner) {
+                        if MarkEscaped(fallbackOwner) {
                             queue.Enqueue(fallbackOwner)
                         }
                     }
@@ -8488,7 +8506,10 @@ partial class CSharpToGSharpTranslator {
                         }
                         for part in EnumeratePropertyParts(associatedProperty) {
                             for reference in part.DeclaringSyntaxReferences {
-                                if reference.GetSyntax() is PropertyDeclarationSyntax{Initializer: not nil} {
+                                if reference.GetSyntax() is PropertyDeclarationSyntax{
+                                    Initializer: {} backingInit
+                                } backingDecl &&
+                                    this.InitializerProvesMember(associatedProperty, backingDecl, backingInit.Value) {
                                     return false
                                 }
                             }
@@ -8517,7 +8538,8 @@ partial class CSharpToGSharpTranslator {
                             return false
                         }
                         for reference in field.DeclaringSyntaxReferences {
-                            if reference.GetSyntax() is VariableDeclaratorSyntax{Initializer: not nil} {
+                            if reference.GetSyntax() is VariableDeclaratorSyntax{Initializer: {} fieldInit} fieldDecl &&
+                                this.InitializerProvesMember(field, fieldDecl, fieldInit.Value) {
                                 return false
                             }
                         }
@@ -8535,7 +8557,11 @@ partial class CSharpToGSharpTranslator {
                     for part in EnumeratePropertyParts(property) {
                         for reference in part.DeclaringSyntaxReferences {
                             if reference.GetSyntax() is PropertyDeclarationSyntax propDecl {
-                                if propDecl.Initializer != nil {
+                                if propDecl.Initializer is {} propInit && this.InitializerProvesMember(
+                                    property,
+                                    propDecl,
+                                    propInit.Value
+                                ) {
                                     hasInitializer = true
                                 }
                                 if propDecl.ExpressionBody == nil &&
@@ -8616,6 +8642,46 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             return !checkedNonCopyCtor
+        }
+
+        // Issue #5964: an initializer proves its member only when it reads no own static
+        // state that may still be default. A static field that an earlier declarator in
+        // the same file initializes is set; other own static members and constructions
+        // of the own type can run before later initializers.
+        private func InitializerProvesMember(member ISymbol, declaration SyntaxNode, value ExpressionSyntax) bool {
+            let ownType = member.ContainingType?.OriginalDefinition
+            using let modelScope = this.context.UseSemanticModelForSymbol(value.SyntaxTree, member)
+            if modelScope == nil || this.context.SemanticModel.GetOperation(value) is not{} valueOp {
+                return false
+            }
+            for op in valueOp.DescendantsAndSelf() {
+                let used ISymbol? = switch op {
+                    case fieldRef is IFieldReferenceOperation: fieldRef.Field
+                    case propRef is IPropertyReferenceOperation: propRef.Property
+                    case call is IInvocationOperation: call.TargetMethod
+                    case methodRef is IMethodReferenceOperation: methodRef.Method
+                    case eventRef is IEventReferenceOperation: eventRef.Event
+                    case creation is IObjectCreationOperation: creation.Constructor
+                    default: default(ISymbol?)
+                }
+                if used == nil || !SymbolEqualityComparer.Default.Equals(
+                    used.ContainingType?.OriginalDefinition,
+                    ownType
+                ) ||
+                    used is IFieldSymbol{IsConst: true} ||
+                    (!used.IsStatic && used is not IMethodSymbol{MethodKind: MethodKind.Constructor}) {
+                    continue
+                }
+                if member.IsStatic && used is IFieldSymbol usedField && usedField.DeclaringSyntaxReferences.Any(
+                    (r SyntaxReference) -> r.SyntaxTree == declaration.SyntaxTree &&
+                        r.Span.End <= declaration.SpanStart &&
+                        r.GetSyntax() is VariableDeclaratorSyntax{Initializer: not nil}
+                ) {
+                    continue
+                }
+                return false
+            }
+            return true
         }
 
         private func PropertySetterDefinitelyAssignsBackingField(
@@ -9081,13 +9147,7 @@ partial class CSharpToGSharpTranslator {
                 method.ContainingType.SpecialType == SpecialType.System_Object {
                 return false
             }
-            if !method.IsStatic &&
-                (
-                method.IsVirtual ||
-                    method.IsAbstract ||
-                    method.IsOverride ||
-                    method.ContainingType.TypeKind == TypeKind.Interface
-            ) {
+            if HasOpenDispatch(method) {
                 return true
             }
             let canonical = (method.PartialImplementationPart ?? method).OriginalDefinition
@@ -9221,6 +9281,26 @@ partial class CSharpToGSharpTranslator {
                 default: false
             }
             let stack = Stack[IOperation]()
+            // Issue #5964: an own property write runs its setter, even when the property is
+            // the member. A `??=` write also runs the getter; a getter read of the member
+            // itself is the null test. Field writes and other targets expose nothing.
+            let WriteTargetMayExpose = (target IOperation?, readsTarget bool) -> {
+                if target is IPropertyReferenceOperation ownProp && IsContainingTypeInstance(ownProp.Instance) {
+                    for arg in ownProp.Arguments {
+                        stack.Push(arg)
+                    }
+                    return AccessorMayExpose(ownProp.Property.SetMethod) ||
+                        (readsTarget && !MatchesOwnMember(ownProp) && AccessorMayExpose(ownProp.Property.GetMethod))
+                }
+                if target is IFieldReferenceOperation ownField &&
+                    (MatchesOwnMember(ownField) || IsContainingTypeInstance(ownField.Instance)) {
+                    return false
+                }
+                if target != nil && !MatchesOwnMember(target) {
+                    stack.Push(target)
+                }
+                return false
+            }
             stack.Push(rootOp)
             while stack.Count != 0 {
                 let cur = stack.Pop()
@@ -9247,28 +9327,14 @@ partial class CSharpToGSharpTranslator {
                     }
                     case simple is ISimpleAssignmentOperation {
                         stack.Push(simple.Value)
-                        if MatchesOwnMember(simple.Target) {
-                            continue
+                        if WriteTargetMayExpose(simple.Target, false) {
+                            return true
                         }
-                        if simple.Target is IFieldReferenceOperation fRef && IsContainingTypeInstance(fRef.Instance) {
-                            continue
-                        }
-                        if simple.Target is IPropertyReferenceOperation pRef &&
-                            IsContainingTypeInstance(pRef.Instance) {
-                            if AccessorMayExpose(pRef.Property.SetMethod) {
-                                return true
-                            }
-                            for arg in pRef.Arguments {
-                                stack.Push(arg)
-                            }
-                            continue
-                        }
-                        stack.Push(simple.Target)
                     }
                     case coal is ICoalesceAssignmentOperation {
                         stack.Push(coal.Value)
-                        if !MatchesOwnMember(coal.Target) {
-                            stack.Push(coal.Target)
+                        if WriteTargetMayExpose(coal.Target, true) {
+                            return true
                         }
                     }
                     case deconstruct is IDeconstructionAssignmentOperation {
@@ -9290,22 +9356,9 @@ partial class CSharpToGSharpTranslator {
                                 case IDeclarationExpressionOperation {
                                     continue
                                 }
-                                case targetProp is IPropertyReferenceOperation when
-                                IsContainingTypeInstance(targetProp.Instance) && !MatchesOwnMember(targetProp) {
-                                    if AccessorMayExpose(targetProp.Property.SetMethod) {
-                                        return true
-                                    }
-                                    for arg in targetProp.Arguments {
-                                        stack.Push(arg)
-                                    }
-                                }
-                                case targetField is IFieldReferenceOperation when
-                                MatchesOwnMember(targetField) || IsContainingTypeInstance(targetField.Instance) {
-                                    continue
-                                }
                                 default {
-                                    if !MatchesOwnMember(target) {
-                                        stack.Push(target)
+                                    if WriteTargetMayExpose(target, false) {
+                                        return true
                                     }
                                 }
                             }

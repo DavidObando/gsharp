@@ -5966,6 +5966,165 @@ public sealed class CtorHookingSourceBaseImpl : HookingBase, ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_TreatsOpenDispatchReturnsAsUnknownContents() {
+        // An override can return other contents, so a virtual body proves nothing.
+        AssertEnvelopeRejected("VirtualItemsImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class VirtualItemsImpl : ITaskInt
+{
+    protected virtual Task<int>[] Items() => new Task<int>[] { Task.FromResult(1) };
+    public Task<int> Read() => Items()[0];
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class NonVirtualItemsClean : ITaskInt
+{
+    Task<int>[] Items() => new Task<int>[] { Task.FromResult(1) };
+    public Task<int> Read() => Items()[0];
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_TreatsMutableSequencePropertiesAsUnknownContents() {
+        AssertEnvelopeRejected("ReassignedListPropertyImpl", `
+#nullable disable
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class ReassignedListPropertyImpl : ITaskInt
+{
+    List<Task<int>> Items { get; set; } = new List<Task<int>> { Task.FromResult(1) };
+    public void Reset() => Items = new List<Task<int>>(new Task<int>[1]);
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. Items];
+        return tasks[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_UsesEnumerableElementTypeForSpreadSources() {
+        AssertEnvelopeRejected("GenericEnumerableSpreadImpl", `
+#nullable disable
+using System.Collections;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+class Items<T> : IEnumerable<Task<int>>
+{
+    public IEnumerator<Task<int>> GetEnumerator() { yield return null; }
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+public sealed class GenericEnumerableSpreadImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new Items<int>()];
+        return tasks[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_RejectsStaticInitializerReadsOfLaterStatics() {
+        AssertEnvelopeRejected("StaticInitializerOrderImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StaticInitializerOrderImpl : ITaskInt
+{
+    static readonly Task<int> A = B;
+    static readonly Task<int> B = Task.FromResult(1);
+    public Task<int> Read() => A;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StaticInitializerEarlierReadClean : ITaskInt
+{
+    static readonly Task<int> B = Task.FromResult(1);
+    static readonly Task<int> A = B;
+    public Task<int> Read() => A;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_RunsOwnMemberSetterEffectsBeforeInit() {
+        AssertEnvelopeRejected("CtorMemberSetterReadsImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorMemberSetterReadsImpl : ITaskInt
+{
+    Task<int> _saved;
+    Task<int> Current { get => field; set { _saved = Read(); field = value; } }
+    public CtorMemberSetterReadsImpl() { Current = Task.FromResult(1); }
+    public Task<int> Read() => Current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorMemberSetterPlainClean : ITaskInt
+{
+    Task<int> Current { get => field; set { field = value; } }
+    public CtorMemberSetterPlainClean() { Current = Task.FromResult(1); }
+    public Task<int> Read() => Current;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_KeepsFactoryResultsIndependentPerCall() {
+        // Each factory call returns a new array; clearing one result leaves another intact.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class IndependentFactoryResultsClean : ITaskInt
+{
+    static Task<int>[] Fresh() => new Task<int>[] { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        var kept = Fresh();
+        System.Array.Clear(Fresh(), 0, 1);
+        return kept[0];
+    }
+}
+`)
+        // Returned shared storage still escapes through each call.
+        AssertEnvelopeRejected("SharedReturnedStorageImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class SharedReturnedStorageImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    Task<int>[] Get() => _items;
+    public Task<int> Read()
+    {
+        var kept = Get();
+        System.Array.Clear(Get(), 0, 1);
+        return kept[0];
+    }
+}
+`)
+    }
+
+    @Fact
     async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
         let compiler = LiteralConstructionRuntimeParity.FindCompiler()
         let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))
