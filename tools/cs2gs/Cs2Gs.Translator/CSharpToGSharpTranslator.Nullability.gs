@@ -3642,7 +3642,9 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 case field is IFieldSymbol {
-                    return field.ContainingType?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
+                    let fieldDecl = field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
+                    return fieldDecl?.Ancestors().FirstOrDefault((a SyntaxNode) -> a is TypeDeclarationSyntax) ??
+                        field.ContainingType?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
                 }
                 case property is IPropertySymbol {
                     return property.ContainingType?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
@@ -4991,13 +4993,22 @@ partial class CSharpToGSharpTranslator {
             ](SymbolEqualityComparer.Default)
             let ByRefWrites HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let ByRefArrayElementWrites HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let RefAliases Dictionary[ISymbol, List[ISymbol]] = Dictionary[ISymbol, List[ISymbol]](
+                SymbolEqualityComparer.Default
+            )
+            let ElementRefAliases Dictionary[ISymbol, List[ISymbol]] = Dictionary[ISymbol, List[ISymbol]](
+                SymbolEqualityComparer.Default
+            )
         }
 
         private class EnvelopeCompilationWriteIndex {
-            let Writes Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]] =
-            Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]](
-                SymbolEqualityComparer.Default
-            )
+            let Writes Dictionary[
+                ISymbol,
+                List[(Assignment AssignmentExpressionSyntax, TargetSymbol ISymbol, Tree SyntaxTree)]
+            ] = Dictionary[
+                ISymbol,
+                List[(Assignment AssignmentExpressionSyntax, TargetSymbol ISymbol, Tree SyntaxTree)]
+            ](SymbolEqualityComparer.Default)
             let ElementWrites Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]] =
             Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]](
                 SymbolEqualityComparer.Default
@@ -5726,7 +5737,12 @@ partial class CSharpToGSharpTranslator {
                     case col is ICollectionExpressionOperation {
                         var allNonNull = true
                         for elemVal in col.Elements {
-                            if elemVal is ISpreadOperation || this.OperationEnvelopeMayBeNull(elemVal, model, state) {
+                            if elemVal is ISpreadOperation spread {
+                                if this.SpreadOperandHasNullableElement(spread.Operand, model, state) {
+                                    allNonNull = false
+                                    break
+                                }
+                            } else if this.OperationEnvelopeMayBeNull(elemVal, model, state) {
                                 allNonNull = false
                                 break
                             }
@@ -5815,22 +5831,9 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 if argExpr.Parent is ArgumentSyntax arg && arg.RefKindKeyword.IsKind(SyntaxKind.None) &&
-                    arg.Parent?.Parent is InvocationExpressionSyntax inv {
-                    if model.GetSymbolInfo(inv).Symbol is IMethodSymbol callee &&
-                        callee.ContainingType != nil &&
-                        CoreStorageEffects.IsPureViewOrQueryMethodOnArrayOrSpan(
-                        this.EffectTypeName(callee.ContainingType),
-                        callee.Name
-                    ) &&
-                        !callee.ReturnsByRef &&
-                        !callee.ReturnsByRefReadonly &&
-                        (callee.ReturnsVoid || IsNonAliasingScalarReturnType(callee.ReturnType)) &&
-                        !callee.Parameters.Any(
-                        (p IParameterSymbol) -> p.RefKind == RefKind.Ref || p.RefKind == RefKind.Out
-                    ) &&
-                        !this.InvocationStorageMayWriteType(inv, arrayElementType) {
-                        return true
-                    }
+                    arg.Parent?.Parent is InvocationExpressionSyntax inv &&
+                    this.InvocationIsKnownPureNonAliasing(inv, arrayElementType, model) {
+                    return true
                 }
                 return false
             }
@@ -6036,7 +6039,11 @@ partial class CSharpToGSharpTranslator {
                 }
                 case collection is ICollectionExpressionOperation {
                     for element in collection.Elements {
-                        if this.OperationEnvelopeMayBeNull(element, model, state) {
+                        if element is ISpreadOperation spread {
+                            if this.SpreadOperandHasNullableElement(spread.Operand, model, state) {
+                                return true
+                            }
+                        } else if this.OperationEnvelopeMayBeNull(element, model, state) {
                             return true
                         }
                     }
@@ -6204,6 +6211,24 @@ partial class CSharpToGSharpTranslator {
                 arraySymbol,
                 state,
                 (innerState EnvelopeQueryState) -> {
+                    if arraySymbol is IFieldSymbol arrayField {
+                        for reference in arrayField.DeclaringSyntaxReferences {
+                            let syntax = reference.GetSyntax()
+                            using let fieldModelScope = this.context.UseSemanticModelForSymbol(
+                                syntax.SyntaxTree,
+                                arrayField
+                            )
+                            if fieldModelScope != nil &&
+                                syntax is VariableDeclaratorSyntax{Initializer: {} fieldInit} &&
+                                this.ArrayReferenceHasNullableElement(
+                                GetEnvelopeExpressionOperation(fieldInit.Value, this.context.SemanticModel),
+                                this.context.SemanticModel,
+                                innerState
+                            ) {
+                                return true
+                            }
+                        }
+                    }
                     let scope_ = this.GetNullabilityScope(arraySymbol)
                     if scope_ == nil {
                         return false
@@ -6224,6 +6249,56 @@ partial class CSharpToGSharpTranslator {
                     let owningModel = this.context.SemanticModel
                     if index.ByRefWrites.Contains(arraySymbol) || index.ByRefArrayElementWrites.Contains(arraySymbol) {
                         return true
+                    }
+                    for alias in EnumerateScopeRefAliases(index.RefAliases, arraySymbol) {
+                        if index.ByRefWrites.Contains(alias) {
+                            return true
+                        }
+                        if index.Assignments.TryGetValue(alias, out var aliasAssigns) {
+                            for assignment in aliasAssigns {
+                                if this.ArrayReferenceHasNullableElement(
+                                    owningModel.GetOperation(assignment),
+                                    owningModel,
+                                    innerState
+                                ) {
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                    if index.ElementRefAliases.TryGetValue(arraySymbol, out var elemAliases) {
+                        let seenElem = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                        let elemQueue = Queue[ISymbol]()
+                        for seed in elemAliases {
+                            if seenElem.Add(seed) {
+                                elemQueue.Enqueue(seed)
+                            }
+                        }
+                        while elemQueue.Count != 0 {
+                            let elemAlias = elemQueue.Dequeue()
+                            if index.ByRefWrites.Contains(elemAlias) {
+                                return true
+                            }
+                            if index.Assignments.TryGetValue(elemAlias, out var elemAliasAssigns) {
+                                for assignment in elemAliasAssigns {
+                                    if this.AssignmentWriteToSymbolMayBeNull(
+                                        assignment,
+                                        elemAlias,
+                                        owningModel,
+                                        innerState
+                                    ) {
+                                        return true
+                                    }
+                                }
+                            }
+                            if index.RefAliases.TryGetValue(elemAlias, out var nextAliases) {
+                                for nextAlias in nextAliases {
+                                    if seenElem.Add(nextAlias) {
+                                        elemQueue.Enqueue(nextAlias)
+                                    }
+                                }
+                            }
+                        }
                     }
                     let compilationIndex = this.GetEnvelopeCompilationIndex(innerState)
                     let storageOwner = this.ResolveEnvelopeArrayStorageOwner(arraySymbol, owningModel, innerState)
@@ -6267,6 +6342,83 @@ partial class CSharpToGSharpTranslator {
                 },
                 arrayElement: true
             )
+        }
+
+        private func SpreadOperandHasNullableElement(
+            operand IOperation?,
+            model SemanticModel,
+            state EnvelopeQueryState?
+        ) bool {
+            var current = operand
+            while current is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                current = conv.Operand
+            }
+            if current == nil {
+                return false
+            }
+            switch current {
+                case cond is IConditionalOperation {
+                    return this.SpreadOperandHasNullableElement(cond.WhenTrue, model, state) ||
+                        this.SpreadOperandHasNullableElement(cond.WhenFalse, model, state)
+                }
+                case sw is ISwitchExpressionOperation {
+                    return sw.Arms.Any(
+                        (arm ISwitchExpressionArmOperation) -> this.SpreadOperandHasNullableElement(
+                            arm.Value,
+                            model,
+                            state
+                        )
+                    )
+                }
+                case coal is ICoalesceOperation {
+                    return this.SpreadOperandHasNullableElement(coal.Value, model, state) ||
+                        this.SpreadOperandHasNullableElement(coal.WhenNull, model, state)
+                }
+                case IArrayCreationOperation {
+                    return this.ArrayReferenceHasNullableElement(current, model, state)
+                }
+                case ICollectionExpressionOperation {
+                    return this.ArrayReferenceHasNullableElement(current, model, state)
+                }
+                case inv is IInvocationOperation when inv.TargetMethod.Name is "AsSpan" or "AsMemory" {
+                    let sourceOp = if inv.Instance != nil {
+                        inv.Instance
+                    } else if inv.Arguments.Length > 0 {
+                        inv.Arguments[0].Value
+                    } else {
+                        default(IOperation?)
+                    }
+                    if sourceOp != nil {
+                        return this.SpreadOperandHasNullableElement(sourceOp, model, state)
+                    }
+                }
+                case creation is IObjectCreationOperation {
+                    if creation.Initializer is {} objInit {
+                        for initOp in objInit.Initializers {
+                            if initOp is IInvocationOperation addOp && addOp.Arguments.Length == 1 {
+                                if this.OperationEnvelopeMayBeNull(addOp.Arguments[0].Value, model, state) {
+                                    return true
+                                }
+                            } else if this.OperationEnvelopeMayBeNull(initOp, model, state) {
+                                return true
+                            }
+                        }
+                        return false
+                    }
+                    if creation.Arguments.Length > 0 && creation.Arguments[0].Value.Type is IArrayTypeSymbol {
+                        return this.ArrayReferenceHasNullableElement(creation.Arguments[0].Value, model, state)
+                    }
+                }
+            }
+            if current.Type is IArrayTypeSymbol {
+                return this.ArrayReferenceHasNullableElement(current, model, state)
+            }
+            if current.Type is INamedTypeSymbol named && named.TypeArguments.Length == 1 {
+                let elemType = named.TypeArguments[0]
+                return IsNullableValueType(elemType) ||
+                    elemType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            }
+            return false
         }
 
         private func ArrayMemberReceivesNullableWriteInCompilation(arrayMember ISymbol, state EnvelopeQueryState) bool {
@@ -6700,6 +6852,18 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
+                    for alias in EnumerateScopeRefAliases(index.RefAliases, canonical) {
+                        if index.ByRefWrites.Contains(alias) {
+                            return true
+                        }
+                        if index.Assignments.TryGetValue(alias, out var aliasAssigns) {
+                            for assignment in aliasAssigns {
+                                if this.AssignmentWriteToSymbolMayBeNull(assignment, alias, owningModel, innerState) {
+                                    return true
+                                }
+                            }
+                        }
+                    }
                     return false
                 }
             )
@@ -6999,11 +7163,293 @@ partial class CSharpToGSharpTranslator {
             return index
         }
 
+        private func EnumerateScopeRefAliases(aliasMap Dictionary[ISymbol, List[ISymbol]], root ISymbol) sequence[
+            ISymbol
+        ] {
+            if !aliasMap.TryGetValue(root, out var direct) {
+                yield break
+            }
+            let visited = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let queue = Queue[ISymbol]()
+            visited.Add(root)
+            for alias in direct {
+                if visited.Add(alias) {
+                    queue.Enqueue(alias)
+                }
+            }
+            while queue.Count != 0 {
+                let current = queue.Dequeue()
+                yield current
+                if aliasMap.TryGetValue(current, out var nextList) {
+                    for next in nextList {
+                        if visited.Add(next) {
+                            queue.Enqueue(next)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func IsReadOnlyRefLocalInitializer(refExpr RefExpressionSyntax, model SemanticModel) bool {
+            var parent SyntaxNode? = refExpr.Parent
+            while parent is ParenthesizedExpressionSyntax {
+                parent = parent.Parent
+            }
+            return parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax decl} && model.GetDeclaredSymbol(
+                decl
+            ) is ILocalSymbol{RefKind: RefKind.RefReadOnly}
+        }
+
+        private func TryGetLocalRefAliasDestination(refExpr RefExpressionSyntax, model SemanticModel) ISymbol? {
+            var node SyntaxNode = refExpr
+            while node.Parent is ParenthesizedExpressionSyntax paren {
+                node = paren
+            }
+            if node.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax decl} && model.GetDeclaredSymbol(
+                decl
+            ) is ILocalSymbol{RefKind: RefKind.Ref} local {
+                return local.OriginalDefinition
+            }
+            if node.Parent is AssignmentExpressionSyntax assign && assign.IsKind(
+                SyntaxKind.SimpleAssignmentExpression
+            ) &&
+                assign.Right == node &&
+                model.GetSymbolInfo(Unparenthesize(assign.Left))
+                .Symbol is ILocalSymbol{RefKind: RefKind.Ref} assignedLocal {
+                return assignedLocal.OriginalDefinition
+            }
+            return nil
+        }
+
+        private func ByRefArgumentMayWrite(
+            argument ArgumentSyntax,
+            model SemanticModel,
+            visiting HashSet[IParameterSymbol]? = nil
+        ) bool {
+            if argument.RefKindKeyword.IsKind(SyntaxKind.None) || argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword) {
+                return false
+            }
+            if model.GetOperation(argument) is not IArgumentOperation argOp || argOp.Parameter is not{} parameter {
+                return true
+            }
+            var callee IMethodSymbol? = nil
+            var isExactDispatch = false
+            switch argOp.Parent {
+                case invOp is IInvocationOperation {
+                    callee = invOp.TargetMethod
+                    let receiverType = invOp.Instance?.Type ?? callee.ContainingType
+                    isExactDispatch = callee.IsStatic ||
+                        receiverType is IArrayTypeSymbol ||
+                        receiverType is INamedTypeSymbol{IsSealed: true} ||
+                        receiverType?.IsValueType == true
+                }
+                case objOp is IObjectCreationOperation {
+                    callee = objOp.Constructor
+                    isExactDispatch = true
+                }
+                default {
+                    return true
+                }
+            }
+            if callee == nil {
+                return true
+            }
+            let unreduced = callee.ReducedFrom ?? callee
+            let ordinal = if callee.ReducedFrom != nil {
+                parameter.Ordinal + 1
+            } else {
+                parameter.Ordinal
+            }
+            return this.MethodMayWriteByRefParameter(unreduced, ordinal, isExactDispatch, visiting)
+        }
+
+        private func ByRefExtensionReceiverMayWrite(
+            invocation InvocationExpressionSyntax,
+            model SemanticModel,
+            visiting HashSet[IParameterSymbol]? = nil
+        ) bool {
+            if model.GetOperation(invocation) is not IInvocationOperation invOp ||
+                !CSharpToGSharpTranslator.ExtensionMethodWritesReceiverByRef(invOp.TargetMethod) {
+                return false
+            }
+            let unreduced = invOp.TargetMethod.ReducedFrom ?? invOp.TargetMethod
+            return this.MethodMayWriteByRefParameter(unreduced, 0, isExactDispatch: true, visiting)
+        }
+
+        private func MethodMayWriteByRefParameter(
+            method IMethodSymbol,
+            paramOrdinal int32,
+            isExactDispatch bool,
+            visiting HashSet[IParameterSymbol]?
+        ) bool {
+            if !isExactDispatch &&
+                !method.IsStatic &&
+                !method.IsSealed &&
+                (
+                method.IsVirtual ||
+                    method.IsAbstract ||
+                    method.IsOverride ||
+                    method.ContainingType.TypeKind == TypeKind.Interface
+            ) {
+                return true
+            }
+            let canonical = (method.PartialImplementationPart ?? method).OriginalDefinition
+            if canonical.IsAbstract ||
+                canonical.IsExtern ||
+                canonical.MethodKind == MethodKind.DelegateInvoke ||
+                canonical.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+                paramOrdinal < 0 ||
+                paramOrdinal >= canonical.Parameters.Length {
+                return true
+            }
+            let paramSymbol = canonical.Parameters[paramOrdinal].OriginalDefinition
+            let activeVisiting = visiting ?? HashSet[IParameterSymbol](SymbolEqualityComparer.Default)
+            if !activeVisiting.Add(paramSymbol) {
+                return false
+            }
+            try {
+                for declRef in canonical.DeclaringSyntaxReferences {
+                    let syntax = declRef.GetSyntax()
+                    let scanRoots = List[SyntaxNode]()
+                    switch syntax {
+                        case ctorDecl is ConstructorDeclarationSyntax {
+                            if ctorDecl.Initializer != nil {
+                                scanRoots.Add(ctorDecl.Initializer!!)
+                            }
+                            if ctorDecl.Body != nil {
+                                scanRoots.Add(ctorDecl.Body!!)
+                            } else if ctorDecl.ExpressionBody != nil {
+                                scanRoots.Add(ctorDecl.ExpressionBody!!)
+                            } else {
+                                return true
+                            }
+                        }
+                        case methodDecl is BaseMethodDeclarationSyntax {
+                            if methodDecl.Body != nil {
+                                scanRoots.Add(methodDecl.Body!!)
+                            } else if methodDecl.ExpressionBody != nil {
+                                scanRoots.Add(methodDecl.ExpressionBody!!)
+                            } else {
+                                return true
+                            }
+                        }
+                        case localFunc is LocalFunctionStatementSyntax {
+                            if localFunc.Body != nil {
+                                scanRoots.Add(localFunc.Body!!)
+                            } else if localFunc.ExpressionBody != nil {
+                                scanRoots.Add(localFunc.ExpressionBody!!)
+                            } else {
+                                return true
+                            }
+                        }
+                        default {
+                            return true
+                        }
+                    }
+                    using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, canonical)
+                    if modelScope == nil {
+                        return true
+                    }
+                    let bodyModel = this.context.SemanticModel
+                    let tracked = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                    tracked.Add(paramSymbol)
+                    for scanRoot in scanRoots {
+                        for node in scanRoot.DescendantNodesAndSelf() {
+                            switch node {
+                                case argument is ArgumentSyntax when !argument.RefKindKeyword.IsKind(SyntaxKind.None) &&
+                                    !argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword) {
+                                    let argTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                                    RecordEnvelopeByRefTargets(argument.Expression, bodyModel, argTargets, nil)
+                                    var hitsTracked = false
+                                    for sym in argTargets {
+                                        if tracked.Contains(sym) {
+                                            hitsTracked = true
+                                            break
+                                        }
+                                    }
+                                    if hitsTracked && this.ByRefArgumentMayWrite(argument, bodyModel, activeVisiting) {
+                                        return true
+                                    }
+                                }
+                                case refExpr is RefExpressionSyntax {
+                                    if IsReadOnlyRefLocalInitializer(refExpr, bodyModel) {
+                                        continue
+                                    }
+                                    let refTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                                    RecordEnvelopeByRefTargets(refExpr.Expression, bodyModel, refTargets, nil)
+                                    var hitsTracked = false
+                                    for sym in refTargets {
+                                        if tracked.Contains(sym) {
+                                            hitsTracked = true
+                                            break
+                                        }
+                                    }
+                                    if hitsTracked {
+                                        if TryGetLocalRefAliasDestination(refExpr, bodyModel) is {} localAlias {
+                                            tracked.Add(localAlias)
+                                        } else {
+                                            return true
+                                        }
+                                    }
+                                }
+                                case assign is AssignmentExpressionSyntax when
+                                Unparenthesize(assign.Right) is RefExpressionSyntax {
+                                    // Ref reassignment rebinds an alias without writing its prior target.
+
+                                }
+                                case inv is InvocationExpressionSyntax{
+                                    Expression: MemberAccessExpressionSyntax member
+                                } when bodyModel.GetOperation(inv) is IInvocationOperation extOp &&
+                                    CSharpToGSharpTranslator.ExtensionMethodWritesReceiverByRef(extOp.TargetMethod) {
+                                    let recvTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                                    RecordEnvelopeByRefTargets(member.Expression, bodyModel, recvTargets, nil)
+                                    var hitsTracked = false
+                                    for sym in recvTargets {
+                                        if tracked.Contains(sym) {
+                                            hitsTracked = true
+                                            break
+                                        }
+                                    }
+                                    if hitsTracked && this.ByRefExtensionReceiverMayWrite(
+                                        inv,
+                                        bodyModel,
+                                        activeVisiting
+                                    ) {
+                                        return true
+                                    }
+                                }
+                                default {
+                                    for sym in tracked {
+                                        if CSharpToGSharpTranslator.SyntaxNodeWritesSymbol(node, sym, bodyModel) {
+                                            return true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return false
+            } finally {
+                activeVisiting.Remove(paramSymbol)
+            }
+        }
+
         private func BuildEnvelopeScopeWriteIndex(
             scope_ SyntaxNode,
             scopeOwner CSharpCompilation
         ) EnvelopeScopeWriteIndex {
             let index = EnvelopeScopeWriteIndex()
+            let AddAliasEdge = (targetMap Dictionary[ISymbol, List[ISymbol]], target ISymbol, alias ISymbol) -> {
+                if SymbolEqualityComparer.Default.Equals(target, alias) {
+                    return
+                }
+                if !targetMap.TryGetValue(target, out var list) {
+                    list = List[ISymbol]()
+                    targetMap.Add(target, list)
+                }
+                list.Add(alias)
+            }
             using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
             let owningModel = this.context.SemanticModel
             for candidate in scope_.DescendantNodes() {
@@ -7022,6 +7468,9 @@ partial class CSharpToGSharpTranslator {
                     assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
                         SyntaxKind.CoalesceAssignmentExpression
                     ) {
+                        if Unparenthesize(assignment.Right) is RefExpressionSyntax {
+                            continue
+                        }
                         CompilationMeasurements.Count("translation.cross_project_envelope_scope_node_visits")
                         if assignment.Left is TupleExpressionSyntax && owningModel.GetOperation(
                             assignment
@@ -7062,20 +7511,31 @@ partial class CSharpToGSharpTranslator {
                     case argument is ArgumentSyntax when !argument.RefKindKeyword.IsKind(SyntaxKind.None) &&
                         !argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword) {
                         CompilationMeasurements.Count("translation.cross_project_envelope_scope_node_visits")
-                        RecordEnvelopeByRefTargets(
-                            argument.Expression,
-                            owningModel,
-                            index.ByRefWrites,
-                            index.ByRefArrayElementWrites
-                        )
+                        if this.ByRefArgumentMayWrite(argument, owningModel) {
+                            RecordEnvelopeByRefTargets(
+                                argument.Expression,
+                                owningModel,
+                                index.ByRefWrites,
+                                index.ByRefArrayElementWrites
+                            )
+                        }
                     }
                     case refExpr is RefExpressionSyntax {
-                        let isReadOnlyRefLocal = refExpr.Parent is EqualsValueClauseSyntax{
-                            Parent: VariableDeclaratorSyntax decl
-                        } &&
-                            owningModel.GetDeclaredSymbol(decl) is ILocalSymbol{RefKind: RefKind.RefReadOnly}
-                        if !isReadOnlyRefLocal {
-                            CompilationMeasurements.Count("translation.cross_project_envelope_scope_node_visits")
+                        if IsReadOnlyRefLocalInitializer(refExpr, owningModel) {
+                            continue
+                        }
+                        CompilationMeasurements.Count("translation.cross_project_envelope_scope_node_visits")
+                        if TryGetLocalRefAliasDestination(refExpr, owningModel) is {} aliasLocal {
+                            let aliasTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                            let elemTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                            RecordEnvelopeByRefTargets(refExpr.Expression, owningModel, aliasTargets, elemTargets)
+                            for targetSym in aliasTargets {
+                                AddAliasEdge(index.RefAliases, targetSym, aliasLocal)
+                            }
+                            for elemSym in elemTargets {
+                                AddAliasEdge(index.ElementRefAliases, elemSym, aliasLocal)
+                            }
+                        } else {
                             RecordEnvelopeByRefTargets(
                                 refExpr.Expression,
                                 owningModel,
@@ -7085,9 +7545,7 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                     case invocation is InvocationExpressionSyntax{Expression: MemberAccessExpressionSyntax member} when
-                    owningModel.GetSymbolInfo(invocation).Symbol is IMethodSymbol{IsExtensionMethod: true} ext &&
-                        ext.Parameters.Length > 0 &&
-                        (ext.Parameters[0].RefKind == RefKind.Ref || ext.Parameters[0].RefKind == RefKind.Out) {
+                    this.ByRefExtensionReceiverMayWrite(invocation, owningModel) {
                         CompilationMeasurements.Count("translation.cross_project_envelope_scope_node_visits")
                         RecordEnvelopeByRefTargets(
                             member.Expression,
@@ -7159,7 +7617,9 @@ partial class CSharpToGSharpTranslator {
                 canonical
         }
 
-        private func EnumerateEnvelopeOperandSymbols(operation IOperation?) sequence[ISymbol] {
+        private func EnumerateEnvelopeOperandSymbols(operation IOperation?, includeTupleElements bool = false) sequence[
+            ISymbol
+        ] {
             if operation == nil {
                 yield break
             }
@@ -7180,46 +7640,168 @@ partial class CSharpToGSharpTranslator {
                 case parameter is IParameterReferenceOperation {
                     yield parameter.Parameter.OriginalDefinition
                 }
+                case invocation is IInvocationOperation {
+                    yield invocation.TargetMethod.OriginalDefinition
+                }
                 case cond is IConditionalOperation {
-                    for s in EnumerateEnvelopeOperandSymbols(cond.WhenTrue) {
+                    for s in EnumerateEnvelopeOperandSymbols(cond.WhenTrue, includeTupleElements) {
                         yield s
                     }
-                    for s in EnumerateEnvelopeOperandSymbols(cond.WhenFalse) {
+                    for s in EnumerateEnvelopeOperandSymbols(cond.WhenFalse, includeTupleElements) {
                         yield s
                     }
                 }
                 case coal is ICoalesceOperation {
-                    for s in EnumerateEnvelopeOperandSymbols(coal.Value) {
+                    for s in EnumerateEnvelopeOperandSymbols(coal.Value, includeTupleElements) {
                         yield s
                     }
-                    for s in EnumerateEnvelopeOperandSymbols(coal.WhenNull) {
+                    for s in EnumerateEnvelopeOperandSymbols(coal.WhenNull, includeTupleElements) {
                         yield s
                     }
                 }
                 case sw is ISwitchExpressionOperation {
                     for arm in sw.Arms {
-                        for s in EnumerateEnvelopeOperandSymbols(arm.Value) {
+                        for s in EnumerateEnvelopeOperandSymbols(arm.Value, includeTupleElements) {
                             yield s
                         }
                     }
                 }
                 case assign is ISimpleAssignmentOperation {
-                    for s in EnumerateEnvelopeOperandSymbols(assign.Target) {
+                    for s in EnumerateEnvelopeOperandSymbols(assign.Target, includeTupleElements) {
                         yield s
                     }
-                    for s in EnumerateEnvelopeOperandSymbols(assign.Value) {
+                    for s in EnumerateEnvelopeOperandSymbols(assign.Value, includeTupleElements) {
                         yield s
                     }
                 }
                 case coalAssign is ICoalesceAssignmentOperation {
-                    for s in EnumerateEnvelopeOperandSymbols(coalAssign.Target) {
+                    for s in EnumerateEnvelopeOperandSymbols(coalAssign.Target, includeTupleElements) {
                         yield s
                     }
-                    for s in EnumerateEnvelopeOperandSymbols(coalAssign.Value) {
+                    for s in EnumerateEnvelopeOperandSymbols(coalAssign.Value, includeTupleElements) {
                         yield s
                     }
                 }
+                case tuple is ITupleOperation when includeTupleElements {
+                    for elem in tuple.Elements {
+                        for s in EnumerateEnvelopeOperandSymbols(elem, includeTupleElements) {
+                            yield s
+                        }
+                    }
+                }
             }
+        }
+
+        private func RecordDeconstructionAliasEdges(
+            targetOp IOperation?,
+            valueOp IOperation?,
+            addAlias Action[ISymbol, ISymbol]
+        ) {
+            var currentTarget = targetOp
+            while currentTarget is IConversionOperation conv && conv.OperatorMethod == nil {
+                currentTarget = conv.Operand
+            }
+            if currentTarget is IDeclarationExpressionOperation declTarget {
+                currentTarget = declTarget.Expression
+            }
+            if currentTarget == nil {
+                return
+            }
+            var currentValue = valueOp
+            while currentValue is IConversionOperation conv && conv.OperatorMethod == nil {
+                currentValue = conv.Operand
+            }
+            if currentTarget is ITupleOperation targetTuple {
+                switch currentValue {
+                    case valueTuple is ITupleOperation when valueTuple.Elements.Length == targetTuple.Elements.Length {
+                        for var i = 0; i < targetTuple.Elements.Length; i++ {
+                            RecordDeconstructionAliasEdges(targetTuple.Elements[i], valueTuple.Elements[i], addAlias)
+                        }
+                    }
+                    case cond is IConditionalOperation {
+                        RecordDeconstructionAliasEdges(currentTarget, cond.WhenTrue, addAlias)
+                        RecordDeconstructionAliasEdges(currentTarget, cond.WhenFalse, addAlias)
+                    }
+                    case coal is ICoalesceOperation {
+                        RecordDeconstructionAliasEdges(currentTarget, coal.Value, addAlias)
+                        RecordDeconstructionAliasEdges(currentTarget, coal.WhenNull, addAlias)
+                    }
+                    case sw is ISwitchExpressionOperation {
+                        for arm in sw.Arms {
+                            RecordDeconstructionAliasEdges(currentTarget, arm.Value, addAlias)
+                        }
+                    }
+                    default {
+                        for entry in this.EnumerateDeconstructionTargetSymbols(currentTarget) {
+                            if !entry.IsArrayElement && IsArrayOrErasedCarrierSymbol(entry.Symbol) {
+                                for src in EnumerateEnvelopeOperandSymbols(currentValue) {
+                                    if IsArrayOrErasedCarrierSymbol(src) {
+                                        addAlias(entry.Symbol, src)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            let targetSym ISymbol? = switch currentTarget {
+                case local is ILocalReferenceOperation: local.Local.OriginalDefinition
+                case field is IFieldReferenceOperation: field.Field.OriginalDefinition
+                case property is IPropertyReferenceOperation: property.Property.OriginalDefinition
+                case parameter is IParameterReferenceOperation: parameter.Parameter.OriginalDefinition
+                default: default(ISymbol?)
+            }
+            if targetSym != nil && IsArrayOrErasedCarrierSymbol(targetSym) {
+                for src in EnumerateEnvelopeOperandSymbols(currentValue) {
+                    if IsArrayOrErasedCarrierSymbol(src) {
+                        addAlias(targetSym, src)
+                    }
+                }
+            }
+        }
+
+        private func InvocationIsKnownPureNonAliasing(
+            call SyntaxNode,
+            elementType ITypeSymbol,
+            model SemanticModel
+        ) bool {
+            if call is not InvocationExpressionSyntax inv || model.GetSymbolInfo(inv)
+                .Symbol is not IMethodSymbol callee ||
+                callee.ContainingType == nil {
+                return false
+            }
+            return CoreStorageEffects.IsPureViewOrQueryMethodOnArrayOrSpan(
+                this.EffectTypeName(callee.ContainingType),
+                callee.Name
+            ) &&
+                !callee.ReturnsByRef &&
+                !callee.ReturnsByRefReadonly &&
+                (callee.ReturnsVoid || IsNonAliasingScalarReturnType(callee.ReturnType)) &&
+                !callee.Parameters.Any((p IParameterSymbol) -> p.RefKind == RefKind.Ref || p.RefKind == RefKind.Out) &&
+                !this.InvocationStorageMayWriteType(inv, elementType)
+        }
+
+        private func InvocationMayMutateOrAliasArray(
+            call SyntaxNode?,
+            elementType ITypeSymbol,
+            model SemanticModel
+        ) bool {
+            if call == nil {
+                return true
+            }
+            if this.InvocationIsKnownPureNonAliasing(call, elementType, model) {
+                return false
+            }
+            if call is InvocationExpressionSyntax inv && model.GetSymbolInfo(inv).Symbol is IMethodSymbol callee &&
+                callee.ContainingType != nil &&
+                CoreStorageEffects.IsPureViewOrQueryMethodOnArrayOrSpan(
+                this.EffectTypeName(callee.ContainingType),
+                callee.Name
+            ) {
+                return true
+            }
+            return this.InvocationStorageMayWriteType(call, elementType)
         }
 
         private func IsArrayOrErasedCarrierSymbol(symbol ISymbol?) bool {
@@ -7248,14 +7830,6 @@ partial class CSharpToGSharpTranslator {
                 SpecialType.System_String
         )
 
-        private func GetOrBuildCompilationWriteIndices(state EnvelopeQueryState)(
-            Writes Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]],
-            ElementWrites Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]]
-        ) {
-            let index = this.GetEnvelopeCompilationIndex(state)
-            return (index.Writes, index.ElementWrites)
-        }
-
         private func GetEnvelopeCompilationIndex(state EnvelopeQueryState?) EnvelopeCompilationWriteIndex {
             if state?.CompilationIndex is {} existing {
                 return existing
@@ -7277,35 +7851,73 @@ partial class CSharpToGSharpTranslator {
             let writes = index.Writes
             let elementWrites = index.ElementWrites
             let aliasSources = Dictionary[ISymbol, List[ISymbol]](SymbolEqualityComparer.Default)
+            let refAliasTargets = Dictionary[ISymbol, List[ISymbol]](SymbolEqualityComparer.Default)
+            let elementRefAliasTargets = Dictionary[ISymbol, List[ISymbol]](SymbolEqualityComparer.Default)
+            let localAliasWrites = List[(Alias ISymbol, Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]()
+            let aliasElementWrites = List[(Root ISymbol, Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]()
+            let pendingByRefAliases = List[(Alias ISymbol, Tree SyntaxTree)]()
             let pendingEscapes = List[(Symbol ISymbol, Call SyntaxNode?, Tree SyntaxTree)]()
             CompilationMeasurements.Count("translation.cross_project_envelope_compilation_index_builds")
-            let AddEntry = (
-                targetMap Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]],
+            let AddWriteEntry = (
                 key ISymbol,
                 assignment AssignmentExpressionSyntax,
+                targetSymbol ISymbol,
                 tree SyntaxTree
             ) -> {
-                if !targetMap.TryGetValue(key, out var list) {
+                if !writes.TryGetValue(key, out var list) {
+                    list = List[(Assignment AssignmentExpressionSyntax, TargetSymbol ISymbol, Tree SyntaxTree)]()
+                    writes.Add(key, list)
+                }
+                list.Add((assignment, targetSymbol, tree))
+            }
+            let AddElemEntry = (key ISymbol, assignment AssignmentExpressionSyntax, tree SyntaxTree) -> {
+                if !elementWrites.TryGetValue(key, out var list) {
                     list = List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]()
-                    targetMap.Add(key, list)
+                    elementWrites.Add(key, list)
                 }
                 list.Add((assignment, tree))
             }
-            let AddAliasSource = (target ISymbol, source ISymbol) -> {
-                if SymbolEqualityComparer.Default.Equals(target, source) {
+            let AddSymbolEdge = (targetMap Dictionary[ISymbol, List[ISymbol]], key ISymbol, value ISymbol) -> {
+                if SymbolEqualityComparer.Default.Equals(key, value) {
                     return
                 }
-                if !aliasSources.TryGetValue(target, out var list) {
+                if !targetMap.TryGetValue(key, out var list) {
                     list = List[ISymbol]()
-                    aliasSources.Add(target, list)
+                    targetMap.Add(key, list)
                 }
-                list.Add(source)
+                list.Add(value)
+            }
+            let RecordReturnedArrayAliases = (member ISymbol?, returnExpr ExpressionSyntax, model SemanticModel) -> {
+                if member == nil || !IsArrayOrErasedCarrierSymbol(member) {
+                    return
+                }
+                let canonical = member.OriginalDefinition
+                let retOp = GetEnvelopeExpressionOperation(returnExpr, model)
+                for src in EnumerateEnvelopeOperandSymbols(retOp) {
+                    if !IsArrayOrErasedCarrierSymbol(src) {
+                        continue
+                    }
+                    AddSymbolEdge(aliasSources, canonical, src)
+                    if canonical is IMethodSymbol retMethod {
+                        if retMethod.AssociatedSymbol is IPropertySymbol assocProp {
+                            AddSymbolEdge(aliasSources, assocProp.OriginalDefinition, src)
+                            if assocProp.OverriddenProperty is {} ovProp {
+                                AddSymbolEdge(aliasSources, ovProp.OriginalDefinition, src)
+                            }
+                        }
+                        if retMethod.OverriddenMethod is {} ovMethod {
+                            AddSymbolEdge(aliasSources, ovMethod.OriginalDefinition, src)
+                        }
+                    } else if canonical is IPropertySymbol retProp && retProp.OverriddenProperty is {} ovProp {
+                        AddSymbolEdge(aliasSources, ovProp.OriginalDefinition, src)
+                    }
+                }
             }
             let EnqueueEscape = (expression ExpressionSyntax, model SemanticModel, tree SyntaxTree) -> {
                 let op = GetEnvelopeExpressionOperation(expression, model)
                 var call SyntaxNode? = nil
                 var resolvedCall = false
-                for sym in EnumerateEnvelopeOperandSymbols(op) {
+                for sym in EnumerateEnvelopeOperandSymbols(op, includeTupleElements: true) {
                     if !IsArrayOrErasedCarrierSymbol(sym) {
                         continue
                     }
@@ -7328,6 +7940,25 @@ partial class CSharpToGSharpTranslator {
                 let owningModel = this.context.SemanticModel
                 for candidate in TranslationContext.GetEffectiveNodes(root, compilation) {
                     CompilationMeasurements.Count("translation.cross_project_envelope_compilation_index_node_visits")
+                    if candidate is ReturnStatementSyntax{Expression: {} retExpr} retStmt {
+                        RecordReturnedArrayAliases(
+                            owningModel.GetEnclosingSymbol(retStmt.SpanStart),
+                            retExpr,
+                            owningModel
+                        )
+                    } else if candidate is ArrowExpressionClauseSyntax{Expression: {} arrowExpr} arrowClause {
+                        let ownerSym ISymbol? = switch arrowClause.Parent {
+                            case methodDecl is MethodDeclarationSyntax: owningModel.GetDeclaredSymbol(methodDecl)
+                            case localFunc is LocalFunctionStatementSyntax: owningModel.GetDeclaredSymbol(localFunc)
+                            case propDecl is PropertyDeclarationSyntax: owningModel.GetDeclaredSymbol(propDecl)
+                            case accessorDecl is AccessorDeclarationSyntax when
+                            accessorDecl.IsKind(SyntaxKind.GetAccessorDeclaration): owningModel.GetDeclaredSymbol(
+                                accessorDecl
+                            )
+                            default: default(ISymbol?)
+                        }
+                        RecordReturnedArrayAliases(ownerSym, arrowExpr, owningModel)
+                    }
                     if candidate is IdentifierNameSyntax id && id.Ancestors().Any(
                         (a SyntaxNode) -> a is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax
                     ) &&
@@ -7344,7 +7975,7 @@ partial class CSharpToGSharpTranslator {
                         let initOp = GetEnvelopeExpressionOperation(initValue, owningModel)
                         for src in EnumerateEnvelopeOperandSymbols(initOp) {
                             if IsArrayOrErasedCarrierSymbol(src) {
-                                AddAliasSource(declTarget, src)
+                                AddSymbolEdge(aliasSources, declTarget, src)
                             }
                         }
                     } else if candidate is PropertyDeclarationSyntax{Initializer: {Value: {} propInit}} propDecl &&
@@ -7353,7 +7984,7 @@ partial class CSharpToGSharpTranslator {
                         let initOp = GetEnvelopeExpressionOperation(propInit, owningModel)
                         for src in EnumerateEnvelopeOperandSymbols(initOp) {
                             if IsArrayOrErasedCarrierSymbol(src) {
-                                AddAliasSource(propTarget, src)
+                                AddSymbolEdge(aliasSources, propTarget, src)
                             }
                         }
                     }
@@ -7362,6 +7993,9 @@ partial class CSharpToGSharpTranslator {
                         let byRefElements = HashSet[ISymbol](SymbolEqualityComparer.Default)
                         RecordEnvelopeByRefTargets(expr, owningModel, byRefTargets, byRefElements)
                         for sym in byRefTargets {
+                            if sym is ILocalSymbol{RefKind: RefKind.Ref} {
+                                pendingByRefAliases.Add((sym, tree))
+                            }
                             if sym is ILocalSymbol && IsArrayOrErasedCarrierSymbol(sym) {
                                 index.CapturedOrByRefArrayVariables.Add(sym)
                             } else if sym is IFieldSymbol {
@@ -7374,28 +8008,35 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
-                    if candidate is ArgumentSyntax argument {
+                    if candidate is ArgumentSyntax argument && argument.Parent is BaseArgumentListSyntax {
                         EnqueueEscape(argument.Expression, owningModel, tree)
                         if !argument.RefKindKeyword.IsKind(SyntaxKind.None) && !argument.RefKindKeyword.IsKind(
                             SyntaxKind.InKeyword
-                        ) {
+                        ) &&
+                            this.ByRefArgumentMayWrite(argument, owningModel) {
                             RecordCompilationByRef(argument.Expression)
                         }
                     } else if candidate is RefExpressionSyntax refExpr {
-                        let isReadOnlyRefLocal = refExpr.Parent is EqualsValueClauseSyntax{
-                            Parent: VariableDeclaratorSyntax decl
-                        } &&
-                            owningModel.GetDeclaredSymbol(decl) is ILocalSymbol{RefKind: RefKind.RefReadOnly}
-                        if !isReadOnlyRefLocal {
-                            RecordCompilationByRef(refExpr.Expression)
+                        if !IsReadOnlyRefLocalInitializer(refExpr, owningModel) {
+                            if TryGetLocalRefAliasDestination(refExpr, owningModel) is {} aliasLocal {
+                                let byRefTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                                let byRefElements = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                                RecordEnvelopeByRefTargets(refExpr.Expression, owningModel, byRefTargets, byRefElements)
+                                for targetSym in byRefTargets {
+                                    AddSymbolEdge(refAliasTargets, aliasLocal, targetSym)
+                                }
+                                for elemSym in byRefElements {
+                                    AddSymbolEdge(elementRefAliasTargets, aliasLocal, elemSym)
+                                }
+                            } else {
+                                RecordCompilationByRef(refExpr.Expression)
+                            }
                         }
                     } else if candidate is InvocationExpressionSyntax{
                         Expression: MemberAccessExpressionSyntax receiverCall
                     } invocation {
                         EnqueueEscape(receiverCall.Expression, owningModel, tree)
-                        if owningModel.GetSymbolInfo(invocation).Symbol is IMethodSymbol{IsExtensionMethod: true} ext &&
-                            ext.Parameters.Length > 0 &&
-                            (ext.Parameters[0].RefKind == RefKind.Ref || ext.Parameters[0].RefKind == RefKind.Out) {
+                        if this.ByRefExtensionReceiverMayWrite(invocation, owningModel) {
                             RecordCompilationByRef(receiverCall.Expression)
                         }
                     }
@@ -7405,29 +8046,34 @@ partial class CSharpToGSharpTranslator {
                             SyntaxKind.CoalesceAssignmentExpression
                         )
                     ) {
-                        if assignment.Left is TupleExpressionSyntax && owningModel.GetOperation(
-                            assignment
-                        ) is IDeconstructionAssignmentOperation deconstruct {
-                            let rhsSources = List[ISymbol]()
-                            for src in EnumerateEnvelopeOperandSymbols(deconstruct.Value) {
-                                if IsArrayOrErasedCarrierSymbol(src) {
-                                    rhsSources.Add(src)
-                                }
-                            }
+                        if Unparenthesize(assignment.Right) is RefExpressionSyntax {
+                            continue
+                        }
+                        if (
+                            assignment.Left is TupleExpressionSyntax || assignment.Left is DeclarationExpressionSyntax
+                        ) &&
+                            owningModel.GetOperation(assignment) is IDeconstructionAssignmentOperation deconstruct {
+                            this.RecordDeconstructionAliasEdges(
+                                deconstruct.Target,
+                                deconstruct.Value,
+                                (targetSym ISymbol, sourceSym ISymbol) -> AddSymbolEdge(
+                                    aliasSources,
+                                    targetSym,
+                                    sourceSym
+                                )
+                            )
                             for entry in this.EnumerateDeconstructionTargetSymbols(deconstruct.Target) {
-                                if !entry.IsArrayElement && IsArrayOrErasedCarrierSymbol(entry.Symbol) {
-                                    for src in rhsSources {
-                                        AddAliasSource(entry.Symbol, src)
-                                    }
+                                if !entry.IsArrayElement && entry.Symbol is ILocalSymbol{RefKind: RefKind.Ref} {
+                                    localAliasWrites.Add((entry.Symbol, assignment, tree))
                                 }
                                 if entry.Symbol is IPropertySymbol ||
                                     (
                                     entry.Symbol is IFieldSymbol entryField && !entryField.ContainingType.IsTupleType
                                 ) {
                                     if entry.IsArrayElement {
-                                        AddEntry(elementWrites, entry.Symbol, assignment, tree)
+                                        AddElemEntry(entry.Symbol, assignment, tree)
                                     } else {
-                                        AddEntry(writes, entry.Symbol, assignment, tree)
+                                        AddWriteEntry(entry.Symbol, assignment, entry.Symbol, tree)
                                     }
                                 }
                             }
@@ -7439,7 +8085,10 @@ partial class CSharpToGSharpTranslator {
                             ) {
                                 if arrRoot is IPropertySymbol ||
                                     (arrRoot is IFieldSymbol arrField && !arrField.ContainingType.IsTupleType) {
-                                    AddEntry(elementWrites, arrRoot, assignment, tree)
+                                    AddElemEntry(arrRoot, assignment, tree)
+                                }
+                                if arrRoot is IMethodSymbol || arrRoot is IPropertySymbol {
+                                    aliasElementWrites.Add((arrRoot, assignment, tree))
                                 }
                             }
                         }
@@ -7448,30 +8097,173 @@ partial class CSharpToGSharpTranslator {
                             let rhsOp = GetEnvelopeExpressionOperation(assignment.Right, owningModel)
                             for src in EnumerateEnvelopeOperandSymbols(rhsOp) {
                                 if IsArrayOrErasedCarrierSymbol(src) {
-                                    AddAliasSource(target, src)
+                                    AddSymbolEdge(aliasSources, target, src)
                                 }
                             }
                         }
+                        if target is ILocalSymbol{RefKind: RefKind.Ref} {
+                            localAliasWrites.Add((target, assignment, tree))
+                        }
                         if target is IPropertySymbol ||
                             (target is IFieldSymbol targetField && !targetField.ContainingType.IsTupleType) {
-                            AddEntry(writes, target!!, assignment, tree)
+                            AddWriteEntry(target!!, assignment, target!!, tree)
                         }
+                    }
+                }
+            }
+            for elemWrite in aliasElementWrites {
+                let visited = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                let queue = Queue[ISymbol]()
+                visited.Add(elemWrite.Root)
+                queue.Enqueue(elemWrite.Root)
+                while queue.Count != 0 {
+                    let cur = queue.Dequeue()
+                    if aliasSources.TryGetValue(cur, out var sources) {
+                        for src in sources {
+                            if visited.Add(src) {
+                                queue.Enqueue(src)
+                                if src is IPropertySymbol ||
+                                    (src is IFieldSymbol srcField && !srcField.ContainingType.IsTupleType) {
+                                    AddElemEntry(src, elemWrite.Assignment, elemWrite.Tree)
+                                } else if src is ILocalSymbol && IsArrayOrErasedCarrierSymbol(src) {
+                                    pendingEscapes.Add((src, default(SyntaxNode?), elemWrite.Tree))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let ResolveRefAliasRoots = (seed ISymbol) -> {
+                let targets = List[ISymbol]()
+                let elemArrays = List[ISymbol]()
+                let visited = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                let queue = Queue[ISymbol]()
+                visited.Add(seed)
+                queue.Enqueue(seed)
+                while queue.Count != 0 {
+                    let cur = queue.Dequeue()
+                    if elementRefAliasTargets.TryGetValue(cur, out var elems) {
+                        for arr in elems {
+                            elemArrays.Add(arr)
+                        }
+                    }
+                    if refAliasTargets.TryGetValue(cur, out var nexts) {
+                        for nxt in nexts {
+                            if visited.Add(nxt) {
+                                targets.Add(nxt)
+                                queue.Enqueue(nxt)
+                            }
+                        }
+                    }
+                }
+                return (targets, elemArrays)
+            }
+            for write in localAliasWrites {
+                let (targets, elemArrays) = ResolveRefAliasRoots(write.Alias)
+                for target in targets {
+                    if target is IPropertySymbol ||
+                        (target is IFieldSymbol targetField && !targetField.ContainingType.IsTupleType) {
+                        AddWriteEntry(target, write.Assignment, write.Alias, write.Tree)
+                    } else if target is ILocalSymbol && IsArrayOrErasedCarrierSymbol(target) {
+                        index.CapturedOrByRefArrayVariables.Add(target)
+                    }
+                }
+                for arr in elemArrays {
+                    if arr is IPropertySymbol ||
+                        (arr is IFieldSymbol arrField && !arrField.ContainingType.IsTupleType) {
+                        AddElemEntry(arr, write.Assignment, write.Tree)
+                    } else if IsArrayOrErasedCarrierSymbol(arr) {
+                        pendingEscapes.Add((arr, default(SyntaxNode?), write.Tree))
+                    }
+                }
+            }
+            for aliasEscape in pendingByRefAliases {
+                let (targets, elemArrays) = ResolveRefAliasRoots(aliasEscape.Alias)
+                for target in targets {
+                    if target is IFieldSymbol {
+                        index.ByRefFieldWrites.Add(target)
+                    } else if target is ILocalSymbol && IsArrayOrErasedCarrierSymbol(target) {
+                        index.CapturedOrByRefArrayVariables.Add(target)
+                    }
+                }
+                for arr in elemArrays {
+                    if IsArrayOrErasedCarrierSymbol(arr) {
+                        pendingEscapes.Add((arr, default(SyntaxNode?), aliasEscape.Tree))
                     }
                 }
             }
             let defaultObjectType = compilation.GetSpecialType(SpecialType.System_Object)
             let ownerCache = Dictionary[ISymbol, ISymbol?](SymbolEqualityComparer.Default)
+            let globallyEscaped = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let propagatedByCallee = Dictionary[ISymbol, HashSet[ISymbol]](SymbolEqualityComparer.Default)
             for escape in pendingEscapes {
                 using let escapeModelScope = this.context.UseSemanticModelFor(escape.Tree, compilation)
                 let escapeModel = this.context.SemanticModel
+                let seedElementType = (
+                    ObliviousNullabilityAnalyzer.SymbolDeclaredType(escape.Symbol) as IArrayTypeSymbol
+                )?.ElementType ??
+                    defaultObjectType
+                if escape.Call is {} pureCandidate && this.InvocationIsKnownPureNonAliasing(
+                    pureCandidate,
+                    defaultObjectType,
+                    escapeModel
+                ) &&
+                    this.InvocationIsKnownPureNonAliasing(pureCandidate, seedElementType, escapeModel) {
+                    continue
+                }
+                let calleeSym ISymbol? = if escape.Call is InvocationExpressionSyntax invCall {
+                    escapeModel.GetSymbolInfo(invCall).Symbol?.OriginalDefinition
+                } else {
+                    default(ISymbol?)
+                }
+                let isUniversalEscape = escape.Call == nil ||
+                    (
+                    calleeSym is IMethodSymbol cm &&
+                        (
+                        cm.ContainingType?.SpecialType == SpecialType.System_Array ||
+                            (
+                            cm.ContainingType != nil && CoreStorageEffects.IsPureViewOrQueryMethodOnArrayOrSpan(
+                                this.EffectTypeName(cm.ContainingType),
+                                cm.Name
+                            )
+                        )
+                    )
+                )
+                var calleeSeen HashSet[ISymbol]? = nil
+                if !isUniversalEscape && calleeSym != nil {
+                    if !propagatedByCallee.TryGetValue(calleeSym, out calleeSeen) {
+                        calleeSeen = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                        propagatedByCallee.Add(calleeSym, calleeSeen)
+                    }
+                }
                 let visited = HashSet[ISymbol](SymbolEqualityComparer.Default)
                 let queue = Queue[ISymbol]()
+                if isUniversalEscape && !globallyEscaped.Add(escape.Symbol) {
+                    continue
+                }
+                if calleeSeen != nil && !calleeSeen.Add(escape.Symbol) {
+                    continue
+                }
                 visited.Add(escape.Symbol)
                 queue.Enqueue(escape.Symbol)
                 while queue.Count != 0 {
                     let current = queue.Dequeue()
+                    let elementType = (
+                        ObliviousNullabilityAnalyzer.SymbolDeclaredType(current) as IArrayTypeSymbol
+                    )?.ElementType ??
+                        defaultObjectType
+                    if this.InvocationMayMutateOrAliasArray(escape.Call, elementType, escapeModel) {
+                        index.ArrayContentEscapes.Add(current)
+                    }
                     if aliasSources.TryGetValue(current, out var sources) {
                         for src in sources {
+                            CompilationMeasurements.Count("translation.cross_project_envelope_alias_edge_visits")
+                            if isUniversalEscape && !globallyEscaped.Add(src) {
+                                continue
+                            }
+                            if calleeSeen != nil && !calleeSeen.Add(src) {
+                                continue
+                            }
                             if visited.Add(src) {
                                 queue.Enqueue(src)
                             }
@@ -7485,15 +8277,13 @@ partial class CSharpToGSharpTranslator {
                         resolvedCache: ownerCache
                     )
                         ?.OriginalDefinition
-                    if fallbackOwner != nil && visited.Add(fallbackOwner) {
-                        queue.Enqueue(fallbackOwner)
-                    }
-                    let elementType = (
-                        ObliviousNullabilityAnalyzer.SymbolDeclaredType(current) as IArrayTypeSymbol
-                    )?.ElementType ??
-                        defaultObjectType
-                    if escape.Call is not{} escapeCall || this.InvocationStorageMayWriteType(escapeCall, elementType) {
-                        index.ArrayContentEscapes.Add(current)
+                    if fallbackOwner != nil && !SymbolEqualityComparer.Default.Equals(fallbackOwner, current) {
+                        CompilationMeasurements.Count("translation.cross_project_envelope_alias_edge_visits")
+                        if (!isUniversalEscape || globallyEscaped.Add(fallbackOwner)) &&
+                            (calleeSeen == nil || calleeSeen.Add(fallbackOwner)) &&
+                            visited.Add(fallbackOwner) {
+                            queue.Enqueue(fallbackOwner)
+                        }
                     }
                 }
             }
@@ -7514,7 +8304,7 @@ partial class CSharpToGSharpTranslator {
             for entry in entries {
                 using let modelScope = this.context.UseSemanticModelFor(entry.Tree, compilation)
                 let owningModel = this.context.SemanticModel
-                if this.AssignmentWriteToSymbolMayBeNull(entry.Assignment, canonical, owningModel, state) {
+                if this.AssignmentWriteToSymbolMayBeNull(entry.Assignment, entry.TargetSymbol, owningModel, state) {
                     return true
                 }
             }
@@ -7775,7 +8565,8 @@ partial class CSharpToGSharpTranslator {
                         member,
                         state,
                         owningModel,
-                        setterBackedProperty: setterBackedProperty
+                        setterBackedProperty: setterBackedProperty,
+                        checkReadsBeforeInit: true
                     )
                 }
             }
@@ -7783,15 +8574,17 @@ partial class CSharpToGSharpTranslator {
         }
 
         // Forward MUST-be-non-null fixed-point over Roslyn's constructor ControlFlowGraph:
-        // handles exhaustive switches, if/else, goto/labels, throw vs normal returns, and
-        // try/catch/finally regions in one shared control-flow pass (#5964).
+        // handles exhaustive switches, if/else, goto/labels, throw vs normal returns,
+        // try/catch/finally regions, and reads or `this` escapes prior to definite
+        // initialization in one shared control-flow pass (#5964).
         private func ControlFlowGraphDefinitelyAssignsMemberNonNull(
             graph ControlFlowGraph,
             member ISymbol,
             state EnvelopeQueryState,
             model SemanticModel,
             setterBackedProperty IPropertySymbol? = nil,
-            nonNullParameter IParameterSymbol? = nil
+            nonNullParameter IParameterSymbol? = nil,
+            checkReadsBeforeInit bool = false
         ) bool {
             let blockCount = graph.Blocks.Length
             if blockCount == 0 {
@@ -8018,12 +8811,201 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
+            var exitOk = false
             for block in graph.Blocks {
                 if block.Kind == BasicBlockKind.Exit {
-                    return !reachable[block.Ordinal] || inNonNull[block.Ordinal]
+                    exitOk = !reachable[block.Ordinal] || inNonNull[block.Ordinal]
+                    break
                 }
             }
-            return false
+            if !exitOk {
+                return false
+            }
+            if !checkReadsBeforeInit {
+                return true
+            }
+            let IsContainingTypeInstance = (inst IOperation?) -> {
+                var cur = inst
+                while cur is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                    cur = conv.Operand
+                }
+                return cur is IInstanceReferenceOperation{ReferenceKind: InstanceReferenceKind.ContainingTypeInstance}
+            }
+            let IsAutoPropertyWithSynthesizedAccessors = (prop IPropertySymbol) -> {
+                if prop.IsAbstract || prop.IsExtern || prop.IsIndexer {
+                    return false
+                }
+                var sawDecl = false
+                for part in EnumeratePropertyParts(prop) {
+                    for reference in part.DeclaringSyntaxReferences {
+                        if reference.GetSyntax() is PropertyDeclarationSyntax propDecl {
+                            sawDecl = true
+                            if propDecl.ExpressionBody != nil || propDecl.AccessorList == nil {
+                                return false
+                            }
+                            for acc in propDecl.AccessorList!!.Accessors {
+                                if acc.Body != nil || acc.ExpressionBody != nil {
+                                    return false
+                                }
+                            }
+                        }
+                    }
+                }
+                return sawDecl
+            }
+            let OpExposesBeforeInit = (rootOp IOperation) -> {
+                let stack = Stack[IOperation]()
+                stack.Push(rootOp)
+                while stack.Count != 0 {
+                    let cur = stack.Pop()
+                    if cur is IAnonymousFunctionOperation || cur is ILocalFunctionOperation {
+                        for desc in cur.Descendants() {
+                            if desc is IInstanceReferenceOperation{
+                                ReferenceKind: InstanceReferenceKind.ContainingTypeInstance
+                            } {
+                                return true
+                            }
+                        }
+                        continue
+                    }
+                    if BranchTestsOwnMemberNull(cur) || BranchTestsOwnMemberNotNull(cur) {
+                        continue
+                    }
+                    switch cur {
+                        case cap is IFlowCaptureOperation when MatchesOwnMember(cap.Value) {
+                            continue
+                        }
+                        case capRef is IFlowCaptureReferenceOperation when captureIsOwnMember.Contains(capRef.Id) {
+                            return true
+                        }
+                        case simple is ISimpleAssignmentOperation {
+                            stack.Push(simple.Value)
+                            if MatchesOwnMember(simple.Target) {
+                                continue
+                            }
+                            if simple.Target is IFieldReferenceOperation fRef &&
+                                IsContainingTypeInstance(fRef.Instance) {
+                                continue
+                            }
+                            if simple.Target is IPropertyReferenceOperation pRef &&
+                                IsContainingTypeInstance(pRef.Instance) &&
+                                IsAutoPropertyWithSynthesizedAccessors(pRef.Property) {
+                                continue
+                            }
+                            stack.Push(simple.Target)
+                        }
+                        case coal is ICoalesceAssignmentOperation {
+                            stack.Push(coal.Value)
+                            if !MatchesOwnMember(coal.Target) {
+                                stack.Push(coal.Target)
+                            }
+                        }
+                        case deconstruct is IDeconstructionAssignmentOperation {
+                            stack.Push(deconstruct.Value)
+                        }
+                        case fieldRef is IFieldReferenceOperation {
+                            if MatchesOwnMember(fieldRef) {
+                                return true
+                            }
+                            if fieldRef.Instance != nil && !IsContainingTypeInstance(fieldRef.Instance) {
+                                stack.Push(fieldRef.Instance)
+                            }
+                        }
+                        case propRef is IPropertyReferenceOperation {
+                            if MatchesOwnMember(propRef) {
+                                return true
+                            }
+                            if IsContainingTypeInstance(propRef.Instance) {
+                                if !IsAutoPropertyWithSynthesizedAccessors(propRef.Property) {
+                                    return true
+                                }
+                                continue
+                            }
+                            let children = cur.ChildOperations.ToList()
+                            for var c = children.Count - 1; c >= 0; c-- {
+                                stack.Push(children[c])
+                            }
+                        }
+                        case inv is IInvocationOperation {
+                            let isOwnInstance = IsContainingTypeInstance(inv.Instance)
+                            if isOwnInstance &&
+                                !(
+                                inv.TargetMethod.MethodKind == MethodKind.Constructor &&
+                                    inv.TargetMethod.ContainingType.SpecialType == SpecialType.System_Object
+                            ) {
+                                return true
+                            }
+                            let children = cur.ChildOperations.ToList()
+                            for var c = children.Count - 1; c >= 0; c-- {
+                                if !(isOwnInstance && object.ReferenceEquals(children[c], inv.Instance)) {
+                                    stack.Push(children[c])
+                                }
+                            }
+                        }
+                        case methodRef is IMethodReferenceOperation {
+                            if IsContainingTypeInstance(methodRef.Instance) {
+                                return true
+                            }
+                        }
+                        case eventRef is IEventReferenceOperation {
+                            if IsContainingTypeInstance(eventRef.Instance) {
+                                return true
+                            }
+                        }
+                        case instRef is IInstanceReferenceOperation when
+                        instRef.ReferenceKind == InstanceReferenceKind.ContainingTypeInstance {
+                            return true
+                        }
+                        default {
+                            let children = cur.ChildOperations.ToList()
+                            for var c = children.Count - 1; c >= 0; c-- {
+                                stack.Push(children[c])
+                            }
+                        }
+                    }
+                }
+                return false
+            }
+            for var ord = 0; ord < blockCount; ord++ {
+                if !reachable[ord] {
+                    continue
+                }
+                let block = graph.Blocks[ord]
+                var assigned = inNonNull[ord]
+                for op in block.Operations {
+                    if !assigned && OpExposesBeforeInit(op) {
+                        return false
+                    }
+                    assigned = ApplyOp(op, assigned)
+                }
+                if block.BranchValue is {} branchVal {
+                    if !assigned && OpExposesBeforeInit(branchVal) {
+                        return false
+                    }
+                    assigned = ApplyOp(branchVal, assigned)
+                }
+                for succ in[]ControlFlowBranch? {block.FallThroughSuccessor, block.ConditionalSuccessor} {
+                    if succ == nil || assigned {
+                        continue
+                    }
+                    for finallyRegion in succ.FinallyRegions {
+                        for var fOrd = finallyRegion.FirstBlockOrdinal; fOrd <= finallyRegion.LastBlockOrdinal; fOrd++ {
+                            let fBlock = graph.Blocks[fOrd]
+                            var fAssigned = false
+                            for fOp in fBlock.Operations {
+                                if !fAssigned && OpExposesBeforeInit(fOp) {
+                                    return false
+                                }
+                                fAssigned = ApplyOp(fOp, fAssigned)
+                            }
+                            if fBlock.BranchValue is {} fBranch && !fAssigned && OpExposesBeforeInit(fBranch) {
+                                return false
+                            }
+                        }
+                    }
+                }
+            }
+            return true
         }
 
         private func TransferEnvelopeFinallyRegion(
