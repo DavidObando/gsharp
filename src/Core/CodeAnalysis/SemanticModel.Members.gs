@@ -713,9 +713,10 @@ partial class SemanticModel {
         Imported ImmutableArray[MethodInfo]
     ) {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let globalScope = compilation.GlobalScope
         return Binder.CollectExtensionMembers(
-            compilation.GlobalScope,
-            compilation.References ?? ReferenceResolver.Default(),
+            globalScope,
+            compilation.References ?? globalScope.References ?? ReferenceResolver.Default(),
             function,
             receiver,
             name,
@@ -751,11 +752,11 @@ partial class SemanticModel {
             function?.Package?.Name ?? string.Empty,
             compilation.BindingGeneration
         )
-        var found(Source ImmutableArray[FunctionSymbol], Imported ImmutableArray[MethodInfo])
-        if !extensionMembers.TryGetValue(key, out found) {
-            found = CollectExtensionMembers(receiver, name, function)
-            extensionMembers[key] = found
-        }
+        let found = extensionMembers.GetOrAdd(
+            key,
+            (_(Receiver TypeSymbol, Name string, All bool, Package string, Generation int64)) ->
+            CollectExtensionMembers(receiver, name, function)
+        )
         // Declared extensions by file path (ordinal), then start, so the order does not depend on the order
         // files were bound in. Imported ones keep holder order, then metadata order.
         let declared = found
@@ -1311,6 +1312,7 @@ partial class SemanticModel {
     // The type of each member goes through the ADR-0193 readers at the receiver, never through the
     // CLR type, so that `[Nullable]` metadata and the receiver's type arguments apply.
     private func CreateImportedMemberSymbol(receiver TypeSymbol?, member MemberInfo) Symbol {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let owner = receiver ?? ImportedTypeSymbol.GetWithoutNullability(
             member.DeclaringType ?? typeof(object),
             NullabilityFreeReason.TypeStructure

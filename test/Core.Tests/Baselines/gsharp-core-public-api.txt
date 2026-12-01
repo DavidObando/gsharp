@@ -343,7 +343,7 @@ type class GSharp.Core.CodeAnalysis.Analyzers.AnalysisContext : System.Object
   method public Void RegisterSymbolAction(System.Action`1<GSharp.Core.CodeAnalysis.Analyzers.SymbolAnalysisContext> action, GSharp.Core.CodeAnalysis.Symbols.SymbolKind[] symbolKinds)
   method public Void RegisterSyntaxNodeAction(System.Action`1<GSharp.Core.CodeAnalysis.Analyzers.SyntaxNodeAnalysisContext> action, GSharp.Core.CodeAnalysis.Syntax.SyntaxKind[] syntaxKinds)
   method public Void RegisterSyntaxTreeAction(System.Action`1<GSharp.Core.CodeAnalysis.Analyzers.SyntaxTreeAnalysisContext> action)
-type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object
+type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, System.IDisposable
   method public Boolean IsActive(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode syntax)
   method public Boolean get_ImplicitSystemImport()
   method public Boolean get_IncrementalBodyReuse()
@@ -384,6 +384,7 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object
   method public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Syntax.SyntaxTree> get_SyntaxTrees()
   method public System.Collections.Immutable.ImmutableArray`1<System.ValueTuple`3<String, Byte[], Boolean>> get_EmbeddedResources()
   method public System.Collections.Immutable.ImmutableHashSet`1<String> get_PreprocessorSymbols()
+  method public Void .ctor(GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver references, Boolean ownsReferences, GSharp.Core.CodeAnalysis.Syntax.SyntaxTree[] syntaxTrees)
   method public Void .ctor(GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver references, GSharp.Core.CodeAnalysis.Syntax.SyntaxTree[] syntaxTrees)
   method public Void .ctor(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree[] syntaxTrees)
   method public Void EmitTree(System.IO.TextWriter writer)
@@ -402,7 +403,9 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object
   method public Void set_Submission(GSharp.Core.CodeAnalysis.Binding.SubmissionBindingOptions value)
   method public Void set_WarnOnMissingDocumentation(Boolean value)
   method public Void set_WorkBudget(GSharp.Core.CodeAnalysis.Compilation.CompilationWorkBudget value)
+  method public sealed Void Dispose()
   method public static GSharp.Core.CodeAnalysis.Diagnostic CreateInternalErrorDiagnostic(System.Exception ex)
+  method public static Void ClearProcessCaches()
   property public Boolean ImplicitSystemImport { get; set; }
   property public Boolean IncrementalBodyReuse { get; set; }
   property public Boolean IsLibrary { get; set; }

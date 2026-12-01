@@ -13,6 +13,7 @@ import System.Linq
 import System.Reflection
 import System.Reflection.Emit
 import System.Runtime.CompilerServices
+import System.Threading
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Compilation
@@ -31,10 +32,17 @@ shared class ClrTypeUtilities {
     /// across member kinds.
     /// @typeparam TMember The (cref:MemberInfo)-derived member kind cached.
     private shared class MemberCache[TMember MemberInfo] {
-        internal let Cache ConcurrentDictionary[(Type Type, Flags BindingFlags), []TMember] = ConcurrentDictionary[
-            (Type Type, Flags BindingFlags),
-            []TMember
-        ]()
+        internal let Cache ConditionalWeakTable[
+            Type,
+            ConcurrentDictionary[BindingFlags, []TMember]
+        ] = ConditionalWeakTable[Type, ConcurrentDictionary[BindingFlags, []TMember]]()
+
+        internal let CreateBucket ConditionalWeakTable[
+            Type,
+            ConcurrentDictionary[BindingFlags, []TMember]
+        ].CreateValueCallback = (_ Type) -> ConcurrentDictionary[BindingFlags, []TMember]()
+
+        internal func Clear() -> Cache.Clear()
     }
 
     /// Issue #1678: process-wide memoization of (cref:SafeGetInterfaces),
@@ -1075,7 +1083,7 @@ shared class ClrTypeUtilities {
         // Some MetadataLoadContext Type implementations return only direct
         // interfaces. Complete the graph explicitly and include interfaces
         // inherited through base classes, then cache that canonical result.
-        return interfacesCache.GetValue(
+        return Volatile.Read(&interfacesCache).GetValue(
             type,
             (t Type) -> {
                 let result = List[Type]()
@@ -1202,12 +1210,12 @@ shared class ClrTypeUtilities {
     /// (cref:System.Reflection.MetadataLoadContext)'s (cref:Type)
     /// instances do not pin that context's memory for the life of the process.
     internal func ClearCache() {
-        interfacesCache = ConditionalWeakTable[Type, []Type]()
-        MemberCache[MethodInfo].Cache.Clear()
-        MemberCache[PropertyInfo].Cache.Clear()
-        MemberCache[FieldInfo].Cache.Clear()
-        MemberCache[EventInfo].Cache.Clear()
-        MemberCache[ConstructorInfo].Cache.Clear()
+        Volatile.Write(&interfacesCache, ConditionalWeakTable[Type, []Type]())
+        MemberCache[MethodInfo].Clear()
+        MemberCache[PropertyInfo].Clear()
+        MemberCache[FieldInfo].Clear()
+        MemberCache[EventInfo].Clear()
+        MemberCache[ConstructorInfo].Clear()
     }
 
     /// Issue #2863: decides whether [`accessor`](paramref) overrides an
@@ -1786,18 +1794,19 @@ shared class ClrTypeUtilities {
         // re-validate every member on every call (expensive under a
         // MetadataLoadContext); memoize per (Type, Flags, member kind) so a
         // type used at N call sites pays this once instead of N times.
-        return MemberCache[TMember].Cache.GetOrAdd(
-            (type, flags),
-            (key(Type Type, Flags BindingFlags)) -> {
+        let bucket = MemberCache[TMember].Cache.GetValue(type, MemberCache[TMember].CreateBucket)
+        return bucket.GetOrAdd(
+            flags,
+            (keyFlags BindingFlags) -> {
                 // A `TypeBuilderInstantiation` answers every member enumeration by throwing
                 // (cref:NotSupportedException), which the catch below turns into the empty set.
                 // Answer the empty set without paying for the throw.
-                if IsTypeBuilderInstantiation(key.Type) {
+                if IsTypeBuilderInstantiation(type) {
                     return Array.Empty[TMember]()
                 }
                 var all[]TMember
                 try {
-                    all = getAll(key.Type)
+                    all = getAll(type)
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                     return Array.Empty[TMember]()
                 }

@@ -5,7 +5,8 @@
 package GSharp.Core.CodeAnalysis.Symbols
 
 import System
-import System.Collections.Concurrent
+import System.Runtime.CompilerServices
+import System.Threading
 
 /// ADR-0186 §1: the <b>platform type</b> `T!` — a reference position whose
 /// nullability nobody stated.
@@ -65,10 +66,12 @@ class PlatformTypeSymbol : TypeSymbol {
         /// set, dictionary and identity comparison in the binder. De-duplicating
         /// here is what makes `T!` a type rather than a family of
         /// indistinguishable look-alikes.
-        private let Cache ConcurrentDictionary[TypeSymbol, PlatformTypeSymbol] = ConcurrentDictionary[
+        private var cache ConditionalWeakTable[TypeSymbol, PlatformTypeSymbol] = ConditionalWeakTable[
             TypeSymbol,
             PlatformTypeSymbol
         ]()
+        private let CreateCallback ConditionalWeakTable[TypeSymbol, PlatformTypeSymbol].CreateValueCallback =
+        (t TypeSymbol) -> PlatformTypeSymbol(t)
 
         /// Returns the platform type `T!` over the given underlying type,
         /// normalised exactly as (cref:NullableTypeSymbol.Get) is, in the
@@ -90,7 +93,7 @@ class PlatformTypeSymbol : TypeSymbol {
                 NullabilityImportRule.ClassifyArgument(underlyingType) == TypeArgumentKind.Value {
                 return underlyingType
             }
-            return Cache.GetOrAdd(underlyingType, (t TypeSymbol) -> PlatformTypeSymbol(t))
+            return Volatile.Read(&cache).GetValue(underlyingType, CreateCallback)
         }
 
         /// Removes all entries from the static type cache. Called by
@@ -98,7 +101,7 @@ class PlatformTypeSymbol : TypeSymbol {
         /// (cref:NullableTypeSymbol.ClearCache) to release stale
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Cache.Clear()
+        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, PlatformTypeSymbol]())
 
         /// Reads through a top-level platform wrapper: [`type`](paramref)'s
         /// underlying type when it is `T!`, and [`type`](paramref)

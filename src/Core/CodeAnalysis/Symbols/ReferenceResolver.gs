@@ -34,18 +34,21 @@ import SystemObject = System.Object
 /// `System.String`) consumed by the emitter when materialising type
 /// references.
 ///
-/// When the resolver is constructed with explicit reference paths
-/// ((cref:WithReferences)), those paths are loaded into a
-/// (cref:MetadataLoadContext). The (cref:Type) instances
-/// returned by (cref:TryResolveType(string, out System.Type)) then carry the target framework's
-/// assembly identities (e.g. `System.Console, Version=8.0.0.0` when
-/// the reference paths point at the net8.0 reference pack). Without this
-/// indirection, the emitter would write type references bound to the gsc
-/// host's runtime version, which fails to load on lower target frameworks.
+/// Ownership and lifetime (#6275): the caller that invokes (cref:WithReferences),
+/// (cref:ForReferencePack), (cref:WithRuntimeReferences), or
+/// (cref:Default(string)) owns the returned resolver and its underlying
+/// (cref:MetadataLoadContext) or collectible (cref:AssemblyLoadContext).
+/// Share one resolver across compilations that use the same reference set, and
+/// call (cref:Dispose) when all compilations using it finish. Alternatively, pass
+/// `ownsReferences: true` to a (cref:Compilation.Compilation) constructor so
+/// disposing that compilation disposes the resolver.
 ///
-/// (cref:Default) falls back to the gsc host's loaded assemblies and
-/// is intended for in-process interpreter scenarios and the existing test
-/// suite where cross-targeting is not relevant.
+/// Concurrency contract (#6273, ADR-0223 D5): read-only lookups on a live
+/// resolver are safe for concurrent use across threads and across multiple
+/// (cref:Compilation.Compilation) instances, including compilations with
+/// distinct (cref:Compilation.Compilation.AssemblyName) values. Do not mutate
+/// (cref:CurrentAssemblyName), call (cref:TryUseMetadataIndex), or call
+/// (cref:Dispose) while any compilation uses the resolver.
 class ReferenceResolver : IDisposable {
     private let assemblies ImmutableArray[Assembly]
     private let ownAssemblies ImmutableHashSet[Assembly]
@@ -120,6 +123,7 @@ class ReferenceResolver : IDisposable {
     private var warmNameIndex Dictionary[string, int32]?
     private var utf8LiteralMembers ClrSpanTypes.Utf8LiteralMembers?
     private var utf8LiteralResolutionCount int32
+    private var disposed int32
 
     internal prop Utf8LiteralResolutionCount int32 -> Volatile.Read(&utf8LiteralResolutionCount)
 
@@ -283,15 +287,25 @@ class ReferenceResolver : IDisposable {
         }
     }
 
-    /// Releases the underlying (cref:MetadataLoadContext) (if any),
-    /// closing all file handles it holds to referenced assemblies. Also
-    /// evicts stale entries from the process-wide type-symbol caches so
-    /// that the disposed context's (cref:Type) objects can be
-    /// garbage-collected.
-    /// @remarks Callers that create a resolver via (cref:WithReferences) must
-    /// dispose it when the compilation session is complete. Failing to do so
-    /// leaks one file handle per loaded assembly per resolver instance.
+    /// Releases the underlying (cref:MetadataLoadContext) or collectible
+    /// (cref:AssemblyLoadContext) owned by this resolver, clears its instance
+    /// caches, and evicts process-wide symbol and reflection cache entries.
+    /// @remarks Safe to call more than once. Do not call while any compilation
+    /// or (cref:SemanticModel) using this resolver is active. Callers that
+    /// create a resolver via (cref:WithReferences), (cref:ForReferencePack),
+    /// (cref:WithRuntimeReferences), or (cref:Default(string)) own the resolver
+    /// and must dispose it when finished (or transfer ownership to a
+    /// (cref:Compilation.Compilation) with `ownsReferences: true`).
     func Dispose() {
+        if Interlocked.Exchange(&disposed, 1) != 0 {
+            return
+        }
+        resolveCache.Clear()
+        visibleResolveCache.Clear()
+        semanticAggregateCache.Clear()
+        Volatile.Write(&warmNameIndex, default(Dictionary[string, int32]?))
+        Volatile.Write(&utf8LiteralMembers, default(ClrSpanTypes.Utf8LiteralMembers?))
+        Volatile.Write(&imageSet, default(ReferenceImageSet?))
         metadataContext?.Dispose()
         runtimeContext?.Unload()
         // Kept as a call site for symmetry with the caches below, but note
@@ -302,50 +316,13 @@ class ReferenceResolver : IDisposable {
         // a lifetime question and is not addressed here; it is handled by the
         // load-context-sensitive key that cache uses (#3826).
         ImportedTypeSymbol.ClearCache()
-        // FunctionTypeSymbol eagerly closes a host-runtime Func/Action over
-        // MetadataLoadContext-projected type arguments, so its process-wide
-        // cache can likewise pin (and later resurface) types from this disposed
-        // context across compilations in the same process (issue #908). Clear
-        // it for the same reason.
-        FunctionTypeSymbol.ClearCache()
-        // Every other interning cache in this namespace is process-wide and
-        // keyed (directly or via a constructed-generic definition) by symbols
-        // that ultimately point back at this context's Type objects or at
-        // Declaration syntax trees. Left uncleared they pin that memory for
-        // the lifetime of the process even though no live compilation can
-        // reach them anymore (#1622).
-        NullableTypeSymbol.ClearCache()
-        PlatformTypeSymbol.ClearCache()
-        SliceTypeSymbol.ClearCache()
-        MapTypeSymbol.ClearCache()
-        PointerTypeSymbol.ClearCache()
-        ByRefTypeSymbol.ClearCache()
-        ArrayTypeSymbol.ClearCache()
-        RectangularArrayTypeSymbol.ClearCache()
-        SequenceTypeSymbol.ClearCache()
-        AsyncSequenceTypeSymbol.ClearCache()
-        ChannelTypeSymbol.ClearCache()
-        TupleTypeSymbol.ClearCache()
-        FunctionPointerTypeSymbol.ClearCache()
-        StructSymbol.ClearCache()
-        EnumSymbol.ClearCache()
-        InterfaceSymbol.ClearCache()
-        DelegateTypeSymbol.ClearCache()
-        MemberLookup.ClearCache()
+        ClearTypeSymbolCaches()
         // A default resolver holds only permanent host assemblies and owns no load context.
         // Keep the Type-keyed CLR reflection caches when no load context unloads (#5611).
         if metadataContext == nil && runtimeContext == nil {
             return
         }
-        // Issue #1678: the binder's per-Type CLR member-enumeration
-        // memoization (ClrTypeUtilities.SafeGetMethods/SafeGetInterfaces/etc.)
-        // is also process-wide and keyed on this context's Type objects. Clear
-        // it for the same reason as every cache above.
         ClrTypeUtilities.ClearCache()
-        // Issue #1632: ClrOperatorResolution.TryResolveConversion memoizes
-        // user-defined-conversion lookups per (sourceType, targetType,
-        // allowExplicit); those Type instances also originate from this
-        // context, so clear it for the same reason as the caches above.
         ClrOperatorResolution.ClearCache()
     }
 
@@ -812,14 +789,16 @@ class ReferenceResolver : IDisposable {
     private var downlevelTarget int32 = 0
 
     private func IsDownlevelTarget() bool {
-        if downlevelTarget == 0 {
-            downlevelTarget = if TargetsDownlevelFramework() {
+        var state = Volatile.Read(&downlevelTarget)
+        if state == 0 {
+            state = if TargetsDownlevelFramework() {
                 1
             } else {
                 2
             }
+            Volatile.Write(&downlevelTarget, state)
         }
-        return downlevelTarget == 1
+        return state == 1
     }
 
     internal func OwnsType(type Type?) bool -> type != nil && ownAssemblies.Contains(type.Assembly)
@@ -1077,7 +1056,7 @@ class ReferenceResolver : IDisposable {
                 return false
             }
         }
-        warmNameIndex = index.ToNameIndex()
+        Volatile.Write(&warmNameIndex, index.ToNameIndex())
         CompilationMeasurements.Count("references.metadata-index-adoptions")
         return true
     }
@@ -1096,7 +1075,7 @@ class ReferenceResolver : IDisposable {
     /// @returns Whether the namespace is present in the reference set.
     internal func ContainsNamespace(namespaceName string) bool -> !string.IsNullOrEmpty(namespaceName) &&
         (
-        if warmNameIndex == nil {
+        if Volatile.Read(&warmNameIndex) == nil {
             typeNameIndex.Value.Namespaces
         } else {
             namespaceIndex
@@ -1116,7 +1095,7 @@ class ReferenceResolver : IDisposable {
             consumerAssemblyName ?? CurrentAssemblyName
         }
         return (
-            if warmNameIndex == nil {
+            if Volatile.Read(&warmNameIndex) == nil {
                 typeNameIndex.Value.ArityInsensitiveNames
             } else {
                 arityInsensitiveTypeNames
@@ -1171,7 +1150,8 @@ class ReferenceResolver : IDisposable {
         return false
     }
 
-    private func CurrentNameIndex() Dictionary[string, int32] -> warmNameIndex ?? typeNameIndex.Value.Names
+    private func CurrentNameIndex() Dictionary[string, int32] -> Volatile.Read(&warmNameIndex) ??
+        typeNameIndex.Value.Names
 
     private func TryMaterializeIndexedType(
         fullName string,
@@ -1179,14 +1159,14 @@ class ReferenceResolver : IDisposable {
         @NotNullWhen(true) out type Type?
     ) bool {
         // Return a type that reflection found as it was found (assemblies with no image).
-        if warmNameIndex == nil && typeNameIndex.Value.LoadedTypes.TryGetValue(fullName, out type) {
+        if Volatile.Read(&warmNameIndex) == nil && typeNameIndex.Value.LoadedTypes.TryGetValue(fullName, out type) {
             return true
         }
         return TryMaterializeWarmType(fullName, assemblyIndex, out type)
     }
 
     private func TryFindRawTypeName(emittedName string, @NotNullWhen(true) out rawName string?) bool {
-        let index = if warmNameIndex == nil {
+        let index = if Volatile.Read(&warmNameIndex) == nil {
             this.typeNameIndex.Value.EmittedNames
         } else {
             this.emittedTypeNameIndex
@@ -1410,6 +1390,8 @@ class ReferenceResolver : IDisposable {
                 []uint8
             ](StringComparer.Ordinal)
 
+            internal func ClearSharedHostAssemblyBytes() -> SharedHostAssemblyBytes.Clear()
+
             private func ReadAssemblyBytes(path string)[]uint8 {
                 using let stream = FileStream(
                     path,
@@ -1575,6 +1557,7 @@ class ReferenceResolver : IDisposable {
         /// @remarks The result depends on the host process (ADR-0223 D3). It contains the assemblies that
         /// the process has loaded when the call runs, so a test host, a benchmark host, and `gsc` can see
         /// different types. Use (cref:ForReferencePack) for a reference set that does not depend on the host.
+        /// This resolver owns no (cref:MetadataLoadContext) or collectible (cref:AssemblyLoadContext).
         /// @returns A default resolver.
         func Default() ReferenceResolver -> DefaultInHost(nil)
 
@@ -1582,9 +1565,9 @@ class ReferenceResolver : IDisposable {
         /// assemblies, with the bundled G# runtimes from a runtime directory.
         /// @remarks The result depends on the host process (ADR-0223 D3). See
         /// (cref:ResolveDriverReferencePaths) for the search order of the bundled runtimes (ADR-0223 D4).
-        /// The bundled runtimes load into a context that the resolver owns, and they replace host assemblies
-        /// with the same simple name. So the resolver uses the files that it found, also when the process has
-        /// loaded another copy. A `null` directory gives the same result as (cref:Default).
+        /// The bundled runtimes load into a collectible context that the resolver owns, and they replace host
+        /// assemblies with the same simple name. Callers own the returned resolver and must call (cref:Dispose)
+        /// when finished (#6275). A `null` directory gives the same result as (cref:Default).
         /// @param runtimeDirectory The folder with the bundled G# runtime assemblies, or `null`.
         /// @returns A default resolver.
         func Default(runtimeDirectory string?) ReferenceResolver {
@@ -1716,9 +1699,11 @@ class ReferenceResolver : IDisposable {
         }
 
         /// Gets a resolver for evaluated code by loading explicit references into
-        /// the runtime context rather than a metadata-only context.
+        /// a collectible runtime context rather than a metadata-only context.
         /// @remarks The result depends on the host process (ADR-0223 D3). It contains the assemblies that
         /// the process has loaded when the call runs, in addition to the supplied references.
+        /// Ownership (#6275): the caller owns the returned resolver and its collectible
+        /// (cref:AssemblyLoadContext) and must call (cref:Dispose) when finished.
         /// @param referencePaths Paths to runtime assemblies.
         /// @returns A resolver over the loaded assemblies and host BCL.
         func WithRuntimeReferences(referencePaths IEnumerable[string]?) ReferenceResolver -> WithRuntimeReferences(
@@ -1737,6 +1722,8 @@ class ReferenceResolver : IDisposable {
         /// @remarks The result depends on the host process (ADR-0223 D3). The snapshot fixes which host
         /// assemblies the resolver contains. A default snapshot captures the host assemblies when the call runs.
         /// A supplied reference replaces a snapshot assembly that has the same full name.
+        /// Ownership (#6275): the caller owns the returned resolver and its collectible
+        /// (cref:AssemblyLoadContext) and must call (cref:Dispose) when finished.
         /// @param referencePaths Paths to runtime assemblies.
         /// @param hostSnapshot The result of (cref:CaptureHostAssemblies), or a default array.
         /// @returns A resolver over the snapshot and the loaded references.
@@ -1988,11 +1975,50 @@ class ReferenceResolver : IDisposable {
             }
         }
 
+        /// Clears all process-wide symbol, metadata, and reflection caches (#6275).
+        internal func ClearAllProcessCaches() {
+            ClearTypeSymbolCaches()
+            ClrTypeUtilities.ClearCache()
+            ClrOperatorResolution.ClearCache()
+            FallbackMetadataAssemblyResolver.ClearSharedHostAssemblyBytes()
+            ImageTypeNameIndexes.Clear()
+            lock DefaultTypeNameIndexGate {
+                defaultTypeNameIndexAssemblies = ImmutableArray[Assembly].Empty
+                defaultTypeNameIndex = nil
+            }
+        }
+
+        private func ClearTypeSymbolCaches() {
+            FunctionTypeSymbol.ClearCache()
+            NullableTypeSymbol.ClearCache()
+            PlatformTypeSymbol.ClearCache()
+            SliceTypeSymbol.ClearCache()
+            MapTypeSymbol.ClearCache()
+            PointerTypeSymbol.ClearCache()
+            ByRefTypeSymbol.ClearCache()
+            ArrayTypeSymbol.ClearCache()
+            RectangularArrayTypeSymbol.ClearCache()
+            SequenceTypeSymbol.ClearCache()
+            AsyncSequenceTypeSymbol.ClearCache()
+            ChannelTypeSymbol.ClearCache()
+            TupleTypeSymbol.ClearCache()
+            FunctionPointerTypeSymbol.ClearCache()
+            StructSymbol.ClearCache()
+            EnumSymbol.ClearCache()
+            InterfaceSymbol.ClearCache()
+            DelegateTypeSymbol.ClearCache()
+            MemberLookup.ClearCache()
+        }
+
         /// Gets a resolver that searches only the assemblies referenced by file
         /// path. The supplied paths are loaded into an isolated
         /// (cref:MetadataLoadContext) so callers see types whose
         /// (cref:Type.Assembly) reflects the target framework rather than
         /// the gsc host's runtime.
+        /// @remarks Ownership (#6275): the caller owns the returned resolver and its
+        /// (cref:MetadataLoadContext). Share one resolver across compilations that use
+        /// the same reference set, and call (cref:Dispose) when finished (or pass
+        /// `ownsReferences: true` to (cref:Compilation.Compilation)).
         /// @param referencePaths Paths to additional assemblies to load.
         /// @returns A resolver including the supplied references.
         func WithReferences(referencePaths IEnumerable[string]?) ReferenceResolver ->
@@ -2004,6 +2030,11 @@ class ReferenceResolver : IDisposable {
         /// .NET SDK gives `gsc`. It selects the newest version of the framework that has the target folder.
         /// A release version comes before a prerelease version of the same number. The resolver uses no host
         /// assembly as a fallback.
+        ///
+        /// Ownership (#6275): the caller owns the returned resolver and its
+        /// (cref:MetadataLoadContext). Share one resolver across compilations that target
+        /// the same framework, and call (cref:Dispose) when finished (or pass
+        /// `ownsReferences: true` to (cref:Compilation.Compilation)).
         /// @param targetFramework The target framework moniker, for example `net10.0`.
         /// @param packRoot The folder that contains the versions of `Microsoft.NETCore.App.Ref`. When it is
         /// `null`, the factory uses `packs/Microsoft.NETCore.App.Ref` under the .NET root. The .NET root is

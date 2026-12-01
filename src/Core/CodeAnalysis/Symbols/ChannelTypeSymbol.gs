@@ -9,6 +9,8 @@ import System
 import System.Collections.Concurrent
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
+import System.Runtime.CompilerServices
+import System.Threading
 import System.Threading.Channels
 
 /// Represents a channel type clause: `chan[T]`, `in chan[T]`, or
@@ -57,10 +59,14 @@ class ChannelTypeSymbol : TypeSymbol {
         private const ChannelFullName string = "System.Threading.Channels.Channel`1"
         private const ChannelReaderFullName string = "System.Threading.Channels.ChannelReader`1"
         private const ChannelWriterFullName string = "System.Threading.Channels.ChannelWriter`1"
-        private let Cache ConcurrentDictionary[
-            (Element TypeSymbol, Direction ChannelDirection),
-            ChannelTypeSymbol
-        ] = ConcurrentDictionary[(Element TypeSymbol, Direction ChannelDirection), ChannelTypeSymbol]()
+        private var cache ConditionalWeakTable[
+            TypeSymbol,
+            ConcurrentDictionary[ChannelDirection, ChannelTypeSymbol]
+        ] = ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[ChannelDirection, ChannelTypeSymbol]]()
+        private let CreateBucketCallback ConditionalWeakTable[
+            TypeSymbol,
+            ConcurrentDictionary[ChannelDirection, ChannelTypeSymbol]
+        ].CreateValueCallback = (_ TypeSymbol) -> ConcurrentDictionary[ChannelDirection, ChannelTypeSymbol]()
 
         /// Gets or creates the bidirectional channel type symbol for the given element type.
         /// @param elementType The element type.
@@ -75,9 +81,11 @@ class ChannelTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            return Cache.GetOrAdd(
-                (elementType, direction),
-                (key(Element TypeSymbol, Direction ChannelDirection)) -> ChannelTypeSymbol(key.Element, key.Direction)
+            let bucket = Volatile.Read(&cache).GetValue(elementType, CreateBucketCallback)
+            return bucket.GetOrAdd(
+                direction,
+                (dir ChannelDirection, elem TypeSymbol) -> ChannelTypeSymbol(elem, dir),
+                elementType
             )
         }
 
@@ -227,7 +235,10 @@ class ChannelTypeSymbol : TypeSymbol {
         /// (cref:ReferenceResolver.Dispose) to release stale
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Cache.Clear()
+        internal func ClearCache() -> Volatile.Write(
+            &cache,
+            ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[ChannelDirection, ChannelTypeSymbol]]()
+        )
 
         internal func ProbeMethodName(direction ChannelDirection) string -> switch direction {
             case ChannelDirection.In: "TryRead"

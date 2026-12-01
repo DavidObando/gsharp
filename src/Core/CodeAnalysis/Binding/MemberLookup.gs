@@ -12,6 +12,7 @@ import System.Linq
 import System.Reflection
 import System.Reflection.Emit
 import System.Runtime.CompilerServices
+import System.Threading
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
@@ -1352,7 +1353,9 @@ internal class MemberLookup {
                     }
                 }
             }
-            return methodsIncludingSelfAndInterfacesCache.GetValue(
+            return Volatile
+                .Read(&methodsIncludingSelfAndInterfacesCache)
+                .GetValue(
                 clrType,
                 (_ Type) -> ConcurrentDictionary[string, IReadOnlyList[MethodInfo]](StringComparer.Ordinal)
             )
@@ -5266,10 +5269,10 @@ internal class MemberLookup {
         /// Removes every entry from the method cache.
         /// Called by (cref:ReferenceResolver.Dispose) (#1678, mirroring #1622)
         /// alongside (cref:ClrTypeUtilities.ClearCache).
-        internal func ClearCache() -> methodsIncludingSelfAndInterfacesCache = ConditionalWeakTable[
-            Type,
-            ConcurrentDictionary[string, IReadOnlyList[MethodInfo]]
-        ]()
+        internal func ClearCache() -> Volatile.Write(
+            &methodsIncludingSelfAndInterfacesCache,
+            ConditionalWeakTable[Type, ConcurrentDictionary[string, IReadOnlyList[MethodInfo]]]()
+        )
 
         /// ADR-0193 §3: (cref:MapOpenClrTypeToSymbolic(Type, ImportedTypeSymbol))
         /// for an audited, nullability-free position — the projection twin of

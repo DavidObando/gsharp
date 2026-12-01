@@ -57,9 +57,10 @@ partial class SemanticModel {
             inConstructorInitializer = enclosing.ThisParameter != nil && !locals.Contains(enclosing.ThisParameter)
         }
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let globalScope = compilation.GlobalScope
         let type = Binder.BindSpeculativeExpressionType(
-            compilation.GlobalScope,
-            compilation.References ?? ReferenceResolver.Default(),
+            globalScope,
+            compilation.References ?? globalScope.References ?? ReferenceResolver.Default(),
             function,
             locals,
             localFunctionScopes,
