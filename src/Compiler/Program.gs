@@ -81,6 +81,35 @@ open class Program {
             get;
         }
 
+        /// Builds the shared (cref:DiagnosticSeverityOptions) matching these command-line switches.
+        internal func ToSeverityOptions() DiagnosticSeverityOptions {
+            let overrides = ImmutableDictionary.CreateBuilder[string, ReportDiagnostic](
+                StringComparer.OrdinalIgnoreCase
+            )
+            for pair in DiagnosticSeverityOverrides {
+                let report = if pair.Value == nil {
+                    ReportDiagnostic.Suppress
+                } else {
+                    switch pair.Value!! {
+                        case DiagnosticSeverity.Hidden: ReportDiagnostic.Hidden
+                        case DiagnosticSeverity.Info: ReportDiagnostic.Info
+                        case DiagnosticSeverity.Warning: ReportDiagnostic.Warn
+                        case DiagnosticSeverity.Error: ReportDiagnostic.Error
+                        default: ReportDiagnostic.Default
+                    }
+                }
+                overrides[pair.Key] = report
+            }
+            return DiagnosticSeverityOptions(
+                TreatAllWarningsAsErrors,
+                includeHidden: false,
+                overrides.ToImmutable(),
+                NoWarnIds.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase),
+                WarnAsErrorIds.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase),
+                WarnNotAsErrorIds.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase)
+            )
+        }
+
         prop DiagnosticSeverityOverrides Dictionary[string, DiagnosticSeverity?] {
             get;
         }
@@ -894,12 +923,15 @@ open class Program {
                 }
                 rethrow
             }
+            let severityOptions = args.ToSeverityOptions()
             var mergedDiagnostics IEnumerable[Diagnostic] = result.Diagnostics
             // ADR-0169: run G# analyzers over the same compilation (BoundProgram
             // is cached, so this does not re-bind) and merge their diagnostics
             // into the post-hoc severity pass below.
             if args.GsAnalyzerPaths.Count > 0 {
-                mergedDiagnostics = mergedDiagnostics.Concat(GSharpAnalyzerHost.Run(compilation, args.GsAnalyzerPaths))
+                mergedDiagnostics = mergedDiagnostics.Concat(
+                    GSharpAnalyzerHost.Run(compilation, args.GsAnalyzerPaths, nil, severityOptions)
+                )
             }
             // Apply /gsdiag, /nowarn, /warnaserror filtering.
             var effectiveDiagnostics = ApplySuppressPromote(mergedDiagnostics, args)
@@ -981,44 +1013,8 @@ open class Program {
         /// Returns the filtered/promoted set.
         private func ApplySuppressPromote(diagnostics IEnumerable[Diagnostic], args CommandLineArgs) IReadOnlyList[
             Diagnostic
-        ] {
-            let result = List[Diagnostic]()
-            for d in diagnostics {
-                let id = d.Id
-                var severity = d.Severity
-                // /gsdiag:<ID>=<severity> overrides come first: "none" suppresses,
-                // and an explicit severity replaces the default (which can promote
-                // a Hidden diagnostic into visibility).
-                if args.DiagnosticSeverityOverrides.TryGetValue(id, out var overrideSeverity) {
-                    if overrideSeverity == nil {
-                        continue
-                    }
-                    severity = overrideSeverity
-                }
-                // Hidden diagnostics are never surfaced on the command line unless
-                // severity configuration promoted them above.
-                if severity == DiagnosticSeverity.Hidden {
-                    continue
-                }
-                // /nowarn suppresses warning-level diagnostics with the specified ID.
-                if severity == DiagnosticSeverity.Warning && args.NoWarnIds.Contains(id) {
-                    continue
-                }
-                // /warnaserror+:<id> promotes specific warnings to errors.
-                if severity == DiagnosticSeverity.Warning && args.WarnAsErrorIds.Contains(id) {
-                    severity = DiagnosticSeverity.Error
-                }
-                // GS9100 is advisory under global promotion. Explicit diagnostic promotion still applies.
-                if severity == DiagnosticSeverity.Warning &&
-                    args.TreatAllWarningsAsErrors &&
-                    id != "GS9100" &&
-                    !args.WarnNotAsErrorIds.Contains(id) {
-                    severity = DiagnosticSeverity.Error
-                }
-                result.Add(d.WithSeverity(severity))
-            }
-            return result
-        }
+        ] -> args
+            .ToSeverityOptions().Apply(diagnostics)
 
         private func CreateOutput(path string, createdOutputs List[string]) FileStream {
             try {

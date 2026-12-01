@@ -28,6 +28,7 @@ import System.Threading
 class GSharpAnalyzerDriver {
     private let compilation Compilation
     private let options AnalyzerOptions
+    private let severityOptions DiagnosticSeverityOptions?
     private let cancellationToken CancellationToken
     private let registry AnalyzerRegistry = AnalyzerRegistry()
     private let diagnostics DiagnosticBag = DiagnosticBag()
@@ -52,9 +53,15 @@ class GSharpAnalyzerDriver {
     // Issue #6183: the analyzers of the run, in the order that the host gave them.
     private var initialized ImmutableArray[GSharpDiagnosticAnalyzer] = ImmutableArray[GSharpDiagnosticAnalyzer].Empty
 
-    private init(compilation Compilation, options AnalyzerOptions, cancellationToken CancellationToken) {
+    private init(
+        compilation Compilation,
+        options AnalyzerOptions,
+        cancellationToken CancellationToken,
+        severityOptions DiagnosticSeverityOptions? = nil
+    ) {
         this.compilation = compilation
         this.options = options
+        this.severityOptions = severityOptions
         this.cancellationToken = cancellationToken
     }
 
@@ -265,7 +272,8 @@ class GSharpAnalyzerDriver {
             }
             return
         }
-        if diagnostic.Descriptor is {IsEnabledByDefault: false} {
+        if diagnostic.Descriptor is {IsEnabledByDefault: false} &&
+            !(severityOptions != nil && severityOptions.IsExplicitlyEnabled(diagnostic.Id)) {
             return
         }
         if diagnostic.Location.Text is {FileName: {} fileName} && fileName.EndsWith(
@@ -475,12 +483,27 @@ class GSharpAnalyzerDriver {
             analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
             options AnalyzerOptions? = nil,
             cancellationToken CancellationToken = default(CancellationToken)
+        ) ImmutableArray[Diagnostic] -> Run(compilation, analyzers, options, nil, cancellationToken)
+
+        // Internal overload used by CompilationWithAnalyzers and gsc so severity overrides can enable
+        // disabled-by-default rules before post-hoc filtering runs.
+        internal func Run(
+            compilation Compilation,
+            analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
+            options AnalyzerOptions?,
+            severityOptions DiagnosticSeverityOptions?,
+            cancellationToken CancellationToken
         ) ImmutableArray[Diagnostic] {
             if analyzers.IsDefaultOrEmpty {
                 return ImmutableArray[Diagnostic].Empty
             }
             using let measurement = CompilationMeasurements.BeginPhase("analyzers")
-            let driver = GSharpAnalyzerDriver(compilation, options ?? AnalyzerOptions(), cancellationToken)
+            let driver = GSharpAnalyzerDriver(
+                compilation,
+                options ?? AnalyzerOptions(),
+                cancellationToken,
+                severityOptions
+            )
             driver.RunCore(analyzers)
             return driver.diagnostics.ToImmutableArray()
         }
