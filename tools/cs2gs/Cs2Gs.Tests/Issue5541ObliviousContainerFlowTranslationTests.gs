@@ -323,8 +323,9 @@ public static class Use
 
     /// PR #6265 (b353 review): generic local functions take the same type-argument
     /// decision as other calls. A static local, a static recursive local, and a
-    /// capturing recursive local, and a mutually recursive local state the
-    /// nullable type argument that the `T?[]` sink needs. A non-null sink and an authored type argument stay unchanged.
+    /// capturing recursive local, a mutually recursive local, and the lifted
+    /// capturing and static recursive locals that a switch section forces all
+    /// state the nullable type argument that the `T?[]` sink needs. A non-null sink and an authored type argument stay unchanged.
     @Fact
     func Generic_Local_Function_Calls_State_The_Sink_Type_Argument() {
         this.Check("LocalSpelling", `public static class Use
@@ -360,6 +361,33 @@ public static class Use
         xs[0] = null;
         return xs.Length + (xs[0] == null ? 40 : 0);
     }
+    public static int LocalLiftedCapturingRecursive(string p)
+    {
+        int step = 1;
+        switch (p.Length)
+        {
+            case 0:
+                T[] Climb<T>(T v, int n) { return n <= 1 ? new[] { v } : Climb(v, n - step); }
+                return 0;
+            default:
+                string?[] xs = Climb(p, 3);
+                xs[0] = null;
+                return xs.Length + (xs[0] == null ? 50 : 0);
+        }
+    }
+    public static int LocalLiftedStaticRecursive(string p)
+    {
+        switch (p.Length)
+        {
+            case 0:
+                static T[] Drop<T>(T v, int n) { return n <= 1 ? new[] { v } : Drop(v, n - 1); }
+                return 0;
+            default:
+                string?[] xs = Drop(p, 3);
+                xs[0] = null;
+                return xs.Length + (xs[0] == null ? 60 : 0);
+        }
+    }
     public static int LocalNonNullSink(string p)
     {
         static T[] Pack<T>(T v) { return new[] { v }; }
@@ -377,6 +405,8 @@ public static class Use
                 "let xs = Repeat[string?](p, 3)",
                 "let xs = Walk[string?](p, 4)",
                 "Even[string?](p, 3)",
+                "let xs = Climb[string?](p, 3, step)",
+                "let xs = Drop[string?](p, 3)",
                 "let xs = Pack(p)",
                 "let xs = Pack[string](p)"
             }, []string{
@@ -388,6 +418,10 @@ public static class Use
                 "31",
                 "LocalMutualRecursive",
                 "41",
+                "LocalLiftedCapturingRecursive",
+                "51",
+                "LocalLiftedStaticRecursive",
+                "61",
                 "LocalNonNullSink",
                 "2",
                 "LocalAuthored",
