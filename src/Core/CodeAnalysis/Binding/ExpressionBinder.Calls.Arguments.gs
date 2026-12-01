@@ -5434,8 +5434,16 @@ internal partial class ExpressionBinder {
                 sourceType.ClrType != nil ||
                 !TypeSymbol.ContainsSameCompilationUserType(sourceType) ||
                 targetType == nil ||
-                targetType == TypeSymbol.Error ||
-                TypeSymbol.ContainsTypeParameter(targetType) {
+                targetType == TypeSymbol.Error {
+                continue
+            }
+            // An open target keeps the unconverted `!0` slot. Issue #4321: a source
+            // operator that waived the inner-nullability container rejection still runs.
+            if TypeSymbol.ContainsTypeParameter(targetType) {
+                if conversions.TryApplyContainerWaivingOperator(argument, targetType, out var waived) {
+                    builder ??= arguments.ToBuilder()
+                    builder[i] = waived
+                }
                 continue
             }
             let conversion = Conversion.Classify(sourceType, targetType)

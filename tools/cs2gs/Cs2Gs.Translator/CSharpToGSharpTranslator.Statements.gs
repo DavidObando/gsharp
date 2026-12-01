@@ -7008,6 +7008,22 @@ partial class CSharpToGSharpTranslator {
             if resultType?.IsReferenceType == true && resultType.TypeKind != TypeKind.Error {
                 let effectiveResultType = projectedResultType ?? resultType
                 let preserveProjectedNestedArrays = projectedResultType != nil
+                // Issue #4321: every coerced arm takes the one sink-adjusted result
+                // contract, the same contract that promotes a call or construction arm.
+                var armContract GTypeReference? = nil
+                let armSinkPositions = this.SinkNullablePositions(conditional, resultType)
+                if armSinkPositions.Count > 0 {
+                    let mappedArmResult GTypeReference? = if preserveProjectedNestedArrays {
+                        this.typeMapper.MapProjectedSignatureType(
+                            effectiveResultType,
+                            this.context,
+                            conditional.GetLocation()
+                        )
+                    } else {
+                        this.typeMapper.Map(effectiveResultType, this.context, conditional.GetLocation())
+                    }
+                    armContract = PromoteNestedPositions(mappedArmResult, effectiveResultType, armSinkPositions, "")
+                }
                 if trueType?.IsReferenceType == true &&
                     trueType.TypeKind != TypeKind.Error &&
                     !SymbolEqualityComparer.Default.Equals(trueType, resultType) {
@@ -7015,7 +7031,8 @@ partial class CSharpToGSharpTranslator {
                         conditional.WhenTrue,
                         whenTrue,
                         effectiveResultType,
-                        preserveProjectedNestedArrays
+                        preserveProjectedNestedArrays,
+                        armContract
                     )
                 }
                 if falseType?.IsReferenceType == true &&
@@ -7025,7 +7042,8 @@ partial class CSharpToGSharpTranslator {
                         conditional.WhenFalse,
                         whenFalse,
                         effectiveResultType,
-                        preserveProjectedNestedArrays
+                        preserveProjectedNestedArrays,
+                        armContract
                     )
                 }
             }

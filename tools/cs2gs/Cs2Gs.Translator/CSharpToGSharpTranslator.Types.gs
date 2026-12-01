@@ -922,10 +922,13 @@ partial class CSharpToGSharpTranslator {
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translated GExpression?,
             targetType ITypeSymbol?,
-            preserveProjectedNestedArrays bool = false
+            preserveProjectedNestedArrays bool = false,
+            mappedTarget GTypeReference? = nil
         ) GExpression? {
             let location = expression.GetLocation()
-            let target GTypeReference? = if preserveProjectedNestedArrays {
+            let target GTypeReference? = if mappedTarget != nil {
+                mappedTarget
+            } else if preserveProjectedNestedArrays {
                 this.typeMapper.MapProjectedSignatureType(targetType, this.context, location)
             } else {
                 this.typeMapper.Map(targetType, this.context, location)

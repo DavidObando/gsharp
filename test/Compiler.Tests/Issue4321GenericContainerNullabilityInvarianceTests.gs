@@ -655,6 +655,103 @@ func Main() {
         }
     }
 
+    /// PR #6265 (PRRT_kwDOCzQNb86-UbcC): a constrained call through a type
+    /// parameter applies the source operator that waived the container rejection
+    /// against the open parameter contract `List<U?>`, for instance and static
+    /// abstract members. The operator runs once per call, the sink writes `nil`
+    /// into the fresh list, and the strict `Rows[U]` storage keeps its count.
+    @Fact
+    func ConstrainedOpenCall_AppliesWaivingSourceOperator_CompileVerifyAndRejectWithout() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        const sinkContract = `#nullable enable
+using System.Collections.Generic;
+
+namespace OpenSink4321
+{
+    public interface ISink<U> where U : class
+    {
+        int Take(List<U?> xs);
+        static abstract int TakeStatic(List<U?> xs);
+    }
+
+    public sealed class NilSink<U> : ISink<U> where U : class
+    {
+        public int Take(List<U?> xs) { xs.Add(null); return xs.Count; }
+        public static int TakeStatic(List<U?> xs) { xs.Add(null); return xs.Count + 100; }
+    }
+}
+`
+        let contract = fixture.CompileCSharp(sinkContract, "OpenSink4321")
+        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray()
+        const prefix = `import System
+import System.Collections.Generic
+import OpenSink4321
+
+`
+        let validSource = prefix + `class Counter {
+    shared {
+        var Calls int32 = 0
+    }
+}
+
+class Rows[U class] : List[U] {
+    func operator implicit(value Rows[U]) List[U?] {
+        Counter.Calls = Counter.Calls + 1
+        let copy = List[U?]()
+        for var i = 0; i < value.Count; i++ {
+            copy.Add(value[i])
+        }
+        return copy
+    }
+}
+
+func RunInstance[U class, S ISink[U]](s S, r Rows[U]) int32 -> s.Take(r)
+
+func RunStatic[U class, S ISink[U]](r Rows[U]) int32 -> S.TakeStatic(r)
+
+func Main() {
+    let r = Rows[string]()
+    r.Add("a")
+    let a = RunInstance[string, NilSink[string]](NilSink[string](), r)
+    let b = RunStatic[string, NilSink[string]](r)
+    Console.Write("${a}|${b}|${Counter.Calls}|${r.Count}")
+}
+`
+        let dll = fixture.Compile(validSource, "OpenSinkValid4321", executable: true, refArgs)
+        // ADR-0089: only the static-virtual `constrained. call` in RunStatic takes the known verifier exemption.
+        IlVerifier.Verify(
+            dll,
+            runtimeReferences.Concat([]string{contract}),
+            IlVerifier.KnownIssues.StaticVirtualInterface,
+            "<Program>\\.RunStatic$$"
+        )
+        Assert.Equal(Encoding.UTF8.GetBytes("2|102|2|1"), fixture.RunBytes(dll))
+
+        let rejectedCases = [](Name string, Operator string, Expected string){
+            ("no-operator", "", "(8,71,8,72): error GS0154:"),
+            (
+                "wrong-result-operator",
+                "    func operator implicit(value Rows[U]) List[U] -> List[U]()\n",
+                "(9,71,9,72): error GS0154:"
+            )
+        }
+        Assert.NotEmpty(rejectedCases)
+        for (name, op, expected) in rejectedCases {
+            let source = prefix +
+                "class Rows[U class] : List[U] {\n" +
+                op +
+                "}\n\n" +
+                "func RunInstance[U class, S ISink[U]](s S, r Rows[U]) int32 -> s.Take(r)\n"
+            let (code, output) = fixture.TryCompile(source, "OpenSinkRejected4321_" + name, executable: false, refArgs)
+            Assert.True(code != 0, name + ": expected failure " + expected + ", got exit 0:\n" + output)
+            Assert.Contains("OpenSinkRejected4321_" + name + ".gs" + expected, output, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+            Assert.False(File.Exists(Path.Combine(fixture.Directory, "OpenSinkRejected4321_" + name + ".dll")))
+        }
+    }
+
     /// PR #6265 (PRRT_kwDOCzQNb86-MdzB): the hierarchy projection walks a complete
     /// finite metadata hierarchy. `D0<T> : … : D256<T> : List<T>` reaches
     /// `IEnumerable<T>` past 256 levels, and `Grow0<T> : Grow1<T[]> : Grow2<T[][]>`

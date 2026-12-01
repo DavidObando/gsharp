@@ -750,8 +750,65 @@ partial class CSharpToGSharpTranslator {
             ) {
                 positions.UnionWith(effectiveSinkPositions)
                 positions.Remove("")
+            } else if prefix == "" &&
+                MapSinkPositionsThroughHierarchy(valueType, resolvedSinkType, effectiveSinkPositions) is {} mapped {
+                positions.UnionWith(mapped)
+                positions.Remove("")
             }
             return positions
+        }
+
+        // Issue #4321: a sink that views the value through a generic base or interface
+        // (`IEnumerable<string?[]>` receiving a `List<string[]>`) states the value's own
+        // positions through that view. Only positions that the view does not reach
+        // strictly covariantly are needed: an array or invariant argument nested in it.
+        private func MapSinkPositionsThroughHierarchy(
+            valueType ITypeSymbol?,
+            sinkType ITypeSymbol?,
+            sinkPositions HashSet[string]
+        ) HashSet[string]? {
+            if valueType is not INamedTypeSymbol{IsGenericType: true} value ||
+                sinkType is not INamedTypeSymbol{IsGenericType: true} sink {
+                return nil
+            }
+            let definition = value.OriginalDefinition
+            var view INamedTypeSymbol? = nil
+            var current INamedTypeSymbol? = definition.BaseType
+            while current != nil {
+                if SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, sink.OriginalDefinition) {
+                    view = current
+                }
+                current = current.BaseType
+            }
+            for iface in definition.AllInterfaces {
+                if SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, sink.OriginalDefinition) {
+                    if view != nil {
+                        return nil
+                    }
+                    view = iface
+                }
+            }
+            if view == nil {
+                return nil
+            }
+            let needed = ObliviousPositionSet()
+            for position in sinkPositions {
+                if position != "" && !PositionIsStrictlyCovariantToRoot(sink, position) {
+                    needed.Nullable.Add(position)
+                }
+            }
+            if needed.IsEmpty {
+                return nil
+            }
+            let bindings = TypeParameterMap()
+            Unify(view, sink, needed, bindings)
+            let projected = ObliviousPositionSet()
+            Substitute(definition, bindings, "", projected)
+            return if projected.Nullable.Count > 0 {
+                projected.Nullable
+            } else {
+                nil
+            }
         }
 
         private func DirectValueSink(whole ExpressionSyntax, model SemanticModel? = nil)(Sink ISymbol?, Prefix string) {

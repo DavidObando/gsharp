@@ -429,6 +429,46 @@ public static class Use
             })
     }
 
+    /// PR #6265 (PRRT_kwDOCzQNb86-Ubbd): every arm of a conditional and each concrete
+    /// construction in it share the sink-adjusted result contract. A `List<string[]>`
+    /// construction and `Enumerable.Empty<string[]>()` both reach `IEnumerable[[]string?]`
+    /// in either arm order and for both flag values, as a direct construction does.
+    @Fact
+    func Conditional_Arms_Share_The_Sink_Adjusted_Result_Contract() {
+        this.Check("ConditionalContract", `using System.Collections.Generic;
+using System.Linq;
+
+public static class Use
+{
+    static int Count(IEnumerable<string?[]> xs)
+    {
+        int total = 0;
+        foreach (var row in xs) { row[0] = null; total += row.Length + (row[0] == null ? 10 : 0); }
+        return total;
+    }
+    public static int ConstructionFirst(string p) { IEnumerable<string?[]> xs = p.Length > 0 ? new List<string[]> { new[] { p } } : Enumerable.Empty<string[]>(); return Count(xs); }
+    public static int ConstructionFirstEmpty(string p) { IEnumerable<string?[]> xs = p.Length == 0 ? new List<string[]> { new[] { p } } : Enumerable.Empty<string[]>(); return Count(xs) + 100; }
+    public static int InterfaceFirst(string p) { IEnumerable<string?[]> xs = p.Length == 0 ? Enumerable.Empty<string[]>() : new List<string[]> { new[] { p } }; return Count(xs); }
+    public static int DirectConstruction(string p) { IEnumerable<string?[]> xs = new List<string[]> { new[] { p } }; return Count(xs); }
+    public static int DirectEmpty(string p) { IEnumerable<string?[]> xs = Enumerable.Empty<string[]>(); return Count(xs); }
+}`, []string{
+                "let xs = if p.Length > 0 { cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} }) } else { Enumerable.Empty[[]string?]() }",
+                "let xs = if p.Length == 0 { Enumerable.Empty[[]string?]() } else { cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} }) }",
+                "let xs IEnumerable[[]string?] = List[[]string?]{ []string?{p} }"
+            }, []string{
+                "ConstructionFirst",
+                "11",
+                "ConstructionFirstEmpty",
+                "100",
+                "InterfaceFirst",
+                "11",
+                "DirectConstruction",
+                "11",
+                "DirectEmpty",
+                "0"
+            })
+    }
+
     /// Review of #5571: a construction that states a nullable type argument makes its
     /// element reads nullable even when no storage holds the container.
     @Fact

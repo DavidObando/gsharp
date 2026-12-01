@@ -2776,6 +2776,41 @@ internal class ConversionClassifier {
         return false
     }
 
+    /// Issue #4321: applies the source operator that waived an inner-nullability
+    /// container rejection (cref:IsContainerNullabilityRejection) for this
+    /// argument. A call that accepts such an argument must run this operator; an
+    /// unconverted argument would alias the strict container through the nullable view.
+    /// @param argument The bound argument.
+    /// @param targetType The nullability-aware parameter type.
+    /// @param converted The converted argument on success.
+    /// @returns `true` when the rejection applies and the selected operator was bound.
+    func TryApplyContainerWaivingOperator(
+        argument BoundExpression,
+        targetType TypeSymbol,
+        out converted BoundExpression
+    ) bool {
+        converted = argument
+        if argument.Type is not{} sourceType ||
+            !IsBuiltInContainerNullabilityRejection(sourceType, targetType) ||
+            !TrySelectContainerWaivingOperator(sourceType, targetType, out var method, out var owner, out var lifted) {
+            return false
+        }
+        converted = if lifted {
+            cast[BoundExpression](BoundClrConversionCallExpression(nil, argument, method, owner, targetType))
+        } else {
+            BindUserDefinedSymbolConversion(
+                argument.Syntax?.Location ?? default(TextLocation),
+                argument,
+                targetType,
+                method,
+                owner,
+                allowExplicit: false
+            )
+        }
+        recordConvertedArgument?(argument, converted)
+        return true
+    }
+
     func CanApplyUserDefinedImplicitArgumentConversion(argument BoundExpression?, expectedType TypeSymbol?) bool {
         if argument == nil || expectedType == nil {
             return false
@@ -6023,11 +6058,21 @@ internal class ConversionClassifier {
         /// Only source operators count, plain or lifted. Their result is checked against the
         /// full target. A CLR operator is matched on erased types, so it does not prove the
         /// result nullability and does not lift the rejection (#6311 tracks that resolver).
+        /// A caller that accepts the argument must apply the selected operator through
+        /// (cref:TryApplyContainerWaivingOperator).
         /// @param sourceType The argument type.
         /// @param targetType The nullability-aware parameter type.
         /// @param classifiedConversion The built-in conversion, when the caller has it.
         /// @returns `true` when the argument is rejected for its inner nullability.
         func IsContainerNullabilityRejection(
+            sourceType TypeSymbol,
+            targetType TypeSymbol,
+            classifiedConversion Conversion? = nil
+        ) bool -> IsBuiltInContainerNullabilityRejection(sourceType, targetType, classifiedConversion) &&
+            !TrySelectContainerWaivingOperator(sourceType, targetType, out _, out _, out _)
+
+        // No built-in conversion exists, and only inner container nullability blocks one.
+        private func IsBuiltInContainerNullabilityRejection(
             sourceType TypeSymbol,
             targetType TypeSymbol,
             classifiedConversion Conversion? = nil
@@ -6043,17 +6088,36 @@ internal class ConversionClassifier {
                 !rejectsImportedParameter {
                 return false
             }
+            return true
+        }
+
+        // The source operator, plain or lifted, whose checked result reaches the full target.
+        private func TrySelectContainerWaivingOperator(
+            sourceType TypeSymbol,
+            targetType TypeSymbol,
+            @NotNullWhen(true) out method FunctionSymbol?,
+            @NotNullWhen(true) out methodOwner StructSymbol?,
+            out lifted bool
+        ) bool {
+            lifted = false
             if sourceType is NullableTypeSymbol liftedSource &&
                 TryResolveLiftedUserDefinedSymbolConversion(
                 liftedSource,
                 targetType,
                 allowExplicit: false,
-                out _,
-                out _
+                out method,
+                out methodOwner
             ) {
-                return false
+                lifted = true
+                return true
             }
-            return !TryResolveUserDefinedSymbolConversion(sourceType, targetType, allowExplicit: false, out _)
+            return TryResolveUserDefinedSymbolConversion(
+                sourceType,
+                targetType,
+                allowExplicit: false,
+                out method,
+                out methodOwner
+            )
         }
 
         /// Checks the symbolic and CLR implicit conversion operators for a type pair.
