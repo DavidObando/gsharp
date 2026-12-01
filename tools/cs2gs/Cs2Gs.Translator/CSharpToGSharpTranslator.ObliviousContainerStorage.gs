@@ -972,7 +972,11 @@ partial class CSharpToGSharpTranslator {
                 return nil
             }
             let method = operation.TargetMethod
-            if method.MethodKind != MethodKind.Ordinary && method.MethodKind != MethodKind.ReducedExtension {
+            // A generic local function is emitted as a generic `let` function that
+            // takes type arguments, so it takes the same sink promotion.
+            if method.MethodKind != MethodKind.Ordinary &&
+                method.MethodKind != MethodKind.ReducedExtension &&
+                method.MethodKind != MethodKind.LocalFunction {
                 return nil
             }
             let definition = method.OriginalDefinition

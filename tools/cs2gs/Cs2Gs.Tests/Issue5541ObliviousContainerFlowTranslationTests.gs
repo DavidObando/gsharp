@@ -321,6 +321,80 @@ public static class Use
             })
     }
 
+    /// PR #6265 (b353 review): generic local functions take the same type-argument
+    /// decision as other calls. A static local, a static recursive local, and a
+    /// capturing recursive local, and a mutually recursive local state the
+    /// nullable type argument that the `T?[]` sink needs. A non-null sink and an authored type argument stay unchanged.
+    @Fact
+    func Generic_Local_Function_Calls_State_The_Sink_Type_Argument() {
+        this.Check("LocalSpelling", `public static class Use
+{
+    public static int LocalStatic(string p)
+    {
+        static T[] Pack<T>(T v) { return new[] { v }; }
+        string?[] xs = Pack(p);
+        xs[0] = null;
+        return xs.Length + (xs[0] == null ? 10 : 0);
+    }
+    public static int LocalStaticRecursive(string p)
+    {
+        static T[] Repeat<T>(T v, int n) { return n <= 1 ? new[] { v } : Repeat(v, n - 1); }
+        string?[] xs = Repeat(p, 3);
+        xs[0] = null;
+        return xs.Length + (xs[0] == null ? 20 : 0);
+    }
+    public static int LocalCapturingRecursive(string p)
+    {
+        int step = 1;
+        T[] Walk<T>(T v, int n) { return n <= 1 ? new[] { v } : Walk(v, n - step); }
+        string?[] xs = Walk(p, 4);
+        xs[0] = null;
+        return xs.Length + (xs[0] == null ? 30 : 0);
+    }
+    public static int LocalMutualRecursive(string p)
+    {
+        int step = 1;
+        T[] Even<T>(T v, int n) { return n <= 0 ? new[] { v } : Odd(v, n - step); }
+        T[] Odd<T>(T v, int n) { return Even(v, n - step); }
+        string?[] xs = Even(p, 3);
+        xs[0] = null;
+        return xs.Length + (xs[0] == null ? 40 : 0);
+    }
+    public static int LocalNonNullSink(string p)
+    {
+        static T[] Pack<T>(T v) { return new[] { v }; }
+        string[] xs = Pack(p);
+        return xs[0].Length;
+    }
+    public static int LocalAuthored(string p)
+    {
+        static T[] Pack<T>(T v) { return new[] { v }; }
+        string[] xs = Pack<string>(p);
+        return xs[0].Length;
+    }
+}`, []string{
+                "let xs = Pack[string?](p)",
+                "let xs = Repeat[string?](p, 3)",
+                "let xs = Walk[string?](p, 4)",
+                "Even[string?](p, 3)",
+                "let xs = Pack(p)",
+                "let xs = Pack[string](p)"
+            }, []string{
+                "LocalStatic",
+                "11",
+                "LocalStaticRecursive",
+                "21",
+                "LocalCapturingRecursive",
+                "31",
+                "LocalMutualRecursive",
+                "41",
+                "LocalNonNullSink",
+                "2",
+                "LocalAuthored",
+                "2"
+            })
+    }
+
     /// Review of #5571: a construction that states a nullable type argument makes its
     /// element reads nullable even when no storage holds the container.
     @Fact

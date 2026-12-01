@@ -612,19 +612,34 @@ func Main() {
         IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
         Assert.Equal(Encoding.UTF8.GetBytes("op|op|2|2|1"), fixture.RunBytes(dll))
 
-        const rejectedSource = `import System.Collections.Generic
-import OpSink4321
-
-class Rows : List[string] {
-}
-
-func Check(r Rows) int32 -> Sink.Take(r)
-`
-        let (code, output) = fixture.TryCompile(rejectedSource, "OpRejected4321", executable: false, refArgs)
-        Assert.True(code != 0, "expected GS0154, got exit 0:\n" + output)
-        Assert.Contains("OpRejected4321.gs(7,39,7,40): error GS0154:", output, StringComparison.Ordinal)
-        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
-        Assert.False(File.Exists(Path.Combine(fixture.Directory, "OpRejected4321.dll")))
+        let rejectedCases = [](Name string, Operator string, Body string, Expected string){
+            ("no-operator", "", "func Check(r Rows) int32 -> Sink.Take(r)", "(7,39,7,40): error GS0154:"),
+            (
+                "wrong-result-operator",
+                "func operator implicit(value Rows) List[string] -> List[string]()\n",
+                "func Check(r Rows) int32 -> Sink.Take(r)",
+                "(8,39,8,40): error GS0154:"
+            ),
+            ("no-operator-storage-alias", "", "func Check(r Rows) List[string?] -> r", "(7,37,7,38): error GS0155:"),
+            (
+                "operator-does-not-license-as-alias",
+                "func operator implicit(value Rows) List[string?] -> List[string?]()\n",
+                "func Check(r Rows) List[string?]? -> r as List[string?]",
+                "(8,38,8,56): error GS0637:"
+            )
+        }
+        Assert.NotEmpty(rejectedCases)
+        for (name, op, body, expected) in rejectedCases {
+            let source = "import System.Collections.Generic\nimport OpSink4321\n\nclass Rows : List[string] {\n}\n\n" +
+                op +
+                body +
+                "\n"
+            let (code, output) = fixture.TryCompile(source, "OpRejected4321_" + name, executable: false, refArgs)
+            Assert.True(code != 0, name + ": expected failure " + expected + ", got exit 0:\n" + output)
+            Assert.Contains("OpRejected4321_" + name + ".gs" + expected, output, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+            Assert.False(File.Exists(Path.Combine(fixture.Directory, "OpRejected4321_" + name + ".dll")))
+        }
     }
 
     /// PR #6265 (PRRT_kwDOCzQNb86-MdzB): the hierarchy projection walks a complete

@@ -229,7 +229,11 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     default(IReadOnlyList[GTypeReference]?)
                 }
-                return InvocationExpression(recursiveTarget, recursiveArguments, recursiveTypeArguments)
+                return InvocationExpression(
+                    recursiveTarget,
+                    recursiveArguments,
+                    this.ResolveCallTypeArguments(invocation, recursiveTypeArguments)
+                )
             }
             if this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol enumTryParse &&
                 enumTryParse.ContainingType.SpecialType == SpecialType.System_Enum &&
