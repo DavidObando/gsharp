@@ -21,6 +21,7 @@ import System.Runtime
 import System.Runtime.CompilerServices
 import System.Text
 import System.Text.Json
+import System.Threading
 
 /// Measures an in-process full bind of a G# project for performance tracking (#6274).
 internal shared class InProcessBindBench {
@@ -49,19 +50,68 @@ internal shared class InProcessBindBench {
         var RetainedDeltaBytes int64 = -1
     }
 
-    private class HeapWatermark {
-        var PeakManagedBytes int64
-        var PeakGcHeapSizeBytes int64
+    /// Samples managed heap high-water marks periodically and at phase boundaries (#6274).
+    internal sealed class HeapWatermark : IDisposable {
+        internal const DefaultSampleIntervalMs int32 = 10
+        private let intervalMs int32
+        private let stopSignal ManualResetEventSlim = ManualResetEventSlim(false)
+        private var samplerThread Thread?
+        private var peakManagedBytes int64
+        private var peakGcHeapSizeBytes int64
+        private var sampleCount int64
+        private var disposed bool
 
-        func Sample() {
-            let current = GC.GetTotalMemory(forceFullCollection: false)
-            if current > PeakManagedBytes {
-                PeakManagedBytes = current
+        internal init(intervalMs int32 = DefaultSampleIntervalMs) {
+            this.intervalMs = Math.Max(1, intervalMs)
+        }
+
+        internal prop SampleIntervalMs int32 -> intervalMs
+        internal prop PeakManagedBytes int64 -> Volatile.Read(&peakManagedBytes)
+        internal prop PeakGcHeapSizeBytes int64 -> Volatile.Read(&peakGcHeapSizeBytes)
+        internal prop SampleCount int64 -> Volatile.Read(&sampleCount)
+
+        internal func Start() {
+            Sample()
+            let thread = Thread(RunLoop){IsBackground = true, Name = "InProcessBindBench.HeapSampler"}
+            samplerThread = thread
+            thread.Start()
+        }
+
+        internal func Sample() {
+            RecordMax(&peakManagedBytes, GC.GetTotalMemory(forceFullCollection: false))
+            RecordMax(&peakGcHeapSizeBytes, GC.GetGCMemoryInfo().HeapSizeBytes)
+            Interlocked.Increment(&sampleCount)
+        }
+
+        private func RunLoop() {
+            while !stopSignal.Wait(intervalMs) {
+                Sample()
             }
-            let heapSize = GC.GetGCMemoryInfo().HeapSizeBytes
-            if heapSize > PeakGcHeapSizeBytes {
-                PeakGcHeapSizeBytes = heapSize
+        }
+
+        private func RecordMax(ref target int64, candidate int64) {
+            var current = Volatile.Read(&target)
+            while candidate > current {
+                let observed = Interlocked.CompareExchange(&target, candidate, current)
+                if observed == current {
+                    return
+                }
+                current = observed
             }
+        }
+
+        func Dispose() {
+            if disposed {
+                return
+            }
+            disposed = true
+            stopSignal.Set()
+            if samplerThread is {} thread {
+                thread.Join()
+                samplerThread = nil
+            }
+            Sample()
+            stopSignal.Dispose()
         }
     }
 
@@ -72,6 +122,8 @@ internal shared class InProcessBindBench {
         var BaselineManagedBytes int64
         var PeakManagedBytes int64
         var PeakGcHeapSizeBytes int64
+        var PeakSampleIntervalMs int32
+        var PeakSampleCount int64
         var LiveManagedBytes int64
         var RetainedManagedDeltaBytes int64
         var AllocatedBytes int64
@@ -165,6 +217,7 @@ internal shared class InProcessBindBench {
                 let recordMeasurements = iter == benchOptions.Iterations - 1
                 var result IterationResult
                 if recordMeasurements {
+                    EnsurePhaseOutputDirectory()
                     using let measurements = CompilationMeasurements.StartFromEnvironment("gsc-inprocess-bind")
                     result = RunIteration(
                         iter,
@@ -296,6 +349,17 @@ internal shared class InProcessBindBench {
         return true
     }
 
+    private func EnsurePhaseOutputDirectory() {
+        let phasePath = Environment.GetEnvironmentVariable("GSHARP_MEASURE_PHASES")
+        if string.IsNullOrWhiteSpace(phasePath) {
+            return
+        }
+        let dir = Path.GetDirectoryName(Path.GetFullPath(phasePath))
+        if !string.IsNullOrEmpty(dir) {
+            Directory.CreateDirectory(dir)
+        }
+    }
+
     private func RunIteration(
         index int32,
         parsed Program.CommandLineArgs,
@@ -314,13 +378,82 @@ internal shared class InProcessBindBench {
         result.BaselineManagedBytes = ForceFullGc()
         let reusingResolver = benchOptions.ReuseResolver && sharedResolver != nil
         result.ReusedResolver = reusingResolver
-        var iterationResolver ReferenceResolver? = sharedResolver
+        if benchOptions.ReuseResolver {
+            var createdResolver ReferenceResolver? = nil
+            var compilationRef WeakReference? = nil
+            var syntaxTreeRef WeakReference? = nil
+            var globalScopeRef WeakReference? = nil
+            var boundProgramRef WeakReference? = nil
+            var resolverRef WeakReference? = nil
+            ExecuteAndMeasureBind(
+                parsed,
+                fullPaths,
+                totalSourceBytes,
+                largestSourceBytes,
+                referencePaths,
+                benchOptions,
+                reusingResolver,
+                sharedResolver,
+                result,
+                out createdResolver,
+                out compilationRef,
+                out syntaxTreeRef,
+                out globalScopeRef,
+                out boundProgramRef,
+                out resolverRef
+            )
+            if sharedResolver == nil {
+                sharedResolver = createdResolver
+            }
+            // Measure live heap after ExecuteAndMeasureBind returns while sharedResolver stays live.
+            result.AfterCompilationDisposeManagedBytes = ForceFullGc()
+            GC.KeepAlive(sharedResolver)
+            result.CompilationReclaimed = compilationRef == nil || !compilationRef.IsAlive
+            result.SyntaxTreeReclaimed = syntaxTreeRef == nil || !syntaxTreeRef.IsAlive
+            result.GlobalScopeReclaimed = globalScopeRef == nil || !globalScopeRef.IsAlive
+            result.BoundProgramReclaimed = boundProgramRef == nil || !boundProgramRef.IsAlive
+            result.AfterFullDisposeManagedBytes = result.AfterCompilationDisposeManagedBytes
+            result.ResolverReclaimed = false
+        } else {
+            var resolverRef WeakReference? = nil
+            RunNonReuseIterationScope(
+                parsed,
+                fullPaths,
+                totalSourceBytes,
+                largestSourceBytes,
+                referencePaths,
+                benchOptions,
+                result,
+                out resolverRef
+            )
+            // Measure full-disposal heap after RunNonReuseIterationScope exits so the resolver is unrooted.
+            result.AfterFullDisposeManagedBytes = ForceFullGc()
+            result.ResolverReclaimed = resolverRef == nil || !resolverRef.IsAlive
+            if benchOptions.MemoryProfile {
+                Compilation.ClearProcessCaches()
+                result.AfterClearProcessCachesManagedBytes = ForceFullGc()
+            }
+        }
+        return result
+    }
+
+    @MethodImpl(MethodImplOptions.NoInlining)
+    private func RunNonReuseIterationScope(
+        parsed Program.CommandLineArgs,
+        fullPaths[]string,
+        totalSourceBytes int64,
+        largestSourceBytes int64,
+        referencePaths IReadOnlyList[string],
+        benchOptions BenchOptions,
+        result IterationResult,
+        out resolverRef WeakReference?
+    ) {
         var createdResolver ReferenceResolver? = nil
         var compilationRef WeakReference? = nil
         var syntaxTreeRef WeakReference? = nil
         var globalScopeRef WeakReference? = nil
         var boundProgramRef WeakReference? = nil
-        var resolverRef WeakReference? = nil
+        resolverRef = nil
         ExecuteAndMeasureBind(
             parsed,
             fullPaths,
@@ -328,8 +461,8 @@ internal shared class InProcessBindBench {
             largestSourceBytes,
             referencePaths,
             benchOptions,
-            reusingResolver,
-            iterationResolver,
+            reusingResolver: false,
+            existingResolver: nil,
             result,
             out createdResolver,
             out compilationRef,
@@ -338,29 +471,15 @@ internal shared class InProcessBindBench {
             out boundProgramRef,
             out resolverRef
         )
-        // Measure live heap after ExecuteAndMeasureBind returns so compilation and syntax trees are unrooted.
+        // Measure compilation-only disposal retention while createdResolver stays live and undisposed.
         result.AfterCompilationDisposeManagedBytes = ForceFullGc()
+        GC.KeepAlive(createdResolver)
         result.CompilationReclaimed = compilationRef == nil || !compilationRef.IsAlive
         result.SyntaxTreeReclaimed = syntaxTreeRef == nil || !syntaxTreeRef.IsAlive
         result.GlobalScopeReclaimed = globalScopeRef == nil || !globalScopeRef.IsAlive
         result.BoundProgramReclaimed = boundProgramRef == nil || !boundProgramRef.IsAlive
-        if benchOptions.ReuseResolver {
-            if sharedResolver == nil {
-                sharedResolver = createdResolver
-            }
-            result.AfterFullDisposeManagedBytes = result.AfterCompilationDisposeManagedBytes
-            result.ResolverReclaimed = false
-        } else {
-            createdResolver = nil
-            iterationResolver = nil
-            result.AfterFullDisposeManagedBytes = result.AfterCompilationDisposeManagedBytes
-            result.ResolverReclaimed = resolverRef == nil || !resolverRef.IsAlive
-            if benchOptions.MemoryProfile {
-                Compilation.ClearProcessCaches()
-                result.AfterClearProcessCachesManagedBytes = ForceFullGc()
-            }
-        }
-        return result
+        createdResolver?.Dispose()
+        createdResolver = nil
     }
 
     @MethodImpl(MethodImplOptions.NoInlining)
@@ -387,8 +506,8 @@ internal shared class InProcessBindBench {
         globalScopeRef = nil
         boundProgramRef = nil
         resolverRef = nil
-        let watermark = HeapWatermark()
-        watermark.Sample()
+        using let watermark = HeapWatermark()
+        watermark.Start()
         let gen0Start = GC.CollectionCount(0)
         let gen1Start = GC.CollectionCount(1)
         let gen2Start = GC.CollectionCount(2)
@@ -509,7 +628,7 @@ internal shared class InProcessBindBench {
         let allDiagnostics = compilation.GetDiagnostics()
         result.Bodies.WallMs = Stopwatch.GetElapsedTime(bodyStart).TotalMilliseconds
         result.Bodies.AllocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - bodyAllocStart
-        watermark.Sample()
+        watermark.Dispose()
 
         let totalWithProbesMs = Stopwatch.GetElapsedTime(probeStart).TotalMilliseconds
         result.TotalWithGcProbesMs = totalWithProbesMs
@@ -520,6 +639,8 @@ internal shared class InProcessBindBench {
         result.Gen2Collections = GC.CollectionCount(2) - gen2Start
         result.PeakManagedBytes = watermark.PeakManagedBytes
         result.PeakGcHeapSizeBytes = watermark.PeakGcHeapSizeBytes
+        result.PeakSampleIntervalMs = watermark.SampleIntervalMs
+        result.PeakSampleCount = watermark.SampleCount
         using let process = Process.GetCurrentProcess()
         result.WorkingSetBytes = process.WorkingSet64
         result.PeakWorkingSetBytes = process.PeakWorkingSet64
@@ -555,7 +676,7 @@ internal shared class InProcessBindBench {
             result.Bodies.RetainedDeltaBytes = Math.Max(0L, liveAfterBind - prevLiveBytes)
         }
 
-        // Phase 5: Compilation disposal (#6275).
+        // Phase 5: Compilation disposal (#6275). Leave references open for the caller's post-compilation GC probe.
         compilationRef = WeakReference(compilation)
         syntaxTreeRef = WeakReference(syntaxTrees[0])
         globalScopeRef = WeakReference(globalScope)
@@ -566,10 +687,6 @@ internal shared class InProcessBindBench {
         compilation.Dispose()
         result.DisposePhase.WallMs = Stopwatch.GetElapsedTime(disposeStart).TotalMilliseconds
         result.DisposePhase.AllocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - disposeAllocStart
-        if !benchOptions.ReuseResolver && !reusingResolver {
-            references.Dispose()
-            createdResolver = nil
-        }
     }
 
     private func ForceFullGc() int64 {
@@ -624,6 +741,8 @@ internal shared class InProcessBindBench {
         writer.WriteNumber("wallMs", Math.Round(summary.WallMs, 3))
         writer.WriteNumber("peakManagedBytes", summary.PeakManagedBytes)
         writer.WriteNumber("peakGcHeapSizeBytes", summary.PeakGcHeapSizeBytes)
+        writer.WriteNumber("peakSampleIntervalMs", summary.PeakSampleIntervalMs)
+        writer.WriteNumber("peakSampleCount", summary.PeakSampleCount)
         writer.WriteNumber("liveManagedBytes", summary.LiveManagedBytes)
         writer.WriteNumber("retainedManagedDeltaBytes", summary.RetainedManagedDeltaBytes)
         writer.WriteNumber("allocatedBytes", summary.AllocatedBytes)
@@ -653,6 +772,8 @@ internal shared class InProcessBindBench {
         writer.WriteNumber("baselineManagedBytes", item.BaselineManagedBytes)
         writer.WriteNumber("peakManagedBytes", item.PeakManagedBytes)
         writer.WriteNumber("peakGcHeapSizeBytes", item.PeakGcHeapSizeBytes)
+        writer.WriteNumber("peakSampleIntervalMs", item.PeakSampleIntervalMs)
+        writer.WriteNumber("peakSampleCount", item.PeakSampleCount)
         writer.WriteNumber("liveManagedBytes", item.LiveManagedBytes)
         writer.WriteNumber("retainedManagedDeltaBytes", item.RetainedManagedDeltaBytes)
         writer.WriteNumber("allocatedBytes", item.AllocatedBytes)

@@ -6,9 +6,12 @@ package GSharp.Compiler.Tests
 
 import GSharp.Compiler
 import System
+import System.Collections.Generic
 import System.IO
 import System.Linq
+import System.Runtime.CompilerServices
 import System.Text.Json
+import System.Threading
 import Xunit
 
 class Issue6274InProcessBindBenchTests {
@@ -24,7 +27,7 @@ class Issue6274InProcessBindBenchTests {
             let sourceB = Path.Combine(directory, "Service.gs")
             let rspPath = Path.Combine(directory, "project.rsp")
             let reportPath = Path.Combine(directory, "bind-report.json")
-            let phasesPath = Path.Combine(directory, "phases.json")
+            let phasesPath = Path.Combine(directory, "nested", "phases", "phases.json")
             File.WriteAllText(sourceA, `package BenchSample
 
 struct Counter {
@@ -59,6 +62,8 @@ func Compute(c Counter) int32 -> c.Next() + 10
             Assert.True(root.GetProperty("methodCount").GetInt32() >= 2)
             Assert.True(root.GetProperty("wallMs").GetDouble() > 0.0)
             Assert.True(root.GetProperty("peakManagedBytes").GetInt64() > 0L)
+            Assert.Equal(10, root.GetProperty("peakSampleIntervalMs").GetInt32())
+            Assert.True(root.GetProperty("peakSampleCount").GetInt64() >= 2L)
             Assert.True(root.GetProperty("liveManagedBytes").GetInt64() > 0L)
             Assert.True(root.GetProperty("allocatedBytes").GetInt64() > 0L)
 
@@ -155,6 +160,89 @@ func Compute(c Counter) int32 -> c.Next() + 10
             using let json = JsonDocument.Parse(File.ReadAllText(reportPath))
             Assert.True(json.RootElement.GetProperty("errorCount").GetInt32() > 0)
             Assert.Contains("failed with compiler errors", stderr.ToString())
+        } finally {
+            Console.SetOut(originalOut)
+            Console.SetError(originalError)
+            Directory.Delete(directory, recursive: true)
+        }
+    }
+
+    @Fact
+    func HeapWatermark_CapturesMidWindowAllocationSpikeBeforeEnd() {
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+        GC.WaitForPendingFinalizers()
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+        let baseline = GC.GetTotalMemory(forceFullCollection: false)
+
+        using let watermark = InProcessBindBench.HeapWatermark(intervalMs: 5)
+        watermark.Start()
+        AllocateTransientSpikeAndHold(16 * 1024 * 1024, holdMs: 60)
+        // Reclaim the transient spike before stopping the sampler so boundary-only sampling misses it.
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+        GC.WaitForPendingFinalizers()
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+        watermark.Dispose()
+
+        Assert.True(watermark.SampleCount >= 4L, "Expected periodic background samples during the window.")
+        Assert.True(
+            watermark.PeakManagedBytes >= baseline + int64(12 * 1024 * 1024),
+            "Expected periodic peak sampler to observe transient 16 MiB spike (baseline=$baseline, peak=${watermark.PeakManagedBytes})."
+        )
+    }
+
+    @MethodImpl(MethodImplOptions.NoInlining)
+    private func AllocateTransientSpikeAndHold(bytes int32, holdMs int32) {
+        let buffer = [bytes]uint8
+        for var i = 0; i < buffer.Length; i += 4096 {
+            buffer[i] = 1
+        }
+        Thread.Sleep(holdMs)
+        GC.KeepAlive(buffer)
+    }
+
+    @Fact
+    func InProcessBindBench_NonReuseMode_SeparatesCompilationDisposeFromResolverDispose() {
+        let directory = Path.Combine(AppContext.BaseDirectory, "inprocess-sep-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        let originalOut = Console.Out
+        let originalError = Console.Error
+        try {
+            let source = Path.Combine(directory, "Sep.gs")
+            let rspPath = Path.Combine(directory, "sep.rsp")
+            let reportPath = Path.Combine(directory, "sep-report.json")
+            File.WriteAllText(source, `package SepSample
+import System
+import System.Collections.Generic
+import System.Linq
+
+func Run(items List[int32]) int32 -> items.Sum()
+`)
+            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
+            let rspLines = List[string]{"/target:library", "/assemblyname:SepSample"}
+            for dll in Directory.GetFiles(runtimeDir, "System*.dll") {
+                rspLines.Add("/r:" + dll)
+            }
+            rspLines.Add(source)
+            File.WriteAllLines(rspPath, rspLines)
+            using let stdout = StringWriter()
+            using let stderr = StringWriter()
+            Console.SetOut(stdout)
+            Console.SetError(stderr)
+
+            let exitCode = Program.Main(
+                []string{"--bench-inprocess-bind", "--memory-profile", "--report", reportPath, "@" + rspPath}
+            )
+            Assert.Equal(0, exitCode)
+            using let json = JsonDocument.Parse(File.ReadAllText(reportPath))
+            let iter0 = json.RootElement.GetProperty("iterations")[0]
+            let afterComp = iter0.GetProperty("afterCompilationDisposeManagedBytes").GetInt64()
+            let afterFull = iter0.GetProperty("afterFullDisposeManagedBytes").GetInt64()
+            Assert.True(iter0.GetProperty("compilationReclaimed").GetBoolean())
+            Assert.True(iter0.GetProperty("resolverReclaimed").GetBoolean())
+            Assert.True(
+                afterComp - afterFull >= int64(1024 * 1024),
+                "Expected resolver disposal to reclaim at least 1 MiB beyond compilation-only disposal (afterComp=$afterComp, afterFull=$afterFull)."
+            )
         } finally {
             Console.SetOut(originalOut)
             Console.SetError(originalError)

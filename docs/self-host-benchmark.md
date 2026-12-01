@@ -86,15 +86,16 @@ python3 build/compiler-bench.py \
 For a single-release per-structure retained-memory profile (forcing full GC at each phase boundary to attribute `ReferenceResolver`, `SyntaxTree`, `BoundGlobalScope`, and `BoundProgram` live bytes), run `gsc.dll --bench-inprocess-bind --memory-profile` directly from `src/Core`:
 
 ```sh
+mkdir -p ~/.cache/core-bind
 cd src/Core
 GSHARP_MEASURE_PHASES=~/.cache/core-bind/phases.json \
-  dotnet ../out/bin/Release/Compiler/gsc.dll \
+  dotnet ../../out/bin/Release/Compiler/gsc.dll \
   --bench-inprocess-bind --memory-profile \
   --report ~/.cache/core-bind/report.json \
-  @../out/obj/Core/Release/GSharp.Core.rsp
+  @../../out/obj/Core/Release/GSharp.Core.rsp
 ```
 
-- **Metrics tracked per release.** Process wall time (`wallSeconds`), in-process bind wall time (`bindWallSeconds`, excluding startup and post-bind GC probes), CPU time (`cpuSeconds`), peak RSS (`maxRssMb`), peak managed heap (`peakManagedMb` and `peakGcHeapMb`), live retained managed heap after bind (`liveManagedMb`), total allocated managed memory (`allocatedMb`), live managed heap after `Compilation.Dispose()` (`afterDisposeManagedMb`), per-phase wall/allocation breakdown (`references`, `parse`, `declarations`, `bodies`, `dispose`), and `GSHARP_MEASURE_PHASES` internal phases and counters.
+- **Metrics tracked per release.** Process wall time (`wallSeconds`), in-process bind wall time (`bindWallSeconds`, excluding startup and post-bind GC probes), CPU time (`cpuSeconds`), peak RSS (`maxRssMb`), peak managed heap (`peakManagedMb` and `peakGcHeapMb`, sampled every 10 ms on a background thread plus phase boundaries; `peakSampleIntervalMs` and `peakSampleCount` are recorded in the JSON report — transient spikes collected between 10 ms ticks are bounded by the sampling interval, and `peakGcHeapMb` reflects the maximum observed `GC.GetGCMemoryInfo().HeapSizeBytes` after completed GCs rather than a hardware high-water mark), live retained managed heap after bind (`liveManagedMb`), total allocated managed memory (`allocatedMb`), live managed heap after `Compilation.Dispose()` (`afterCompilationDisposeManagedBytes`, measured while the resolver remains open) and after resolver disposal (`afterFullDisposeManagedBytes` / `afterDisposeManagedMb`), per-phase wall/allocation breakdown (`references`, `parse`, `declarations`, `bodies`, `dispose`), and `GSHARP_MEASURE_PHASES` internal phases and counters.
 - **Parity.** Every run must produce zero compiler errors (`errorCount == 0`), and `sourceCount`, `referenceCount`, `methodCount`, `errorCount`, and `warningCount` must match across baseline, candidate, and control runs.
 
 ### Release tracking table (`core-inprocess-bind`, `src/Core`)

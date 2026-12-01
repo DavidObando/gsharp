@@ -1606,7 +1606,7 @@ Tracked on the `core-inprocess-bind` benchmark row (`build/compiler-bench.py --i
 | Declaration-only bind (`GlobalScope` + parse, 4 workers) | ~3.5 s (1w: 4.4 s) | **<= 2.0 s** | **<= 1.2 s** | #5144, parallel declaration shells |
 | Peak managed memory (full bind) | 1,296 MiB | **<= 850 MiB** | **<= 650 MiB** | Syntax compaction (S8), reduced body allocation churn |
 | Live retained managed memory per compilation | 1,149 MiB | **<= 650 MiB** | **<= 450 MiB** | `SyntaxTree`s 493 -> <= 200 MiB, `BoundProgram` 426 -> <= 180 MiB (or on-demand), `BoundGlobalScope` 138 -> <= 90 MiB, shared `ReferenceResolver` amortized |
-| Single-file edit rebind (warm host, non-retiring fork) | full rebind (~17 s) | **<= 500 ms** (body-only) | **<= 250 ms** (body or declaration edit) | #6269 (non-retiring `Fork`), #6270 (incremental declaration reuse) |
+| Single-file edit rebind (warm host, `Compilation.Fork`) | available (`BodyOnlyReuse` / `MemberLevelReuse`, #6269/#6270) | **<= 500 ms** (body-only) | **<= 250 ms** (body or member-level edit) | #6269/#6270 (implemented), #5144 (handle metadata), #5131 |
 
 Reaching `<= 650 MiB` live retained memory lets a host hold 3–4 `src/Core`-sized compilations concurrently in ~2.5 GiB instead of hitting GC thrash at 1–2 compilations.
 
@@ -1619,18 +1619,20 @@ Reaching `<= 650 MiB` live retained memory lets a host hold 3–4 `src/Core`-siz
 3. **Disable TieredPGO in dedicated compiler-host processes** (`<TieredPGO>false</TieredPGO>` or `DOTNET_TieredPGO=0`) when cold-to-first-bind latency dominates: cuts cold `src/Core` bind from 29.4 s to 22.6 s (-23.1%) with zero semantic or output change.
 4. **Share one `Compilation` across concurrent read-only workers** (#6273) instead of creating duplicate compilations per thread, and pass `--workers:N` / `CompilationWorkBudget(N)` to parallelize parsing immediately (2.07 s -> 1.04 s at 4 workers) and pick up parallel body binding automatically once #5141 lands.
 5. **Bind only declarations when bodies are not needed**: `compilation.GlobalScope` / `compilation.GetDeclarationDiagnostics()` costs 4.4 s and 723 MiB (1w) instead of 22.6 s and 1,149 MiB for full `BoundProgram` / `GetDiagnostics()`.
-6. **Incremental candidate checks (in flight)**: non-retiring `Compilation.Fork` (#6269) and declaration-level incremental reuse (#6270) will allow hosts to check candidate edits against a warm base compilation without paying a full body bind per edit.
+6. **Non-retiring incremental forks and member-level reuse (#6269, #6270)**: call `compilation.Fork(oldTree, newTree)` or `compilation.Fork(oldTrees, newTrees)` to evaluate sequential or concurrent candidate edits against one warm base compilation without mutating or retiring the base. Inspect `fork.IncrementalReuse` (`IncrementalReuseReport`) to observe the tier selected (`BodyOnlyReuse`, `MemberLevelReuse`, or `FullRebind`), fallback explanation (`MissReason` and `MissDetail`), and reused versus rebound body counts. `BodyOnlyReuse` rebinds only edited trees for body-only edits (including partial types and files with declaration-level warnings); `MemberLevelReuse` rebinds only changed ordinary method or top-level function declarations, edited trees, and dependent bodies, falling back cleanly to `FullRebind` for package/import, type-hierarchy, field/layout, interface/override, or extension/operator changes.
 
 **Planned on-disk / cross-process reuse of declaration-level state:**
 
 - **Reference-level metadata persistence (available / extending):** `ReferenceResolver.ExportMetadataIndex` and `ReferenceResolver.TryUseMetadataIndex` (ADR-0107) already persist content-fingerprinted reference type-name indexes across processes in the language server (#5167 tracks `gsc` adoption). For multi-project hosts (such as Oats loading `src/Core` and upstream projects), reference assemblies (`/refout:` deterministic PEs) already represent upstream project declarations on disk without re-binding upstream method bodies.
 - **Declaration-level (`BoundGlobalScope`) cross-process persistence (not yet implemented):** `BoundGlobalScope` currently carries live `SyntaxNode` references and `MetadataLoadContext`-bound `System.Type` handles, so it cannot be serialized safely across processes today.
-- **How a host will use it once implemented (post-#5144 / #6270):** Once ADR-0209 (#5144) decouples imported symbols from `MetadataLoadContext` and #6270 separates declaration shells from body state, a host will opt into an on-disk declaration cache directory (mirroring ADR-0107's fail-closed contract):
+- **How a host will use it once implemented (post-#5144):** Building on incremental member-level reuse (#6270), once ADR-0209 (#5144) decouples imported symbols from `MetadataLoadContext`, a host will opt into an on-disk declaration cache directory (mirroring ADR-0107's fail-closed contract):
   - **Cache key:** `(compilerInformationalVersion, targetFramework, nullabilityMode, platformNilChecks, implicitSystemImport, isLibrary, assemblyName, sortedPreprocessorSymbols, orderedReferenceMvidAndSha256Fingerprints, orderedSourcePathAndSha256Hashes)`.
   - **Fail-closed contract:** any key mismatch, corrupt payload, or schema version mismatch discards the cached entry and falls back transparently to a normal in-process declaration bind.
   - **Host workflow:** construct a shared `ReferenceResolver` (adopting any cached `ReferenceMetadataIndex`), load or pass the project's deterministic `/refout:` PEs for unchanged upstream project references, and open the target project's `Compilation` against the declaration cache directory so cold processes skip rebuilding `BoundGlobalScope` and pay only for edited files and queried bodies.
 
 ### 12.5 Reproducing the `#6274` benchmark row
+
+`gsc --bench-inprocess-bind` samples managed heap high-water marks every 10 ms on a background thread plus at phase boundaries (`peakSampleIntervalMs`, `peakSampleCount`). Transient spikes allocated and collected between 10 ms ticks are bounded by the sampling interval, and `peakGcHeapSizeBytes` reflects the maximum observed `GC.GetGCMemoryInfo().HeapSizeBytes` after completed GCs rather than a hardware high-water mark.
 
 ```sh
 # 1. Build Release solution (creates out/obj/Core/Release/GSharp.Core.rsp and out/bin/Release/Compiler/gsc.dll)
@@ -1644,10 +1646,11 @@ python3 build/compiler-bench.py \
   --runs 3 --warmup 1
 
 # 3. Single-run per-phase retained memory profile (excludes forced-GC probe time from wallMs)
+mkdir -p ~/.cache/core-bind
 cd src/Core
 GSHARP_MEASURE_PHASES=~/.cache/core-bind/phases.json \
-  dotnet ../out/bin/Release/Compiler/gsc.dll \
+  dotnet ../../out/bin/Release/Compiler/gsc.dll \
   --bench-inprocess-bind --memory-profile \
   --report ~/.cache/core-bind/report.json \
-  @../out/obj/Core/Release/GSharp.Core.rsp
+  @../../out/obj/Core/Release/GSharp.Core.rsp
 ```
