@@ -829,39 +829,51 @@ internal partial class DeclarationBinder {
                 } else {
                     -1
                 }
-                if $scope.TryLookupNestedTypeAlias(current, segments[i], arity, out var nested) {
-                    current = nested
-                    continue
-                }
-                if current is StructSymbol container && $scope.TryLookupNestedTypeAliasIncludingInherited(
-                    container,
-                    segments[i],
-                    arity,
-                    out nested,
-                    out _
-                ) {
+                if $scope.TryLookupNestedTypeAliasInHierarchy(current!!, segments[i], arity, out var nested, out _) {
                     current = nested
                     continue
                 }
                 let containingType Type? = current!!.ClrType
                 var nestedClrType Type? = nil
+                var nestedDeclaring Type? = nil
+                let canAccessProtected = (declaring Type) -> binderCtx.HasClrFamilyAccess(
+                    declaring,
+                    currentFunction: nil
+                )
                 if containingType != nil && arity > 0 {
-                    $scope.References!!.TryResolveNestedType(
+                    let _ = $scope.TryResolveNestedClrType(
                         containingType,
                         segments[i] + "`" + arity.ToString(),
-                        out nestedClrType
+                        out nestedClrType,
+                        out nestedDeclaring,
+                        canAccessProtected
                     )
                 }
                 if containingType == nil ||
                     (
-                    nestedClrType == nil && !$scope.References!!.TryResolveNestedType(
+                    nestedClrType == nil && !$scope.TryResolveNestedClrType(
                         containingType,
                         segments[i],
-                        out nestedClrType
+                        out nestedClrType,
+                        out nestedDeclaring,
+                        canAccessProtected
                     )
                 ) {
                     resolved = false
                     break
+                }
+                if nestedClrType.IsGenericTypeDefinition &&
+                    nestedDeclaring != nil &&
+                    nestedDeclaring.IsConstructedGenericType {
+                    let baseArgs = nestedDeclaring.GetGenericArguments()
+                    if nestedClrType.GetGenericArguments().Length == baseArgs.Length {
+                        try {
+                            nestedClrType = nestedClrType.MakeGenericType(baseArgs)
+                        } catch (ArgumentException) {
+                            resolved = false
+                            break
+                        }
+                    }
                 }
                 current = TypeSymbol.FromClrTypeWithoutNullability(
                     nestedClrType,

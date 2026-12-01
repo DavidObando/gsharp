@@ -7,12 +7,12 @@ package GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import System
-import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Globalization
 import System.Linq
 import System.Text
+import System.Threading
 
 /// Represents a tuple type `(T1, T2, ...)` (Phase 4.5).
 /// @remarks Backed by the CLR `System.ValueTuple<...>` family. Instances are
@@ -99,8 +99,9 @@ class TupleTypeSymbol : TypeSymbol {
     /// (cref:WithoutNames) results are reference-equal.
     /// @returns The (cached) unnamed same-shape tuple symbol.
     func WithoutNames() TupleTypeSymbol {
-        if withoutNames != nil {
-            return withoutNames!!
+        let existing = Volatile.Read(&withoutNames)
+        if existing != nil {
+            return existing
         }
         let stripped = ImmutableArray.CreateBuilder[TypeSymbol](ElementTypes.Length)
         var changed = HasNames
@@ -114,8 +115,7 @@ class TupleTypeSymbol : TypeSymbol {
         } else {
             this
         }
-        withoutNames = result
-        return result
+        return Interlocked.CompareExchange(&withoutNames, result, nil) ?? result
     }
 
     /// Issue #4316: whether an element, at any depth, is the `nil` type (`(nil, int32)`, the type of
@@ -147,10 +147,7 @@ class TupleTypeSymbol : TypeSymbol {
         /// The full-name prefix of the CLR family a tuple IS (ADR-0158).
         private const ValueTupleDefinitionPrefix string = "System.ValueTuple`"
 
-        private let Cache ConcurrentDictionary[string, TupleTypeSymbol] = ConcurrentDictionary[
-            string,
-            TupleTypeSymbol
-        ]()
+        private let Cache WeakTypeInternTable[TupleTypeSymbol] = WeakTypeInternTable[TupleTypeSymbol]()
 
         /// Returns the cached (cref:TupleTypeSymbol) for the given element types.
         /// @param elementTypes The element types in order.
@@ -180,36 +177,37 @@ class TupleTypeSymbol : TypeSymbol {
             if elementNames.IsDefault {
                 elementNames = ImmutableArray[string?].Empty
             }
-            // Issue #1624: key on element-type *identity* (via FunctionTypeSymbol's
-            // shared identity-key builder), not the display name. A name-based key
-            // (e.g. "(Holder, string)") can alias two distinct same-named types
-            // from different compilations; the previous fix (#649) validated
-            // identity on lookup but then racily overwrote the cache entry on a
-            // mismatch, so concurrent callers could still observe two distinct
-            // instances for the same elements. GetOrAdd is atomic, so no overwrite
-            // is needed once the key itself is identity-correct.
-            let keyBuilder = StringBuilder()
+            var needsStructuralKey = false
             for var i = 0; i < elementTypes.Length; i++ {
-                if i > 0 {
-                    keyBuilder.Append(',')
+                if WeakTypeInternTable[TupleTypeSymbol].NeedsStructuralSuffix(elementTypes[i]) {
+                    needsStructuralKey = true
+                    break
                 }
-                FunctionTypeSymbol.AppendIdentityKey(keyBuilder, elementTypes[i])
             }
-            // ADR-0172: names participate in the cache key (a named and an
-            // unnamed same-shape tuple are distinct interned symbols related by
-            // an identity conversion), with an empty suffix for the canonical
-            // unnamed tuple so pre-existing keys are unchanged.
-            if elementNames.Length > 0 {
-                keyBuilder.Append('|')
-                for var i = 0; i < elementNames.Length; i++ {
-                    if i > 0 {
-                        keyBuilder.Append(',')
+            var suffix string? = nil
+            if needsStructuralKey || elementNames.Length > 0 {
+                let keyBuilder = StringBuilder()
+                if needsStructuralKey {
+                    for var i = 0; i < elementTypes.Length; i++ {
+                        if i > 0 {
+                            keyBuilder.Append(',')
+                        }
+                        FunctionTypeSymbol.AppendIdentityKey(keyBuilder, elementTypes[i])
                     }
-                    keyBuilder.Append(elementNames[i])
                 }
+                if elementNames.Length > 0 {
+                    keyBuilder.Append('|')
+                    for var i = 0; i < elementNames.Length; i++ {
+                        if i > 0 {
+                            keyBuilder.Append(',')
+                        }
+                        keyBuilder.Append(elementNames[i])
+                    }
+                }
+                suffix = keyBuilder.ToString()
             }
-            let key = keyBuilder.ToString()
-            return Cache.GetOrAdd(key, (_ string) -> TupleTypeSymbol(elementTypes, elementNames))
+            let normalizedNames = elementNames
+            return Cache.GetOrAddWithSuffix(elementTypes, suffix, () -> TupleTypeSymbol(elementTypes, normalizedNames))
         }
 
         /// Issue #4316: replaces any unresolved `nil` element (`TypeSymbol.Null`) in [`type`](paramref)

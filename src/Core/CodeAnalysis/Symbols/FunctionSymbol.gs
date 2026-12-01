@@ -164,8 +164,8 @@ class FunctionSymbol : Symbol {
         // ref-capability classifiers (which have no enclosing-function context)
         // can tell the CLR's writable, caller-scoped `ref S` receiver apart
         // from an ordinary by-value parameter slot.
-        if ThisParameter != nil {
-            this.ThisParameter.IsReceiverParameter = true
+        if ThisParameter is {} thisParam {
+            thisParam.IsReceiverParameter = true
         }
         IsOpen = isOpen
         IsOverride = isOverride
@@ -222,6 +222,7 @@ class FunctionSymbol : Symbol {
     /// Gets the parameters of the function.
     prop Parameters ImmutableArray[ParameterSymbol] {
         get;
+        private set;
     }
 
     /// Gets the hidden leading `Context` parameter a suspending function
@@ -266,10 +267,14 @@ class FunctionSymbol : Symbol {
         private set;
     }
 
+    private var _declaration FunctionDeclarationSyntax?
+
+    internal prop RawDeclaration FunctionDeclarationSyntax? -> _declaration
+
     /// Gets the declaration of the function.
     prop Declaration FunctionDeclarationSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
     }
 
     /// Gets the source declaration of a directly callable generic local function.
@@ -328,6 +333,7 @@ class FunctionSymbol : Symbol {
     /// and static methods.
     prop ReceiverType TypeSymbol? {
         get;
+        private set;
     }
 
     /// Gets a value indicating whether this function is an instance method on a user-defined class.
@@ -337,12 +343,14 @@ class FunctionSymbol : Symbol {
     /// Always at IL parameter slot 0 when emitted.
     prop ThisParameter ParameterSymbol? {
         get;
+        private set;
     }
 
     /// Gets the source receiver parameter for `func (r R) M` methods-with-receivers; `null` for in-body
     /// methods and non-method functions.
     prop ExplicitReceiverParameter ParameterSymbol? {
         get;
+        private set;
     }
 
     /// Gets a value indicating whether this method is declared `open` — overridable per ADR-0017 (Phase
@@ -525,7 +533,88 @@ class FunctionSymbol : Symbol {
     /// (cref:object) to avoid a project-layer cycle (state-machine
     /// types live under `Lowering.Async`); callers cast to
     /// `SynthesizedStateMachineType`.
-    prop StateMachineType object?
+    private var _stateMachineType object?
+
+    private var forkViewOverlay SymbolMemberOverlay?
+    private var forkViewOriginal FunctionSymbol?
+
+    /// Gets or sets the synthesized async/iterator state-machine type for this function.
+    prop StateMachineType object? {
+        get {
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            if overlay != nil {
+                let overlaid = overlay.TryGetStateMachineType(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    return overlaid.Value
+                }
+            }
+            return _stateMachineType
+        }
+        set {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                overlay.SetStateMachineType(forkViewOriginal ?? this, value)
+                return
+            }
+            _stateMachineType = value
+        }
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) FunctionSymbol {
+        let clone = cast[FunctionSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.forkViewOverlay = overlay
+        clone.forkViewOriginal = this
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Parameters = overlay.MaterializeParameterArray(Parameters)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
+        if ReceiverType != nil {
+            clone.ReceiverType = overlay.MaterializeType_Locked(ReceiverType)
+        }
+        if ExplicitReceiverParameter is {} explicitRecv {
+            let materializedRecv = overlay.MaterializeSymbol_Locked(explicitRecv) as ParameterSymbol ?? explicitRecv
+            clone.ExplicitReceiverParameter = materializedRecv
+            clone.ThisParameter = if object.ReferenceEquals(ThisParameter, explicitRecv) {
+                materializedRecv
+            } else if ThisParameter is {} thisParam {
+                overlay.MaterializeSymbol_Locked(thisParam) as ParameterSymbol ?? thisParam
+            } else {
+                nil
+            }
+        } else if ThisParameter is {} thisParam {
+            clone.ThisParameter = overlay.MaterializeSymbol_Locked(thisParam) as ParameterSymbol ?? thisParam
+        }
+        if StaticOwnerType != nil {
+            clone.StaticOwnerType = overlay.MaterializeType_Locked(StaticOwnerType)
+        }
+        if ExtensionReceiverType != nil {
+            clone.ExtensionReceiverType = overlay.MaterializeType_Locked(ExtensionReceiverType)
+        }
+        if AssociatedSymbol is {} associated {
+            clone.AssociatedSymbol = overlay.MaterializeSymbol_Locked(associated)
+        }
+        if OverriddenMethod is {} overridden {
+            clone.OverriddenMethod = overlay.MaterializeSymbol_Locked(overridden) as FunctionSymbol ?? overridden
+        }
+        if ExternalOverrideContainingType is {} extOverrideOwner {
+            clone.ExternalOverrideContainingType = overlay.MaterializeType_Locked(extOverrideOwner)
+        }
+        if ExplicitInterfaceMember is {} explicitMember {
+            clone.ExplicitInterfaceMember = overlay.MaterializeSymbol_Locked(explicitMember) as FunctionSymbol ??
+                explicitMember
+        }
+        if ExplicitInterfaceClauseTarget is {} clauseTarget {
+            clone.ExplicitInterfaceClauseTarget = overlay.MaterializeType_Locked(clauseTarget)
+        }
+        if ExplicitInterfaceSlotContainingType is {} slotOwner {
+            clone.ExplicitInterfaceSlotContainingType = overlay.MaterializeType_Locked(slotOwner)
+        }
+        clone.RemapContainingTypeForForkView(overlay)
+        let sm = overlay.TryGetStateMachineType(this)
+        if sm.HasValue {
+            clone._stateMachineType = sm.Value
+        }
+        return clone
+    }
 
     /// Gets or sets the by-reference passing mode of this function's return value
     /// (issue #490 / ADR-0060 follow-up). Defaults to (cref:Binding.RefKind.None).

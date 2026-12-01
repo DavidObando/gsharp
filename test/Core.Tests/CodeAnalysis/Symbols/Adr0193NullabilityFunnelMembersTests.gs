@@ -94,6 +94,7 @@ class Adr0193NullabilityFunnelMembersTests {
             "MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(Type, ImportedTypeSymbol, NullabilityFreeReason)",
             "MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(Type, Type, ImmutableArray`1, MethodInfo, ImmutableArray`1, NullabilityFreeReason, Boolean)",
             "MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(Type, Type, ImmutableArray`1, NullabilityFreeReason)",
+            "MemberLookup.TryGetEffectiveClrNestedEnclosingArguments(Type, ImportedTypeSymbol, Type, ImmutableArray`1&, Boolean&)",
             "MemberLookup.TryGetSymbolicDeclaringContext(ImportedTypeSymbol, Type, Type&, ImmutableArray`1&)",
             "MemberLookup.TryGetSymbolicDeclaringContextCore(ImportedTypeSymbol, Type, Type&, ImmutableArray`1&, Int32, HashSet`1, Boolean)",
             "MetadataMemberComparison.PositionMark(Type, ICustomAttributeProvider, MemberInfo)",

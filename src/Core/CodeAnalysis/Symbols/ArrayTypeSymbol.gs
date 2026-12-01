@@ -6,6 +6,8 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import System
 import System.Collections.Concurrent
+import System.Runtime.CompilerServices
+import System.Threading
 
 /// Represents a fixed-length array type `[N]T`.
 /// @remarks Phase 3.A.1 only supports fixed-length arrays; variable-length slice
@@ -32,10 +34,14 @@ class ArrayTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private let Cache ConcurrentDictionary[
-            (Element TypeSymbol, Length int32),
-            ArrayTypeSymbol
-        ] = ConcurrentDictionary[(Element TypeSymbol, Length int32), ArrayTypeSymbol]()
+        private var cache ConditionalWeakTable[
+            TypeSymbol,
+            ConcurrentDictionary[int32, ArrayTypeSymbol]
+        ] = ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[int32, ArrayTypeSymbol]]()
+        private let CreateBucketCallback ConditionalWeakTable[
+            TypeSymbol,
+            ConcurrentDictionary[int32, ArrayTypeSymbol]
+        ].CreateValueCallback = (_ TypeSymbol) -> ConcurrentDictionary[int32, ArrayTypeSymbol]()
 
         /// Gets or creates the array type symbol for the given element type and length.
         /// @param elementType The element type.
@@ -45,16 +51,17 @@ class ArrayTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            return Cache.GetOrAdd(
-                (elementType, length),
-                (key(Element TypeSymbol, Length int32)) -> ArrayTypeSymbol(key.Element, key.Length)
-            )
+            let bucket = Volatile.Read(&cache).GetValue(elementType, CreateBucketCallback)
+            return bucket.GetOrAdd(length, (len int32, elem TypeSymbol) -> ArrayTypeSymbol(elem, len), elementType)
         }
 
         /// Removes all entries from the static type cache. Called by
         /// (cref:ReferenceResolver.Dispose) to release stale
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Cache.Clear()
+        internal func ClearCache() -> Volatile.Write(
+            &cache,
+            ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[int32, ArrayTypeSymbol]]()
+        )
     }
 }

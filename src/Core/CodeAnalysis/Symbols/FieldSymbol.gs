@@ -63,11 +63,24 @@ class FieldSymbol : Symbol {
 
     override prop Kind SymbolKind -> SymbolKind.Field
 
+    private var _declaration SyntaxNode?
+
+    internal prop RawDeclaration SyntaxNode? -> _declaration
+
     /// Gets the declaring field or primary-constructor parameter syntax, or `null` for imported and
     /// synthesized fields.
     prop Declaration SyntaxNode? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) FieldSymbol {
+        let clone = cast[FieldSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
+        clone.RemapContainingTypeForForkView(overlay)
+        return clone
     }
 
     /// ```xmldoc

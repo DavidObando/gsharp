@@ -724,7 +724,7 @@ internal partial class ExpressionBinder {
                         return BindAccessorStep(nil, nestedClassSymbol, nested.RightPart)
                     }
                     if nestedFailureHandled {
-                        return BoundErrorExpression(nil)
+                        return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
                     }
                 }
                 let head = BindAccessorStep(receiver, classSymbol, nested.LeftPart, receiverSyntax, receiverStart)
@@ -804,22 +804,38 @@ internal partial class ExpressionBinder {
                 return BindCollectionInitializerSuffix(collection, collectionReceiver)
             }
             case structLiteral is StructLiteralExpressionSyntax when classSymbol != nil {
+                let nestedName = structLiteral.TypeIdentifier.ValueText
                 if !TryResolveClosedNestedClrType(
                     classSymbol,
-                    structLiteral.TypeIdentifier.ValueText,
+                    nestedName,
                     structLiteral.TypeArgumentList,
                     structLiteral.TypeIdentifier.Location,
                     out var nestedLiteralClrType,
                     out var nestedLiteralOpenDef,
                     out var nestedLiteralSymbolicArgs,
-                    out var nestedLiteralConstraintFailed
+                    out var nestedLiteralConstraintFailed,
+                    out var nestedLiteralTypeArgsFailed
                 ) {
-                    if !nestedLiteralConstraintFailed {
-                        Diagnostics.ReportUnableToFindType(
-                            structLiteral.TypeIdentifier.Location,
-                            structLiteral.TypeIdentifier.ValueText
+                    if nestedLiteralConstraintFailed || nestedLiteralTypeArgsFailed {
+                        let error = BoundErrorExpression(structLiteral)
+                        CollectFailedStructLiteralBody(structLiteral, error)
+                        return error
+                    }
+                    if structLiteral.TypeArgumentList is {} suppliedTypeArguments &&
+                        TryFindNestedClrTypeExpectedArity(
+                        classSymbol,
+                        nestedName,
+                        suppliedTypeArguments.Arguments.Count,
+                        out var expectedArity
+                    ) {
+                        return RejectStructLiteralInvalidTypeArguments(
+                            structLiteral,
+                            structLiteral,
+                            nestedName,
+                            expectedArity
                         )
                     }
+                    Diagnostics.ReportUnableToFindType(structLiteral.TypeIdentifier.Location, nestedName)
                     return BoundErrorExpression(structLiteral)
                 }
                 return BindImportedTypeLiteralExpression(
@@ -2075,7 +2091,8 @@ internal partial class ExpressionBinder {
         classSymbol ImportedClassSymbol,
         leftPart ExpressionSyntax,
         @NotNullWhen(true) out nestedClassSymbol ImportedClassSymbol?,
-        out failureHandled bool
+        out failureHandled bool,
+        sourceContainer TypeSymbol? = nil
     ) bool {
         nestedClassSymbol = nil
         failureHandled = false
@@ -2089,10 +2106,35 @@ internal partial class ExpressionBinder {
             if !classSymbol.GetStaticMethodGroup(name).IsEmpty {
                 return false
             }
-            if $scope.References!!.TryResolveNestedType(classSymbol.ClassType, name, out var nestedType) {
+            if TryResolveNestedClrTypeForUseSite(
+                classSymbol.ClassType,
+                name,
+                out var nestedType,
+                out var declaringContainer
+            ) {
+                if nestedType.IsGenericTypeDefinition && declaringContainer.IsConstructedGenericType {
+                    let outerReceiver = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver
+                    GetEffectiveClrNestedEnclosingArguments(
+                        classSymbol.ClassType,
+                        outerReceiver,
+                        declaringContainer,
+                        out var enclosingClrArgs,
+                        out var enclosingSymbolicArgs,
+                        out _
+                    )
+                    if nestedType.GetGenericArguments().Length == enclosingClrArgs.Length {
+                        return TryCloseImportedGenericTypeReceiver(
+                            nestedType,
+                            enclosingSymbolicArgs,
+                            nameExpr,
+                            out nestedClassSymbol,
+                            out failureHandled
+                        )
+                    }
+                }
                 let nested = $scope.CreateImportedClassSymbol(nestedType, nameExpr)
                 nestedClassSymbol = CloseImportedNestedType(
-                    classSymbol.ClassType,
+                    declaringContainer,
                     nested,
                     nameExpr,
                     classSymbol.SymbolicReceiver,
@@ -2106,12 +2148,51 @@ internal partial class ExpressionBinder {
             TryGetGenericSegmentNameAndArity(leftPart, out var genericIdentifier, out var genericArity) {
             let genericName = genericIdentifier.ValueText
             if classSymbol.TryLookupMember(genericName, nil, out _) || !classSymbol.GetStaticMethodGroup(genericName)
-                .IsEmpty ||
-                !$scope.References!!.TryResolveNestedType(
+                .IsEmpty {
+                return false
+            }
+            if !TryResolveNestedClrTypeForUseSite(
                 classSymbol.ClassType,
                 genericName + "`" + genericArity.ToString(),
-                out var nestedGenericType
+                out var nestedGenericType,
+                out var declaringContainer
             ) {
+                let isArityBlocked((int32) -> bool)? = if sourceContainer != nil {
+                    (candidateArity int32) -> IsSourceNestedArityBlocked(sourceContainer, genericName, candidateArity)
+                } else {
+                    default(((int32) -> bool)?)
+                }
+                if TryFindNestedClrTypeExpectedArity(
+                    classSymbol,
+                    genericName,
+                    genericArity,
+                    out var clrExpectedArity,
+                    isArityBlocked
+                ) {
+                    let sourceExpectedArity = if sourceContainer != nil {
+                        $scope.GetNestedGenericTypeArityInHierarchy(sourceContainer, genericName, genericArity)
+                    } else {
+                        0
+                    }
+                    let expectedArity = if sourceExpectedArity > 0 &&
+                        (clrExpectedArity == 0 || sourceExpectedArity < clrExpectedArity) {
+                        sourceExpectedArity
+                    } else {
+                        clrExpectedArity
+                    }
+                    BindTypeArgumentsForRejectionRecovery(leftPart)
+                    if expectedArity == 0 {
+                        Diagnostics.ReportTypeNotGeneric(genericIdentifier.Location, genericName)
+                    } else {
+                        Diagnostics.ReportWrongTypeArgumentCount(
+                            GetTypeReceiverTypeArgumentsLocation(leftPart),
+                            genericName,
+                            expectedArity,
+                            genericArity
+                        )
+                    }
+                    failureHandled = true
+                }
                 return false
             }
             let diagMark = Diagnostics.Count
@@ -2119,27 +2200,20 @@ internal partial class ExpressionBinder {
                 Diagnostics.TruncateTo(diagMark)
                 return false
             }
-            let outerClrArgs = if classSymbol.ClassType.IsConstructedGenericType {
-                classSymbol.ClassType.GetGenericArguments()
-            } else {
-                Array.Empty[Type]()
-            }
+            let outerReceiver = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver
+            GetEffectiveClrNestedEnclosingArguments(
+                classSymbol.ClassType,
+                outerReceiver,
+                declaringContainer,
+                out var outerClrArgs,
+                out var outerSymbolicArgs,
+                out _
+            )
             if nestedGenericType.GetGenericArguments().Length != outerClrArgs.Length + segmentTypeArgs.Length {
                 return false
             }
-            let outerReceiver = classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver
             let combinedArgs = ImmutableArray.CreateBuilder[TypeSymbol](outerClrArgs.Length + segmentTypeArgs.Length)
-            for var i = 0; i < outerClrArgs.Length; i++ {
-                combinedArgs.Add(
-                    if outerReceiver != nil &&
-                        !outerReceiver.TypeArguments.IsDefaultOrEmpty &&
-                        i < outerReceiver.TypeArguments.Length {
-                        outerReceiver.TypeArguments[i]
-                    } else {
-                        TypeSymbol.FromClrTypeWithoutNullability(outerClrArgs[i], NullabilityFreeReason.TypeStructure)
-                    }
-                )
-            }
+            combinedArgs.AddRange(outerSymbolicArgs)
             combinedArgs.AddRange(segmentTypeArgs)
             return TryCloseImportedGenericTypeReceiver(
                 nestedGenericType,
@@ -7155,11 +7229,11 @@ internal partial class ExpressionBinder {
             }
             // Build the type-parameter substitution for a constructed generic
             // receiver (e.g. `IBox[int32]` over `interface IBox[T]`).
-            if !target.TypeArguments.IsDefaultOrEmpty && target.Definition != nil && !object.ReferenceEquals(
-                target.Definition,
+            if !target.TypeArguments.IsDefaultOrEmpty && target.Definition is {} targetDef && !object.ReferenceEquals(
+                targetDef,
                 target
             ) {
-                let defTps = target.Definition.TypeParameters
+                let defTps = targetDef.TypeParameters
                 if !defTps.IsDefaultOrEmpty && defTps.Length == target.TypeArguments.Length {
                     substitution = Dictionary[TypeParameterSymbol, TypeSymbol](defTps.Length)
                     for var i = 0; i < defTps.Length; i++ {
@@ -7627,11 +7701,11 @@ internal partial class ExpressionBinder {
             constructedIface InterfaceSymbol
         ) TypeSymbol {
             if type is TypeParameterSymbol tp &&
-                constructedIface?.Definition != nil &&
-                !constructedIface.Definition.TypeParameters.IsDefaultOrEmpty &&
+                constructedIface?.Definition is {} ifaceDef &&
+                !ifaceDef.TypeParameters.IsDefaultOrEmpty &&
                 !constructedIface.TypeArguments.IsDefaultOrEmpty {
-                for var i = 0; i < constructedIface.Definition!!.TypeParameters.Length; i++ {
-                    if object.ReferenceEquals(constructedIface.Definition!!.TypeParameters[i], tp) {
+                for var i = 0; i < ifaceDef.TypeParameters.Length; i++ {
+                    if object.ReferenceEquals(ifaceDef.TypeParameters[i], tp) {
                         return constructedIface.TypeArguments[i]
                     }
                 }

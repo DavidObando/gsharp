@@ -15,6 +15,7 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics
 import System.Linq
+import System.Runtime.CompilerServices
 import System.Threading
 
 /// Runs (cref:GSharpDiagnosticAnalyzer)s over a bound compilation
@@ -28,6 +29,7 @@ import System.Threading
 class GSharpAnalyzerDriver {
     private let compilation Compilation
     private let options AnalyzerOptions
+    private let severityOptions DiagnosticSeverityOptions?
     private let cancellationToken CancellationToken
     private let registry AnalyzerRegistry = AnalyzerRegistry()
     private let diagnostics DiagnosticBag = DiagnosticBag()
@@ -52,29 +54,44 @@ class GSharpAnalyzerDriver {
     // Issue #6183: the analyzers of the run, in the order that the host gave them.
     private var initialized ImmutableArray[GSharpDiagnosticAnalyzer] = ImmutableArray[GSharpDiagnosticAnalyzer].Empty
 
-    private init(compilation Compilation, options AnalyzerOptions, cancellationToken CancellationToken) {
+    private init(
+        compilation Compilation,
+        options AnalyzerOptions,
+        cancellationToken CancellationToken,
+        severityOptions DiagnosticSeverityOptions? = nil
+    ) {
         this.compilation = compilation
         this.options = options
+        this.severityOptions = severityOptions
         this.cancellationToken = cancellationToken
     }
 
     private func RunCore(analyzers ImmutableArray[GSharpDiagnosticAnalyzer]) {
-        InitializeAnalyzers(analyzers)
-        for entry in registry.CompilationStartActions.ToArray() {
-            let context = CompilationStartAnalysisContext(registry, entry.Owner, compilation, cancellationToken)
-            Guarded(entry.Owner, () -> entry.Action(context))
-        }
-        // Force binding once; everything below reads the cached results.
-        let _ = compilation.GlobalScope
-        let program = compilation.BoundProgram
-        DispatchSyntax()
-        DispatchSymbols(program)
-        DispatchBoundNodes(program)
-        DispatchBoundBodies(program)
-        DispatchSemanticModels()
-        for entry in registry.CompilationEndActions.Concat(registry.CompilationActions) {
-            let context = CompilationAnalysisContext(compilation, Sink(entry.Owner), cancellationToken)
-            Guarded(entry.Owner, () -> entry.Action(context))
+        // Serialize runs that share the same analyzer instance so stateful analyzers cannot race across compilations.
+        let locks = AcquireAnalyzerLocks(analyzers, cancellationToken)
+        try {
+            InitializeAnalyzers(analyzers)
+            for entry in registry.CompilationStartActions.ToArray() {
+                cancellationToken.ThrowIfCancellationRequested()
+                let context = CompilationStartAnalysisContext(registry, entry.Owner, compilation, cancellationToken)
+                Guarded(entry.Owner, () -> entry.Action(context))
+            }
+            // Force binding once; observe cancellation while waiting for another thread's bind.
+            let declarations = compilation.GetGlobalScope(cancellationToken)
+            let program = compilation.GetBoundProgram(cancellationToken)
+            DispatchSyntax()
+            DispatchSymbols(program, declarations)
+            DispatchBoundNodes(program)
+            DispatchBoundBodies(program)
+            DispatchSemanticModels()
+            for entry in registry.CompilationEndActions.Concat(registry.CompilationActions) {
+                cancellationToken.ThrowIfCancellationRequested()
+                let context = CompilationAnalysisContext(compilation, Sink(entry.Owner), cancellationToken)
+                Guarded(entry.Owner, () -> entry.Action(context))
+            }
+            cancellationToken.ThrowIfCancellationRequested()
+        } finally {
+            ReleaseAnalyzerLocks(locks)
         }
     }
 
@@ -84,20 +101,26 @@ class GSharpAnalyzerDriver {
         function FunctionSymbol,
         body BoundBlockStatement
     ) bool {
-        InitializeAnalyzers(analyzers)
-        if !registry.IsBodyLocal(analyzers) {
-            return false
+        let locks = AcquireAnalyzerLocks(analyzers, cancellationToken)
+        try {
+            InitializeAnalyzers(analyzers)
+            if !registry.IsBodyLocal(analyzers) {
+                return false
+            }
+            let provenance = ProvenanceTree(function, body)
+            if registry.BoundNodeActions.Count > 0 {
+                origin = function
+                DispatchingBoundTreeWalker(this, function, provenance is {} tree && IsGeneratedTree(tree)).Visit(body)
+                origin = nil
+            }
+            if registry.BoundBodyActions.Count > 0 {
+                DispatchBoundBody(function, body, provenance)
+            }
+            cancellationToken.ThrowIfCancellationRequested()
+            return true
+        } finally {
+            ReleaseAnalyzerLocks(locks)
         }
-        let provenance = ProvenanceTree(function, body)
-        if registry.BoundNodeActions.Count > 0 {
-            origin = function
-            DispatchingBoundTreeWalker(this, function, provenance is {} tree && IsGeneratedTree(tree)).Visit(body)
-            origin = nil
-        }
-        if registry.BoundBodyActions.Count > 0 {
-            DispatchBoundBody(function, body, provenance)
-        }
-        return true
     }
 
     private func InitializeAnalyzers(analyzers ImmutableArray[GSharpDiagnosticAnalyzer]) {
@@ -136,11 +159,11 @@ class GSharpAnalyzerDriver {
         }
     }
 
-    private func DispatchSymbols(program BoundProgram) {
+    private func DispatchSymbols(program BoundProgram, declarations BoundGlobalScope) {
         if registry.SymbolActions.Count == 0 {
             return
         }
-        for symbol in EnumerateDeclaredSymbols(program).Concat(compilation.GlobalScope.DeclaredTypeAliases) {
+        for symbol in EnumerateDeclaredSymbols(program).Concat(declarations.DeclaredTypeAliases) {
             cancellationToken.ThrowIfCancellationRequested()
             if !registry.SymbolActions.TryGetValue(symbol.Kind, out var entries) {
                 continue
@@ -265,7 +288,8 @@ class GSharpAnalyzerDriver {
             }
             return
         }
-        if diagnostic.Descriptor is {IsEnabledByDefault: false} {
+        if diagnostic.Descriptor is {IsEnabledByDefault: false} &&
+            !(severityOptions != nil && severityOptions.IsExplicitlyEnabled(diagnostic.Id)) {
             return
         }
         if diagnostic.Location.Text is {FileName: {} fileName} && fileName.EndsWith(
@@ -460,7 +484,73 @@ class GSharpAnalyzerDriver {
         }
     }
 
+    private class AnalyzerRunLock {
+        init() {
+            Id = Interlocked.Increment(&nextId)
+            Gate = SemaphoreSlim(1, 1)
+        }
+
+        internal prop Id int64 {
+            get;
+        }
+
+        internal prop Gate SemaphoreSlim {
+            get;
+        }
+
+        shared {
+            private var nextId int64 = 0
+        }
+    }
+
     shared {
+        private let analyzerLocks ConditionalWeakTable[
+            GSharpDiagnosticAnalyzer,
+            AnalyzerRunLock
+        ] = ConditionalWeakTable[GSharpDiagnosticAnalyzer, AnalyzerRunLock]()
+
+        // Acquires per-instance analyzer locks in strict monotonic Id order with cancellation support
+        // so concurrent runs sharing stateful analyzers serialize without deadlocking, leaking, or
+        // blocking a cancelled waiter.
+        private func AcquireAnalyzerLocks(
+            analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
+            cancellationToken CancellationToken
+        )[]AnalyzerRunLock {
+            if analyzers.IsDefaultOrEmpty {
+                return Array.Empty[AnalyzerRunLock]()
+            }
+            let distinct = List[AnalyzerRunLock](analyzers.Length)
+            let seen = HashSet[GSharpDiagnosticAnalyzer](ReferenceEqualityComparer.Instance)
+            for analyzer in analyzers {
+                if seen.Add(analyzer) {
+                    distinct.Add(analyzerLocks.GetValue(analyzer, (_ GSharpDiagnosticAnalyzer) -> AnalyzerRunLock()))
+                }
+            }
+            if distinct.Count > 1 {
+                distinct.Sort((a AnalyzerRunLock, b AnalyzerRunLock) -> a.Id.CompareTo(b.Id))
+            }
+            let ordered = distinct.ToArray()
+            var acquired = 0
+            try {
+                for var i = 0; i < ordered.Length; i++ {
+                    ordered[i].Gate.Wait(cancellationToken)
+                    acquired++
+                }
+                return ordered
+            } catch {
+                for var i = acquired - 1; i >= 0; i-- {
+                    ordered[i].Gate.Release()
+                }
+                rethrow
+            }
+        }
+
+        private func ReleaseAnalyzerLocks(locks[]AnalyzerRunLock) {
+            for var i = locks.Length - 1; i >= 0; i-- {
+                locks[i].Gate.Release()
+            }
+        }
+
         /// Runs the given analyzers over the compilation and returns the
         /// diagnostics they produced (plus any GS93xx host diagnostics). The
         /// compilation's cached (cref:Compilation.Compilation.BoundProgram)
@@ -475,12 +565,27 @@ class GSharpAnalyzerDriver {
             analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
             options AnalyzerOptions? = nil,
             cancellationToken CancellationToken = default(CancellationToken)
+        ) ImmutableArray[Diagnostic] -> Run(compilation, analyzers, options, nil, cancellationToken)
+
+        // Internal overload used by CompilationWithAnalyzers and gsc so severity overrides can enable
+        // disabled-by-default rules before post-hoc filtering runs.
+        internal func Run(
+            compilation Compilation,
+            analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
+            options AnalyzerOptions?,
+            severityOptions DiagnosticSeverityOptions?,
+            cancellationToken CancellationToken
         ) ImmutableArray[Diagnostic] {
             if analyzers.IsDefaultOrEmpty {
                 return ImmutableArray[Diagnostic].Empty
             }
             using let measurement = CompilationMeasurements.BeginPhase("analyzers")
-            let driver = GSharpAnalyzerDriver(compilation, options ?? AnalyzerOptions(), cancellationToken)
+            let driver = GSharpAnalyzerDriver(
+                compilation,
+                options ?? AnalyzerOptions(),
+                cancellationToken,
+                severityOptions
+            )
             driver.RunCore(analyzers)
             return driver.diagnostics.ToImmutableArray()
         }
@@ -527,11 +632,20 @@ class GSharpAnalyzerDriver {
         }
 
         // Issue #6165: whether every analyzer is body-local in scope. It initializes the analyzers on a
-        // registry of its own.
-        internal func AreBodyLocal(analyzers ImmutableArray[GSharpDiagnosticAnalyzer], compilation Compilation) bool {
-            let driver = GSharpAnalyzerDriver(compilation, AnalyzerOptions(), default(CancellationToken))
-            driver.InitializeAnalyzers(analyzers)
-            return driver.diagnostics.Count == 0 && driver.registry.IsBodyLocal(analyzers)
+        // registry of its own under the per-instance locks so concurrent runs cannot race.
+        internal func AreBodyLocal(
+            analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
+            compilation Compilation,
+            cancellationToken CancellationToken = default(CancellationToken)
+        ) bool {
+            let locks = AcquireAnalyzerLocks(analyzers, cancellationToken)
+            try {
+                let driver = GSharpAnalyzerDriver(compilation, AnalyzerOptions(), cancellationToken)
+                driver.InitializeAnalyzers(analyzers)
+                return driver.diagnostics.Count == 0 && driver.registry.IsBodyLocal(analyzers)
+            } finally {
+                ReleaseAnalyzerLocks(locks)
+            }
         }
 
         private func IsEntirelyGenerated(body BoundBlockStatement) bool {

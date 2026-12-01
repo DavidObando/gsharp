@@ -88,6 +88,7 @@ class PropertySymbol : Symbol {
     /// Gets the property type.
     prop Type TypeSymbol {
         get;
+        private set;
     }
 
     /// Gets the property accessibility.
@@ -175,10 +176,58 @@ class PropertySymbol : Symbol {
         get;
     }
 
+    private var _declaration PropertyDeclarationSyntax?
+
+    internal prop RawDeclaration PropertyDeclarationSyntax? -> _declaration
+
     /// Gets the declaring syntax node, or `null` for synthesized properties.
     prop Declaration PropertyDeclarationSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) PropertySymbol {
+        let clone = cast[PropertySymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
+        clone._parameters = overlay.MaterializeParameterArray(_parameters)
+        if GetterSymbol is {} getter {
+            clone.GetterSymbol = overlay.MaterializeSymbol_Locked(getter) as FunctionSymbol ?? getter
+        }
+        if SetterSymbol is {} setter {
+            clone.SetterSymbol = overlay.MaterializeSymbol_Locked(setter) as FunctionSymbol ?? setter
+        }
+        if BackingField is {} backing {
+            clone.BackingField = overlay.MaterializeSymbol_Locked(backing) as FieldSymbol ?? backing
+        }
+        if BackingFieldDeclaringType is {} backingDeclaring {
+            clone.BackingFieldDeclaringType = overlay.MaterializeSymbol_Locked(backingDeclaring) as StructSymbol ??
+                backingDeclaring
+        }
+        if OverriddenProperty is {} overridden {
+            clone.OverriddenProperty = overlay.MaterializeSymbol_Locked(overridden) as PropertySymbol ?? overridden
+        }
+        if ExternalOverrideContainingType is {} extOverrideOwner {
+            clone.ExternalOverrideContainingType = overlay.MaterializeType_Locked(extOverrideOwner)
+        }
+        if ExplicitInterfaceMember is {} explicitMember {
+            clone.ExplicitInterfaceMember = overlay.MaterializeSymbol_Locked(explicitMember) as PropertySymbol ??
+                explicitMember
+        }
+        if ExplicitInterfaceClauseTarget is {} clauseTarget {
+            clone.ExplicitInterfaceClauseTarget = overlay.MaterializeType_Locked(clauseTarget)
+        }
+        if ExplicitInterfaceSlotContainingType is {} slotOwner {
+            clone.ExplicitInterfaceSlotContainingType = overlay.MaterializeType_Locked(slotOwner)
+        }
+        clone.RemapContainingTypeForForkView(overlay)
+        let accessors = overlay.TryGetPropertyAccessors(this)
+        if accessors.HasValue {
+            clone._getterBodySyntax = accessors.Getter
+            clone._setterBodySyntax = accessors.Setter
+        }
+        return clone
     }
 
     /// Gets the declaring syntax — the property's IDENTIFIER, matching what
@@ -312,11 +361,13 @@ class PropertySymbol : Symbol {
         init;
     }
 
+    private var _parameters ImmutableArray[ParameterSymbol] = ImmutableArray[ParameterSymbol].Empty
+
     /// Gets the index parameters of an indexer member (ADR-0118). Empty for an
     /// ordinary property.
     prop Parameters ImmutableArray[ParameterSymbol] {
-        get;
-        init;
+        get -> _parameters
+        init -> _parameters = value
     }
 
     /// Gets or sets the by-reference mode of this property's (or indexer's)
@@ -342,11 +393,36 @@ class PropertySymbol : Symbol {
         }
     }
 
+    private var _getterBodySyntax BlockStatementSyntax?
+    private var _setterBodySyntax BlockStatementSyntax?
+
     /// Gets or sets the getter accessor body syntax (for computed properties). Null for auto-properties.
-    prop GetterBodySyntax BlockStatementSyntax?
+    prop GetterBodySyntax BlockStatementSyntax? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let accessors = overlay.TryGetPropertyAccessors(this)
+                if accessors.HasValue {
+                    return accessors.Getter
+                }
+            }
+            return _getterBodySyntax
+        }
+        set -> _getterBodySyntax = value
+    }
 
     /// Gets or sets the setter accessor body syntax (for computed properties). Null for auto-properties.
-    prop SetterBodySyntax BlockStatementSyntax?
+    prop SetterBodySyntax BlockStatementSyntax? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let accessors = overlay.TryGetPropertyAccessors(this)
+                if accessors.HasValue {
+                    return accessors.Setter
+                }
+            }
+            return _setterBodySyntax
+        }
+        set -> _setterBodySyntax = value
+    }
 
     /// Gets or sets the in-compilation (G#) interface member this property
     /// explicitly implements (issue #2362, extending the #2010 convention

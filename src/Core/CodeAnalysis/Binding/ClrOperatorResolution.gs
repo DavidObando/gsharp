@@ -9,10 +9,11 @@ import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
-import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Diagnostics.CodeAnalysis
 import System.Reflection
+import System.Runtime.CompilerServices
+import System.Threading
 
 /// Stream C helper: resolves binary and unary operator (cref:SyntaxKind)
 /// values to CLR operator method names (`op_Addition`, `op_Equality`,
@@ -68,23 +69,31 @@ internal shared class ClrOperatorResolution {
         [SyntaxKind.TildeToken] = "op_OnesComplement"
     }
 
-    /// Issue #1632: memoizes (cref:TryResolveConversion) per
-    /// `(sourceType, targetType, allowExplicit)`. Overload resolution
-    /// probes user-defined conversions for every candidate × argument pair
-    /// that fails direct classification (`IsConvertibilityApplicable` in
-    /// `OverloadResolver`), and each probe used to re-walk
-    /// (cref:TryFind)'s uncached `GetMethods` reflection scan on
-    /// both the source and target declaring types. Keyed purely on the CLR
-    /// (cref:Type) pair (interned per (cref:System.Reflection.MetadataLoadContext)),
-    /// so the cache is safe to share process-wide. Cleared by
-    /// (cref:ClearCache) — wired into
-    /// (cref:GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver.Dispose)
-    /// (mirroring #1678/#1622) — so entries keyed on a disposed context's
-    /// (cref:Type) instances do not pin that context's memory.
-    private let ConversionCache ConcurrentDictionary[
-        (Source Type, Target Type, AllowExplicit bool),
-        ConversionProbeResult
-    ] = ConcurrentDictionary[(Source Type, Target Type, AllowExplicit bool), ConversionProbeResult]()
+    private sealed class BoxedProbeResult {
+        internal let Result ConversionProbeResult
+
+        internal init(result ConversionProbeResult) {
+            Result = result
+        }
+    }
+
+    private sealed class ConversionProbePair {
+        internal var Implicit BoxedProbeResult?
+        internal var Explicit BoxedProbeResult?
+    }
+
+    private var conversionCache ConditionalWeakTable[
+        Type,
+        ConditionalWeakTable[Type, ConversionProbePair]
+    ] = ConditionalWeakTable[Type, ConditionalWeakTable[Type, ConversionProbePair]]()
+
+    private let CreateTargetTable ConditionalWeakTable[
+        Type,
+        ConditionalWeakTable[Type, ConversionProbePair]
+    ].CreateValueCallback = (_ Type) -> ConditionalWeakTable[Type, ConversionProbePair]()
+
+    private let CreateProbePair ConditionalWeakTable[Type, ConversionProbePair].CreateValueCallback =
+    (_ Type) -> ConversionProbePair()
 
     /// Looks up the CLR operator name for a binary operator token.
     /// @param kind The operator syntax kind.
@@ -368,21 +377,37 @@ internal shared class ClrOperatorResolution {
         if sourceType == nil || targetType == nil {
             return false
         }
-        let key = (sourceType, targetType, allowExplicit)
-        if !ConversionCache.TryGetValue(key, out var cached) {
-            cached = ResolveConversionUncached(sourceType, targetType, allowExplicit)
-            ConversionCache[key] = cached
+        let targets = Volatile.Read(&conversionCache).GetValue(sourceType, CreateTargetTable)
+        let pair = targets.GetValue(targetType, CreateProbePair)
+        var existing = if allowExplicit {
+            Volatile.Read(&pair.Explicit)
+        } else {
+            Volatile.Read(&pair.Implicit)
         }
+        let resolved = if existing != nil {
+            existing
+        } else {
+            let computed = BoxedProbeResult(ResolveConversionUncached(sourceType, targetType, allowExplicit))
+            if allowExplicit {
+                Interlocked.CompareExchange(&pair.Explicit, computed, nil) ?? computed
+            } else {
+                Interlocked.CompareExchange(&pair.Implicit, computed, nil) ?? computed
+            }
+        }
+        let cached = resolved.Result
         method = cached.Method
         isExplicit = cached.IsExplicit
         return cached.Found
     }
 
-    /// Removes every entry from (cref:ConversionCache). Called by
+    /// Removes every entry from the conversion cache. Called by
     /// (cref:GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver.Dispose)
     /// alongside (cref:GSharp.Core.CodeAnalysis.Symbols.ClrTypeUtilities.ClearCache)
     /// and (cref:MemberLookup.ClearCache) (#1632, mirroring #1678/#1622).
-    internal func ClearCache() -> ConversionCache.Clear()
+    internal func ClearCache() -> Volatile.Write(
+        &conversionCache,
+        ConditionalWeakTable[Type, ConditionalWeakTable[Type, ConversionProbePair]]()
+    )
 
     private func ResolveConversionUncached(sourceType Type, targetType Type, allowExplicit bool) ConversionProbeResult {
         let sourceOwner = NullableLifting.GetValueTypeNullableUnderlyingClr(sourceType) ?? sourceType

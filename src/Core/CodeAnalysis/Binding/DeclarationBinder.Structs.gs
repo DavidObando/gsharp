@@ -416,7 +416,12 @@ internal partial class DeclarationBinder {
         if !$scope.HasNestedTypeAliasCandidates(name) {
             return nil
         }
-        if $scope.TryLookupNestedTypeAlias(container.Definition ?? container, name, arity, out _) {
+        let lookupArity = if arity < 0 {
+            0
+        } else {
+            arity
+        }
+        if $scope.TryLookupNestedTypeAlias(container.Definition ?? container, name, lookupArity, out _) {
             found = true
             return nil
         }
@@ -424,14 +429,34 @@ internal partial class DeclarationBinder {
         var ownerLevel = -1
         for var level = 1; level < hierarchy.Count; level++ {
             let ancestor = hierarchy[level]
-            if $scope.TryLookupNestedTypeAlias(ancestor.Definition ?? ancestor, name, arity, out _) {
+            if $scope.TryLookupNestedTypeAlias(ancestor.Definition ?? ancestor, name, lookupArity, out _) {
                 ownerLevel = level
                 found = true
                 break
             }
             if TypeMemberModel.DeclaresAnyStaticMember(ancestor, name) {
+                break
+            }
+        }
+        if !found && arity < 0 {
+            if $scope.TryLookupNestedTypeAlias(container.Definition ?? container, name, -1, out _) {
+                found = true
                 return nil
             }
+            for var level = 1; level < hierarchy.Count; level++ {
+                let ancestor = hierarchy[level]
+                if $scope.TryLookupNestedTypeAlias(ancestor.Definition ?? ancestor, name, -1, out _) {
+                    ownerLevel = level
+                    found = true
+                    break
+                }
+                if TypeMemberModel.DeclaresAnyStaticMember(ancestor, name) {
+                    return nil
+                }
+            }
+        }
+        if !found {
+            return nil
         }
         for var level = 0; level < ownerLevel; level++ {
             let definition = hierarchy[level].Definition ?? hierarchy[level]
@@ -503,18 +528,11 @@ internal partial class DeclarationBinder {
                 }
                 var resolved TypeSymbol? = nil
                 if current is {} previous {
-                    let definition = switch previous {
-                        case aggregate is StructSymbol: aggregate.Definition ?? aggregate
-                        case contract is InterfaceSymbol: contract.Definition ?? contract
-                        default: previous
-                    }
-                    if $scope.TryLookupNestedTypeAlias(definition, segments[index], arity, out var nested) {
-                        resolved = nested
-                    } else if previous is StructSymbol container && $scope.TryLookupNestedTypeAliasIncludingInherited(
-                        container,
+                    if $scope.TryLookupNestedTypeAliasInHierarchy(
+                        previous,
                         segments[index],
                         arity,
-                        out nested,
+                        out var nested,
                         out _
                     ) {
                         resolved = nested
@@ -565,7 +583,7 @@ internal partial class DeclarationBinder {
                         nominalOnly || index == segments.Length - 1 || !$scope.TryLookupNestedTypeAlias(
                             definition,
                             segments[index + 1],
-                            clause.GetSegmentTypeArguments(index + 1)?.Count ?? -1,
+                            clause.GetSegmentTypeArguments(index + 1)?.Count ?? 0,
                             out _
                         )
                     )

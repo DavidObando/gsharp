@@ -16,6 +16,7 @@ import System.Diagnostics.CodeAnalysis
 import System.Linq
 import System.Reflection
 import System.Threading
+import SystemObject = System.Object
 
 /// Represents a user-defined aggregate type (Phase 3.B). Structs are CLR value
 /// types; classes are CLR reference types. Methods may be declared inside class
@@ -79,22 +80,10 @@ class StructSymbol : TypeSymbol {
     // projector (single-context callers; unchanged behavior).
     private var mapClrType((Type) -> Type)?
 
-    private var substitutedFields ImmutableArray[FieldSymbol]
-    private var substitutedFieldsSource ImmutableArray[FieldSymbol]
-    private var substitutedFieldsVersion int32 = -1
-    private var substitutedFieldsComputed bool
-    private var substitutedProperties ImmutableArray[PropertySymbol]
-    private var substitutedPropertiesSource ImmutableArray[PropertySymbol]
-    private var substitutedPropertiesVersion int32 = -1
-    private var substitutedPropertiesComputed bool
-    private var substitutedInheritedPositionalProperties ImmutableArray[PropertySymbol]
-    private var substitutedInheritedPositionalPropertiesSource ImmutableArray[PropertySymbol]
-    private var substitutedInheritedPositionalPropertiesVersion int32 = -1
-    private var substitutedInheritedPositionalPropertiesComputed bool
-    private var substitutedStaticProperties ImmutableArray[PropertySymbol]
-    private var substitutedStaticPropertiesSource ImmutableArray[PropertySymbol]
-    private var substitutedStaticPropertiesVersion int32 = -1
-    private var substitutedStaticPropertiesComputed bool
+    private var substitutedFields FieldArraySnapshot?
+    private var substitutedProperties PropertyArraySnapshot?
+    private var substitutedInheritedPositionalProperties PropertyArraySnapshot?
+    private var substitutedStaticProperties PropertyArraySnapshot?
     private var memberDefaultVersion int32
     private var primaryConstructorParametersStore ImmutableArray[ParameterSymbol] = ImmutableArray[
         ParameterSymbol
@@ -113,16 +102,10 @@ class StructSymbol : TypeSymbol {
     private var dataEqualsSelf FunctionSymbol?
     private var dataEqualsObject FunctionSymbol?
     private var dataGetHashCode FunctionSymbol?
-    private var dataToString FunctionSymbol?
-    private var dataToStringMethods ImmutableArray[FunctionSymbol]
-    private var dataToStringComputed bool
+    private var dataToString DataToStringSnapshot?
     private var dataDeconstruct FunctionSymbol?
-    private var dataPrintMembers FunctionSymbol?
-    private var dataPrintMembersMethods ImmutableArray[FunctionSymbol]
-    private var dataPrintMembersBase StructSymbol?
-    private var dataPrintMembersComputed bool
-    private var dataEqualsBase FunctionSymbol?
-    private var dataEqualsBaseOwner TypeSymbol?
+    private var dataPrintMembers DataPrintMembersSnapshot?
+    private var dataEqualsBase DataEqualsBaseSnapshot?
 
     /// Initializes a new instance of the (cref:StructSymbol) class.
     /// @param name The struct type name.
@@ -352,10 +335,18 @@ class StructSymbol : TypeSymbol {
         get;
     }
 
+    private var _declaration StructDeclarationSyntax?
+
+    internal prop RawDeclaration StructDeclarationSyntax? -> _declaration
+
     /// Gets the declaring syntax node.
     prop Declaration StructDeclarationSyntax? {
-        get;
-        private set;
+        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
+            Definition!!.Declaration
+        } else {
+            SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        }
+        private set -> _declaration = value
     }
 
     /// ```xmldoc
@@ -517,10 +508,14 @@ class StructSymbol : TypeSymbol {
     /// bound, reads observe the methods once they are populated rather than an
     /// empty snapshot captured at construction time.
     prop Methods ImmutableArray[FunctionSymbol] {
-        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
-            Definition!!.Methods
-        } else {
-            methods
+        get {
+            if Definition != nil && !object.ReferenceEquals(Definition, this) {
+                return Definition!!.Methods
+            }
+            if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+                return methodOverlay.InstanceMethods
+            }
+            return methods
         }
         private set -> methods = value
     }
@@ -588,10 +583,14 @@ class StructSymbol : TypeSymbol {
     /// @remarks Issue #1341: forwarded from (cref:Definition) on a constructed instance (static members are
     /// shared by identity per issue #1209) so reads are order-independent.
     prop StaticMethods ImmutableArray[FunctionSymbol] {
-        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
-            Definition!!.StaticMethods
-        } else {
-            staticMethods
+        get {
+            if Definition != nil && !object.ReferenceEquals(Definition, this) {
+                return Definition!!.StaticMethods
+            }
+            if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+                return methodOverlay.StaticMethods
+            }
+            return staticMethods
         }
         private set -> staticMethods = value
     }
@@ -620,6 +619,29 @@ class StructSymbol : TypeSymbol {
         private set -> staticEventsStore = value
     }
 
+    private var forkViewOverlay SymbolMemberOverlay?
+    private var forkViewOriginal StructSymbol?
+    private var materializedStaticFieldInitializers FieldInitializerMapSnapshot?
+    private var materializedInstanceFieldInitializers FieldInitializerMapSnapshot?
+
+    private sealed class FieldInitializerMapSnapshot {
+        internal init(
+            source ImmutableDictionary[FieldSymbol, BoundExpression],
+            materialized ImmutableDictionary[FieldSymbol, BoundExpression]
+        ) {
+            Source = source
+            Materialized = materialized
+        }
+
+        internal prop Source ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+
+        internal prop Materialized ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+    }
+
     /// Gets the bound initializer expressions for static fields with non-default values (Issue #262). Keyed
     /// by field symbol.
     private var _staticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] = ImmutableDictionary[
@@ -629,7 +651,24 @@ class StructSymbol : TypeSymbol {
 
     prop StaticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
-            return _staticFieldInitializers
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            var raw = _staticFieldInitializers
+            if overlay != nil {
+                let overlaid = overlay.TryGetStructStaticFieldInitializers(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    raw = overlaid.Initializers
+                }
+            }
+            if forkViewOverlay is {} viewOverlay && raw.Count > 0 {
+                let cached = Volatile.Read(&materializedStaticFieldInitializers)
+                if cached != nil && object.ReferenceEquals(cached.Source, raw) {
+                    return cached.Materialized
+                }
+                let remapped = viewOverlay.MaterializeFieldInitializerMap(raw)
+                Volatile.Write(&materializedStaticFieldInitializers, FieldInitializerMapSnapshot(raw, remapped))
+                return remapped
+            }
+            return raw
         }
         private set {
             _staticFieldInitializers = value
@@ -645,7 +684,24 @@ class StructSymbol : TypeSymbol {
 
     prop InstanceFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
-            return _instanceFieldInitializers
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            var raw = _instanceFieldInitializers
+            if overlay != nil {
+                let overlaid = overlay.TryGetStructInstanceFieldInitializers(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    raw = overlaid.Initializers
+                }
+            }
+            if forkViewOverlay is {} viewOverlay && raw.Count > 0 {
+                let cached = Volatile.Read(&materializedInstanceFieldInitializers)
+                if cached != nil && object.ReferenceEquals(cached.Source, raw) {
+                    return cached.Materialized
+                }
+                let remapped = viewOverlay.MaterializeFieldInitializerMap(raw)
+                Volatile.Write(&materializedInstanceFieldInitializers, FieldInitializerMapSnapshot(raw, remapped))
+                return remapped
+            }
+            return raw
         }
         private set {
             _instanceFieldInitializers = value
@@ -660,6 +716,13 @@ class StructSymbol : TypeSymbol {
 
     prop StaticInitializerStatements ImmutableArray[BoundStatement] {
         get {
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            if overlay != nil {
+                let overlaid = overlay.TryGetStaticInitializerStatements(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    return overlaid.Statements
+                }
+            }
             return _staticInitializerStatements
         }
         private set {
@@ -701,6 +764,12 @@ class StructSymbol : TypeSymbol {
 
     prop TypeParameters ImmutableArray[TypeParameterSymbol] {
         get {
+            if EmitTypeParameterContext.Active is {} emitOverlay && emitOverlay.TryGetStructTypeParameters(
+                this,
+                out var reified
+            ) {
+                return reified
+            }
             return _typeParameters
         }
         private set {
@@ -1039,19 +1108,23 @@ class StructSymbol : TypeSymbol {
     }
 
     /// Gets the compiler-owned self equality signature on this exact construction.
-    internal prop DataEqualsSelf FunctionSymbol -> (
-        if dataEqualsSelf == nil {
-            (dataEqualsSelf = DataEqualityMemberModel.Create(this, this, isOverride: false))
-        } else {
-            dataEqualsSelf
+    internal prop DataEqualsSelf FunctionSymbol {
+        get {
+            let existing = Volatile.Read(&dataEqualsSelf)
+            if existing != nil {
+                return existing
+            }
+            let created = DataEqualityMemberModel.Create(this, this, isOverride: false)
+            return Interlocked.CompareExchange(&dataEqualsSelf, created, nil) ?? created
         }
-    )!!
+    }
 
     /// Gets the compiler-owned `Deconstruct` signature on this exact construction.
     internal prop DataDeconstruct FunctionSymbol {
         get {
-            if dataDeconstruct != nil {
-                return dataDeconstruct!!
+            let existing = Volatile.Read(&dataDeconstruct)
+            if existing != nil {
+                return existing
             }
             let members = TypeMemberModel.GetDataDeconstructionMembers(this)
             let parameters = ImmutableArray.CreateBuilder[ParameterSymbol](members.Length)
@@ -1093,42 +1166,80 @@ class StructSymbol : TypeSymbol {
     /// null when this type declares its own (which then replaces it) or is an anonymous literal.
     internal prop DataPrintMembers FunctionSymbol? {
         get {
-            // The slot depends on the declared methods and the base class, both
-            // installed after the shell exists; re-derive when either changes.
-            if !dataPrintMembersComputed || !dataPrintMembersMethods.Equals(Methods) || !object.ReferenceEquals(
-                dataPrintMembersBase,
-                BaseClass
+            let methods = Methods
+            let baseClass = BaseClass
+            let existing = Volatile.Read(&dataPrintMembers)
+            if existing != nil && existing.Methods.Equals(methods) && object.ReferenceEquals(
+                existing.BaseClass,
+                baseClass
             ) {
-                dataPrintMembers = if DataPrintMembersModel.FindDeclared(this) == nil {
-                    DataPrintMembersModel.Create(this)
-                } else {
-                    default(FunctionSymbol?)
-                }
-                dataPrintMembersMethods = Methods
-                dataPrintMembersBase = BaseClass
-                dataPrintMembersComputed = true
+                return existing.Value
             }
-            return dataPrintMembers
+            let computed = if DataPrintMembersModel.FindDeclared(this) == nil {
+                DataPrintMembersModel.Create(this)
+            } else {
+                default(FunctionSymbol?)
+            }
+            let snapshot = DataPrintMembersSnapshot(methods, baseClass, computed)
+            let prior = Interlocked.CompareExchange(&dataPrintMembers, snapshot, existing)
+            if prior != nil && !object.ReferenceEquals(prior, existing) && prior.Methods.Equals(methods) &&
+                object.ReferenceEquals(prior.BaseClass, baseClass) {
+                return prior.Value
+            }
+            return computed
         }
     }
 
     /// Gets the compiler-owned override of the nullable object equality slot.
-    internal prop DataEqualsObject FunctionSymbol -> (
-        if dataEqualsObject == nil {
-            (dataEqualsObject = DataEqualityMemberModel.CreateObject(this))
-        } else {
-            dataEqualsObject
+    internal prop DataEqualsObject FunctionSymbol {
+        get {
+            let existing = Volatile.Read(&dataEqualsObject)
+            if existing != nil {
+                return existing
+            }
+            let created = DataEqualityMemberModel.CreateObject(this)
+            return Interlocked.CompareExchange(&dataEqualsObject, created, nil) ?? created
         }
-    )!!
+    }
 
     /// Gets the compiler-owned `GetHashCode()` override on this exact construction.
-    internal prop DataGetHashCode FunctionSymbol -> (
-        if dataGetHashCode == nil {
-            (
-                dataGetHashCode = FunctionSymbol(
-                    "GetHashCode",
+    internal prop DataGetHashCode FunctionSymbol {
+        get {
+            let existing = Volatile.Read(&dataGetHashCode)
+            if existing != nil {
+                return existing
+            }
+            let created = FunctionSymbol(
+                "GetHashCode",
+                ImmutableArray[ParameterSymbol].Empty,
+                TypeSymbol.Int32,
+                declaration: nil,
+                $package: nil,
+                accessibility: Accessibility.Public,
+                receiverType: this,
+                isOpen: IsClass && (IsOpen || IsSealedHierarchy),
+                isOverride: IsClass
+            )
+            return Interlocked.CompareExchange(&dataGetHashCode, created, nil) ?? created
+        }
+    }
+
+    /// Gets the compiler-owned `ToString()` override on this exact construction, or
+    /// null when this type declares its own `ToString` override.
+    internal prop DataToString FunctionSymbol? {
+        get {
+            let methods = Methods
+            let existing = Volatile.Read(&dataToString)
+            if existing != nil && existing.Methods.Equals(methods) {
+                return existing.Value
+            }
+            let computed = if !methods.IsDefaultOrEmpty && methods.Any((m FunctionSymbol) -> m.Name == "ToString") {
+                default(FunctionSymbol?)
+            } else {
+                FunctionSymbol(
+                    "ToString",
                     ImmutableArray[ParameterSymbol].Empty,
-                    TypeSymbol.Int32,
+                    TypeSymbol.String,
                     declaration: nil,
                     $package: nil,
                     accessibility: Accessibility.Public,
@@ -1136,36 +1247,13 @@ class StructSymbol : TypeSymbol {
                     isOpen: IsClass && (IsOpen || IsSealedHierarchy),
                     isOverride: IsClass
                 )
-            )
-        } else {
-            dataGetHashCode
-        }
-    )!!
-
-    /// Gets the compiler-owned `ToString()` override on this exact construction, or
-    /// null when this type declares its own `ToString` override.
-    internal prop DataToString FunctionSymbol? {
-        get {
-            if !dataToStringComputed || !dataToStringMethods.Equals(Methods) {
-                dataToString = if !Methods.IsDefaultOrEmpty && Methods.Any((m FunctionSymbol) -> m.Name == "ToString") {
-                    default(FunctionSymbol?)
-                } else {
-                    FunctionSymbol(
-                        "ToString",
-                        ImmutableArray[ParameterSymbol].Empty,
-                        TypeSymbol.String,
-                        declaration: nil,
-                        $package: nil,
-                        accessibility: Accessibility.Public,
-                        receiverType: this,
-                        isOpen: IsClass && (IsOpen || IsSealedHierarchy),
-                        isOverride: IsClass
-                    )
-                }
-                dataToStringMethods = Methods
-                dataToStringComputed = true
             }
-            return dataToString
+            let snapshot = DataToStringSnapshot(methods, computed)
+            let prior = Interlocked.CompareExchange(&dataToString, snapshot, existing)
+            if prior != nil && !object.ReferenceEquals(prior, existing) && prior.Methods.Equals(methods) {
+                return prior.Value
+            }
+            return computed
         }
     }
 
@@ -1176,11 +1264,20 @@ class StructSymbol : TypeSymbol {
             if directBase == nil {
                 return nil
             }
-            if !object.ReferenceEquals(dataEqualsBaseOwner, directBase) {
-                dataEqualsBase = DataEqualityMemberModel.Create(this, directBase, isOverride: true, importedMethod)
-                dataEqualsBaseOwner = directBase
+            let existing = Volatile.Read(&dataEqualsBase)
+            if existing != nil && object.ReferenceEquals(existing.Owner, directBase) {
+                return existing.Value
             }
-            return dataEqualsBase
+            let computed = DataEqualityMemberModel.Create(this, directBase, isOverride: true, importedMethod)
+            let snapshot = DataEqualsBaseSnapshot(directBase, computed)
+            let prior = Interlocked.CompareExchange(&dataEqualsBase, snapshot, existing)
+            if prior != nil && !object.ReferenceEquals(prior, existing) && object.ReferenceEquals(
+                prior.Owner,
+                directBase
+            ) {
+                return prior.Value
+            }
+            return computed
         }
     }
 
@@ -1525,12 +1622,20 @@ class StructSymbol : TypeSymbol {
     /// Sets (cref:StaticFieldInitializers) after binding shared-block field initializers (Issue #262).
     /// @param initializers A mapping from field symbol to its bound initializer expression.
     func SetStaticFieldInitializers(initializers ImmutableDictionary[FieldSymbol, BoundExpression]) {
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetStructStaticFieldInitializers(this, initializers)
+            return
+        }
         StaticFieldInitializers = initializers
     }
 
     /// Sets (cref:InstanceFieldInitializers) after binding instance-field initializers (Issue #640).
     /// @param initializers A mapping from field symbol to its bound initializer expression.
     func SetInstanceFieldInitializers(initializers ImmutableDictionary[FieldSymbol, BoundExpression]) {
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetStructInstanceFieldInitializers(this, initializers)
+            return
+        }
         InstanceFieldInitializers = initializers
         if !initializers.IsEmpty {
             DeclaresInstanceFieldInitializer = true
@@ -1541,6 +1646,10 @@ class StructSymbol : TypeSymbol {
     /// (ADR-0140 / issue #2131).
     /// @param statements The bound, lowered statements concatenated in source order.
     func SetStaticInitializerStatements(statements ImmutableArray[BoundStatement]) {
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetStaticInitializerStatements(this, statements)
+            return
+        }
         StaticInitializerStatements = statements
     }
 
@@ -1594,6 +1703,16 @@ class StructSymbol : TypeSymbol {
         if methods.IsDefaultOrEmpty {
             return
         }
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            let current = Methods
+            let updated = if current.IsDefaultOrEmpty {
+                methods
+            } else {
+                current.AddRange(methods)
+            }
+            overlay.SetStructInstanceMethods(this, updated, staticMethods)
+            return
+        }
         Methods = if Methods.IsDefaultOrEmpty {
             methods
         } else {
@@ -1614,6 +1733,10 @@ class StructSymbol : TypeSymbol {
         for method in methods {
             remaining = remaining.Remove(method)
         }
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetStructInstanceMethods(this, remaining, staticMethods)
+            return
+        }
         Methods = remaining
     }
 
@@ -1624,11 +1747,103 @@ class StructSymbol : TypeSymbol {
         if methods.IsDefaultOrEmpty {
             return
         }
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            let current = StaticMethods
+            let updated = if current.IsDefaultOrEmpty {
+                methods
+            } else {
+                current.AddRange(methods)
+            }
+            overlay.SetStructStaticMethods(this, this.methods, updated)
+            return
+        }
         StaticMethods = if StaticMethods.IsDefaultOrEmpty {
             methods
         } else {
             StaticMethods.AddRange(methods)
         }
+    }
+
+    /// Creates a compilation-bound shallow view of this symbol reflecting [`overlay`](paramref)
+    /// so returned symbols stay accurate after the overlay scope ends (#6269, #6270).
+    internal func CloneForForkView(overlay SymbolMemberOverlay) StructSymbol {
+        let clone = cast[StructSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.forkViewOverlay = overlay
+        clone.forkViewOriginal = this
+        let isSelfDef = Definition == nil || object.ReferenceEquals(Definition, this)
+        if isSelfDef {
+            clone.Definition = clone
+            clone._declaration = overlay.ResolveSyntax(_declaration)
+            let methodOverlay = overlay.GetStructMethodOverlay(this)
+            let baseInstance = methodOverlay?.InstanceMethods ?? methods
+            let baseStatic = methodOverlay?.StaticMethods ?? staticMethods
+            clone.methods = overlay.MaterializeFunctionArray(baseInstance)
+            clone.staticMethods = overlay.MaterializeFunctionArray(baseStatic)
+            clone.fieldsStore = overlay.MaterializeFieldArray(fieldsStore)
+            clone.staticFields = overlay.MaterializeFieldArray(staticFields)
+            clone.constFields = overlay.MaterializeFieldArray(constFields)
+            clone.propertiesStore = overlay.MaterializePropertyArray(propertiesStore)
+            clone.staticPropertiesStore = overlay.MaterializePropertyArray(staticPropertiesStore)
+            clone.eventsStore = overlay.MaterializeEventArray(eventsStore)
+            clone.staticEventsStore = overlay.MaterializeEventArray(staticEventsStore)
+            clone.primaryConstructorParametersStore = overlay.MaterializeParameterArray(
+                primaryConstructorParametersStore
+            )
+            let updatedCtors = overlay.MaterializeConstructorArray(_explicitConstructors)
+            clone._explicitConstructors = updatedCtors
+            clone.ExplicitConstructor = if updatedCtors.IsDefaultOrEmpty {
+                nil
+            } else {
+                updatedCtors[0]
+            }
+            clone.Deinitializer = overlay.MaterializeDeinit_Locked(Deinitializer)
+            if baseClassStore is {} baseCls {
+                clone.baseClassStore = overlay.MaterializeSymbol_Locked(baseCls) as StructSymbol ?? baseCls
+            }
+            clone.interfacesStore = overlay.MaterializeInterfaceArray_Locked(interfacesStore)
+        } else if Definition is {} def {
+            clone.Definition = overlay.MaterializeSymbol_Locked(def) as StructSymbol ?? def
+            clone._typeArguments = overlay.MaterializeTypeArray_Locked(_typeArguments)
+            clone._enclosingTypeArguments = overlay.MaterializeTypeArray_Locked(_enclosingTypeArguments)
+        }
+        clone.RemapContainingTypeForForkView(overlay)
+        let staticInits = overlay.TryGetStaticInitializerStatements(this)
+        if staticInits.HasValue {
+            clone._staticInitializerStatements = staticInits.Statements
+        }
+        let staticFieldInits = overlay.TryGetStructStaticFieldInitializers(this)
+        if staticFieldInits.HasValue {
+            clone._staticFieldInitializers = staticFieldInits.Initializers
+        }
+        let instanceFieldInits = overlay.TryGetStructInstanceFieldInitializers(this)
+        if instanceFieldInits.HasValue {
+            clone._instanceFieldInitializers = instanceFieldInits.Initializers
+        }
+        clone.materializedStaticFieldInitializers = nil
+        clone.materializedInstanceFieldInitializers = nil
+        clone.substitutionMap = nil
+        clone.instanceMethodsIndex = nil
+        clone.staticMethodsIndex = nil
+        clone.cachedHierarchy = nil
+        clone.substitutedFields = nil
+        clone.substitutedProperties = nil
+        clone.substitutedInheritedPositionalProperties = nil
+        clone.substitutedStaticProperties = nil
+        clone.substitutedBaseClass = nil
+        clone.substitutedPrimaryConstructorParameters = nil
+        clone.substitutedInterfaces = nil
+        clone.substitutedImplementedClrInterfaces = nil
+        clone.substitutedImportedBaseType = nil
+        clone.dataClassCloneMethod = nil
+        clone.dataEqualsSelf = nil
+        clone.dataEqualsObject = nil
+        clone.dataGetHashCode = nil
+        clone.dataToString = nil
+        clone.dataDeconstruct = nil
+        clone.dataPrintMembers = nil
+        clone.dataEqualsBase = nil
+        return clone
     }
 
     /// Sets (cref:TypeParameters) on a generic definition (Phase 4.3 / ADR-0020). Intended to be called
@@ -1644,6 +1859,10 @@ class StructSymbol : TypeSymbol {
     /// and keeps (cref:DeclaredTypeParameters).
     /// @param typeParameters The reified enclosing-plus-own type parameters.
     internal func SetReifiedTypeParameters(typeParameters ImmutableArray[TypeParameterSymbol]) {
+        if EmitTypeParameterContext.Active is {} emitOverlay {
+            emitOverlay.SetStructTypeParameters(this, typeParameters)
+            return
+        }
         if !_hasReifiedTypeParameters {
             _declaredTypeParameters = _typeParameters
             _hasReifiedTypeParameters = true
@@ -1848,6 +2067,13 @@ class StructSymbol : TypeSymbol {
     /// @returns The overload set; empty if none.
     func GetMethods(name string) ImmutableArray[FunctionSymbol] {
         if (!IsData && !IsInline) || ClrType != nil {
+            if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+                return if methodOverlay.InstanceByName.TryGetValue(name, out var found) {
+                    found
+                } else {
+                    ImmutableArray[FunctionSymbol].Empty
+                }
+            }
             return LookupMethodsByName(Methods, &instanceMethodsIndex, name)
         }
         let declared = GetDeclaredInstanceMethods()
@@ -2031,11 +2257,16 @@ class StructSymbol : TypeSymbol {
     /// set).
     /// @param name The method name.
     /// @returns The overload set; empty if none.
-    func GetStaticMethods(name string) ImmutableArray[FunctionSymbol] -> LookupMethodsByName(
-        StaticMethods,
-        &staticMethodsIndex,
-        name
-    )
+    func GetStaticMethods(name string) ImmutableArray[FunctionSymbol] {
+        if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+            return if methodOverlay.StaticByName.TryGetValue(name, out var found) {
+                found
+            } else {
+                ImmutableArray[FunctionSymbol].Empty
+            }
+        }
+        return LookupMethodsByName(StaticMethods, &staticMethodsIndex, name)
+    }
 
     /// Tries to find a field by name.
     /// @param name The field name.
@@ -2217,7 +2448,7 @@ class StructSymbol : TypeSymbol {
         if declaration.PrimaryConstructorParameters is {} primaryParameters {
             ParameterSymbol.RepointDeclarations(primaryConstructorParametersStore, primaryParameters)
         }
-        memberDefaultVersion++
+        Interlocked.Increment(&memberDefaultVersion)
     }
 
     /// Substitutes this constructed type's arguments through a member type
@@ -2384,12 +2615,12 @@ class StructSymbol : TypeSymbol {
     }
 
     internal func NotifyParameterDefaultAttached() {
-        memberDefaultVersion++
+        Interlocked.Increment(&memberDefaultVersion)
     }
 
     private func GetSubstitutedPrimaryConstructorParameters() ImmutableArray[ParameterSymbol] {
         let source = Definition!!.PrimaryConstructorParameters
-        let version = Definition!!.memberDefaultVersion
+        let version = Volatile.Read(&Definition!!.memberDefaultVersion)
         let snapshot ParameterArraySnapshot? = Volatile.Read(&substitutedPrimaryConstructorParameters)
         if snapshot != nil && snapshot.Source.Equals(source) && snapshot.Version == version {
             return snapshot.Value
@@ -2411,7 +2642,12 @@ class StructSymbol : TypeSymbol {
             }
             value = builder.MoveToImmutable()
         }
-        Volatile.Write(&substitutedPrimaryConstructorParameters, ParameterArraySnapshot(source, value, version))
+        let created = ParameterArraySnapshot(source, value, version)
+        let prior = Interlocked.CompareExchange(&substitutedPrimaryConstructorParameters, created, snapshot)
+        if prior != nil && !object.ReferenceEquals(prior, snapshot) && prior.Source.Equals(source) &&
+            prior.Version == version {
+            return prior.Value
+        }
         return value
     }
 
@@ -2482,9 +2718,10 @@ class StructSymbol : TypeSymbol {
     // making member lookup independent of the order the definition is bound.
     private func GetSubstitutedFields() ImmutableArray[FieldSymbol] {
         let source = Definition!!.Fields
-        let version = Definition!!.memberDefaultVersion
-        if substitutedFieldsComputed && substitutedFieldsSource.Equals(source) && substitutedFieldsVersion == version {
-            return substitutedFields
+        let version = Volatile.Read(&Definition!!.memberDefaultVersion)
+        let snapshot = Volatile.Read(&substitutedFields)
+        if snapshot != nil && snapshot.Source.Equals(source) && snapshot.Version == version {
+            return snapshot.Value
         }
         let subst = GetSubstitutionMap()
         var result ImmutableArray[FieldSymbol]
@@ -2528,10 +2765,12 @@ class StructSymbol : TypeSymbol {
             }
             result = builder.MoveToImmutable()
         }
-        substitutedFields = result
-        substitutedFieldsSource = source
-        substitutedFieldsVersion = version
-        substitutedFieldsComputed = true
+        let created = FieldArraySnapshot(source, result, version)
+        let prior = Interlocked.CompareExchange(&substitutedFields, created, snapshot)
+        if prior != nil && !object.ReferenceEquals(prior, snapshot) && prior.Source.Equals(source) &&
+            prior.Version == version {
+            return prior.Value
+        }
         return result
     }
 
@@ -2540,33 +2779,35 @@ class StructSymbol : TypeSymbol {
     // property array (see GetSubstitutedFields for the ordering rationale).
     private func GetSubstitutedProperties() ImmutableArray[PropertySymbol] {
         let source = Definition!!.Properties
-        let version = Definition!!.memberDefaultVersion
-        if substitutedPropertiesComputed && substitutedPropertiesSource.Equals(source) &&
-            substitutedPropertiesVersion == version {
-            return substitutedProperties
+        let version = Volatile.Read(&Definition!!.memberDefaultVersion)
+        let snapshot = Volatile.Read(&substitutedProperties)
+        if snapshot != nil && snapshot.Source.Equals(source) && snapshot.Version == version {
+            return snapshot.Value
         }
         let result = SubstituteProperties(source, GetSubstitutionMap(), mapClrType)
-        substitutedProperties = result
-        substitutedPropertiesSource = source
-        substitutedPropertiesVersion = version
-        substitutedPropertiesComputed = true
+        let created = PropertyArraySnapshot(source, result, version)
+        let prior = Interlocked.CompareExchange(&substitutedProperties, created, snapshot)
+        if prior != nil && !object.ReferenceEquals(prior, snapshot) && prior.Source.Equals(source) &&
+            prior.Version == version {
+            return prior.Value
+        }
         return result
     }
 
     private func GetSubstitutedInheritedPositionalProperties() ImmutableArray[PropertySymbol] {
         let source = Definition!!.InheritedPositionalProperties
-        let version = Definition!!.memberDefaultVersion
-        if substitutedInheritedPositionalPropertiesComputed && substitutedInheritedPositionalPropertiesSource.Equals(
-            source
-        ) &&
-            substitutedInheritedPositionalPropertiesVersion == version {
-            return substitutedInheritedPositionalProperties
+        let version = Volatile.Read(&Definition!!.memberDefaultVersion)
+        let snapshot = Volatile.Read(&substitutedInheritedPositionalProperties)
+        if snapshot != nil && snapshot.Source.Equals(source) && snapshot.Version == version {
+            return snapshot.Value
         }
         let result = SubstituteProperties(source, GetSubstitutionMap(), mapClrType)
-        substitutedInheritedPositionalProperties = result
-        substitutedInheritedPositionalPropertiesSource = source
-        substitutedInheritedPositionalPropertiesVersion = version
-        substitutedInheritedPositionalPropertiesComputed = true
+        let created = PropertyArraySnapshot(source, result, version)
+        let prior = Interlocked.CompareExchange(&substitutedInheritedPositionalProperties, created, snapshot)
+        if prior != nil && !object.ReferenceEquals(prior, snapshot) && prior.Source.Equals(source) &&
+            prior.Version == version {
+            return prior.Value
+        }
         return result
     }
 
@@ -2575,17 +2816,109 @@ class StructSymbol : TypeSymbol {
     // property array (see GetSubstitutedFields for the ordering rationale).
     private func GetSubstitutedStaticProperties() ImmutableArray[PropertySymbol] {
         let source = Definition!!.StaticProperties
-        let version = Definition!!.memberDefaultVersion
-        if substitutedStaticPropertiesComputed && substitutedStaticPropertiesSource.Equals(source) &&
-            substitutedStaticPropertiesVersion == version {
-            return substitutedStaticProperties
+        let version = Volatile.Read(&Definition!!.memberDefaultVersion)
+        let snapshot = Volatile.Read(&substitutedStaticProperties)
+        if snapshot != nil && snapshot.Source.Equals(source) && snapshot.Version == version {
+            return snapshot.Value
         }
         let result = SubstituteProperties(source, GetSubstitutionMap(), mapClrType)
-        substitutedStaticProperties = result
-        substitutedStaticPropertiesSource = source
-        substitutedStaticPropertiesVersion = version
-        substitutedStaticPropertiesComputed = true
+        let created = PropertyArraySnapshot(source, result, version)
+        let prior = Interlocked.CompareExchange(&substitutedStaticProperties, created, snapshot)
+        if prior != nil && !object.ReferenceEquals(prior, snapshot) && prior.Source.Equals(source) &&
+            prior.Version == version {
+            return prior.Value
+        }
         return result
+    }
+
+    private class FieldArraySnapshot {
+        init(source ImmutableArray[FieldSymbol], value ImmutableArray[FieldSymbol], version int32) {
+            Source = source
+            Value = value
+            Version = version
+        }
+
+        prop Source ImmutableArray[FieldSymbol] {
+            get;
+        }
+
+        prop Value ImmutableArray[FieldSymbol] {
+            get;
+        }
+
+        prop Version int32 {
+            get;
+        }
+    }
+
+    private class PropertyArraySnapshot {
+        init(source ImmutableArray[PropertySymbol], value ImmutableArray[PropertySymbol], version int32) {
+            Source = source
+            Value = value
+            Version = version
+        }
+
+        prop Source ImmutableArray[PropertySymbol] {
+            get;
+        }
+
+        prop Value ImmutableArray[PropertySymbol] {
+            get;
+        }
+
+        prop Version int32 {
+            get;
+        }
+    }
+
+    private class DataToStringSnapshot {
+        init(methods ImmutableArray[FunctionSymbol], value FunctionSymbol?) {
+            Methods = methods
+            Value = value
+        }
+
+        prop Methods ImmutableArray[FunctionSymbol] {
+            get;
+        }
+
+        prop Value FunctionSymbol? {
+            get;
+        }
+    }
+
+    private class DataPrintMembersSnapshot {
+        init(methods ImmutableArray[FunctionSymbol], baseClass StructSymbol?, value FunctionSymbol?) {
+            Methods = methods
+            BaseClass = baseClass
+            Value = value
+        }
+
+        prop Methods ImmutableArray[FunctionSymbol] {
+            get;
+        }
+
+        prop BaseClass StructSymbol? {
+            get;
+        }
+
+        prop Value FunctionSymbol? {
+            get;
+        }
+    }
+
+    private class DataEqualsBaseSnapshot {
+        init(owner TypeSymbol, value FunctionSymbol?) {
+            Owner = owner
+            Value = value
+        }
+
+        prop Owner TypeSymbol {
+            get;
+        }
+
+        prop Value FunctionSymbol? {
+            get;
+        }
     }
 
     private class BaseClassSnapshot {
@@ -2671,31 +3004,15 @@ class StructSymbol : TypeSymbol {
     shared {
         private var baseClassMutationVersion int64 = 0
 
-        private let ConstructedCache ConcurrentDictionary[
-            (Def StructSymbol, ArgsKey TypeArgsKey),
-            StructSymbol
-        ] = ConcurrentDictionary[(Def StructSymbol, ArgsKey TypeArgsKey), StructSymbol]()
+        private let NestedGenericSeparator object = SystemObject()
 
-        // Issue #1521: identity cache for constructed references to types nested
-        // inside a generic enclosing type (`Box[int32].Tag`), keyed by the nested
-        // definition and the flattened enclosing type-argument vector so two
-        // references to the same construction share one symbol (preserving
-        // reference equality and TypeSpec caching in the emitter).
-        private let ConstructedNestedCache ConcurrentDictionary[
-            (Def StructSymbol, ArgsKey TypeArgsKey),
-            StructSymbol
-        ] = ConcurrentDictionary[(Def StructSymbol, ArgsKey TypeArgsKey), StructSymbol]()
+        private let ConstructedCache WeakTypeInternTable[StructSymbol] = WeakTypeInternTable[StructSymbol]()
 
-        // Issue #1537: identity cache for constructed references to a GENERIC type
-        // nested inside a generic enclosing type (`Outer[int32].Middle[string]`),
-        // keyed by the nested definition, the flattened enclosing type-argument
-        // vector, and the nested type's own type-argument vector. Distinct from
-        // ConstructedNestedCache (which keys only the enclosing args for a nested
-        // type with no own parameters) so the two representations never collide.
-        private let ConstructedNestedGenericCache ConcurrentDictionary[
-            (Def StructSymbol, EnclosingKey TypeArgsKey, OwnKey TypeArgsKey),
+        private let ConstructedNestedCache WeakTypeInternTable[StructSymbol] = WeakTypeInternTable[StructSymbol]()
+
+        private let ConstructedNestedGenericCache WeakTypeInternTable[StructSymbol] = WeakTypeInternTable[
             StructSymbol
-        ] = ConcurrentDictionary[(Def StructSymbol, EnclosingKey TypeArgsKey, OwnKey TypeArgsKey), StructSymbol]()
+        ]()
 
         private let EmptyTypeParameterSubstitution Dictionary[TypeParameterSymbol, TypeSymbol] = Dictionary[
             TypeParameterSymbol,
@@ -2738,10 +3055,10 @@ class StructSymbol : TypeSymbol {
             if !definition.IsGenericDefinition {
                 return definition
             }
-            let key = BuildArgsKey(typeArguments)
             return ConstructedCache.GetOrAdd(
-                (definition, key),
-                (_(Def StructSymbol, ArgsKey TypeArgsKey)) -> CreateConstructed(definition, typeArguments, mapClrType)
+                definition,
+                typeArguments,
+                () -> CreateConstructed(definition, typeArguments, mapClrType)
             )
         }
 
@@ -2774,14 +3091,10 @@ class StructSymbol : TypeSymbol {
                 return nestedDefinition
             }
             let def = nestedDefinition.Definition ?? nestedDefinition
-            let key = BuildArgsKey(enclosingTypeArguments)
             return ConstructedNestedCache.GetOrAdd(
-                (def, key),
-                (_(Def StructSymbol, ArgsKey TypeArgsKey)) -> CreateConstructedNested(
-                    def,
-                    enclosingTypeArguments,
-                    mapClrType
-                )
+                def,
+                enclosingTypeArguments,
+                () -> CreateConstructedNested(def, enclosingTypeArguments, mapClrType)
             )
         }
 
@@ -2832,16 +3145,12 @@ class StructSymbol : TypeSymbol {
                 return Construct(nestedDefinition.Definition ?? nestedDefinition, ownTypeArguments, mapClrType)!!
             }
             let def = nestedDefinition.Definition ?? nestedDefinition
-            let enclosingKey = BuildArgsKey(enclosingTypeArguments)
-            let ownKey = BuildArgsKey(ownTypeArguments)
             return ConstructedNestedGenericCache.GetOrAdd(
-                (def, enclosingKey, ownKey),
-                (_(Def StructSymbol, EnclosingKey TypeArgsKey, OwnKey TypeArgsKey)) -> CreateConstructedNestedGeneric(
-                    def,
-                    enclosingTypeArguments,
-                    ownTypeArguments,
-                    mapClrType
-                )
+                def,
+                enclosingTypeArguments,
+                NestedGenericSeparator,
+                ownTypeArguments,
+                () -> CreateConstructedNestedGeneric(def, enclosingTypeArguments, ownTypeArguments, mapClrType)
             )
         }
 
@@ -3008,8 +3317,6 @@ class StructSymbol : TypeSymbol {
             ConstructedNestedCache.Clear()
             ConstructedNestedGenericCache.Clear()
         }
-
-        private func BuildArgsKey(typeArguments ImmutableArray[TypeSymbol]) TypeArgsKey -> TypeArgsKey(typeArguments)
 
         private func EnclosingTypeOf(type TypeSymbol) TypeSymbol? -> switch type {
             case s is StructSymbol: (s.Definition ?? s).ContainingType

@@ -900,38 +900,48 @@ internal partial class OverloadResolver {
             out var importedCtorCandidate
         )
         var sourceCtorCandidate TypeSymbol? = resolvedType
-        let hasSourceConstructibleType = (
-            resolvedType != nil || binderCtx.TryLookupSourceType(
-                Scope,
-                syntax.Identifier.ValueText,
-                ctorPreferredArity,
-                getCurrentFunction(),
-                out sourceCtorCandidate,
-                out _
-            )
-        ) &&
-            sourceCtorCandidate is StructSymbol sourceCtorStruct &&
+        var sourceTypeAmbiguous = false
+        let foundSourceType = resolvedType != nil || binderCtx.TryLookupSourceType(
+            Scope,
+            syntax.Identifier.ValueText,
+            ctorPreferredArity,
+            getCurrentFunction(),
+            out sourceCtorCandidate,
+            out sourceTypeAmbiguous
+        )
+        let requestedTypeArity = syntax.TypeArgumentList?.Arguments.Count ?? 0
+        let sourceTypeAmbiguousAtArity = resolvedType == nil &&
+            !foundSourceType &&
+            sourceTypeAmbiguous &&
+            Scope.IsImportedSourceTypeAmbiguousAtArity(syntax.Identifier.ValueText, requestedTypeArity)
+        let sourceTypeCandidateArity = switch sourceCtorCandidate {
+            case s is StructSymbol when s.IsGenericDefinition: s.TypeParameters.Length
+            case iface is InterfaceSymbol when iface.IsGenericDefinition: iface.TypeParameters.Length
+            case del is DelegateTypeSymbol when del.IsGenericDefinition: del.TypeParameters.Length
+            default: 0
+        }
+        let sourceTypeNotOverriddenByImport = foundSourceType &&
+            sourceCtorCandidate != nil &&
             !(
             hasImportedType && binderCtx.ImportedTypeOverridesSourceType(
                 Scope,
                 syntax.Identifier.ValueText,
-                sourceCtorStruct,
+                sourceCtorCandidate,
                 ctorPreferredArity,
                 getCurrentFunction(),
                 importedCtorCandidate!!.ClassType
             )
-        ) &&
-            (
-            ctorPreferredArity < 0 ||
-                (
-                if sourceCtorStruct.IsGenericDefinition {
-                    sourceCtorStruct.TypeParameters.Length
-                } else {
-                    0
-                }
-            ) == ctorPreferredArity
-        ) &&
+        )
+        let hasSourceConstructibleType = sourceTypeNotOverriddenByImport &&
+            sourceCtorCandidate is StructSymbol sourceCtorStruct &&
+            (ctorPreferredArity < 0 || sourceTypeCandidateArity == ctorPreferredArity) &&
             IsConstructibleSourceType(sourceCtorStruct, syntax.Arguments.Count)
+        let hasSourceConversionTarget = sourceTypeNotOverriddenByImport &&
+            !(sourceCtorCandidate is ImportedTypeSymbol) &&
+            !(sourceCtorCandidate is StructSymbol) &&
+            sourceTypeCandidateArity == requestedTypeArity &&
+            syntax.Arguments.Count == 1
+        let sourceTypeTakesPrecedenceOverClr = hasSourceConstructibleType || hasSourceConversionTarget
         // ADR-0187 / issue #4350: construction syntax that names a constructible
         // source type is never shadowed by receiver-clause EXTENSION functions
         // of the same name. C# never considers an extension method for `new
@@ -945,6 +955,18 @@ internal partial class OverloadResolver {
             IsExtensionOnlyCallableName(syntax.Identifier.ValueText) {
             hasNonConstructorCallable = false
         }
+        // Issue #6291: an ambiguous imported source type at the call's arity reports GS0496
+        // before CLR constructor fallback can resolve a non-generic namesake (e.g. System.Range).
+        if !hasNonConstructorCallable && sourceTypeAmbiguousAtArity {
+            if syntax.TypeArgumentList is {} ambiguousTypeArguments {
+                for argument in ambiguousTypeArguments.Arguments {
+                    let _ = bindTypeClause(argument)
+                }
+            }
+            BindCallArgumentsForErrorRecovery(syntax.Arguments)
+            Diagnostics.ReportAmbiguousSourceType(syntax.Identifier.Location, syntax.Identifier.ValueText)
+            return BoundErrorExpression(syntax)
+        }
         // Phase 4-exit: prefer CLR class instantiation over the single-arg
         // conversion-call hijack below, so that `StringBuilder(16)` resolves
         // to a CLR ctor rather than `conversions.BindConversion(int → StringBuilder)`.
@@ -953,7 +975,7 @@ internal partial class OverloadResolver {
         // ConstructorInfo and emits BoundClrConstructorCallExpression.
         if resolvedType == nil &&
             !hasNonConstructorCallable &&
-            !hasSourceConstructibleType &&
+            !sourceTypeTakesPrecedenceOverClr &&
             tryBindClrConstructorCall(syntax, out var clrCtorCall) {
             return clrCtorCall!!
         }
@@ -1053,6 +1075,27 @@ internal partial class OverloadResolver {
             conversionType is TypeSymbol nonConstructibleType &&
             TryConstructConversionTarget(syntax, nonConstructibleType) == nil {
             BindCallArgumentsForErrorRecovery(syntax.Arguments)
+            return BoundErrorExpression(syntax)
+        }
+        if !hasNonConstructorCallable &&
+            conversionType == nil &&
+            sourceTypeAmbiguous &&
+            syntax.TypeArgumentList is {} ambiguousWrongArityArgs {
+            let expectedArity = Scope.GetGenericArityOfName(
+                syntax.Identifier.ValueText,
+                ambiguousWrongArityArgs.Arguments.Count,
+                (arity int32) -> lookupTypeWithArity(syntax.Identifier, arity)
+            )
+            for argument in ambiguousWrongArityArgs.Arguments {
+                let _ = bindTypeClause(argument)
+            }
+            BindCallArgumentsForErrorRecovery(syntax.Arguments)
+            Diagnostics.ReportWrongTypeArgumentCount(
+                ambiguousWrongArityArgs.Location,
+                syntax.Identifier.ValueText,
+                expectedArity,
+                ambiguousWrongArityArgs.Arguments.Count
+            )
             return BoundErrorExpression(syntax)
         }
         // Issue #988: `T()` constructs the type parameter `T` when the enclosing

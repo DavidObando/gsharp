@@ -254,7 +254,10 @@ class StructValue {
 
         shared {
             private let Gate object = SystemObject()
-            private let Cache Dictionary[StructSymbol, LayoutRuntime] = Dictionary[StructSymbol, LayoutRuntime]()
+            private let Cache ConditionalWeakTable[StructSymbol, LayoutRuntime] = ConditionalWeakTable[
+                StructSymbol,
+                LayoutRuntime
+            ]()
             private let Module ModuleBuilder = AssemblyBuilder.DefineDynamicAssembly(
                 AssemblyName("GSharp.Interpreter.Layouts"),
                 AssemblyBuilderAccess.Run
@@ -267,12 +270,15 @@ class StructValue {
             private var nextId int32
 
             func Get(symbol StructSymbol) LayoutRuntime {
+                if Cache.TryGetValue(symbol, out var runtime) {
+                    return runtime
+                }
                 lock Gate {
-                    if Cache.TryGetValue(symbol, out var runtime) {
+                    if Cache.TryGetValue(symbol, out runtime) {
                         return runtime
                     }
                     runtime = Create(symbol)
-                    Cache[symbol] = runtime
+                    Cache.AddOrUpdate(symbol, runtime)
                     return runtime
                 }
             }

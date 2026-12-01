@@ -1980,6 +1980,7 @@ internal partial class ExpressionBinder {
                 resolvedStruct != nil &&
                 hasImportedCandidate &&
                 importedCandidate != nil &&
+                (syntax.TypeArgumentList == nil || importedCandidate.ClassType.IsGenericTypeDefinition) &&
                 binderCtx.ImportedTypeOverridesSourceType(
                 $scope,
                 typeName,
@@ -2031,13 +2032,19 @@ internal partial class ExpressionBinder {
                 } else if syntax.TypeArgumentList != nil &&
                     hasImportedCandidate &&
                     importedCandidate != nil &&
-                    importedCandidate.ClassType.IsGenericTypeDefinition &&
-                    TryResolveClrConstructionTypeArgs(
-                    syntax.TypeArgumentList!!,
-                    out var clrTypeArguments,
-                    out var literalSymbolicArguments,
-                    out var hasSymbolicArgument
-                ) {
+                    importedCandidate.ClassType.IsGenericTypeDefinition {
+                    if !TryResolveClrConstructionTypeArgs(
+                        syntax.TypeArgumentList!!,
+                        out var clrTypeArguments,
+                        out var literalSymbolicArguments,
+                        out var hasSymbolicArgument
+                    ) {
+                        let error = BoundErrorExpression(syntax)
+                        if !resolveTypeOnly {
+                            CollectFailedStructLiteralBody(syntax, error)
+                        }
+                        return error
+                    }
                     // Issue #4032 (review finding 1): the literal spelling
                     // `Handler[string]{Tag: "z"}` closes the imported generic here
                     // and did not ask the constraints. Measured: it emitted an
@@ -2050,7 +2057,11 @@ internal partial class ExpressionBinder {
                         syntax.TypeIdentifier.Location,
                         bindingScope: $scope
                     ) {
-                        return BoundErrorExpression(nil)
+                        let error = BoundErrorExpression(syntax)
+                        if !resolveTypeOnly {
+                            CollectFailedStructLiteralBody(syntax, error)
+                        }
+                        return error
                     }
                     var closedImportedType Type
                     try {
@@ -2123,6 +2134,20 @@ internal partial class ExpressionBinder {
                         resolveTypeOnly: resolveTypeOnly
                     )
                 } else if !typeNameAmbiguous &&
+                    syntax.TypeArgumentList is {} rejectedImportedTypeArguments &&
+                    TryFindImportedClassExpectedArity(
+                    typeName,
+                    rejectedImportedTypeArguments.Arguments.Count,
+                    out var importedExpectedArity
+                ) {
+                    return RejectStructLiteralInvalidTypeArguments(
+                        syntax,
+                        syntax,
+                        typeName,
+                        importedExpectedArity,
+                        bindBody: !resolveTypeOnly
+                    )
+                } else if !typeNameAmbiguous &&
                     syntax.TypeArgumentList == nil &&
                     lookupType(typeName) is TypeParameterSymbol tpLiteral {
                     // Issue #988 / #1235 (object-initializer follow-up): `T{Field: value,
@@ -2193,20 +2218,29 @@ internal partial class ExpressionBinder {
             if syntax.TypeArgumentList != nil {
                 let explicitArgs = syntax.TypeArgumentList!!.Arguments
                 if explicitArgs.Count != tps.Length {
-                    Diagnostics.ReportWrongTypeArgumentCount(
-                        syntax.TypeArgumentList!!.Location,
+                    return RejectStructLiteralInvalidTypeArguments(
+                        syntax,
+                        syntax,
                         typeName,
                         tps.Length,
-                        explicitArgs.Count
+                        bindBody: !resolveTypeOnly
                     )
-                    return BoundErrorExpression(nil)
                 }
+                var anyArgFailed = false
                 for var i = 0; i < explicitArgs.Count; i++ {
                     let ta TypeSymbol? = bindTypeClause(explicitArgs[i])
                     if ta == nil {
-                        return BoundErrorExpression(nil)
+                        anyArgFailed = true
+                        continue
                     }
                     substitution[tps[i]] = ta
+                }
+                if anyArgFailed {
+                    let error = BoundErrorExpression(syntax)
+                    if !resolveTypeOnly {
+                        CollectFailedStructLiteralBody(syntax, error)
+                    }
+                    return error
                 }
             } else {
                 // Infer from the initializer expression types matched against
@@ -2498,13 +2532,13 @@ internal partial class ExpressionBinder {
                     (arity int32) -> LookupSourceTypeByArity(typeName, arity)
                 )
             }
-            Diagnostics.ReportWrongTypeArgumentCount(
-                syntax.TypeArgumentList!!.Location,
+            return RejectStructLiteralInvalidTypeArguments(
+                syntax,
+                syntax,
                 typeName,
                 genericArity,
-                typeArgumentCount
+                bindBody: !resolveTypeOnly
             )
-            return BoundErrorExpression(nil)
         } else if !enclosingTypeArguments.IsDefaultOrEmpty {
             // Issue #1521: a NON-generic nested type of a constructed generic
             // enclosing type (`Box[int32].Tag{…}`) threads only the enclosing
@@ -3258,10 +3292,12 @@ internal partial class ExpressionBinder {
         )
         let source = BindExpression(spreadExpression)
         if boundTarget is BoundErrorExpression {
+            let error = BoundErrorExpression(syntax)
+            error.KeepOperands(source)
             for initializer in syntax.Initializers {
-                let _ = BindExpression(initializer.Value)
+                CollectFailedInitializerValue(initializer.Value, error)
             }
-            return BoundErrorExpression(syntax)
+            return error
         }
         let explicitNames = HashSet[string](StringComparer.Ordinal)
         for initializer in syntax.Initializers {

@@ -92,7 +92,7 @@ internal shared class BodyLocalDelta {
             if run == nil {
                 return BodyLocalResult("the baseline has no analyzer run")
             }
-            if !GSharpAnalyzerDriver.AreBodyLocal(options.Analyzers, compilation) {
+            if !GSharpAnalyzerDriver.AreBodyLocal(options.Analyzers, compilation, cancellationToken) {
                 return BodyLocalResult("an analyzer is not body-local in scope")
             }
             if run.Diagnostics.Any(IsAnalyzerHostDiagnostic) {

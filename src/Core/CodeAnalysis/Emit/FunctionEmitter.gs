@@ -109,10 +109,16 @@ internal class FunctionEmitter {
         )
             .ToArray()
         planning?.Dispose()
+        let activeOverlay = SymbolMemberOverlayContext.Active
+        let activeEmitTypeParams = EmitTypeParameterContext.Active
         using let instructions = CompilationMeasurements.BeginPhase("emit.method-bodies.instructions")
         budget.Run(
             work.Length,
-            (index int32) -> work[index].Emit(),
+            (index int32) -> {
+                using let overlayScope = SymbolMemberOverlayContext.Enter(activeOverlay)
+                using let emitTypeParamsScope = EmitTypeParameterContext.Enter(activeEmitTypeParams)
+                work[index].Emit()
+            },
             workspaceBytes: Math.Max(100663296, largestBody * 128)
         )
         CompilationMeasurements.Count("emit.method-bodies.observed-workers", budget.LastObservedWorkers)
