@@ -183,6 +183,10 @@ partial class SemanticModel {
         }
         cancellationToken.ThrowIfCancellationRequested()
         using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeSymbolForCaller(GetDeclaredSymbolCore(node, cancellationToken))
+    }
+
+    private func GetDeclaredSymbolCore(node SyntaxNode, cancellationToken CancellationToken) Symbol? {
         index.Get(cancellationToken)
         if index.Value.DeclaredBySyntax.TryGetValue(node, out var symbol) {
             return symbol
@@ -251,12 +255,17 @@ partial class SemanticModel {
         }
         cancellationToken.ThrowIfCancellationRequested()
         using let overlayScope = compilation.EnterSymbolOverlay()
+        let info = GetSymbolInfoCore(node, cancellationToken)
+        return SymbolInfo(compilation.MaterializeSymbolForCaller(info.Symbol))
+    }
+
+    private func GetSymbolInfoCore(node SyntaxNode, cancellationToken CancellationToken) SymbolInfo {
         index.Get(cancellationToken)
         if node is SyntaxToken{Kind: SyntaxKind.IdentifierToken} token {
             return SymbolInfo(GetTokenSymbol(token))
         }
         if node is TypeAliasDeclarationSyntax aliasDeclaration {
-            return SymbolInfo(GetDeclaredSymbol(aliasDeclaration, cancellationToken))
+            return SymbolInfo(GetDeclaredSymbolCore(aliasDeclaration, cancellationToken))
         }
         var target SyntaxNode = node
         while target is ParenthesizedExpressionSyntax parenthesized {
@@ -436,6 +445,11 @@ partial class SemanticModel {
             return TypeInfo.None
         }
         using let overlayScope = compilation.EnterSymbolOverlay()
+        let info = GetTypeInfoCore(node, cancellationToken)
+        return TypeInfo(compilation.MaterializeTypeForCaller(info.Type))
+    }
+
+    private func GetTypeInfoCore(node SyntaxNode, cancellationToken CancellationToken) TypeInfo {
         if GetBoundNode(node, cancellationToken) is BoundExpression expression {
             return TypeInfo((CapturedIndexArgument(expression, expectedBlockSyntax: node) ?? expression).Type)
         }
@@ -453,7 +467,7 @@ partial class SemanticModel {
             }
         }
         if InnerAccessorTerminal(node) is {} terminal {
-            return GetTypeInfo(terminal, cancellationToken)
+            return GetTypeInfoCore(terminal, cancellationToken)
         }
         return TypeInfo.None
     }

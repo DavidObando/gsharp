@@ -222,6 +222,7 @@ class FunctionSymbol : Symbol {
     /// Gets the parameters of the function.
     prop Parameters ImmutableArray[ParameterSymbol] {
         get;
+        private set;
     }
 
     /// Gets the hidden leading `Context` parameter a suspending function
@@ -267,6 +268,8 @@ class FunctionSymbol : Symbol {
     }
 
     private var _declaration FunctionDeclarationSyntax?
+
+    internal prop RawDeclaration FunctionDeclarationSyntax? -> _declaration
 
     /// Gets the declaration of the function.
     prop Declaration FunctionDeclarationSyntax? {
@@ -527,7 +530,39 @@ class FunctionSymbol : Symbol {
     /// (cref:object) to avoid a project-layer cycle (state-machine
     /// types live under `Lowering.Async`); callers cast to
     /// `SynthesizedStateMachineType`.
-    prop StateMachineType object?
+    private var _stateMachineType object?
+
+    /// Gets or sets the synthesized async/iterator state-machine type for this function.
+    prop StateMachineType object? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let overlaid = overlay.TryGetStateMachineType(this)
+                if overlaid.HasValue {
+                    return overlaid.Value
+                }
+            }
+            return _stateMachineType
+        }
+        set {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                overlay.SetStateMachineType(this, value)
+                return
+            }
+            _stateMachineType = value
+        }
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) FunctionSymbol {
+        let clone = cast[FunctionSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Parameters = overlay.MaterializeParameterArray(Parameters)
+        let sm = overlay.TryGetStateMachineType(this)
+        if sm.HasValue {
+            clone._stateMachineType = sm.Value
+        }
+        return clone
+    }
 
     /// Gets or sets the by-reference passing mode of this function's return value
     /// (issue #490 / ADR-0060 follow-up). Defaults to (cref:Binding.RefKind.None).

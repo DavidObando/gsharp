@@ -177,10 +177,25 @@ class PropertySymbol : Symbol {
 
     private var _declaration PropertyDeclarationSyntax?
 
+    internal prop RawDeclaration PropertyDeclarationSyntax? -> _declaration
+
     /// Gets the declaring syntax node, or `null` for synthesized properties.
     prop Declaration PropertyDeclarationSyntax? {
         get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
         private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) PropertySymbol {
+        let clone = cast[PropertySymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone._parameters = overlay.MaterializeParameterArray(_parameters)
+        let accessors = overlay.TryGetPropertyAccessors(this)
+        if accessors.HasValue {
+            clone._getterBodySyntax = accessors.Getter
+            clone._setterBodySyntax = accessors.Setter
+        }
+        return clone
     }
 
     /// Gets the declaring syntax — the property's IDENTIFIER, matching what
@@ -314,11 +329,13 @@ class PropertySymbol : Symbol {
         init;
     }
 
+    private var _parameters ImmutableArray[ParameterSymbol] = ImmutableArray[ParameterSymbol].Empty
+
     /// Gets the index parameters of an indexer member (ADR-0118). Empty for an
     /// ordinary property.
     prop Parameters ImmutableArray[ParameterSymbol] {
-        get;
-        init;
+        get -> _parameters
+        init -> _parameters = value
     }
 
     /// Gets or sets the by-reference mode of this property's (or indexer's)

@@ -55,7 +55,15 @@ abstract class VariableSymbol : Symbol {
     /// has no source-level declaration. Consumed by the Portable PDB emitter
     /// to anchor `LocalVariable` rows and (for hoisted async/iterator
     /// state-machine locals) the hoisted-local-scope `CustomDebugInformation`.
+    internal prop RawDeclaringSyntax SyntaxNode? -> declaringSyntax
+
     prop DeclaringSyntax SyntaxNode? -> SymbolMemberOverlayContext.ResolveSyntax(declaringSyntax)
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) VariableSymbol {
+        let clone = cast[VariableSymbol](MemberwiseClone())
+        clone.declaringSyntax = overlay.ResolveSyntax(declaringSyntax)
+        return clone
+    }
 
     /// Re-points this variable symbol at the corresponding declaration syntax in a re-parsed tree (#5904).
     /// @param declaringSyntax The declaration syntax in the re-parsed tree.

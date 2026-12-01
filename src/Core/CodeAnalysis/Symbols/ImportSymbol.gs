@@ -31,10 +31,18 @@ class TypeAliasSymbol : Symbol {
 
     private var _declaration TypeAliasDeclarationSyntax?
 
+    internal prop RawDeclaration TypeAliasDeclarationSyntax? -> _declaration
+
     /// Gets the declaration of the type alias, or `null` for synthesized aliases.
     prop Declaration TypeAliasDeclarationSyntax? {
         get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
         private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) TypeAliasSymbol {
+        let clone = cast[TypeAliasSymbol](MemberwiseClone())
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        return clone
     }
 
     /// Gets or sets the declaring package name.
@@ -122,10 +130,18 @@ class ImportSymbol : Symbol {
 
     private var _declaration ImportSyntax?
 
+    internal prop RawDeclaration ImportSyntax? -> _declaration
+
     /// Gets the declaration of the import, or `null` for compiler-synthesized imports.
     prop Declaration ImportSyntax? {
         get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
         private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) ImportSymbol {
+        let clone = cast[ImportSymbol](MemberwiseClone())
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        return clone
     }
 
     /// Re-points this reused import at the matching declaration in the edited tree, preserving per-file visibility.

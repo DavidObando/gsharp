@@ -82,10 +82,25 @@ class EventSymbol : Symbol {
 
     private var _declaration EventDeclarationSyntax?
 
+    internal prop RawDeclaration EventDeclarationSyntax? -> _declaration
+
     /// Gets the declaring syntax node, or `null` for synthesized events.
     prop Declaration EventDeclarationSyntax? {
         get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
         private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) EventSymbol {
+        let clone = cast[EventSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        let accessors = overlay.TryGetEventAccessors(this)
+        if accessors.HasValue {
+            clone._addBodySyntax = accessors.Add
+            clone._removeBodySyntax = accessors.Remove
+            clone._raiseBodySyntax = accessors.Raise
+        }
+        return clone
     }
 
     /// Gets or sets the synthesized backing delegate field (null for explicit accessors).

@@ -61,7 +61,7 @@ partial class SemanticModel {
             referenced.Name != anchor.Text {
             return TypeInfo.None
         }
-        return TypeInfo(node.Type)
+        return TypeInfo(compilation.MaterializeTypeForCaller(node.Type))
     }
 
     /// Returns the read or call that [`token`](paramref) names, with the

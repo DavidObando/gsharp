@@ -302,6 +302,56 @@ partial class DeclarationBinder {
                         methodSyntax.Body is {} methodBody &&
                         IteratorDetection.ContainsActiveYield(methodBody, $scope.ConditionalCompilation)
                 )
+                if structSymbol.IsData {
+                    if !isStatic &&
+                        methodName == "ToString" &&
+                        !IsCompatibleDataToStringOverride(
+                        methodSyntax.Parameters.Count,
+                        returnType,
+                        methodReturnRefKind,
+                        methodIsAsync,
+                        methodSyntax.IsUnsafe,
+                        methodTypeParameters,
+                        methodAccessibility
+                    ) {
+                        Diagnostics.ReportIncompatibleDataToStringOverride(
+                            methodSyntax.Identifier.Location,
+                            structSymbol.Name,
+                            structSymbol.IsClass
+                        )
+                        return nil
+                    }
+                    if DataPrintMembersModel.IsSlotCandidate(
+                        methodName,
+                        methodSyntax.HasExplicitInterfaceClause,
+                        methodParameters
+                    ) &&
+                        (
+                        isStatic ||
+                            !IsCompatibleDataPrintMembers(
+                            structSymbol,
+                            returnType,
+                            methodReturnRefKind,
+                            methodIsAsync,
+                            methodSyntax.IsSuspend,
+                            methodSyntax.IsOverride,
+                            methodTypeParameters,
+                            methodAccessibility
+                        )
+                    ) {
+                        Diagnostics.ReportIncompatibleDataPrintMembers(
+                            methodSyntax.Identifier.Location,
+                            structSymbol.Name,
+                            structSymbol.IsClass,
+                            if DataPrintMembersModel.GetRequiredAccessibility(structSymbol) == Accessibility.Private {
+                                "private"
+                            } else {
+                                "protected"
+                            }
+                        )
+                        return nil
+                    }
+                }
                 if !isStatic && structSymbol.BaseClass != nil && !methodSyntax.IsOverride {
                     let baseOverloads = structSymbol.BaseClass!!.GetMethodsIncludingInherited(methodName)
                     let baseTypeArgSubst = BuildBaseTypeArgumentSubstitution(structSymbol)

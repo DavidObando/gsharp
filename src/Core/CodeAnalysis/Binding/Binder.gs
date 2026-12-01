@@ -9254,25 +9254,11 @@ partial class Binder {
             try {
                 let bodyOptions = parentScope.GetBindingServices().BodyBindingOptions
                 let isDirty = bodyOptions.IsDirty(bodySyntax.SyntaxTree, member)
-                // Direct read-only reuse from an immutable base BoundProgram avoids SHA-256 hashing (#6269).
-                if !isDirty &&
-                    bodyOptions.BaseProgram is {} baseProgram &&
-                    baseProgram.BodyDiagnostics is {} baseBodyDiags &&
-                    baseProgram.Functions.TryGetValue(member, out var baseBody) && baseBodyDiags.TryGetValue(
-                    member,
-                    out var baseDiags
-                ) &&
-                    !baseDiags.IsDefault {
-                    RecordBodyDiagnostics(parentScope, member, baseDiags)
-                    AppendBodyDiagnostics(diagnostics, baseDiags, member)
-                    bodyOptions.ReuseCounter?.IncrementReused()
-                    CompilationMeasurements.Count("bodies.cache-hits")
-                    return baseBody
-                }
+                let baseProgram = bodyOptions.BaseProgram
                 let cache = bodyOptions.Cache
-                // Without a body cache there is nothing to reuse or store, so the
+                // Without a base program or body cache there is nothing to reuse or store, so the
                 // syntax walk that decides cacheability is skipped (the `gsc` path).
-                if cache == nil {
+                if baseProgram == nil && cache == nil {
                     let uncachedResult = BindAndLowerMemberBody(
                         parentScope,
                         member,
@@ -9287,8 +9273,26 @@ partial class Binder {
                     bodyOptions.ReuseCounter?.IncrementRebound()
                     return uncachedResult.Body
                 }
+                // #6269: bodies with `adapt[I](...)` or rich anonymous objects register synthesized
+                // types and bodies on the pass scope, so they must bind again.
                 let cacheable = !ContainsSyntheticBodySideEffects(bodySyntax)
-                if !isDirty && cacheable && cache.TryReuse(
+                // Direct read-only reuse from an immutable base BoundProgram avoids SHA-256 hashing (#6269).
+                if !isDirty &&
+                    cacheable &&
+                    baseProgram != nil &&
+                    baseProgram.BodyDiagnostics is {} baseBodyDiags &&
+                    baseProgram.Functions.TryGetValue(member, out var baseBody) && baseBodyDiags.TryGetValue(
+                    member,
+                    out var baseDiags
+                ) &&
+                    !baseDiags.IsDefault {
+                    RecordBodyDiagnostics(parentScope, member, baseDiags)
+                    AppendBodyDiagnostics(diagnostics, baseDiags, member)
+                    bodyOptions.ReuseCounter?.IncrementReused()
+                    CompilationMeasurements.Count("bodies.cache-hits")
+                    return baseBody
+                }
+                if !isDirty && cacheable && cache != nil && cache.TryReuse(
                     member,
                     bodySyntax,
                     out var reusedBody,
@@ -9318,7 +9322,7 @@ partial class Binder {
                 RecordBodyDiagnostics(parentScope, member, result.Diagnostics)
                 AppendBodyDiagnostics(diagnostics, result.Diagnostics, member)
                 bodyOptions.ReuseCounter?.IncrementRebound()
-                if cacheable && !bodyOptions.IsFork {
+                if cacheable && cache != nil && !bodyOptions.IsFork {
                     cache.Store(member, bodySyntax, result.Body, result.Diagnostics, recordedFailedCalls)
                 }
                 return result.Body
@@ -9515,7 +9519,7 @@ partial class Binder {
                 if !boundBodies.ContainsKey(function) && seen.Add(function) && function.Declaration?.Body is {} body {
                     if !bodyOptions.IsDirty(body.SyntaxTree, function) &&
                         bodyOptions.BaseProgram is {} baseProgram &&
-                        baseProgram.Functions.ContainsKey(function) {
+                        baseProgram.Functions.ContainsKey(function) && !ContainsSyntheticBodySideEffects(body) {
                         return
                     }
                     jobs.Add((function, owner))

@@ -30,15 +30,25 @@ class ConstructorSymbol {
     /// Gets the underlying function symbol (receiver = the owning class) keyed in `BoundProgram.Functions`.
     prop Function FunctionSymbol {
         get;
+        private set;
     }
 
     private var _declaration ConstructorDeclarationSyntax?
+
+    internal prop RawDeclaration ConstructorDeclarationSyntax? -> _declaration
 
     /// Gets the declaring syntax node, or `null` when this is a compiler-synthesized constructor (ADR-0065
     /// §5).
     prop Declaration ConstructorDeclarationSyntax? {
         get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
         private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) ConstructorSymbol {
+        let clone = cast[ConstructorSymbol](MemberwiseClone())
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Function = overlay.MaterializeSymbol_Locked(Function) as FunctionSymbol ?? Function
+        return clone
     }
 
     /// Gets the constructor parameters (excluding the implicit `this`).

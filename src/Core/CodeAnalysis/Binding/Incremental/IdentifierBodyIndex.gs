@@ -36,19 +36,13 @@ internal class IdentifierBodyIndex {
         ImmutableArray[FunctionSymbol].Empty
     }
 
-    /// Returns true when any declaration-phase expression outside [`editedTrees`](paramref)
+    /// Returns true when any declaration-phase expression in the compilation (including edited trees)
     /// contains an identifier token with [`name`](paramref).
-    internal func IsUsedInDeclarationExpressionOutsideTrees(name string, editedTrees HashSet[SyntaxTree]) bool {
-        if !declarationTreesByIdentifier.TryGetValue(name, out var trees) {
-            return false
-        }
-        for var i = 0; i < trees.Length; i++ {
-            if !editedTrees.Contains(trees[i]) {
-                return true
-            }
-        }
-        return false
-    }
+    internal func IsUsedInAnyDeclarationExpression(name string) bool -> declarationTreesByIdentifier.TryGetValue(
+        name,
+        out var trees
+    ) &&
+        !trees.IsDefaultOrEmpty
 
     shared {
         /// Builds an immutable identifier index across all body-bearing members and declaration expressions.

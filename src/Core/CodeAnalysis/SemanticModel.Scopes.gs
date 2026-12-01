@@ -46,6 +46,10 @@ partial class SemanticModel {
             return nil
         }
         using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeSymbolForCaller(GetEnclosingSymbolCore(position, cancellationToken))
+    }
+
+    private func GetEnclosingSymbolCore(position int32, cancellationToken CancellationToken) Symbol? {
         index.Get(cancellationToken)
         return EnclosingSymbolOf(FindInnermostNode(position), cancellationToken)
     }
@@ -114,6 +118,12 @@ partial class SemanticModel {
             return ImmutableArray[Symbol].Empty
         }
         using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeSymbolsForCaller(LookupSymbolsCore(position, name, cancellationToken))
+    }
+
+    private func LookupSymbolsCore(position int32, name string?, cancellationToken CancellationToken) ImmutableArray[
+        Symbol
+    ] {
         index.Get(cancellationToken)
         let result = ImmutableArray.CreateBuilder[Symbol]()
         let seen = HashSet[string](StringComparer.Ordinal)
@@ -685,7 +695,7 @@ partial class SemanticModel {
         declaration StructDeclarationSyntax,
         cancellationToken CancellationToken = default(CancellationToken)
     ) StructSymbol? {
-        if GetDeclaredSymbol(declaration, cancellationToken) is StructSymbol declared {
+        if GetDeclaredSymbolCore(declaration, cancellationToken) is StructSymbol declared {
             return declared
         }
         return if index.Value.TypesByIdentifier.TryGetValue(declaration.Identifier, out var byIdentifier) {
@@ -697,14 +707,14 @@ partial class SemanticModel {
 
     private func DeclarationSymbolOf(node SyntaxNode, cancellationToken CancellationToken) Symbol? {
         if node is FunctionDeclarationSyntax or InterfaceDeclarationSyntax {
-            return GetDeclaredSymbol(node, cancellationToken)
+            return GetDeclaredSymbolCore(node, cancellationToken)
         }
         if node is StructDeclarationSyntax structDeclaration {
             return StructSymbolOf(structDeclaration, cancellationToken)
         }
         // A property is declared at its identifier, not at its declaration node.
         if node is PropertyDeclarationSyntax propertyDeclaration {
-            return GetDeclaredSymbol(propertyDeclaration.Identifier, cancellationToken)
+            return GetDeclaredSymbolCore(propertyDeclaration.Identifier, cancellationToken)
         }
         if node is ConstructorDeclarationSyntax constructor {
             if constructor.FirstAncestorOrSelf[StructDeclarationSyntax]() is {} owner &&
@@ -727,7 +737,7 @@ partial class SemanticModel {
         }
         if node is PropertyAccessorSyntax accessor {
             if accessor.FirstAncestorOrSelf[PropertyDeclarationSyntax]() is {} declaration &&
-                GetDeclaredSymbol(declaration.Identifier, cancellationToken) is PropertySymbol property {
+                GetDeclaredSymbolCore(declaration.Identifier, cancellationToken) is PropertySymbol property {
                 let accessorFunction FunctionSymbol? = if accessor.IsGetter {
                     property.GetterSymbol
                 } else {
@@ -737,8 +747,8 @@ partial class SemanticModel {
             }
             return nil
         }
-        if node is VariableDeclarationSyntax variable && GetDeclaredSymbol(variable.Identifier, cancellationToken) is
-        GlobalVariableSymbol global {
+        if node is VariableDeclarationSyntax variable &&
+            GetDeclaredSymbolCore(variable.Identifier, cancellationToken) is GlobalVariableSymbol global {
             return global
         }
         return nil

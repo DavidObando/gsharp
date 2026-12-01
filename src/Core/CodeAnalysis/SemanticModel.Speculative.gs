@@ -46,17 +46,17 @@ partial class SemanticModel {
         // reachable through the parent scope.
         var function FunctionSymbol? = nil
         var inConstructorInitializer = false
-        let locals = List[VariableSymbol](LookupSymbols(position, nil, cancellationToken).OfType[VariableSymbol]())
+        using let overlayScope = compilation.EnterSymbolOverlay()
+        let locals = List[VariableSymbol](LookupSymbolsCore(position, nil, cancellationToken).OfType[VariableSymbol]())
         let localFunctionScopes = ScopedLocalFunctionScopes(position)
         let localTypeParameters = EnclosingLocalFunctionTypeParameters(position)
-        if GetEnclosingSymbol(position, cancellationToken) is FunctionSymbol enclosing {
+        if GetEnclosingSymbolCore(position, cancellationToken) is FunctionSymbol enclosing {
             function = enclosing
             // The scope query leaves `this` out where the receiver does not exist yet, as in the
             // arguments of a constructor's `: base(...)`. The binder then applies the restrictions of
             // that context: instance access is rejected, the static members stay reachable.
             inConstructorInitializer = enclosing.ThisParameter != nil && !locals.Contains(enclosing.ThisParameter)
         }
-        using let overlayScope = compilation.EnterSymbolOverlay()
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let globalScope = compilation.GlobalScope
         let type = Binder.BindSpeculativeExpressionType(
@@ -71,7 +71,7 @@ partial class SemanticModel {
             localTypeParameters,
             compilation.ConditionalCompilation.SymbolsAt(syntaxTree, position)
         )
-        return TypeInfo(type)
+        return TypeInfo(compilation.MaterializeTypeForCaller(type))
     }
 
     /// Binds [`statement`](paramref) as if its text stood at [`position`](paramref) of this model's text,

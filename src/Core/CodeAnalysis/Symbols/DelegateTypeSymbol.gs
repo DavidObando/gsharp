@@ -111,6 +111,8 @@ class DelegateTypeSymbol : TypeSymbol {
         }
     }
 
+    internal prop RawDeclaration DelegateDeclarationSyntax? -> declarationSyntax
+
     /// Gets the declaring syntax node. A constructed delegate reads its definition's node, so a
     /// re-point of the definition (issue #5324) reaches every cached construction.
     prop Declaration DelegateDeclarationSyntax? -> if Definition is {} definition && !object.ReferenceEquals(
@@ -120,6 +122,19 @@ class DelegateTypeSymbol : TypeSymbol {
         definition.Declaration
     } else {
         SymbolMemberOverlayContext.ResolveSyntax(declarationSyntax)
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) DelegateTypeSymbol {
+        let clone = cast[DelegateTypeSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        if Definition == nil || object.ReferenceEquals(Definition, this) {
+            clone.Definition = clone
+            clone.declarationSyntax = overlay.ResolveSyntax(declarationSyntax)
+            clone.parameters = overlay.MaterializeParameterArray(parameters)
+        } else if Definition is {} def {
+            clone.Definition = overlay.MaterializeSymbol_Locked(def) as DelegateTypeSymbol ?? def
+        }
+        return clone
     }
 
     /// Re-points this reused delegate at the matching declaration in the edited tree (issue #5324).

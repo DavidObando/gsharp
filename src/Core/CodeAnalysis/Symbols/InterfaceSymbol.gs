@@ -127,10 +127,13 @@ class InterfaceSymbol : TypeSymbol {
     }
 
     private var _declaration InterfaceDeclarationSyntax
+    private var isForkView bool
+
+    internal prop RawDeclaration InterfaceDeclarationSyntax -> _declaration
 
     /// Gets the declaring syntax node.
     prop Declaration InterfaceDeclarationSyntax {
-        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
+        get -> if !isForkView && Definition != nil && !object.ReferenceEquals(Definition, this) {
             Definition.Declaration
         } else {
             SymbolMemberOverlayContext.ResolveSyntax(_declaration)!!
@@ -296,6 +299,12 @@ class InterfaceSymbol : TypeSymbol {
 
     prop StaticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let overlaid = overlay.TryGetInterfaceStaticFieldInitializers(this)
+                if overlaid.HasValue {
+                    return overlaid.Initializers
+                }
+            }
             return _staticFieldInitializers
         }
         private set {
@@ -559,7 +568,31 @@ class InterfaceSymbol : TypeSymbol {
     /// #1030).
     /// @param initializers The bound initializer expressions keyed by field.
     func SetStaticFieldInitializers(initializers ImmutableDictionary[FieldSymbol, BoundExpression]) {
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetInterfaceStaticFieldInitializers(this, initializers)
+            return
+        }
         StaticFieldInitializers = initializers
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) InterfaceSymbol {
+        let clone = cast[InterfaceSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.isForkView = true
+        let target = Definition ?? this
+        clone._declaration = overlay.ResolveSyntax(target._declaration)!!
+        if Definition == nil || object.ReferenceEquals(Definition, this) {
+            clone.methods = overlay.MaterializeFunctionArray(methods)
+            clone.staticMethods = overlay.MaterializeFunctionArray(staticMethods)
+            clone.privateMethods = overlay.MaterializeFunctionArray(privateMethods)
+            clone.staticPrivateMethods = overlay.MaterializeFunctionArray(staticPrivateMethods)
+        }
+        let staticInits = overlay.TryGetInterfaceStaticFieldInitializers(this)
+        if staticInits.HasValue {
+            clone._staticFieldInitializers = staticInits.Initializers
+        }
+        clone.resolvedMembers = nil
+        return clone
     }
 
     /// Looks up an interface static field (storage or const) by name (issue

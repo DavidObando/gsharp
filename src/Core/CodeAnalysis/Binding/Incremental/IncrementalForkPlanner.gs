@@ -238,8 +238,8 @@ internal shared class IncrementalForkPlanner {
                     changedTreeCount
                 )
             }
-            let oldBodies = MergeOuterSpans(IncrementalGlobalScopeReuse.CollectBodySpans(oldTree))
-            let newBodies = MergeOuterSpans(IncrementalGlobalScopeReuse.CollectBodySpans(newTree))
+            let oldBodies = CollectOuterBodySpansInNode(oldTree.Root)
+            let newBodies = CollectOuterBodySpansInNode(newTree.Root)
             let oldSkeleton = IncrementalGlobalScopeReuse.BuildSkeleton(oldTree.Text, oldBodies)
             let newSkeleton = IncrementalGlobalScopeReuse.BuildSkeleton(newTree.Text, newBodies)
             let isBodyOnly = oldBodies.Count == newBodies.Count && string.Equals(
@@ -468,16 +468,27 @@ internal shared class IncrementalForkPlanner {
             }
         }
 
-        // Check if any non-private changed name is used in declaration expressions of untouched trees.
+        // Check if any changed member (private or non-private) is referenced by a declaration-phase
+        // expression (field/const initializer, parameter default, base constructor argument, or static
+        // initializer), including in edited trees and sibling partial parts (#6270).
+        for kv in changedPrivateByStruct {
+            if HasDeclarationExpressionReferenceInTypeOrNested(baseScope, kv.Key, kv.Value) {
+                return Miss(
+                    IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+                    "A changed private member on '${kv.Key.Name}' is referenced by a declaration initializer.",
+                    treePairs.Count
+                )
+            }
+        }
         var identifierIndex IdentifierBodyIndex? = nil
         if changedNonPrivateNames.Count > 0 {
             let builtIndex = baseCompilation.GetOrBuildIdentifierBodyIndex(baseScope)
             identifierIndex = builtIndex
             for name in changedNonPrivateNames {
-                if builtIndex.IsUsedInDeclarationExpressionOutsideTrees(name, oldTreeSet) {
+                if builtIndex.IsUsedInAnyDeclarationExpression(name) {
                     return Miss(
                         IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
-                        "Changed member '${name}' is referenced by a declaration initializer outside the edited trees.",
+                        "Changed member '${name}' is referenced by a declaration initializer.",
                         treePairs.Count
                     )
                 }
@@ -1621,6 +1632,96 @@ internal shared class IncrementalForkPlanner {
             emitEditTree(edit)
         }
         return ordered.ToImmutable()
+    }
+
+    private func HasDeclarationExpressionReferenceInTypeOrNested(
+        baseScope BoundGlobalScope,
+        owner StructSymbol,
+        names HashSet[string]
+    ) bool {
+        if names.Count == 0 {
+            return false
+        }
+        let relevantTypes = List[StructSymbol]()
+        relevantTypes.Add(owner)
+        for candidate in baseScope.Structs {
+            if IsNestedInside(candidate, owner) {
+                relevantTypes.Add(candidate)
+            }
+        }
+        for structSym in relevantTypes {
+            for field in structSym.Fields.Concat(structSym.StaticFields).Concat(structSym.ConstFields) {
+                if field.Declaration is FieldDeclarationSyntax fieldDecl && IdentifierBodyIndex.ContainsAnyIdentifier(
+                    fieldDecl.Initializer,
+                    names
+                ) {
+                    return true
+                }
+            }
+            if !structSym.Methods.IsDefaultOrEmpty {
+                for method in structSym.Methods {
+                    if method.Declaration is {} decl && HasParameterDefaultMatching(decl.Parameters, names) {
+                        return true
+                    }
+                }
+            }
+            if !structSym.StaticMethods.IsDefaultOrEmpty {
+                for method in structSym.StaticMethods {
+                    if !method.IsExtension &&
+                        method.Declaration is {} decl &&
+                        HasParameterDefaultMatching(decl.Parameters, names) {
+                        return true
+                    }
+                }
+            }
+            if !structSym.ExplicitConstructors.IsDefaultOrEmpty {
+                for ctor in structSym.ExplicitConstructors {
+                    if ctor.Declaration is {} decl {
+                        if HasParameterDefaultMatching(decl.Parameters, names) {
+                            return true
+                        }
+                        if decl.BaseArguments.Count > 0 {
+                            for arg in decl.BaseArguments {
+                                if IdentifierBodyIndex.ContainsAnyIdentifier(arg, names) {
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for prop in EnumerateStructProperties(structSym) {
+                if prop.Declaration is {} propDecl && HasParameterDefaultMatching(propDecl.Parameters, names) {
+                    return true
+                }
+            }
+            if structSym.Declaration is {} structDecl {
+                if structDecl.PrimaryConstructorParameters is {} primaryParams &&
+                    HasParameterDefaultMatching(primaryParams, names) {
+                    return true
+                }
+                if structDecl.SharedBlock is {} sharedBlock {
+                    for initBlock in sharedBlock.InitBlocks {
+                        if IdentifierBodyIndex.ContainsAnyIdentifier(initBlock.Body, names) {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private func HasParameterDefaultMatching(
+        parameters SeparatedSyntaxList[ParameterSyntax],
+        names HashSet[string]
+    ) bool {
+        for param in parameters {
+            if param.DefaultValue != nil && IdentifierBodyIndex.ContainsAnyIdentifier(param.DefaultValue, names) {
+                return true
+            }
+        }
+        return false
     }
 
     private func CollectPrivateDependentBodies(
@@ -2942,6 +3043,9 @@ internal shared class IncrementalForkPlanner {
                 }
                 case eventAccessor is EventAccessorSyntax when eventAccessor.Body != nil {
                     raw.Add(eventAccessor.Body.Span)
+                }
+                case staticInit is StaticInitializerBlockSyntax when staticInit.Body != nil {
+                    raw.Add(staticInit.Body.Span)
                 }
             }
         }

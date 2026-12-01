@@ -78,6 +78,9 @@ open class Compilation : IDisposable {
     private var forkBaseCompilation Compilation?
     private var forkBaseProgram BoundProgram?
     private var isForkCompilation bool
+    // Set when a non-retiring fork shares this compilation's symbol graph; prevents later
+    // ReplaceSyntaxTree calls from mutating shared symbols in place (#6269).
+    private var sharedWithForks bool
     private var dirtyBodyMembers ImmutableHashSet[FunctionSymbol]?
     private var identifierBodyIndex IdentifierBodyIndex?
 
@@ -529,6 +532,50 @@ open class Compilation : IDisposable {
     internal func EnterSymbolOverlay() SymbolMemberOverlayContext.Scope -> SymbolMemberOverlayContext.Enter(
         Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
     )
+
+    /// Returns a compilation-bound symbol view for public queries so returned symbols keep the fork's
+    /// overlaid declaration and member lists after the query exits (#6269, #6270).
+    internal func MaterializeSymbolForCaller(symbol Symbol?) Symbol? {
+        if symbol == nil {
+            return nil
+        }
+        let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+        return if overlay != nil {
+            overlay.MaterializeSymbol(symbol)
+        } else {
+            symbol
+        }
+    }
+
+    internal func MaterializeTypeForCaller(type TypeSymbol?) TypeSymbol? {
+        if type == nil {
+            return nil
+        }
+        let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+        return if overlay != nil {
+            overlay.MaterializeType(type)
+        } else {
+            type
+        }
+    }
+
+    internal func MaterializeSymbolsForCaller(symbols ImmutableArray[Symbol]) ImmutableArray[Symbol] {
+        let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+        return if overlay != nil {
+            overlay.MaterializeSymbols(symbols)
+        } else {
+            symbols
+        }
+    }
+
+    internal func UnwrapTypeForLookup(type TypeSymbol) TypeSymbol {
+        let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+        return if overlay != nil {
+            overlay.UnwrapType(type)
+        } else {
+            type
+        }
+    }
 
     /// Lazily builds and caches the immutable identifier-to-body index used by member-level reuse (#6270).
     internal func GetOrBuildIdentifierBodyIndex(declarations BoundGlobalScope) IdentifierBodyIndex {
@@ -1022,7 +1069,7 @@ open class Compilation : IDisposable {
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     declarations = BuildGlobalScope_Locked()
                 }
-                if !isForkCompilation && IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
+                if !isForkCompilation && !sharedWithForks && IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
                     declarations,
                     oldTree,
                     newTree
@@ -1057,6 +1104,7 @@ open class Compilation : IDisposable {
                         dependentBodyCount: 0
                     )
                 } else if !isForkCompilation {
+                    sharedWithForks = true
                     declarationsForFork = declarations
                     shouldTryForkReuse = true
                 } else {
@@ -1174,13 +1222,47 @@ open class Compilation : IDisposable {
             )
             return successor
         }
-        var declarations BoundGlobalScope? = PublishedGlobalScope
-        if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
-            try {
-                declarations = GetGlobalScope(default(CancellationToken))
-            } catch (_ OperationCanceledException) {
-                declarations = nil
+        // Take the build gate so marking `sharedWithForks` is serialized against any concurrent
+        // `ReplaceSyntaxTree` repoint on this base compilation (#6269).
+        var declarations BoundGlobalScope? = nil
+        var baseRetired = false
+        buildGate.Wait()
+        try {
+            if retired {
+                baseRetired = true
+            } else {
+                declarations = globalScope ??
+                    (
+                    if ReusedGlobalScope is {} pendingScope && !pendingScope.HasNativeProtocols {
+                        pendingScope
+                    } else {
+                        default(BoundGlobalScope?)
+                    }
+                )
+                if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
+                    try {
+                        declarations = BuildGlobalScope_Locked()
+                    } catch (_ OperationCanceledException) {
+                        declarations = nil
+                    }
+                }
+                if declarations != nil {
+                    sharedWithForks = true
+                }
             }
+        } finally {
+            buildGate.Release()
+        }
+        if baseRetired {
+            successor.incrementalReuse = IncrementalReuseReport(
+                IncrementalReuseKind.FullRebind,
+                IncrementalReuseMissReason.BaseRetired,
+                "A prior replacement retired the base compilation.",
+                changedTreeCount: oldTrees.Length,
+                changedMemberCount: 0,
+                dependentBodyCount: 0
+            )
+            return successor
         }
         if declarations == nil {
             successor.incrementalReuse = IncrementalReuseReport(
@@ -1320,22 +1402,22 @@ open class Compilation : IDisposable {
         let declarations = GetGlobalScope(cancellationToken)
         for candidate in declarations.Structs {
             if MetadataNameMatches(candidate, fullyQualifiedMetadataName) {
-                return candidate
+                return MaterializeTypeForCaller(candidate)
             }
         }
         for candidate in declarations.Enums {
             if MetadataNameMatches(candidate, fullyQualifiedMetadataName) {
-                return candidate
+                return MaterializeTypeForCaller(candidate)
             }
         }
         for candidate in declarations.Interfaces {
             if MetadataNameMatches(candidate, fullyQualifiedMetadataName) {
-                return candidate
+                return MaterializeTypeForCaller(candidate)
             }
         }
         for candidate in declarations.Delegates {
             if MetadataNameMatches(candidate, fullyQualifiedMetadataName) {
-                return candidate
+                return MaterializeTypeForCaller(candidate)
             }
         }
         return nil

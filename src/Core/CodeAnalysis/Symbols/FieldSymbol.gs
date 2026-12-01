@@ -65,11 +65,19 @@ class FieldSymbol : Symbol {
 
     private var _declaration SyntaxNode?
 
+    internal prop RawDeclaration SyntaxNode? -> _declaration
+
     /// Gets the declaring field or primary-constructor parameter syntax, or `null` for imported and
     /// synthesized fields.
     prop Declaration SyntaxNode? {
         get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
         private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) FieldSymbol {
+        let clone = cast[FieldSymbol](MemberwiseClone())
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        return clone
     }
 
     /// ```xmldoc
