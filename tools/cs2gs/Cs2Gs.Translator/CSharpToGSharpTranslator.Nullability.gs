@@ -8035,6 +8035,21 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                 }
+                // A collection expression of arrays holds its elements and the arrays of each spread.
+                case collection is ICollectionExpressionOperation when collection.Type is IArrayTypeSymbol{
+                    ElementType: IArrayTypeSymbol
+                } {
+                    for elem in collection.Elements {
+                        let held = if elem is ISpreadOperation spread {
+                            spread.Operand
+                        } else {
+                            elem
+                        }
+                        for s in EnumerateEnvelopeOperandSymbols(held, includeTupleElements, onInvocation) {
+                            yield s
+                        }
+                    }
+                }
             }
         }
 
@@ -8641,6 +8656,21 @@ partial class CSharpToGSharpTranslator {
                                 // An element write through an alias also writes every array that the alias can hold.
                                 if arrRoot is IMethodSymbol || arrRoot is IPropertySymbol || arrRoot is ILocalSymbol {
                                     aliasElementWrites.Add((arrRoot, assignment, tree))
+                                }
+                                // Storing an array into an element makes the container hold that array.
+                                if owningModel.GetTypeInfo(assignment.Left).Type is IArrayTypeSymbol &&
+                                    IsArrayOrErasedCarrierSymbol(arrRoot) {
+                                    let containerRoot = arrRoot
+                                    for inserted in EnumerateEnvelopeOperandSymbols(
+                                        GetEnvelopeExpressionOperation(assignment.Right, owningModel),
+                                        onInvocation: (call IInvocationOperation) -> consumerCalls.Add(
+                                            (containerRoot, call)
+                                        )
+                                    ) {
+                                        if IsArrayOrErasedCarrierSymbol(inserted) {
+                                            AddSymbolEdge(aliasSources, containerRoot, inserted)
+                                        }
+                                    }
                                 }
                             }
                         }

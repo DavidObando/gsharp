@@ -7586,6 +7586,72 @@ public sealed class NestedOtherArrayClean : ITaskInt
     }
 }
 `)
+        // Every insertion form makes the container hold the array: element writes, collection
+        // expressions, and spreads.
+        AssertEnvelopeRejected("NestedElementInsertImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedElementInsertImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        var nested = new Task<int>[1][];
+        nested[0] = _items;
+        System.Array.Clear(nested[0], 0, 1);
+        return _items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("NestedCollectionExpressionImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedCollectionExpressionImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        Task<int>[][] nested = [_items];
+        System.Array.Clear(nested[0], 0, 1);
+        return _items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("NestedSpreadImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedSpreadImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        Task<int>[][] outer = [_items];
+        Task<int>[][] nested = [.. outer];
+        System.Array.Clear(nested[0], 0, 1);
+        return _items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedElementInsertOtherClean : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        var other = new[] { Task.FromResult(2) };
+        var nested = new Task<int>[1][];
+        nested[0] = other;
+        System.Array.Clear(nested[0], 0, 1);
+        return _items[0];
+    }
+}
+`)
         // A by-reference call that cannot write keeps the constructor state.
         AssertEnvelopeClean(`
 #nullable disable
