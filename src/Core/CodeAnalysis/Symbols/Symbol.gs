@@ -86,6 +86,15 @@ abstract class Symbol {
         default(TextLocation)
     }
 
+    internal prop RawAnchoredContainingType TypeSymbol? -> Volatile.Read(&anchoredContainingType)
+
+    internal func RemapContainingTypeForForkView(overlay SymbolMemberOverlay) {
+        let anchored = Volatile.Read(&anchoredContainingType)
+        if anchored != nil {
+            anchoredContainingType = overlay.MaterializeType_Locked(anchored) ?? anchored
+        }
+    }
+
     /// Gets the type that declares this member, or `null` for
     /// top-level symbols — the Roslyn `ContainingType` analogue
     /// (ADR-0169). Anchored fill-once when symbols surface through the

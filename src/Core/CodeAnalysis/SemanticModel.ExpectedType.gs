@@ -38,6 +38,11 @@ partial class SemanticModel {
         if !compilation.ConditionalCompilation.IsActiveAt(syntaxTree, position) {
             return nil
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeTypeForCaller(GetExpectedTypeCore(position, cancellationToken))
+    }
+
+    private func GetExpectedTypeCore(position int32, cancellationToken CancellationToken) TypeSymbol? {
         let path = List[SyntaxNode]()
         var node SyntaxNode = syntaxTree.Root
         while true {

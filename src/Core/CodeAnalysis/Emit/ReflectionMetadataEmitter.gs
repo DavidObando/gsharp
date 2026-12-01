@@ -1280,9 +1280,13 @@ internal class ReflectionMetadataEmitter {
                 bodies[index] = Lowerer.Lower(literal.Body)
             }
         }
+        let activeOverlay = SymbolMemberOverlayContext.Active
+        let activeEmitTypeParams = EmitTypeParameterContext.Active
         this.workBudget.Run(
             localJobs.Count,
             (index int32) -> {
+                using let overlayScope = SymbolMemberOverlayContext.Enter(activeOverlay)
+                using let emitTypeParamsScope = EmitTypeParameterContext.Enter(activeEmitTypeParams)
                 let slot = localJobs[index]
                 bodies[slot] = Lowerer.Lower(zeroCaptureLiterals[slot].Body)
             },
@@ -5179,33 +5183,10 @@ internal class ReflectionMetadataEmitter {
                     let _ = symbol.DataPrintMembers
                 }
             }
-            // Nested generic reification belongs to this emission. A following
-            // reference-assembly emission must start from the same source vector.
-            let structParameters = program
-                .Structs
-                .Select((s StructSymbol) -> (Symbol: s, Parameters: s.TypeParameters))
-                .ToArray()
-            let enumParameters = program
-                .Enums
-                .Select((e EnumSymbol) -> (Symbol: e, Parameters: e.TypeParameters))
-                .ToArray()
-            let interfaceParameters = program
-                .Interfaces
-                .Select((i InterfaceSymbol) -> (Symbol: i, Parameters: i.TypeParameters))
-                .ToArray()
-            try {
-                emitter.EmitCore(peStream, asyncRewriteResult, iteratorRewriteResult, asyncIteratorRewriteResult)
-            } finally {
-                for (symbol, parameters) in structParameters {
-                    symbol.SetTypeParameters(parameters)
-                }
-                for (symbol, parameters) in enumParameters {
-                    symbol.SetTypeParameters(parameters)
-                }
-                for (symbol, parameters) in interfaceParameters {
-                    symbol.SetTypeParameters(parameters)
-                }
-            }
+            // Nested generic reification is emission-local so concurrent emissions never mutate
+            // shared symbols (#6269).
+            using let emitTypeParamsScope = EmitTypeParameterContext.Enter(EmitTypeParameterOverlay())
+            emitter.EmitCore(peStream, asyncRewriteResult, iteratorRewriteResult, asyncIteratorRewriteResult)
         }
 
         /// Issue #4676: the accessibility of a package's synthesized `<Program>`

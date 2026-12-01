@@ -335,10 +335,18 @@ class StructSymbol : TypeSymbol {
         get;
     }
 
+    private var _declaration StructDeclarationSyntax?
+
+    internal prop RawDeclaration StructDeclarationSyntax? -> _declaration
+
     /// Gets the declaring syntax node.
     prop Declaration StructDeclarationSyntax? {
-        get;
-        private set;
+        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
+            Definition!!.Declaration
+        } else {
+            SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        }
+        private set -> _declaration = value
     }
 
     /// ```xmldoc
@@ -500,10 +508,14 @@ class StructSymbol : TypeSymbol {
     /// bound, reads observe the methods once they are populated rather than an
     /// empty snapshot captured at construction time.
     prop Methods ImmutableArray[FunctionSymbol] {
-        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
-            Definition!!.Methods
-        } else {
-            methods
+        get {
+            if Definition != nil && !object.ReferenceEquals(Definition, this) {
+                return Definition!!.Methods
+            }
+            if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+                return methodOverlay.InstanceMethods
+            }
+            return methods
         }
         private set -> methods = value
     }
@@ -571,10 +583,14 @@ class StructSymbol : TypeSymbol {
     /// @remarks Issue #1341: forwarded from (cref:Definition) on a constructed instance (static members are
     /// shared by identity per issue #1209) so reads are order-independent.
     prop StaticMethods ImmutableArray[FunctionSymbol] {
-        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
-            Definition!!.StaticMethods
-        } else {
-            staticMethods
+        get {
+            if Definition != nil && !object.ReferenceEquals(Definition, this) {
+                return Definition!!.StaticMethods
+            }
+            if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+                return methodOverlay.StaticMethods
+            }
+            return staticMethods
         }
         private set -> staticMethods = value
     }
@@ -603,6 +619,29 @@ class StructSymbol : TypeSymbol {
         private set -> staticEventsStore = value
     }
 
+    private var forkViewOverlay SymbolMemberOverlay?
+    private var forkViewOriginal StructSymbol?
+    private var materializedStaticFieldInitializers FieldInitializerMapSnapshot?
+    private var materializedInstanceFieldInitializers FieldInitializerMapSnapshot?
+
+    private sealed class FieldInitializerMapSnapshot {
+        internal init(
+            source ImmutableDictionary[FieldSymbol, BoundExpression],
+            materialized ImmutableDictionary[FieldSymbol, BoundExpression]
+        ) {
+            Source = source
+            Materialized = materialized
+        }
+
+        internal prop Source ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+
+        internal prop Materialized ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+    }
+
     /// Gets the bound initializer expressions for static fields with non-default values (Issue #262). Keyed
     /// by field symbol.
     private var _staticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] = ImmutableDictionary[
@@ -612,7 +651,24 @@ class StructSymbol : TypeSymbol {
 
     prop StaticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
-            return _staticFieldInitializers
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            var raw = _staticFieldInitializers
+            if overlay != nil {
+                let overlaid = overlay.TryGetStructStaticFieldInitializers(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    raw = overlaid.Initializers
+                }
+            }
+            if forkViewOverlay is {} viewOverlay && raw.Count > 0 {
+                let cached = Volatile.Read(&materializedStaticFieldInitializers)
+                if cached != nil && object.ReferenceEquals(cached.Source, raw) {
+                    return cached.Materialized
+                }
+                let remapped = viewOverlay.MaterializeFieldInitializerMap(raw)
+                Volatile.Write(&materializedStaticFieldInitializers, FieldInitializerMapSnapshot(raw, remapped))
+                return remapped
+            }
+            return raw
         }
         private set {
             _staticFieldInitializers = value
@@ -628,7 +684,24 @@ class StructSymbol : TypeSymbol {
 
     prop InstanceFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
-            return _instanceFieldInitializers
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            var raw = _instanceFieldInitializers
+            if overlay != nil {
+                let overlaid = overlay.TryGetStructInstanceFieldInitializers(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    raw = overlaid.Initializers
+                }
+            }
+            if forkViewOverlay is {} viewOverlay && raw.Count > 0 {
+                let cached = Volatile.Read(&materializedInstanceFieldInitializers)
+                if cached != nil && object.ReferenceEquals(cached.Source, raw) {
+                    return cached.Materialized
+                }
+                let remapped = viewOverlay.MaterializeFieldInitializerMap(raw)
+                Volatile.Write(&materializedInstanceFieldInitializers, FieldInitializerMapSnapshot(raw, remapped))
+                return remapped
+            }
+            return raw
         }
         private set {
             _instanceFieldInitializers = value
@@ -643,6 +716,13 @@ class StructSymbol : TypeSymbol {
 
     prop StaticInitializerStatements ImmutableArray[BoundStatement] {
         get {
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            if overlay != nil {
+                let overlaid = overlay.TryGetStaticInitializerStatements(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    return overlaid.Statements
+                }
+            }
             return _staticInitializerStatements
         }
         private set {
@@ -684,6 +764,12 @@ class StructSymbol : TypeSymbol {
 
     prop TypeParameters ImmutableArray[TypeParameterSymbol] {
         get {
+            if EmitTypeParameterContext.Active is {} emitOverlay && emitOverlay.TryGetStructTypeParameters(
+                this,
+                out var reified
+            ) {
+                return reified
+            }
             return _typeParameters
         }
         private set {
@@ -1536,12 +1622,20 @@ class StructSymbol : TypeSymbol {
     /// Sets (cref:StaticFieldInitializers) after binding shared-block field initializers (Issue #262).
     /// @param initializers A mapping from field symbol to its bound initializer expression.
     func SetStaticFieldInitializers(initializers ImmutableDictionary[FieldSymbol, BoundExpression]) {
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetStructStaticFieldInitializers(this, initializers)
+            return
+        }
         StaticFieldInitializers = initializers
     }
 
     /// Sets (cref:InstanceFieldInitializers) after binding instance-field initializers (Issue #640).
     /// @param initializers A mapping from field symbol to its bound initializer expression.
     func SetInstanceFieldInitializers(initializers ImmutableDictionary[FieldSymbol, BoundExpression]) {
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetStructInstanceFieldInitializers(this, initializers)
+            return
+        }
         InstanceFieldInitializers = initializers
         if !initializers.IsEmpty {
             DeclaresInstanceFieldInitializer = true
@@ -1552,6 +1646,10 @@ class StructSymbol : TypeSymbol {
     /// (ADR-0140 / issue #2131).
     /// @param statements The bound, lowered statements concatenated in source order.
     func SetStaticInitializerStatements(statements ImmutableArray[BoundStatement]) {
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetStaticInitializerStatements(this, statements)
+            return
+        }
         StaticInitializerStatements = statements
     }
 
@@ -1605,6 +1703,16 @@ class StructSymbol : TypeSymbol {
         if methods.IsDefaultOrEmpty {
             return
         }
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            let current = Methods
+            let updated = if current.IsDefaultOrEmpty {
+                methods
+            } else {
+                current.AddRange(methods)
+            }
+            overlay.SetStructInstanceMethods(this, updated, staticMethods)
+            return
+        }
         Methods = if Methods.IsDefaultOrEmpty {
             methods
         } else {
@@ -1625,6 +1733,10 @@ class StructSymbol : TypeSymbol {
         for method in methods {
             remaining = remaining.Remove(method)
         }
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetStructInstanceMethods(this, remaining, staticMethods)
+            return
+        }
         Methods = remaining
     }
 
@@ -1635,11 +1747,103 @@ class StructSymbol : TypeSymbol {
         if methods.IsDefaultOrEmpty {
             return
         }
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            let current = StaticMethods
+            let updated = if current.IsDefaultOrEmpty {
+                methods
+            } else {
+                current.AddRange(methods)
+            }
+            overlay.SetStructStaticMethods(this, this.methods, updated)
+            return
+        }
         StaticMethods = if StaticMethods.IsDefaultOrEmpty {
             methods
         } else {
             StaticMethods.AddRange(methods)
         }
+    }
+
+    /// Creates a compilation-bound shallow view of this symbol reflecting [`overlay`](paramref)
+    /// so returned symbols stay accurate after the overlay scope ends (#6269, #6270).
+    internal func CloneForForkView(overlay SymbolMemberOverlay) StructSymbol {
+        let clone = cast[StructSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.forkViewOverlay = overlay
+        clone.forkViewOriginal = this
+        let isSelfDef = Definition == nil || object.ReferenceEquals(Definition, this)
+        if isSelfDef {
+            clone.Definition = clone
+            clone._declaration = overlay.ResolveSyntax(_declaration)
+            let methodOverlay = overlay.GetStructMethodOverlay(this)
+            let baseInstance = methodOverlay?.InstanceMethods ?? methods
+            let baseStatic = methodOverlay?.StaticMethods ?? staticMethods
+            clone.methods = overlay.MaterializeFunctionArray(baseInstance)
+            clone.staticMethods = overlay.MaterializeFunctionArray(baseStatic)
+            clone.fieldsStore = overlay.MaterializeFieldArray(fieldsStore)
+            clone.staticFields = overlay.MaterializeFieldArray(staticFields)
+            clone.constFields = overlay.MaterializeFieldArray(constFields)
+            clone.propertiesStore = overlay.MaterializePropertyArray(propertiesStore)
+            clone.staticPropertiesStore = overlay.MaterializePropertyArray(staticPropertiesStore)
+            clone.eventsStore = overlay.MaterializeEventArray(eventsStore)
+            clone.staticEventsStore = overlay.MaterializeEventArray(staticEventsStore)
+            clone.primaryConstructorParametersStore = overlay.MaterializeParameterArray(
+                primaryConstructorParametersStore
+            )
+            let updatedCtors = overlay.MaterializeConstructorArray(_explicitConstructors)
+            clone._explicitConstructors = updatedCtors
+            clone.ExplicitConstructor = if updatedCtors.IsDefaultOrEmpty {
+                nil
+            } else {
+                updatedCtors[0]
+            }
+            clone.Deinitializer = overlay.MaterializeDeinit_Locked(Deinitializer)
+            if baseClassStore is {} baseCls {
+                clone.baseClassStore = overlay.MaterializeSymbol_Locked(baseCls) as StructSymbol ?? baseCls
+            }
+            clone.interfacesStore = overlay.MaterializeInterfaceArray_Locked(interfacesStore)
+        } else if Definition is {} def {
+            clone.Definition = overlay.MaterializeSymbol_Locked(def) as StructSymbol ?? def
+            clone._typeArguments = overlay.MaterializeTypeArray_Locked(_typeArguments)
+            clone._enclosingTypeArguments = overlay.MaterializeTypeArray_Locked(_enclosingTypeArguments)
+        }
+        clone.RemapContainingTypeForForkView(overlay)
+        let staticInits = overlay.TryGetStaticInitializerStatements(this)
+        if staticInits.HasValue {
+            clone._staticInitializerStatements = staticInits.Statements
+        }
+        let staticFieldInits = overlay.TryGetStructStaticFieldInitializers(this)
+        if staticFieldInits.HasValue {
+            clone._staticFieldInitializers = staticFieldInits.Initializers
+        }
+        let instanceFieldInits = overlay.TryGetStructInstanceFieldInitializers(this)
+        if instanceFieldInits.HasValue {
+            clone._instanceFieldInitializers = instanceFieldInits.Initializers
+        }
+        clone.materializedStaticFieldInitializers = nil
+        clone.materializedInstanceFieldInitializers = nil
+        clone.substitutionMap = nil
+        clone.instanceMethodsIndex = nil
+        clone.staticMethodsIndex = nil
+        clone.cachedHierarchy = nil
+        clone.substitutedFields = nil
+        clone.substitutedProperties = nil
+        clone.substitutedInheritedPositionalProperties = nil
+        clone.substitutedStaticProperties = nil
+        clone.substitutedBaseClass = nil
+        clone.substitutedPrimaryConstructorParameters = nil
+        clone.substitutedInterfaces = nil
+        clone.substitutedImplementedClrInterfaces = nil
+        clone.substitutedImportedBaseType = nil
+        clone.dataClassCloneMethod = nil
+        clone.dataEqualsSelf = nil
+        clone.dataEqualsObject = nil
+        clone.dataGetHashCode = nil
+        clone.dataToString = nil
+        clone.dataDeconstruct = nil
+        clone.dataPrintMembers = nil
+        clone.dataEqualsBase = nil
+        return clone
     }
 
     /// Sets (cref:TypeParameters) on a generic definition (Phase 4.3 / ADR-0020). Intended to be called
@@ -1655,6 +1859,10 @@ class StructSymbol : TypeSymbol {
     /// and keeps (cref:DeclaredTypeParameters).
     /// @param typeParameters The reified enclosing-plus-own type parameters.
     internal func SetReifiedTypeParameters(typeParameters ImmutableArray[TypeParameterSymbol]) {
+        if EmitTypeParameterContext.Active is {} emitOverlay {
+            emitOverlay.SetStructTypeParameters(this, typeParameters)
+            return
+        }
         if !_hasReifiedTypeParameters {
             _declaredTypeParameters = _typeParameters
             _hasReifiedTypeParameters = true
@@ -1859,6 +2067,13 @@ class StructSymbol : TypeSymbol {
     /// @returns The overload set; empty if none.
     func GetMethods(name string) ImmutableArray[FunctionSymbol] {
         if (!IsData && !IsInline) || ClrType != nil {
+            if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+                return if methodOverlay.InstanceByName.TryGetValue(name, out var found) {
+                    found
+                } else {
+                    ImmutableArray[FunctionSymbol].Empty
+                }
+            }
             return LookupMethodsByName(Methods, &instanceMethodsIndex, name)
         }
         let declared = GetDeclaredInstanceMethods()
@@ -2042,11 +2257,16 @@ class StructSymbol : TypeSymbol {
     /// set).
     /// @param name The method name.
     /// @returns The overload set; empty if none.
-    func GetStaticMethods(name string) ImmutableArray[FunctionSymbol] -> LookupMethodsByName(
-        StaticMethods,
-        &staticMethodsIndex,
-        name
-    )
+    func GetStaticMethods(name string) ImmutableArray[FunctionSymbol] {
+        if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+            return if methodOverlay.StaticByName.TryGetValue(name, out var found) {
+                found
+            } else {
+                ImmutableArray[FunctionSymbol].Empty
+            }
+        }
+        return LookupMethodsByName(StaticMethods, &staticMethodsIndex, name)
+    }
 
     /// Tries to find a field by name.
     /// @param name The field name.

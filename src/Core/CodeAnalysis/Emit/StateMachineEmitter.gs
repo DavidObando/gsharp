@@ -875,8 +875,8 @@ internal class StateMachineEmitter {
             let parameterValueFactory(ParameterSymbol) -> BoundExpression = (
                 parameter ParameterSymbol
             ) -> BoundVariableExpression(nil, parameter)
-            let thisProxyValue BoundExpression? = if plan.Function.ThisParameter != nil {
-                BoundVariableExpression(nil, plan.Function.ThisParameter)
+            let thisProxyValue BoundExpression? = if plan.Function.ThisParameter is {} planThis {
+                BoundVariableExpression(nil, planThis)
             } else {
                 default(BoundVariableExpression?)
             }
@@ -1143,10 +1143,11 @@ internal class StateMachineEmitter {
             // so the MoveNext body can access instance members of the enclosing
             // class across yield/await suspension points.
             var thisProxyField FieldSymbol? = nil
-            if plan.Function.ThisParameter != nil && plan.Function.ReceiverType != nil {
-                thisProxyField = FieldSymbol("<>4__this", plan.Function.ReceiverType, Accessibility.Public)
-                fields.Add(thisProxyField)
-                fieldMap[plan.Function.ThisParameter!!] = thisProxyField
+            if plan.Function.ThisParameter is {} thisParam && plan.Function.ReceiverType is {} receiverType {
+                let proxy = FieldSymbol("<>4__this", receiverType, Accessibility.Public)
+                thisProxyField = proxy
+                fields.Add(proxy)
+                fieldMap[thisParam] = proxy
             }
             var hoistedOrdinal = 1
             for local in plan.HoistedLocals {
@@ -2011,10 +2012,8 @@ internal class StateMachineEmitter {
         }
         // Issue #641: capture `this` into <>4__this so MoveNext can access
         // instance members of the enclosing class.
-        if thisProxyField != nil && kickoffFunction.ThisParameter != nil {
-            initializers.Add(
-                BoundFieldInitializer(thisProxyField, BoundVariableExpression(nil, kickoffFunction.ThisParameter))
-            )
+        if thisProxyField != nil && kickoffFunction.ThisParameter is {} kickoffThis {
+            initializers.Add(BoundFieldInitializer(thisProxyField, BoundVariableExpression(nil, kickoffThis)))
         }
         return BoundStructLiteralExpression(nil, smClass, initializers.ToImmutable())
     }

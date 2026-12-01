@@ -112,15 +112,25 @@ internal class BoundBodyCache {
         bodySyntax SyntaxNode,
         @MaybeNullWhen(false) out loweredBody BoundBlockStatement?,
         out diagnostics ImmutableArray[Diagnostic]
+    ) bool -> TryReuse(member, bodySyntax, out loweredBody, out diagnostics, out _)
+
+    func TryReuse(
+        member FunctionSymbol,
+        bodySyntax SyntaxNode,
+        @MaybeNullWhen(false) out loweredBody BoundBlockStatement?,
+        out diagnostics ImmutableArray[Diagnostic],
+        out failedCalls ImmutableArray[BoundErrorExpression]
     ) bool {
         loweredBody = nil
         diagnostics = ImmutableArray[Diagnostic].Empty
+        failedCalls = ImmutableArray[BoundErrorExpression].Empty
         if !TryCreateKey(member, bodySyntax, out var key) {
             return false
         }
         if entries.TryGetValue(key, out var entry) && object.ReferenceEquals(entry.Member, member) {
             loweredBody = entry.LoweredBody
             diagnostics = entry.Diagnostics
+            failedCalls = entry.FailedCalls
             CallCandidateRecorder.ReplayFailedCalls(entry.FailedCalls)
             Interlocked.Increment(&hits)
             CompilationMeasurements.Count("bodies.cache-hits")
