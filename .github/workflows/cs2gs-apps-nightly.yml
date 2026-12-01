@@ -144,6 +144,12 @@ jobs:
       - name: Build cs2gs (Release)
         run: dotnet build tools/cs2gs/Cs2Gs.Cli/Cs2Gs.Cli.gsproj --configuration Release --no-restore -graph
 
+      - name: Setup .NET 10 SDK (for pinned code-exploder global.json)
+        if: matrix.app == 'code-exploder'
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Restore verified C# test stamp for ${{ matrix.app }}
         id: csharp-verified-cache
         uses: actions/cache/restore@v4
