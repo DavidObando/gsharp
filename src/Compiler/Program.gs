@@ -1430,14 +1430,20 @@ Options:
                                 }
                                 let id = ParseIdList(pair[.. equalsIndex]).Single()
                                 let severityText = pair[(equalsIndex + 1) ..]
-                                let severity DiagnosticSeverity? = switch severityText.ToLowerInvariant() {
-                                    case "none": nil
-                                    case "hidden": DiagnosticSeverity.Hidden
-                                    case "info": DiagnosticSeverity.Info
-                                    case "warning": DiagnosticSeverity.Warning
-                                    case "error": DiagnosticSeverity.Error
+                                let parsed = DiagnosticSeverityOptions.ParseCommandLineSeverityValue(severityText)
+                                if parsed == nil {
+                                    throw CommandLineException(
+                                        "/gsdiag: unknown severity '$severityText'; expected none, hidden (silent), info (suggestion), warning, or error."
+                                    )
+                                }
+                                let severity DiagnosticSeverity? = switch parsed {
+                                    case ReportDiagnostic.Suppress: nil
+                                    case ReportDiagnostic.Hidden: DiagnosticSeverity.Hidden
+                                    case ReportDiagnostic.Info: DiagnosticSeverity.Info
+                                    case ReportDiagnostic.Warn: DiagnosticSeverity.Warning
+                                    case ReportDiagnostic.Error: DiagnosticSeverity.Error
                                     default: throw CommandLineException(
-                                        "/gsdiag: unknown severity '$severityText'; expected none, hidden, info, warning, or error."
+                                        "/gsdiag: unknown severity '$severityText'; expected none, hidden (silent), info (suggestion), warning, or error."
                                     )
                                 }
                                 result.DiagnosticSeverityOverrides[id] = severity

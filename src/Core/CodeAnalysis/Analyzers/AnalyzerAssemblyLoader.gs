@@ -458,9 +458,11 @@ class AnalyzerAssemblyLoader : IDisposable {
     }
 
     /// A collectible load context that resolves host-owned assemblies (`GSharp.Core` and its
-    /// siblings) to the host's copy and probes beside the analyzer for private dependencies.
+    /// siblings) to the host's copy and probes beside the analyzer for private managed and
+    /// unmanaged dependencies.
     private class AnalyzerLoadContext : AssemblyLoadContext {
         private let analyzerDirectory string
+        private let dependencyResolver AssemblyDependencyResolver?
         private let dependencyGate object = SystemObject()
         private let loadedDependencies Dictionary[string, DependencyFileStamp] = Dictionary[
             string,
@@ -469,6 +471,7 @@ class AnalyzerAssemblyLoader : IDisposable {
 
         init(analyzerPath string) : base("gsanalyzer:${Path.GetFileName(analyzerPath)}", true) {
             analyzerDirectory = Path.GetDirectoryName(analyzerPath) ?? string.Empty
+            dependencyResolver = TryCreateDependencyResolver(analyzerPath)
         }
 
         internal func LoadFromFileBytes(fullPath string) Assembly {
@@ -528,6 +531,29 @@ class AnalyzerAssemblyLoader : IDisposable {
             }
             return nil
         }
+
+        protected override func LoadUnmanagedDll(unmanagedDllName string) IntPtr {
+            // Stream-loaded assemblies have no file location; probe the analyzer's original directory
+            // and .deps.json dependency resolver so adjacent native libraries keep working.
+            let resolved string? = ResolveUnmanagedLibraryPath(analyzerDirectory, unmanagedDllName, dependencyResolver)
+            if resolved != nil {
+                let info = FileInfo(resolved)
+                if info.Exists {
+                    let handle = LoadUnmanagedDllFromPath(info.FullName)
+                    if handle != IntPtr.Zero {
+                        lock dependencyGate {
+                            loadedDependencies[info.FullName] = DependencyFileStamp(
+                                info.FullName,
+                                info.Length,
+                                info.LastWriteTimeUtc.Ticks
+                            )
+                        }
+                    }
+                    return handle
+                }
+            }
+            return IntPtr.Zero
+        }
     }
 
     shared {
@@ -541,6 +567,105 @@ class AnalyzerAssemblyLoader : IDisposable {
         /// Gets the process-wide shared loader used by (cref:GSharpAnalyzerHost) and
         /// callers that reuse analyzer load contexts across compilations.
         let Shared AnalyzerAssemblyLoader = AnalyzerAssemblyLoader()
+
+        private func TryCreateDependencyResolver(analyzerPath string) AssemblyDependencyResolver? {
+            try {
+                if File.Exists(analyzerPath) {
+                    return AssemblyDependencyResolver(analyzerPath)
+                }
+            } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) { }
+            return nil
+        }
+
+        internal func ResolveUnmanagedLibraryPath(
+            analyzerDirectory string,
+            unmanagedDllName string,
+            resolver AssemblyDependencyResolver? = nil
+        ) string? {
+            if string.IsNullOrWhiteSpace(unmanagedDllName) {
+                return nil
+            }
+            if resolver != nil {
+                let fromDeps string? = resolver.ResolveUnmanagedDllToPath(unmanagedDllName)
+                if !string.IsNullOrEmpty(fromDeps) && File.Exists(fromDeps) {
+                    return Path.GetFullPath(fromDeps)
+                }
+            }
+            return ResolveAdjacentUnmanagedLibraryPath(
+                analyzerDirectory,
+                unmanagedDllName,
+                OperatingSystem.IsWindows(),
+                OperatingSystem.IsMacOS()
+            )
+        }
+
+        internal func ResolveAdjacentUnmanagedLibraryPath(
+            analyzerDirectory string,
+            unmanagedDllName string,
+            isWindows bool,
+            isMacOS bool
+        ) string? {
+            if string.IsNullOrWhiteSpace(analyzerDirectory) || string.IsNullOrWhiteSpace(unmanagedDllName) {
+                return nil
+            }
+            for candidateName in EnumerateUnmanagedLibraryCandidateNames(unmanagedDllName, isWindows, isMacOS) {
+                let candidatePath = Path.Combine(analyzerDirectory, candidateName)
+                if File.Exists(candidatePath) {
+                    return Path.GetFullPath(candidatePath)
+                }
+            }
+            return nil
+        }
+
+        private func EnumerateUnmanagedLibraryCandidateNames(
+            unmanagedDllName string,
+            isWindows bool,
+            isMacOS bool
+        ) sequence[string] {
+            yield unmanagedDllName
+            let dir = Path.GetDirectoryName(unmanagedDllName)
+            let fileName = Path.GetFileName(unmanagedDllName)
+            if string.IsNullOrEmpty(fileName) {
+                yield break
+            }
+            let prefix = if string.IsNullOrEmpty(dir) {
+                string.Empty
+            } else {
+                dir + Path.DirectorySeparatorChar.ToString()
+            }
+            if isWindows {
+                if !fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) {
+                    yield prefix + fileName + ".dll"
+                }
+            } else if isMacOS {
+                let hasExt = fileName.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase)
+                let hasLib = fileName.StartsWith("lib", StringComparison.Ordinal)
+                if !hasLib && !hasExt {
+                    yield prefix + "lib" + fileName + ".dylib"
+                }
+                if !hasExt {
+                    yield prefix + fileName + ".dylib"
+                }
+                if !hasLib && hasExt {
+                    yield prefix + "lib" + fileName
+                }
+            } else {
+                let hasExt = fileName.EndsWith(".so", StringComparison.OrdinalIgnoreCase) || fileName.Contains(
+                    ".so.",
+                    StringComparison.OrdinalIgnoreCase
+                )
+                let hasLib = fileName.StartsWith("lib", StringComparison.Ordinal)
+                if !hasLib && !hasExt {
+                    yield prefix + "lib" + fileName + ".so"
+                }
+                if !hasExt {
+                    yield prefix + fileName + ".so"
+                }
+                if !hasLib && hasExt {
+                    yield prefix + "lib" + fileName
+                }
+            }
+        }
 
         private func TryUnload(context AnalyzerLoadContext) {
             try {

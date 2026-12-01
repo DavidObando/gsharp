@@ -76,11 +76,11 @@ class GSharpAnalyzerDriver {
                 let context = CompilationStartAnalysisContext(registry, entry.Owner, compilation, cancellationToken)
                 Guarded(entry.Owner, () -> entry.Action(context))
             }
-            // Force binding once; everything below reads the cached results.
-            let _ = compilation.GlobalScope
-            let program = compilation.BoundProgram
+            // Force binding once; observe cancellation while waiting for another thread's bind.
+            let declarations = compilation.GetGlobalScope(cancellationToken)
+            let program = compilation.GetBoundProgram(cancellationToken)
             DispatchSyntax()
-            DispatchSymbols(program)
+            DispatchSymbols(program, declarations)
             DispatchBoundNodes(program)
             DispatchBoundBodies(program)
             DispatchSemanticModels()
@@ -159,11 +159,11 @@ class GSharpAnalyzerDriver {
         }
     }
 
-    private func DispatchSymbols(program BoundProgram) {
+    private func DispatchSymbols(program BoundProgram, declarations BoundGlobalScope) {
         if registry.SymbolActions.Count == 0 {
             return
         }
-        for symbol in EnumerateDeclaredSymbols(program).Concat(compilation.GlobalScope.DeclaredTypeAliases) {
+        for symbol in EnumerateDeclaredSymbols(program).Concat(declarations.DeclaredTypeAliases) {
             cancellationToken.ThrowIfCancellationRequested()
             if !registry.SymbolActions.TryGetValue(symbol.Kind, out var entries) {
                 continue

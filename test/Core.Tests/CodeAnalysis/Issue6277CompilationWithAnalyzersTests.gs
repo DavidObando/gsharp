@@ -790,6 +790,156 @@ shared class Tag {
         }
     }
 
+    @Fact
+    func AnalyzerAssemblyLoader_LoadUnmanagedDll_ResolvesAdjacentNativeLibrariesAndPlatformVariants() {
+        let tempDir = CreateTempDirectory("unmanaged-probe")
+        try {
+            let winDir = Path.Combine(tempDir, "win")
+            let macDir = Path.Combine(tempDir, "mac")
+            let linuxDir = Path.Combine(tempDir, "linux")
+            Directory.CreateDirectory(winDir)
+            Directory.CreateDirectory(macDir)
+            Directory.CreateDirectory(linuxDir)
+            let winLib = Path.Combine(winDir, "native6277.dll")
+            let macLib = Path.Combine(macDir, "libnative6277.dylib")
+            let linuxLib = Path.Combine(linuxDir, "libnative6277.so")
+            File.WriteAllBytes(winLib, []uint8{0, 1, 2, 3})
+            File.WriteAllBytes(macLib, []uint8{0, 1, 2, 3})
+            File.WriteAllBytes(linuxLib, []uint8{0, 1, 2, 3})
+            Assert.Equal(
+                Path.GetFullPath(winLib),
+                AnalyzerAssemblyLoader.ResolveAdjacentUnmanagedLibraryPath(
+                    winDir,
+                    "native6277",
+                    isWindows: true,
+                    isMacOS: false
+                )
+            )
+            Assert.Equal(
+                Path.GetFullPath(macLib),
+                AnalyzerAssemblyLoader.ResolveAdjacentUnmanagedLibraryPath(
+                    macDir,
+                    "native6277",
+                    isWindows: false,
+                    isMacOS: true
+                )
+            )
+            Assert.Equal(
+                Path.GetFullPath(macLib),
+                AnalyzerAssemblyLoader.ResolveAdjacentUnmanagedLibraryPath(
+                    macDir,
+                    "native6277.dylib",
+                    isWindows: false,
+                    isMacOS: true
+                )
+            )
+            Assert.Equal(
+                Path.GetFullPath(linuxLib),
+                AnalyzerAssemblyLoader.ResolveAdjacentUnmanagedLibraryPath(
+                    linuxDir,
+                    "native6277",
+                    isWindows: false,
+                    isMacOS: false
+                )
+            )
+            Assert.Equal(
+                Path.GetFullPath(linuxLib),
+                AnalyzerAssemblyLoader.ResolveAdjacentUnmanagedLibraryPath(
+                    linuxDir,
+                    "native6277.so",
+                    isWindows: false,
+                    isMacOS: false
+                )
+            )
+            // Verify the real stream-loaded AnalyzerLoadContext overrides LoadUnmanagedDll and probes beside the analyzer.
+            let pluginDir = Path.Combine(tempDir, "plugin")
+            Directory.CreateDirectory(pluginDir)
+            let copiedAnalyzer = Path.Combine(pluginDir, "CopiedInternalAnalyzers.dll")
+            File.Copy(LocateInternalAnalyzersAssembly(), copiedAnalyzer)
+            let hostNativeFileName = if OperatingSystem.IsWindows() {
+                "probe_native_6277.dll"
+            } else if OperatingSystem.IsMacOS() {
+                "libprobe_native_6277.dylib"
+            } else {
+                "libprobe_native_6277.so"
+            }
+            let adjacentNativePath = Path.Combine(pluginDir, hostNativeFileName)
+            File.WriteAllBytes(adjacentNativePath, []uint8{0, 1, 2, 3})
+            using let loader = AnalyzerAssemblyLoader()
+            let loadedAssembly = loader.LoadAssembly(copiedAnalyzer)
+            let alc = AssemblyLoadContext.GetLoadContext(loadedAssembly)!!
+            let loadUnmanaged = typeof(AssemblyLoadContext).GetMethod(
+                "LoadUnmanagedDll",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+            )!!
+            // Calling LoadUnmanagedDll must locate the adjacent file and pass it to LoadUnmanagedDllFromPath
+            // (which rejects the dummy bytes with BadImageFormatException/DllNotFoundException rather than
+            // returning IntPtr.Zero like the unoverridden base AssemblyLoadContext).
+            let tie = Assert.Throws[System.Reflection.TargetInvocationException](
+                func () object? {
+                    return loadUnmanaged.Invoke(alc, []object? {"probe_native_6277"})
+                }
+            )
+            Assert.True(
+                tie.InnerException is BadImageFormatException || tie.InnerException is DllNotFoundException,
+                "Expected native loader error for dummy adjacent library, got: ${tie.InnerException}"
+            )
+        } finally {
+            TryDeleteDirectory(tempDir)
+        }
+    }
+
+    @Fact
+    func CompilationWithAnalyzers_CancelledWhileWaitingForInFlightBind_ThrowsPromptlyAndReleasesAnalyzerLock() {
+        let tree1 = SyntaxTree.Parse(SourceText.From(SimpleSource, "inflight1.gs"))
+        let tree2 = SyntaxTree.Parse(SourceText.From(SimpleSource, "inflight2.gs"))
+        using let comp1 = Compilation(tree1)
+        using let comp2 = Compilation(tree2)
+        let sharedAnalyzer = CallProbeAnalyzer()
+        let analyzers = ImmutableArray.Create[GSharpDiagnosticAnalyzer](sharedAnalyzer)
+        // Hold comp1's buildGate to simulate another thread binding comp1.
+        let buildGateField = typeof(Compilation).GetField(
+            "buildGate",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+        )!!
+        let buildGate = cast[SemaphoreSlim](buildGateField.GetValue(comp1)!!)
+        buildGate.Wait()
+        try {
+            using let cts = CancellationTokenSource()
+            let blockedTask = Task.Run(
+                func () ImmutableArray[Diagnostic] {
+                    return comp1.WithAnalyzers(analyzers).GetAnalyzerDiagnostics(cts.Token)
+                }
+            )
+            Thread.Sleep(50)
+            cts.Cancel()
+            let completed = Task.WhenAny(blockedTask, Task.Delay(TimeSpan.FromSeconds(3.0))).GetAwaiter().GetResult()
+            Assert.True(
+                object.ReferenceEquals(blockedTask, completed),
+                "Analyzer run stayed blocked waiting for comp1's buildGate after cancellation."
+            )
+            Assert.ThrowsAny[OperationCanceledException](
+                func () object? {
+                    return blockedTask.GetAwaiter().GetResult()
+                }
+            )
+            // Releasing sharedAnalyzer's lock on cancellation lets comp2 run immediately while comp1 is still blocked.
+            let otherTask = Task.Run(
+                func () ImmutableArray[Diagnostic] {
+                    return comp2.WithAnalyzers(analyzers).GetAnalyzerDiagnostics()
+                }
+            )
+            let otherCompleted = Task.WhenAny(otherTask, Task.Delay(TimeSpan.FromSeconds(3.0))).GetAwaiter().GetResult()
+            Assert.True(
+                object.ReferenceEquals(otherTask, otherCompleted),
+                "Shared analyzer lock was not released when wait on compilation bind was cancelled."
+            )
+            Assert.Single(otherTask.GetAwaiter().GetResult())
+        } finally {
+            buildGate.Release()
+        }
+    }
+
     @GSharpDiagnosticAnalyzer
     private class InitResettingStatefulAnalyzer : GSharpDiagnosticAnalyzer {
         private var state int32 = 0
