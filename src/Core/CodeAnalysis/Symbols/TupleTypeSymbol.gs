@@ -573,7 +573,9 @@ class TupleTypeSymbol : TypeSymbol {
             var annotatedArguments = ImmutableArray[TypeSymbol].Empty
             var current TypeSymbol? = type
             if current is NullabilityAnnotatedTypeSymbol annotated {
-                annotatedArguments = annotated.GetElementPositions()
+                if annotated.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} {
+                    annotatedArguments = annotated.GetAnnotatedElementPositions()
+                }
                 current = annotated.BaseType
             }
             if current is TupleTypeSymbol tuple {

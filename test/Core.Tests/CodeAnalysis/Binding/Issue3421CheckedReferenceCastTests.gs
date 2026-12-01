@@ -347,6 +347,68 @@ try {
         Assert.True(TupleTypeSymbol.TryGetTupleShape(annotatedLong, out var longElements))
         Assert.Equal(8, longElements.Length)
         Assert.Equal(NullableTypeSymbol.Get(TypeSymbol.String), longElements[7])
+        let nonNullEight = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.String
+            )
+        )
+        let nullableEight = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                NullableTypeSymbol.Get(TypeSymbol.String)
+            )
+        )
+        Assert.False(Conversion.Classify(annotatedLong, nonNullEight).Exists)
+        Assert.True(Conversion.Classify(annotatedLong, nullableEight).IsImplicit)
+
+        let baseNine = ImportedTypeSymbol.GetWithoutNullability(
+            typeof(ValueTuple[int32, int32, int32, int32, int32, int32, int32, ValueTuple[string, string]]),
+            NullabilityFreeReason.TypeStructure
+        )
+        let annotatedNine = NullabilityAnnotatedTypeSymbol(
+            baseNine,
+            ImmutableArray.Create(uint8(0), uint8(0), uint8(2), uint8(1))
+        )
+        Assert.True(TupleTypeSymbol.TryGetTupleShape(annotatedNine, out var nineElements))
+        Assert.Equal(9, nineElements.Length)
+        Assert.Equal(NullableTypeSymbol.Get(TypeSymbol.String), nineElements[7])
+        Assert.Equal(TypeSymbol.String, nineElements[8])
+
+        let baseMalformedRest = ImportedTypeSymbol.GetWithoutNullability(
+            typeof(ValueTuple[string, int32, int32, int32, int32, int32, int32, int32]),
+            NullabilityFreeReason.TypeStructure
+        )
+        let annotatedMalformedRest = NullabilityAnnotatedTypeSymbol(
+            baseMalformedRest,
+            ImmutableArray.Create(uint8(0), uint8(2))
+        )
+        Assert.False(TupleTypeSymbol.TryGetTupleShape(annotatedMalformedRest, out var _))
+        let eightWithNullableHead = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](
+                NullableTypeSymbol.Get(TypeSymbol.String),
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32
+            )
+        )
+        Assert.False(Conversion.Classify(annotatedMalformedRest, eightWithNullableHead).Exists)
     }
 
     private interface IUnrelated3421 { }

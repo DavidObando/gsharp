@@ -3583,8 +3583,7 @@ partial class CSharpToGSharpTranslator {
                     info.Type,
                     outerOperator
                 ) {
-                    return !ObliviousNullabilityAnalyzer.IsNonNullableValueType(info.ConvertedType) &&
-                        ObliviousNullabilityAnalyzer.IsDeclaredNullablePosition(outerOperator.ReturnType)
+                    return false
                 }
             }
             var unwrapped ExpressionSyntax? = expression
@@ -5154,18 +5153,9 @@ partial class CSharpToGSharpTranslator {
 
             private func IsNullPreservingElementOperation(operation IOperation?) bool {
                 return switch operation {
-                    case conversion is IConversionOperation: (
-                        ObliviousNullabilityAnalyzer.CanForwardCastOperandNullability(conversion) &&
-                            IsNullPreservingElementOperation(conversion.Operand)
-                    ) ||
-                        (
-                        conversion.OperatorMethod != nil && !ObliviousNullabilityAnalyzer.IsNonNullableValueType(
-                            conversion.Type
-                        ) &&
-                            ObliviousNullabilityAnalyzer.IsDeclaredNullablePosition(
-                            conversion.OperatorMethod!!.ReturnType
-                        )
-                    )
+                    case conversion is IConversionOperation: ObliviousNullabilityAnalyzer
+                        .CanForwardCastOperandNullability(conversion) &&
+                        IsNullPreservingElementOperation(conversion.Operand)
                     case parenthesized is IParenthesizedOperation: IsNullPreservingElementOperation(
                         parenthesized.Operand
                     )
