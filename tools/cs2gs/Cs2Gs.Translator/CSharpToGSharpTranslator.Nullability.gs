@@ -8065,9 +8065,7 @@ partial class CSharpToGSharpTranslator {
                 for sym in EnumerateEnvelopeOperandSymbols(
                     op,
                     includeTupleElements: true,
-                    onInvocation: (operandCall IInvocationOperation) -> escapeCalls.Add(
-                        (operandCall, call, tree)
-                    )
+                    onInvocation: (operandCall IInvocationOperation) -> escapeCalls.Add((operandCall, call, tree))
                 ) {
                     if IsArrayOrErasedCarrierSymbol(sym) {
                         pendingEscapes.Add((sym, call, tree))
@@ -8294,9 +8292,7 @@ partial class CSharpToGSharpTranslator {
                     escapeCall.Call,
                     aliasSources,
                     summaries,
-                    (actual ISymbol) -> pendingEscapes.Add(
-                        (actual, escapeCall.Escape, escapeCall.Tree)
-                    )
+                    (actual ISymbol) -> pendingEscapes.Add((actual, escapeCall.Escape, escapeCall.Tree))
                 )
             }
             for elementCall in elementCalls {
