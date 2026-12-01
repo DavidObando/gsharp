@@ -6720,8 +6720,10 @@ partial class CSharpToGSharpTranslator {
                 if HasOpenDispatch(canonical) || canonical.Parameters.IsEmpty {
                     return false
                 }
-                let AddReturnedFormals = (returned IOperation?) -> {
+                // A returned local returns each value that its body stores in it.
+                let AddReturnedFormals = (returned IOperation?, body SyntaxNode, bodyModel SemanticModel) -> {
                     let pending = Queue[IOperation?]()
+                    let visitedLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
                     pending.Enqueue(returned)
                     while pending.Count != 0 {
                         for src in EnumerateEnvelopeOperandSymbols(
@@ -6742,6 +6744,22 @@ partial class CSharpToGSharpTranslator {
                             ) {
                                 if ordinals.Add(formal.Ordinal) {
                                     grew = true
+                                }
+                            } else if src is ILocalSymbol && visitedLocals.Add(src) {
+                                for node in body.DescendantNodes() {
+                                    if node is VariableDeclaratorSyntax{Initializer: {} localInit} declarator &&
+                                        SymbolEqualityComparer.Default.Equals(
+                                        bodyModel.GetDeclaredSymbol(declarator)?.OriginalDefinition,
+                                        src
+                                    ) {
+                                        pending.Enqueue(GetEnvelopeExpressionOperation(localInit.Value, bodyModel))
+                                    } else if node is AssignmentExpressionSyntax localWrite &&
+                                        SymbolEqualityComparer.Default.Equals(
+                                        bodyModel.GetSymbolInfo(localWrite.Left).Symbol?.OriginalDefinition,
+                                        src
+                                    ) {
+                                        pending.Enqueue(bodyModel.GetOperation(localWrite))
+                                    }
                                 }
                             }
                         }
@@ -6766,7 +6784,11 @@ partial class CSharpToGSharpTranslator {
                         default: default(SyntaxNode?)
                     }
                     if body is ArrowExpressionClauseSyntax arrow {
-                        AddReturnedFormals(GetEnvelopeExpressionOperation(arrow.Expression, bodyModel))
+                        AddReturnedFormals(
+                            GetEnvelopeExpressionOperation(arrow.Expression, bodyModel),
+                            arrow,
+                            bodyModel
+                        )
                     } else if body != nil {
                         for node in body.DescendantNodes(
                             (n SyntaxNode) -> n is not(
@@ -6774,7 +6796,11 @@ partial class CSharpToGSharpTranslator {
                             )
                         ) {
                             if node is ReturnStatementSyntax{Expression: {} returnedExpr} {
-                                AddReturnedFormals(GetEnvelopeExpressionOperation(returnedExpr, bodyModel))
+                                AddReturnedFormals(
+                                    GetEnvelopeExpressionOperation(returnedExpr, bodyModel),
+                                    body,
+                                    bodyModel
+                                )
                             }
                         }
                     }
@@ -9196,7 +9222,18 @@ partial class CSharpToGSharpTranslator {
                     }
                     let visiting = HashSet[ISymbol](SymbolEqualityComparer.Default)
                     for init in initializer.Initializers {
+                        // The member store runs its own setter first, as a constructor write does.
                         if init is ISimpleAssignmentOperation stored && MatchesMember(stored.Target) {
+                            if stored.Target is IPropertyReferenceOperation storedProperty &&
+                                storedProperty.Property.SetMethod is {} storeSetter &&
+                                this.MethodMayExposeMemberBeforeInit(
+                                storeSetter,
+                                member,
+                                setterBackedProperty,
+                                visiting
+                            ) {
+                                return true
+                            }
                             break
                         }
                         let callback IMethodSymbol? = switch init {
@@ -9483,13 +9520,16 @@ partial class CSharpToGSharpTranslator {
             }
             let BranchTestsOwnMemberNull = (branchValue IOperation?) -> switch branchValue {
                 case isNull is IIsNullOperation: MatchesOwnMember(isNull.Operand)
-                case bin is IBinaryOperation when bin.OperatorKind == BinaryOperatorKind.Equals:
+                // An overloaded equality operator is a call, not a null test.
+                case bin is IBinaryOperation when bin.OperatorKind == BinaryOperatorKind.Equals &&
+                    bin.OperatorMethod == nil:
                 (MatchesOwnMember(bin.LeftOperand) && IsDefinitelyNullOperation(bin.RightOperand)) ||
                     (MatchesOwnMember(bin.RightOperand) && IsDefinitelyNullOperation(bin.LeftOperand))
                 default: false
             }
             let BranchTestsOwnMemberNotNull = (branchValue IOperation?) -> switch branchValue {
-                case bin is IBinaryOperation when bin.OperatorKind == BinaryOperatorKind.NotEquals:
+                case bin is IBinaryOperation when bin.OperatorKind == BinaryOperatorKind.NotEquals &&
+                    bin.OperatorMethod == nil:
                 (MatchesOwnMember(bin.LeftOperand) && IsDefinitelyNullOperation(bin.RightOperand)) ||
                     (MatchesOwnMember(bin.RightOperand) && IsDefinitelyNullOperation(bin.LeftOperand))
                 default: false
@@ -9933,8 +9973,10 @@ partial class CSharpToGSharpTranslator {
             }
             let IsNullCheckOfOwnMember = (op IOperation) -> switch op {
                 case isNull is IIsNullOperation: MatchesOwnMember(isNull.Operand)
+                // An overloaded equality operator is a call, not a null test.
                 case bin is IBinaryOperation when
-                bin.OperatorKind == BinaryOperatorKind.Equals || bin.OperatorKind == BinaryOperatorKind.NotEquals:
+                (bin.OperatorKind == BinaryOperatorKind.Equals || bin.OperatorKind == BinaryOperatorKind.NotEquals) &&
+                    bin.OperatorMethod == nil:
                 (MatchesOwnMember(bin.LeftOperand) && IsDefinitelyNullOperation(bin.RightOperand)) ||
                     (MatchesOwnMember(bin.RightOperand) && IsDefinitelyNullOperation(bin.LeftOperand))
                 default: false

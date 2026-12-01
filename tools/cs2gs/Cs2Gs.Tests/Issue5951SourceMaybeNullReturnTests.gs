@@ -7358,6 +7358,27 @@ public sealed class NestedReturnedFormalDefaultImpl : ITaskInt
     public Task<int> Read() => Outer((new Task<int>[1])[0]);
 }
 `)
+        // A returned local returns each value that the body stores in it.
+        AssertEnvelopeRejected("ReturnedLocalFormalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ReturnedLocalFormalImpl : ITaskInt
+{
+    static Task<int> Pass(Task<int> t) { var copy = t; return copy; }
+    public Task<int> Read() => Pass((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ReturnedLocalOtherClean : ITaskInt
+{
+    static Task<int> Pass(Task<int> t) { var copy = Task.FromResult(1); return copy; }
+    public Task<int> Read() => Pass((new Task<int>[1])[0]);
+}
+`)
         // Recursive and mutually recursive callees reach the least fixed point of returned formals.
         AssertEnvelopeRejected("RecursiveSwapImpl", `
 #nullable disable
@@ -7667,6 +7688,69 @@ public sealed class BaseChainSetsRequiredClean : AssigningBase, ITaskInt
     [SetsRequiredMembers]
     public BaseChainSetsRequiredClean() : base() { }
     public Task<int> Read() => Value;
+}
+`)
+        // The required member store runs its own setter first.
+        AssertEnvelopeRejected("RequiredSetterReadsFirstImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredSetterReadsFirstImpl : ITaskInt
+{
+    public required Task<int> Current { get; init { System.Console.WriteLine(Read() == null); field = value; } }
+    public Task<int> Read() => Current;
+    public static RequiredSetterReadsFirstImpl Make() => new RequiredSetterReadsFirstImpl { Current = Task.FromResult(1) };
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredPlainSetterClean : ITaskInt
+{
+    static int s_writes;
+    public required Task<int> Current { get; init { s_writes++; field = value; } }
+    public Task<int> Read() => Current;
+    public static RequiredPlainSetterClean Make() => new RequiredPlainSetterClean { Current = Task.FromResult(1) };
+}
+`)
+        // An overloaded equality operator is a call, not a null test.
+        AssertEnvelopeRejected("OverloadedNotEqualsImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class OddTask : Task<int>
+{
+    public OddTask() : base(() => 1) { }
+    public static bool operator ==(OddTask a, OddTask b) => false;
+    public static bool operator !=(OddTask a, OddTask b) => true;
+    public override bool Equals(object obj) => false;
+    public override int GetHashCode() => 0;
+}
+public sealed class OverloadedNotEqualsImpl : ITaskInt
+{
+    readonly OddTask _current;
+    public OverloadedNotEqualsImpl()
+    {
+        if (_current != null) return;
+        _current = new OddTask();
+    }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class BuiltInNotEqualsClean : ITaskInt
+{
+    readonly Task<int> _current;
+    public BuiltInNotEqualsClean()
+    {
+        if (_current != null) return;
+        _current = Task.FromResult(1);
+    }
+    public Task<int> Read() => _current;
 }
 `)
         // A chained constructor summary keeps the base constructor's own read order.
