@@ -6141,6 +6141,138 @@ public sealed class SharedReturnedStorageImpl : ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_ReadsSingleElementSpanConstructorContents() {
+        // `Span<T>(ref T)` and `ReadOnlySpan<T>(ref readonly T)` hold their one argument as the element.
+        AssertEnvelopeRejected("ReadOnlySpanSingleDefaultImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ReadOnlySpanSingleDefaultImpl : ITaskInt
+{
+    Task<int> _pending;
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new ReadOnlySpan<Task<int>>(in _pending)];
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SpanSingleDefaultImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanSingleDefaultImpl : ITaskInt
+{
+    Task<int> _pending;
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new Span<Task<int>>(ref _pending)];
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ReadOnlySpanSinglePresentClean : ITaskInt
+{
+    readonly Task<int> _pending = Task.FromResult(1);
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new ReadOnlySpan<Task<int>>(in _pending)];
+        return tasks[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_RejectsStaticConstructorHelperReadsBeforeInit() {
+        AssertEnvelopeRejected("StaticCtorHelperReadImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StaticCtorHelperReadImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static readonly Task<int> Saved;
+    static StaticCtorHelperReadImpl()
+    {
+        Saved = Peek();
+        T = Task.FromResult(1);
+    }
+    static Task<int> Peek() => T;
+    public Task<int> Read() => Saved;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StaticCtorHelperAfterInitClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static readonly Task<int> Saved;
+    static int s_count;
+    static StaticCtorHelperAfterInitClean()
+    {
+        Count();
+        T = Task.FromResult(1);
+        Saved = Peek();
+    }
+    static void Count() { s_count++; }
+    static Task<int> Peek() => T;
+    public Task<int> Read() => Saved;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_BindsReturnedAliasesThroughEveryDispatchSlot() {
+        // A call through an interface slot reaches the implementation's returned storage.
+        AssertEnvelopeRejected("InterfaceReturnedStorageImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+interface IItems { Task<int>[] Get(); }
+public sealed class InterfaceReturnedStorageImpl : ITaskInt, IItems
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int>[] Get() => _items;
+    public Task<int> Read()
+    {
+        IItems items = this;
+        System.Array.Clear(items.Get(), 0, 1);
+        return _items[0];
+    }
+}
+`)
+        // A grandchild override that returns its formal binds the actual of a base-typed call.
+        AssertEnvelopeRejected("TransitiveOverrideFormalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class PassBase { public virtual Task<int>[] Pass(Task<int>[] xs) => new Task<int>[1]; }
+class PassMiddle : PassBase { public override Task<int>[] Pass(Task<int>[] xs) => new Task<int>[1]; }
+sealed class PassLeaf : PassMiddle { public override Task<int>[] Pass(Task<int>[] xs) => xs; }
+public sealed class TransitiveOverrideFormalImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        PassBase pass = new PassLeaf();
+        System.Array.Clear(pass.Pass(_items), 0, 1);
+        return _items[0];
+    }
+}
+`)
+    }
+
+    @Fact
     async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
         let compiler = LiteralConstructionRuntimeParity.FindCompiler()
         let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))

@@ -6290,8 +6290,15 @@ partial class CSharpToGSharpTranslator {
             if !IsTrustedFrameworkMethod(creation.Constructor) {
                 return this.SequenceElementMayBeNull(creation.Type, declaredContract: false)
             }
+            // An argument of the element type is one element; a sequence argument supplies elements.
+            let elementType = GetCollectionTargetElementType(creation.Type)
             for argument in creation.Arguments {
-                if this.IsSequenceType(argument.Parameter?.Type) && this.SpreadOperandHasNullableElement(
+                let parameterType = argument.Parameter?.Type
+                if elementType != nil && SymbolEqualityComparer.Default.Equals(parameterType, elementType) {
+                    if this.OperationEnvelopeMayBeNull(argument.Value, model, state) {
+                        return true
+                    }
+                } else if this.IsSequenceType(parameterType) && this.SpreadOperandHasNullableElement(
                     argument.Value,
                     model,
                     state
@@ -7748,6 +7755,38 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        // Issue #5964: the overridden and interface members through which a call can dispatch to this member.
+        private func EnvelopeDispatchSlots(symbol ISymbol) sequence[ISymbol] {
+            var overridden ISymbol? = switch symbol {
+                case method is IMethodSymbol: method.OverriddenMethod
+                case property is IPropertySymbol: property.OverriddenProperty
+                default: default(ISymbol?)
+            }
+            while overridden != nil {
+                yield overridden.OriginalDefinition
+                overridden = switch overridden {
+                    case method is IMethodSymbol: method.OverriddenMethod
+                    case property is IPropertySymbol: property.OverriddenProperty
+                    default: default(ISymbol?)
+                }
+            }
+            if symbol.IsStatic || symbol.ContainingType is not{} owner {
+                yield break
+            }
+            for contract in owner.AllInterfaces {
+                for slot in contract.GetMembers() {
+                    if (slot is IMethodSymbol || slot is IPropertySymbol) &&
+                        (slot.Name == symbol.Name || symbol.Name.EndsWith("." + slot.Name, StringComparison.Ordinal)) &&
+                        SymbolEqualityComparer.Default.Equals(
+                        owner.FindImplementationForInterfaceMember(slot)?.OriginalDefinition,
+                        symbol.OriginalDefinition
+                    ) {
+                        yield slot.OriginalDefinition
+                    }
+                }
+            }
+        }
+
         // Returns the ordinals of the callee formals (or overriding formals) that its result can alias.
         private func ReturnedFormalOrdinals(
             callee IMethodSymbol,
@@ -7765,15 +7804,13 @@ partial class CSharpToGSharpTranslator {
             queue.Enqueue(callee)
             while queue.Count != 0 {
                 let current = queue.Dequeue()
-                if current is IParameterSymbol{ContainingSymbol: IMethodSymbol owner} formal {
-                    var candidate IMethodSymbol? = owner.OriginalDefinition
-                    while candidate != nil {
-                        if SymbolEqualityComparer.Default.Equals(candidate, callee) {
-                            ordinals.Add(formal.Ordinal)
-                            break
-                        }
-                        candidate = candidate.OverriddenMethod?.OriginalDefinition
-                    }
+                if current is IParameterSymbol{ContainingSymbol: IMethodSymbol owner} formal &&
+                    (
+                    SymbolEqualityComparer.Default.Equals(owner.OriginalDefinition, callee) || EnvelopeDispatchSlots(
+                        owner.OriginalDefinition
+                    ).Contains(callee, SymbolEqualityComparer.Default)
+                ) {
+                    ordinals.Add(formal.Ordinal)
                 }
                 if aliasSources.TryGetValue(current, out var sources) {
                     for src in sources {
@@ -8039,27 +8076,24 @@ partial class CSharpToGSharpTranslator {
                     retOp,
                     onInvocation: (call IInvocationOperation) -> {
                         consumerCalls.Add((canonical, call))
-                        if canonical is IMethodSymbol{OverriddenMethod: {} overridden} {
-                            consumerCalls.Add((overridden.OriginalDefinition, call))
+                        for slot in EnvelopeDispatchSlots(canonical) {
+                            consumerCalls.Add((slot, call))
                         }
                     }
                 ) {
                     if !IsArrayOrErasedCarrierSymbol(src) {
                         continue
                     }
+                    // A call through any dispatch slot can return this body's storage.
                     AddSymbolEdge(aliasSources, canonical, src)
-                    if canonical is IMethodSymbol retMethod {
-                        if retMethod.AssociatedSymbol is IPropertySymbol assocProp {
-                            AddSymbolEdge(aliasSources, assocProp.OriginalDefinition, src)
-                            if assocProp.OverriddenProperty is {} ovProp {
-                                AddSymbolEdge(aliasSources, ovProp.OriginalDefinition, src)
-                            }
+                    for slot in EnvelopeDispatchSlots(canonical) {
+                        AddSymbolEdge(aliasSources, slot, src)
+                    }
+                    if canonical is IMethodSymbol{AssociatedSymbol: IPropertySymbol assocProp} {
+                        AddSymbolEdge(aliasSources, assocProp.OriginalDefinition, src)
+                        for slot in EnvelopeDispatchSlots(assocProp.OriginalDefinition) {
+                            AddSymbolEdge(aliasSources, slot, src)
                         }
-                        if retMethod.OverriddenMethod is {} ovMethod {
-                            AddSymbolEdge(aliasSources, ovMethod.OriginalDefinition, src)
-                        }
-                    } else if canonical is IPropertySymbol retProp && retProp.OverriddenProperty is {} ovProp {
-                        AddSymbolEdge(aliasSources, ovProp.OriginalDefinition, src)
                     }
                 }
             }
@@ -8664,10 +8698,20 @@ partial class CSharpToGSharpTranslator {
                     case creation is IObjectCreationOperation: creation.Constructor
                     default: default(ISymbol?)
                 }
-                if used == nil || !SymbolEqualityComparer.Default.Equals(
-                    used.ContainingType?.OriginalDefinition,
+                // A static initializer can also reach own static state through static source code of another type.
+                let reachesOwnState = SymbolEqualityComparer.Default.Equals(
+                    used?.ContainingType?.OriginalDefinition,
                     ownType
                 ) ||
+                    (
+                    member.IsStatic &&
+                        used != nil &&
+                        used.IsStatic &&
+                        used is not IFieldSymbol &&
+                        !used.DeclaringSyntaxReferences.IsDefaultOrEmpty
+                )
+                if used == nil ||
+                    !reachesOwnState ||
                     used is IFieldSymbol{IsConst: true} ||
                     (!used.IsStatic && used is not IMethodSymbol{MethodKind: MethodKind.Constructor}) {
                     continue
@@ -9270,6 +9314,14 @@ partial class CSharpToGSharpTranslator {
                     (MatchesOwnMember(bin.RightOperand) && IsDefinitelyNullOperation(bin.LeftOperand))
                 default: false
             }
+            // An instance member is reachable through own-instance calls. A static member is
+            // reachable through any static source code, such as a helper called from a static
+            // constructor; metadata code cannot name a source member.
+            let RunsAgainstMember = (instance IOperation?, callee ISymbol) -> if member.IsStatic {
+                callee.IsStatic && !callee.DeclaringSyntaxReferences.IsDefaultOrEmpty
+            } else {
+                IsContainingTypeInstance(instance)
+            }
             // A missing setter means a getter-only auto-property write to its backing field.
             let AccessorMayExpose = (accessor IMethodSymbol?) -> accessor != nil &&
                 this.MethodMayExposeMemberBeforeInit(accessor, member, setterBackedProperty, visiting)
@@ -9285,7 +9337,8 @@ partial class CSharpToGSharpTranslator {
             // the member. A `??=` write also runs the getter; a getter read of the member
             // itself is the null test. Field writes and other targets expose nothing.
             let WriteTargetMayExpose = (target IOperation?, readsTarget bool) -> {
-                if target is IPropertyReferenceOperation ownProp && IsContainingTypeInstance(ownProp.Instance) {
+                if target is IPropertyReferenceOperation ownProp &&
+                    RunsAgainstMember(ownProp.Instance, ownProp.Property) {
                     for arg in ownProp.Arguments {
                         stack.Push(arg)
                     }
@@ -9376,7 +9429,7 @@ partial class CSharpToGSharpTranslator {
                         if MatchesOwnMember(propRef) {
                             return true
                         }
-                        if IsContainingTypeInstance(propRef.Instance) {
+                        if RunsAgainstMember(propRef.Instance, propRef.Property) {
                             if AccessorMayExpose(propRef.Property.GetMethod) ||
                                 (IsReadWriteTarget(propRef) && AccessorMayExpose(propRef.Property.SetMethod)) {
                                 return true
@@ -9393,7 +9446,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     case inv is IInvocationOperation {
                         let isOwnInstance = IsContainingTypeInstance(inv.Instance)
-                        if isOwnInstance && this.MethodMayExposeMemberBeforeInit(
+                        if RunsAgainstMember(inv.Instance, inv.TargetMethod) && this.MethodMayExposeMemberBeforeInit(
                             inv.TargetMethod,
                             member,
                             setterBackedProperty,
@@ -9409,7 +9462,16 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                     case methodRef is IMethodReferenceOperation {
-                        if IsContainingTypeInstance(methodRef.Instance) {
+                        if IsContainingTypeInstance(methodRef.Instance) ||
+                            (
+                            RunsAgainstMember(methodRef.Instance, methodRef.Method) &&
+                                this.MethodMayExposeMemberBeforeInit(
+                                methodRef.Method,
+                                member,
+                                setterBackedProperty,
+                                visiting
+                            )
+                        ) {
                             return true
                         }
                     }
