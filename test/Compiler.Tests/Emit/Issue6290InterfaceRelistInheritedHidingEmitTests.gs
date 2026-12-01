@@ -678,6 +678,146 @@ public class DerivedConstrained : ExtMid, IConstrained {
         Assert.Equal(2, Assert.Single(fullConstraints).ConstraintCount)
     }
 
+    @Fact
+    func CrossAssemblyNearestImportedOrigin_PreservesIntermediateExplicitMapping() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`namespace ExtNearest6290 {
+    public interface I {
+        int Read();
+    }
+
+    public interface ISub : I {
+        int Sub();
+    }
+
+    public class A : I {
+        public int Read() => 10;
+    }
+
+    public class B : A, I {
+        int I.Read() => 20;
+        public new int Read() => 21;
+    }
+
+    public class BSub : A, ISub {
+        int I.Read() => 30;
+        public new int Read() => 31;
+        public int Sub() => 32;
+    }
+
+    public class MidAfterB : B {
+        public new int Read() => 22;
+    }
+}`, "ExtNearest6290")
+        let source = `package NearestOrigin6290
+import System
+import ExtNearest6290
+
+class C : B, I {
+}
+
+class CSub : BSub, I {
+}
+
+class CAfterB : MidAfterB, I {
+}
+
+let c I = C()
+let cs I = CSub()
+let ca I = CAfterB()
+Console.WriteLine("${c.Read()},${cs.Read()},${ca.Read()}")`
+        let output = CompileVerifyAndRun(source, "NearestOrigin6290", additionalReferences: []string{extDll})
+        Assert.Equal("20,30,22", output.Trim())
+    }
+
+    @Fact
+    func CrossAssemblyIncompatibleGenericConstraintOnHidingMember_ReportsDiagnostic() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`namespace ExtConstraintMismatch6290 {
+    public interface IUnconstrained {
+        T Pick<T>(T a, T b);
+    }
+
+    public class ExtBase : IUnconstrained {
+        public T Pick<T>(T a, T b) => a;
+    }
+
+    public class ExtMid : ExtBase {
+        public new T Pick<T>(T a, T b) where T : class => b;
+    }
+}`, "ExtConstraintMismatch6290")
+        let tempDir = Directory.CreateTempSubdirectory("gs_6290_constraint_err_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "ConstraintErr.gs")
+            let dllPath = Path.Combine(tempDir, "ConstraintErr.dll")
+            File.WriteAllText(srcPath, `package ConstraintErr6290
+import ExtConstraintMismatch6290
+
+class Derived : ExtMid, IUnconstrained {
+}`)
+            let (exitCode, output) = RunCompilerRaw(
+                []string{
+                    "/out:" + dllPath,
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/reference:" + extDll,
+                    srcPath
+                }
+            )
+            Assert.NotEqual(0, exitCode)
+            Assert.Contains("GS0580", output, StringComparison.Ordinal)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+    }
+
+    @Fact
+    func CrossAssemblyInParameterMethodAndIndexer_MatchesSlotModifierAndVerifies() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`namespace ExtInParam6290 {
+    public interface IIn {
+        int Read(in int x);
+        int this[in int k] { get; }
+    }
+
+    public class ExtBase : IIn {
+        public int Read(in int x) => 10 + x;
+        public int this[in int k] => 100 + k;
+    }
+
+    public class ExtMid : ExtBase {
+        public new int Read(in int x) => 20 + x;
+        public new int this[in int k] => 200 + k;
+    }
+}`, "ExtInParam6290")
+        let source = `package InParam6290
+import System
+import ExtInParam6290
+
+class DerivedImported : ExtMid, IIn {
+}
+
+open class GSharpMid : ExtBase {
+    func Read(in x int32) int32 -> 30 + x
+    prop this[in k int32] int32 -> 300 + k
+}
+
+class DerivedSource : GSharpMid, IIn {
+}
+
+let x = 5
+let k = 4
+let b IIn = ExtBase()
+let m IIn = ExtMid()
+let di IIn = DerivedImported()
+let ds IIn = DerivedSource()
+Console.WriteLine("${b.Read(in x)},${b[in k]},${m.Read(in x)},${m[in k]},${di.Read(in x)},${di[in k]},${ds.Read(in x)},${ds[in k]}")`
+        let output = CompileVerifyAndRun(source, "InParam6290", additionalReferences: []string{extDll})
+        Assert.Equal("15,104,15,104,25,204,35,304", output.Trim())
+    }
+
     shared {
         private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName
@@ -732,6 +872,11 @@ public class DerivedConstrained : ExtMid, IConstrained {
         }
 
         private func RunCompiler(args[]string) {
+            let (compileExit, combined) = RunCompilerRaw(args)
+            Assert.True(compileExit == 0, "gsc failed:\n$combined")
+        }
+
+        private func RunCompilerRaw(args[]string)(ExitCode int32, Output string) {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let prevOut = Console.Out
@@ -745,7 +890,7 @@ public class DerivedConstrained : ExtMid, IConstrained {
                 Console.SetOut(prevOut)
                 Console.SetError(prevErr)
             }
-            Assert.True(compileExit == 0, "gsc failed:\nstdout:\n$stdoutWriter\nstderr:\n$stderrWriter")
+            return (compileExit, "stdout:\n$stdoutWriter\nstderr:\n$stderrWriter")
         }
 
         private func ReadBridgeMetadata(assemblyPath string)[]string {

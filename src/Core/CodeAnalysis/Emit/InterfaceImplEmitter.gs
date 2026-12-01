@@ -2826,7 +2826,9 @@ internal class InterfaceImplEmitter {
             il.OpCode(ILOpCode.Ret)
             bodyOffset = this.emitCtx.MethodBodyStream.AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il))
         }
-        let signature = this.outer.userTokens.EncodeOpenMethodSignature(effectiveMethod)
+        // Use bridge.ClrSlot when implementing an imported interface slot so
+        // required modifiers such as modreq(InAttribute) match the slot contract.
+        let signature = this.outer.userTokens.EncodeOpenMethodSignature(effectiveMethod, bridge.ClrSlot)
         var returnTypeForMetadata = effectiveMethod.Type
         if defMethod.IsAsyncOrSuspending && defMethod.StateMachineType != nil {
             for plan in this.outer.stateMachines.AsyncStateMachinePlans {
@@ -2934,10 +2936,12 @@ internal class InterfaceImplEmitter {
             il.OpCode(ILOpCode.Ret)
             bodyOffset = this.emitCtx.MethodBodyStream.AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il))
         }
+        // Use bridge.ClrSlot when implementing an imported interface slot so
+        // required modifiers such as modreq(InAttribute) match the slot contract.
         let signature = this
             .outer
             .userTokens
-            .EncodeOpenPropertyAccessorSignature(prop, wantSetter: isSetter, declaringType)
+            .EncodeOpenPropertyAccessorSignature(prop, wantSetter: isSetter, declaringType, bridge.ClrSlot)
         let bridgeParameters = ImmutableArray.CreateBuilder[ParameterSymbol](parameterCount)
         for parameter in prop.Parameters {
             bridgeParameters.Add(parameter)
@@ -3069,13 +3073,21 @@ internal class InterfaceImplEmitter {
             il.OpCode(ILOpCode.Ret)
             bodyOffset = this.emitCtx.MethodBodyStream.AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il))
         }
+        let slotContract = bridge.ClrSlot ?? importedTarget
+        let slotContractOwner = bridge.ClrSlotOwner ?? importedOwner
+        let slotParams = slotContract.GetParameters()
+        let slotGenericArgs = if slotContract.IsGenericMethodDefinition {
+            slotContract.GetGenericArguments()
+        } else {
+            genericArgs
+        }
         let signature = BlobBuilder()
         BlobEncoder(signature).MethodSignature(isInstanceMethod: true, genericParameterCount: genericArgs.Length)
             .Parameters(
             bridgeParams.Length,
             (r ReturnTypeEncoder) -> {
                 if isInitOnly {
-                    let isExternalInit = this.outer.wellKnown.GetInitSetterModifierTypeRef(importedTarget)
+                    let isExternalInit = this.outer.wellKnown.GetInitSetterModifierTypeRef(slotContract)
                     if !isExternalInit.IsNil {
                         r.CustomModifiers().AddModifier(isExternalInit, isOptional: false)
                     }
@@ -3089,7 +3101,11 @@ internal class InterfaceImplEmitter {
                         bridgeParams[i],
                         this.outer.signatures.EncodeTypeSymbol,
                         this.outer.wellKnown,
-                        rawParams[i]
+                        if i < slotParams.Length {
+                            slotParams[i]
+                        } else {
+                            rawParams[i]
+                        }
                     )
                 }
             }
@@ -3129,8 +3145,8 @@ internal class InterfaceImplEmitter {
                 "Interface re-implementation bridge MethodDef row was not emitted in planned order."
             )
         }
-        for var i = 0; i < genericArgs.Length; i++ {
-            let ga = genericArgs[i]
+        for var i = 0; i < slotGenericArgs.Length; i++ {
+            let ga = slotGenericArgs[i]
             let constraintMask = GenericParameterAttributes.SpecialConstraintMask | GenericParameterAttributes.VarianceMask
             var hasUnmanaged = false
             for attr in ga.GetCustomAttributesData() {
@@ -3139,7 +3155,7 @@ internal class InterfaceImplEmitter {
                     break
                 }
             }
-            let projectedConstraints = MemberLookup.GetClrGenericParameterConstraintTypeSymbols(importedOwner, ga)
+            let projectedConstraints = MemberLookup.GetClrGenericParameterConstraintTypeSymbols(slotContractOwner, ga)
             var primaryConstraint TypeSymbol? = nil
             var primaryHandle EntityHandle? = nil
             var extraBuilder ImmutableArray[(ConstraintType TypeSymbol, Handle EntityHandle)].Builder? = nil

@@ -1022,7 +1022,11 @@ internal class UserTokenResolver {
     /// with a spurious `MissingMethod`.
     /// @param encoder The return-type encoder.
     /// @param fn The function whose emitted return type to encode.
-    private func EncodeFunctionReturnSymbol(encoder ReturnTypeEncoder, fn FunctionSymbol) {
+    private func EncodeFunctionReturnSymbol(
+        encoder ReturnTypeEncoder,
+        fn FunctionSymbol,
+        importedSlotOverride MethodInfo? = nil
+    ) {
         if fn.IsAsyncOrSuspending && fn.StateMachineType != nil {
             for plan in this.outer.stateMachines.AsyncStateMachinePlans {
                 if plan.KickoffMethod == fn ||
@@ -1044,7 +1048,7 @@ internal class UserTokenResolver {
             }
         }
         if fn.IsInitOnlySetter {
-            let importedSlot = MethodInfoHelpers.TryFindImportedMethodSlot(fn)
+            let importedSlot = importedSlotOverride ?? MethodInfoHelpers.TryFindImportedMethodSlot(fn)
             let isExternalInit = this.outer.wellKnown.GetInitSetterModifierTypeRef(importedSlot)
             if !isExternalInit.IsNil {
                 encoder.CustomModifiers().AddModifier(isExternalInit, isOptional: false)
@@ -1058,7 +1062,10 @@ internal class UserTokenResolver {
     /// information so `VAR(idx)` placeholders are produced for
     /// in-scope type-type parameters. Used to back the MemberRef
     /// signature returned by (cref:GetUserStructMethodRef).
-    internal func EncodeOpenMethodSignature(openMethod FunctionSymbol) BlobBuilder {
+    internal func EncodeOpenMethodSignature(
+        openMethod FunctionSymbol,
+        importedSlotOverride MethodInfo? = nil
+    ) BlobBuilder {
         let sigBlob = BlobBuilder()
         // ADR-0174 D7: a reference to a suspending function must describe the
         // signature that was emitted — including its trailing `Context` — or
@@ -1072,7 +1079,7 @@ internal class UserTokenResolver {
                 1
             }
         )
-        let importedSlot = MethodInfoHelpers.TryFindImportedMethodSlot(openMethod)
+        let importedSlot = importedSlotOverride ?? MethodInfoHelpers.TryFindImportedMethodSlot(openMethod)
         let importedParameters = if importedSlot != nil {
             importedSlot.GetParameters()
         } else {
@@ -1088,7 +1095,7 @@ internal class UserTokenResolver {
         )
             .Parameters(
             paramCount,
-            (r ReturnTypeEncoder) -> this.EncodeFunctionReturnSymbol(r, openMethod),
+            (r ReturnTypeEncoder) -> this.EncodeFunctionReturnSymbol(r, openMethod, importedSlotOverride),
             (ps ParametersEncoder) -> {
                 var paramIndex = 0
                 for p in emittedParameters {
@@ -1546,7 +1553,8 @@ internal class UserTokenResolver {
     internal func EncodeOpenPropertyAccessorSignature(
         property PropertySymbol,
         wantSetter bool,
-        ownerStruct StructSymbol? = nil
+        ownerStruct StructSymbol? = nil,
+        importedSlotOverride MethodInfo? = nil
     ) BlobBuilder {
         let sigBlob = BlobBuilder()
         let indexParams = if property.Parameters.IsDefaultOrEmpty {
@@ -1558,7 +1566,19 @@ internal class UserTokenResolver {
         // type has no `this` — the MemberRef signature must NOT set HASTHIS, or
         // the runtime fails to bind the accessor (MissingMethodException).
         let isInstanceAccessor = !property.IsStatic
-        let (importedGetter, importedSetter) = MethodInfoHelpers.TryFindImportedPropertySlots(ownerStruct, property)
+        var importedGetter MethodInfo? = nil
+        var importedSetter MethodInfo? = nil
+        if importedSlotOverride != nil {
+            if wantSetter {
+                importedSetter = importedSlotOverride
+            } else {
+                importedGetter = importedSlotOverride
+            }
+        } else {
+            let (foundGetter, foundSetter) = MethodInfoHelpers.TryFindImportedPropertySlots(ownerStruct, property)
+            importedGetter = foundGetter
+            importedSetter = foundSetter
+        }
         if wantSetter {
             let importedSetterParams = if importedSetter != nil {
                 importedSetter.GetParameters()
