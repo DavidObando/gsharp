@@ -500,6 +500,184 @@ Console.WriteLine("${e.Read()},${p.Read()},${n.Read()},${oe.Read()},${bep.Read()
         Assert.Equal("12,10,10,11,10", output.Trim())
     }
 
+    @Fact
+    func SameShortNameSymbolicGenericClrInterfaces_BothRebindAndVerify() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`namespace ExtSymbolic6290 {
+    public interface IValue<T> {
+        int Tag(T item);
+    }
+}`, "ExtSymbolic6290")
+        let source = `package SymbolicCollision6290
+import System
+import ExtSymbolic6290
+
+class A {
+    class Item { }
+}
+
+class B {
+    class Item { }
+}
+
+open class Base : IValue[A.Item], IValue[B.Item] {
+    func Tag(item A.Item) int32 -> 10
+    func Tag(item B.Item) int32 -> 20
+}
+
+open class Mid : Base {
+    func Tag(item A.Item) int32 -> 11
+    func Tag(item B.Item) int32 -> 21
+}
+
+class Derived : Mid, IValue[A.Item], IValue[B.Item] {
+}
+
+let midA IValue[A.Item] = Mid()
+let midB IValue[B.Item] = Mid()
+let der = Derived()
+let derA IValue[A.Item] = der
+let derB IValue[B.Item] = der
+Console.WriteLine("${midA.Tag(A.Item())},${midB.Tag(B.Item())},${derA.Tag(A.Item())},${derB.Tag(B.Item())}")`
+        let output = CompileVerifyAndRun(source, "SymbolicCollision6290", additionalReferences: []string{extDll})
+        Assert.Equal("10,20,11,21", output.Trim())
+    }
+
+    @Fact
+    func SourceEventHidingImportedMidEvent_DoesNotConflictWithImportedBridge() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`using System;
+namespace ExtEvent6290 {
+    public interface IExtEvent {
+        event Action? Ping;
+    }
+
+    public class ExtEventBase : IExtEvent {
+        public event Action? Ping;
+        public void FireBase() => Ping?.Invoke();
+    }
+
+    public class ExtEventMid : ExtEventBase {
+        public new event Action? Ping;
+        public void FireMid() => Ping?.Invoke();
+    }
+}`, "ExtEvent6290")
+        let source = `package SourceEventOverride6290
+import System
+import ExtEvent6290
+
+class DerivedFieldEvent : ExtEventMid, IExtEvent {
+    event Ping Action?
+    func FireDerived() {
+        Ping?.Invoke()
+    }
+}
+
+class DerivedExplicitEvent : ExtEventMid, IExtEvent {
+    var slot Action? = nil
+    private event (IExtEvent) Ping Action? {
+        add { slot = cast[Action?](Delegate.Combine(slot, value)) }
+        remove { slot = cast[Action?](Delegate.Remove(slot, value)) }
+    }
+    func FireExplicit() {
+        slot?.Invoke()
+    }
+}
+
+open class GSharpMidEvent : ExtEventMid {
+    event Ping Action?
+    func FireGsMid() {
+        Ping?.Invoke()
+    }
+}
+
+class DerivedOverGsMidEvent : GSharpMidEvent, IExtEvent {
+}
+
+let dfObj = DerivedFieldEvent()
+let df IExtEvent = dfObj
+var dfHits = 0
+df.Ping += () -> { dfHits += 1 }
+dfObj.FireBase()
+dfObj.FireMid()
+dfObj.FireDerived()
+
+let deObj = DerivedExplicitEvent()
+let de IExtEvent = deObj
+var deHits = 0
+de.Ping += () -> { deHits += 10 }
+deObj.FireBase()
+deObj.FireMid()
+deObj.FireExplicit()
+
+let gmObj = DerivedOverGsMidEvent()
+let gm IExtEvent = gmObj
+var gmHits = 0
+gm.Ping += () -> { gmHits += 100 }
+gmObj.FireBase()
+gmObj.FireMid()
+gmObj.FireGsMid()
+
+Console.WriteLine("${dfHits},${deHits},${gmHits}")`
+        let output = CompileVerifyAndRun(source, "SourceEventOverride6290", additionalReferences: []string{extDll})
+        Assert.Equal("1,10,100", output.Trim())
+    }
+
+    @Fact
+    func CrossAssemblyConstrainedGenericMethod_EmitsConstraintsInFullAndReferenceAssemblies() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`using System;
+namespace ExtConstrained6290 {
+    public interface IConstrained {
+        T Pick<T>(T a, T b) where T : IDisposable, IComparable<T>;
+    }
+
+    public class ExtBase : IConstrained {
+        public T Pick<T>(T a, T b) where T : IDisposable, IComparable<T> => a;
+    }
+
+    public class ExtMid : ExtBase {
+        public new T Pick<T>(T a, T b) where T : IDisposable, IComparable<T> => b;
+    }
+}`, "ExtConstrained6290")
+        let exeSource = `package ConstrainedExe6290
+import System
+import ExtConstrained6290
+
+class Token : IDisposable, IComparable[Token] {
+    let id int32
+    init(id int32) { this.id = id }
+    prop Id int32 -> id
+    func Dispose() { }
+    func CompareTo(other Token?) int32 -> if other == nil { 1 } else { id.CompareTo(other.Id) }
+}
+
+class DerivedConstrained : ExtMid, IConstrained {
+}
+
+let m IConstrained = ExtMid()
+let d IConstrained = DerivedConstrained()
+let first = Token(1)
+let second = Token(2)
+Console.WriteLine("${m.Pick[Token](first, second).Id},${d.Pick[Token](first, second).Id}")`
+        let output = CompileVerifyAndRun(exeSource, "ConstrainedExe6290", additionalReferences: []string{extDll})
+        Assert.Equal("1,2", output.Trim())
+
+        // Verify both full and reference assemblies emit the bridge generic constraints.
+        let reference = Path.Combine(fixture.Directory, "ConstrainedLib6290.ref.dll")
+        let libAssembly = fixture.Compile(`package ConstrainedLib6290
+import ExtConstrained6290
+
+public class DerivedConstrained : ExtMid, IConstrained {
+}`, "ConstrainedLib6290", executable: false, "/r:" + extDll, "/refout:" + reference)
+        IlVerifier.Verify(libAssembly, additionalReferences: []string{extDll})
+        let fullConstraints = ReadBridgeGenericConstraints(libAssembly)
+        let refConstraints = ReadBridgeGenericConstraints(reference)
+        Assert.NotEmpty(fullConstraints)
+        Assert.Equal(fullConstraints, refConstraints)
+        Assert.Equal(2, Assert.Single(fullConstraints).ConstraintCount)
+    }
+
     shared {
         private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName
@@ -583,6 +761,33 @@ Console.WriteLine("${e.Read()},${p.Read()},${n.Read()},${oe.Read()},${bep.Read()
                     if impl.MethodBody.Kind == HandleKind.MethodDefinition {
                         let methodDef = reader.GetMethodDefinition(MethodDefinitionHandle(impl.MethodBody))
                         rows.Add("$typeName:${reader.GetString(methodDef.Name)}:${methodDef.Attributes}")
+                    }
+                }
+            }
+            return rows.ToArray()
+        }
+
+        private func ReadBridgeGenericConstraints(assemblyPath string)[](
+            MethodName string,
+            ParamName string,
+            ConstraintCount int32
+        ) {
+            using let stream = File.OpenRead(assemblyPath)
+            using let pe = PEReader(stream)
+            let reader = pe.GetMetadataReader()
+            let rows = System.Collections.Generic.List[(MethodName string, ParamName string, ConstraintCount int32)]()
+            for typeHandle in reader.TypeDefinitions {
+                let typeDef = reader.GetTypeDefinition(typeHandle)
+                for implHandle in typeDef.GetMethodImplementations() {
+                    let impl = reader.GetMethodImplementation(implHandle)
+                    if impl.MethodBody.Kind != HandleKind.MethodDefinition {
+                        continue
+                    }
+                    let methodDef = reader.GetMethodDefinition(MethodDefinitionHandle(impl.MethodBody))
+                    let methodName = reader.GetString(methodDef.Name)
+                    for gpHandle in methodDef.GetGenericParameters() {
+                        let gp = reader.GetGenericParameter(gpHandle)
+                        rows.Add((methodName, reader.GetString(gp.Name), gp.GetConstraints().Count))
                     }
                 }
             }

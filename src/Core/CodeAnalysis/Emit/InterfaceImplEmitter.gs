@@ -2284,7 +2284,17 @@ internal class InterfaceImplEmitter {
             }
         }
         if !structSymbol.ImplementedClrInterfaces.IsDefaultOrEmpty {
-            let plannedClrSlots = HashSet[(string, int32)]()
+            let plannedClrSlots = List[(Owner TypeSymbol, Slot MethodInfo)]()
+            let TryPlanClrSlot = func (owner TypeSymbol, slot MethodInfo) bool {
+                for existing in plannedClrSlots {
+                    if DeclarationBinder.ExactInterfaceTypeMatches(existing.Owner, owner) &&
+                        DeclarationBinder.SameClrSlot(existing.Slot, slot) {
+                        return false
+                    }
+                }
+                plannedClrSlots.Add((owner, slot))
+                return true
+            }
             for (symbolicIface, concreteIface) in DeclarationBinder.EnumerateClrInterfaceClosure(structSymbol) {
                 var openIface Type? = nil
                 var symbolicArgs = default(ImmutableArray[TypeSymbol])
@@ -2314,14 +2324,11 @@ internal class InterfaceImplEmitter {
                 if sourceOrigin == nil && !DeclarationBinder.BaseImplementsClrInterface(structSymbol, slotOwnerSymbol) {
                     continue
                 }
-                let ownerKey = slotOwnerSymbol.Name +
-                    "|" +
-                    (slotOwner.AssemblyQualifiedName ?? slotOwner.FullName ?? slotOwner.Name)
                 for slot in ClrTypeUtilities.SafeGetMethods(
                     slotOwner,
                     BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
                 ) {
-                    if slot.IsSpecialName || !plannedClrSlots.Add((ownerKey, slot.MetadataToken)) {
+                    if slot.IsSpecialName || !TryPlanClrSlot(slotOwnerSymbol, slot) {
                         continue
                     }
                     let openSlot MethodInfo? = if openIface != nil {
@@ -2434,9 +2441,7 @@ internal class InterfaceImplEmitter {
                     if sourceImpl != nil && sourceDeclaringType != nil {
                         if object.ReferenceEquals(sourceDeclaringType, structSymbol) {
                             if sourceImpl.IsOverride {
-                                if slotProp.GetMethod is {} getterSlot && plannedClrSlots.Add(
-                                    (ownerKey, getterSlot.MetadataToken)
-                                ) {
+                                if slotProp.GetMethod is {} getterSlot && TryPlanClrSlot(slotOwnerSymbol, getterSlot) {
                                     EnsureDirectImpls().Add(
                                         DirectReimplMethodImpl(
                                             UserInterface: nil,
@@ -2450,9 +2455,7 @@ internal class InterfaceImplEmitter {
                                         )
                                     )
                                 }
-                                if slotProp.SetMethod is {} setterSlot && plannedClrSlots.Add(
-                                    (ownerKey, setterSlot.MetadataToken)
-                                ) {
+                                if slotProp.SetMethod is {} setterSlot && TryPlanClrSlot(slotOwnerSymbol, setterSlot) {
                                     EnsureDirectImpls().Add(
                                         DirectReimplMethodImpl(
                                             UserInterface: nil,
@@ -2469,9 +2472,7 @@ internal class InterfaceImplEmitter {
                             }
                             continue
                         }
-                        if slotProp.GetMethod is {} getterSlot && plannedClrSlots.Add(
-                            (ownerKey, getterSlot.MetadataToken)
-                        ) {
+                        if slotProp.GetMethod is {} getterSlot && TryPlanClrSlot(slotOwnerSymbol, getterSlot) {
                             let bridges = EnsureBridges()
                             let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
                             nextMethodRow++
@@ -2498,9 +2499,7 @@ internal class InterfaceImplEmitter {
                                 )
                             )
                         }
-                        if slotProp.SetMethod is {} setterSlot && plannedClrSlots.Add(
-                            (ownerKey, setterSlot.MetadataToken)
-                        ) {
+                        if slotProp.SetMethod is {} setterSlot && TryPlanClrSlot(slotOwnerSymbol, setterSlot) {
                             let bridges = EnsureBridges()
                             let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
                             nextMethodRow++
@@ -2531,7 +2530,7 @@ internal class InterfaceImplEmitter {
                         if slotProp.GetMethod is {} getterSlot && importedImpl.GetGetMethod(
                             nonPublic: false
                         ) is {} importedGetter &&
-                            plannedClrSlots.Add((ownerKey, getterSlot.MetadataToken)) {
+                            TryPlanClrSlot(slotOwnerSymbol, getterSlot) {
                             let bridges = EnsureBridges()
                             let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
                             nextMethodRow++
@@ -2561,7 +2560,7 @@ internal class InterfaceImplEmitter {
                         if slotProp.SetMethod is {} setterSlot && importedImpl.GetSetMethod(
                             nonPublic: false
                         ) is {} importedSetter &&
-                            plannedClrSlots.Add((ownerKey, setterSlot.MetadataToken)) {
+                            TryPlanClrSlot(slotOwnerSymbol, setterSlot) {
                             let bridges = EnsureBridges()
                             let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
                             nextMethodRow++
@@ -2607,7 +2606,7 @@ internal class InterfaceImplEmitter {
                     if slotEvent.AddMethod is {} addSlot && importedImpl.GetAddMethod(
                         nonPublic: false
                     ) is {} importedAdd &&
-                        plannedClrSlots.Add((ownerKey, addSlot.MetadataToken)) {
+                        TryPlanClrSlot(slotOwnerSymbol, addSlot) {
                         let bridges = EnsureBridges()
                         let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
                         nextMethodRow++
@@ -2634,7 +2633,7 @@ internal class InterfaceImplEmitter {
                     if slotEvent.RemoveMethod is {} removeSlot && importedImpl.GetRemoveMethod(
                         nonPublic: false
                     ) is {} importedRemove &&
-                        plannedClrSlots.Add((ownerKey, removeSlot.MetadataToken)) {
+                        TryPlanClrSlot(slotOwnerSymbol, removeSlot) {
                         let bridges = EnsureBridges()
                         let handle = MetadataTokens.MethodDefinitionHandle(nextMethodRow)
                         nextMethodRow++
@@ -3133,6 +3132,30 @@ internal class InterfaceImplEmitter {
         for var i = 0; i < genericArgs.Length; i++ {
             let ga = genericArgs[i]
             let constraintMask = GenericParameterAttributes.SpecialConstraintMask | GenericParameterAttributes.VarianceMask
+            var hasUnmanaged = false
+            for attr in ga.GetCustomAttributesData() {
+                if attr.AttributeType.FullName == "System.Runtime.CompilerServices.IsUnmanagedAttribute" {
+                    hasUnmanaged = true
+                    break
+                }
+            }
+            let projectedConstraints = MemberLookup.GetClrGenericParameterConstraintTypeSymbols(importedOwner, ga)
+            var primaryConstraint TypeSymbol? = nil
+            var primaryHandle EntityHandle? = nil
+            var extraBuilder ImmutableArray[(ConstraintType TypeSymbol, Handle EntityHandle)].Builder? = nil
+            for constraintType in projectedConstraints {
+                if hasUnmanaged && constraintType.ClrType?.FullName == "System.ValueType" {
+                    continue
+                }
+                let constraintHandle = this.outer.memberRefs.GetElementTypeToken(constraintType)
+                if primaryConstraint == nil {
+                    primaryConstraint = constraintType
+                    primaryHandle = constraintHandle
+                } else {
+                    extraBuilder ??= ImmutableArray.CreateBuilder[(ConstraintType TypeSymbol, Handle EntityHandle)]()
+                    extraBuilder.Add((constraintType, constraintHandle))
+                }
+            }
             this
                 .emitCtx
                 .PendingGenericParameters
@@ -3142,7 +3165,14 @@ internal class InterfaceImplEmitter {
                     Attributes: ga.GenericParameterAttributes & constraintMask,
                     Name: ga.Name,
                     Index: uint16(i),
-                    InterfaceConstraintType: nil
+                    InterfaceConstraintType: primaryConstraint,
+                    HasUnmanagedConstraint: hasUnmanaged,
+                    PreResolvedConstraintHandle: primaryHandle,
+                    AdditionalConstraints: if extraBuilder == nil {
+                        default(ImmutableArray[(ConstraintType TypeSymbol, Handle EntityHandle)])
+                    } else {
+                        extraBuilder.ToImmutable()
+                    }
                 )
             )
         }

@@ -3666,6 +3666,22 @@ internal partial class DeclarationBinder {
             if importedOrigin == nil {
                 return false
             }
+            // Skip the imported fallback when a nearer source event already satisfies this slot.
+            let slotType = MemberLookup.GetClrEventHandlerTypeSymbol(slotOwnerSymbol, clrEvent)
+            for current in structSymbol.GetHierarchy() {
+                for candidate in current.Events {
+                    let candidateType = current.SubstituteMemberType(candidate.Type) ?? candidate.Type
+                    if !candidate.HasExplicitInterfaceClause &&
+                        candidate.Name == clrEvent.Name &&
+                        (
+                        object.ReferenceEquals(current, structSymbol) || candidate.Accessibility == Accessibility.Public
+                    ) &&
+                        IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin, importedOrigin) &&
+                        ConformanceSignaturesEquivalent(slotType, candidateType) {
+                        return false
+                    }
+                }
+            }
             let slotAdd = clrEvent.AddMethod
             let slotRemove = clrEvent.RemoveMethod
             var walk = importedBase.ClrType
@@ -4115,7 +4131,7 @@ internal partial class DeclarationBinder {
             ExactInterfaceTypeMatches(implementationOwner, slotOwner) &&
             SameClrSlot(implementationSlot, slot)
 
-        private func ExactInterfaceTypeMatches(
+        internal func ExactInterfaceTypeMatches(
             implementationOwner TypeSymbol,
             slotOwner TypeSymbol
         ) bool -> TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(implementationOwner, slotOwner)
@@ -4265,7 +4281,7 @@ internal partial class DeclarationBinder {
             return implementation
         }
 
-        private func SameClrSlot(first MethodInfo?, second MethodInfo?) bool -> first != nil &&
+        internal func SameClrSlot(first MethodInfo?, second MethodInfo?) bool -> first != nil &&
             second != nil &&
             first.MetadataToken == second.MetadataToken &&
             first.Module == second.Module
