@@ -13,6 +13,7 @@ import System.Text
 import System.Text.Json
 import System.Text.RegularExpressions
 import System.Runtime.InteropServices
+import System.Xml
 import System.Xml.Linq
 
 /// Default stage-2 compile path (issue #2261): instead of invoking `gsc`
@@ -995,19 +996,251 @@ class SdkCompileRunner {
             "test-results"
         )
 
+        internal func TryReadRuntimeConfigTargetFramework(assemblyPath string?) string? {
+            if string.IsNullOrEmpty(assemblyPath) {
+                return nil
+            }
+            let runtimeConfigPath = Path.ChangeExtension(assemblyPath, ".runtimeconfig.json")
+            if !File.Exists(runtimeConfigPath) {
+                return nil
+            }
+            try {
+                using let document = JsonDocument.Parse(File.ReadAllText(runtimeConfigPath))
+                if document.RootElement.ValueKind != JsonValueKind.Object {
+                    return nil
+                }
+                if !document.RootElement.TryGetProperty("runtimeOptions", out var runtimeOptions) ||
+                    runtimeOptions.ValueKind != JsonValueKind.Object {
+                    return nil
+                }
+                if !runtimeOptions.TryGetProperty("tfm", out var tfmElement) ||
+                    tfmElement.ValueKind != JsonValueKind.String {
+                    return nil
+                }
+                let tfm = tfmElement.GetString()
+                return if string.IsNullOrWhiteSpace(tfm) {
+                    default(string?)
+                } else {
+                    tfm.Trim()
+                }
+            } catch (ex Exception) when ex is JsonException || ex is IOException || ex is UnauthorizedAccessException {
+                return nil
+            }
+        }
+
+        internal func ParseMirroredTestMetadata(stdout string?) MirroredTestProjectMetadata? {
+            if string.IsNullOrWhiteSpace(stdout) {
+                return nil
+            }
+            let trimmed = stdout.Trim()
+            let jsonStart = trimmed.IndexOf('{')
+            if jsonStart < 0 {
+                return nil
+            }
+            let jsonText = if jsonStart == 0 {
+                trimmed
+            } else {
+                trimmed.Substring(jsonStart)
+            }
+            try {
+                using let document = JsonDocument.Parse(jsonText)
+                if document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty(
+                    "Properties",
+                    out var properties
+                ) ||
+                    properties.ValueKind != JsonValueKind.Object {
+                    return nil
+                }
+                return MirroredTestProjectMetadata(
+                    ReadOptionalStringProperty(properties, "TargetFrameworks"),
+                    ReadOptionalStringProperty(properties, "TargetFramework"),
+                    ReadOptionalStringProperty(properties, "RunSettingsFilePath"),
+                    ReadOptionalStringProperty(properties, "_GsharpShouldGenerateRunSettings"),
+                    ReadOptionalStringProperty(properties, "VSTestTestAdapterPath"),
+                    ReadOptionalStringProperty(properties, "VSTestTestCaseFilter"),
+                    ReadOptionalStringProperty(properties, "VSTestSetting"),
+                    ReadOptionalStringProperty(properties, "VSTestCLIRunSettings")
+                )
+            } catch (JsonException) {
+                return nil
+            }
+        }
+
+        internal func ResolveMirroredTestMetadata(
+            projectPath string,
+            workingDirectory string,
+            config string?,
+            artifactDirectory string
+        ) MirroredTestProjectMetadata? {
+            let result = ProcessRunner.Run(
+                "dotnet",
+                []string{
+                    "msbuild",
+                    projectPath,
+                    "-getProperty:TargetFrameworks",
+                    "-getProperty:TargetFramework",
+                    "-getProperty:RunSettingsFilePath",
+                    "-getProperty:_GsharpShouldGenerateRunSettings",
+                    "-getProperty:VSTestTestAdapterPath",
+                    "-getProperty:VSTestTestCaseFilter",
+                    "-getProperty:VSTestSetting",
+                    "-getProperty:VSTestCLIRunSettings",
+                    "-p:Configuration=" + (config ?? "Release"),
+                    "-p:Cs2GsArtifactRoot=" + artifactDirectory
+                },
+                workingDirectory,
+                TimeSpan.FromMinutes(2),
+                IsolatedNugetEnvironment(SharedMirroredNugetRoot(artifactDirectory))
+            )
+            if result.ExitCode != 0 || result.TimedOut {
+                return nil
+            }
+            return ParseMirroredTestMetadata(result.Stdout)
+        }
+
+        internal func IsFrameworkOnlyRunSettingsFile(runSettingsFilePath string) bool {
+            if !File.Exists(runSettingsFilePath) {
+                return true
+            }
+            try {
+                let document = XDocument.Load(runSettingsFilePath)
+                if !(document.Root is {} root) || !string.Equals(
+                    root.Name.LocalName,
+                    "RunSettings",
+                    StringComparison.OrdinalIgnoreCase
+                ) {
+                    return false
+                }
+                for child in root.Elements() {
+                    if !string.Equals(child.Name.LocalName, "RunConfiguration", StringComparison.OrdinalIgnoreCase) {
+                        return false
+                    }
+                    for setting in child.Elements() {
+                        if !string.Equals(
+                            setting.Name.LocalName,
+                            "TargetFrameworkVersion",
+                            StringComparison.OrdinalIgnoreCase
+                        ) {
+                            return false
+                        }
+                    }
+                }
+                return true
+            } catch (ex Exception) when ex is XmlException || ex is IOException || ex is UnauthorizedAccessException {
+                return false
+            }
+        }
+
+        internal func CanRunMirroredAssemblyDirectly(
+            emittedAssemblyPath string?,
+            metadata MirroredTestProjectMetadata?,
+            out targetFramework string?
+        ) bool {
+            targetFramework = nil
+            // Keep the project-file fallback whenever evaluated MSBuild metadata is unavailable.
+            if metadata == nil {
+                return false
+            }
+            if string.IsNullOrEmpty(emittedAssemblyPath) || !emittedAssemblyPath.EndsWith(
+                ".dll",
+                StringComparison.OrdinalIgnoreCase
+            ) ||
+                !File.Exists(emittedAssemblyPath) {
+                return false
+            }
+            let tfm string? = TryReadRuntimeConfigTargetFramework(emittedAssemblyPath)
+            if string.IsNullOrEmpty(tfm) {
+                return false
+            }
+            let frameworks = metadata
+                .TargetFrameworks
+                .Split(';', StringSplitOptions.RemoveEmptyEntries)
+                .Select((value string) -> value.Trim())
+                .Where((value string) -> value.Length > 0)
+                .ToArray()
+            if frameworks.Length > 1 {
+                return false
+            }
+            let runSettingsPath = metadata.RunSettingsFilePath.Trim()
+            if runSettingsPath.Length > 0 {
+                let isSdkGenerated = string.Equals(
+                    metadata.GsharpShouldGenerateRunSettings.Trim(),
+                    "true",
+                    StringComparison.OrdinalIgnoreCase
+                ) &&
+                    string.Equals(
+                    Path.GetFileName(runSettingsPath),
+                    "gsharp.generated.runsettings",
+                    StringComparison.OrdinalIgnoreCase
+                )
+                if !isSdkGenerated || !IsFrameworkOnlyRunSettingsFile(runSettingsPath) {
+                    return false
+                }
+            }
+            if !string.IsNullOrWhiteSpace(metadata.VsTestTestAdapterPath) || !string.IsNullOrWhiteSpace(
+                metadata.VsTestTestCaseFilter
+            ) ||
+                !string.IsNullOrWhiteSpace(metadata.VsTestSetting) || !string.IsNullOrWhiteSpace(
+                metadata.VsTestCliRunSettings
+            ) {
+                return false
+            }
+            targetFramework = tfm
+            return true
+        }
+
+        private func ReadOptionalStringProperty(properties JsonElement, name string) string {
+            if properties.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String {
+                return value.GetString() ?? string.Empty
+            }
+            return string.Empty
+        }
+
+        internal func BuildMirroredAssemblyTestArguments(
+            emittedAssemblyPath string,
+            targetFramework string,
+            resultsDirectory string
+        )[]string -> []string{
+            "test",
+            emittedAssemblyPath,
+            "--framework",
+            targetFramework,
+            "--logger",
+            "trx;LogFilePrefix=parity",
+            "--results-directory",
+            resultsDirectory,
+            "--",
+            CSharpTestOracle.RunSettingsArgument
+        }
+
         internal func TestMirroredProject(
             generatedProjectPath string,
             artifactDirectory string,
             config string,
             generatedProjectPaths IReadOnlyDictionary[string, string]?,
             sourceRoot string?,
-            timeout TimeSpan
+            timeout TimeSpan,
+            emittedAssemblyPath string? = nil
         ) ProcessRunResult {
             // The child runs from the repository root (#6029), so keep relative paths' meaning.
             let generatedProjectPath = Path.GetFullPath(generatedProjectPath)
             let artifactDirectory = Path.GetFullPath(artifactDirectory)
             let projectDirectory string? = Path.GetDirectoryName(Path.GetFullPath(generatedProjectPath))
             let repoRoot string? = GsharpTestProjectRunner.TryFindRepoRoot()
+            let buildWorkingDirectory = BuildWorkingDirectory(repoRoot, projectDirectory!!)
+            // Issue #4633: a stale TRX from an earlier run in the same artifact
+            // directory must never stand in for this run's results. One that
+            // cannot be deleted throws here (an app-scoped pipeline crash).
+            let resultsDirectory = MirroredTestResultsDirectory(artifactDirectory)
+            Directory.CreateDirectory(resultsDirectory)
+            for stale in Directory.EnumerateFiles(resultsDirectory, "*.trx") {
+                File.Delete(stale)
+            }
+            let resolvedAssemblyPath string? = if string.IsNullOrEmpty(emittedAssemblyPath) {
+                default(string?)
+            } else {
+                Path.GetFullPath(emittedAssemblyPath)
+            }
             let projectNugetConfig = Directory.EnumerateFiles(projectDirectory!!).FirstOrDefault(
                 (path string) -> Path.GetFileName(path).Equals("nuget.config", StringComparison.OrdinalIgnoreCase)
             ) ??
@@ -1021,36 +1254,48 @@ class SdkCompileRunner {
             var temporaryBuildProps IReadOnlyList[(Path string, Original[]?uint8)] = Array.Empty[
                 (Path string, Original[]uint8)
             ]()
+            var directTargetFramework string? = nil
+            var runDirectly = false
             try {
                 temporaryBuildProps = PrepareTemporaryBuildProps(generatedProjectPaths!!.Values)
-                // Issue #4633: a stale TRX from an earlier run in the same artifact
-                // directory must never stand in for this run's results. One that
-                // cannot be deleted throws here (an app-scoped pipeline crash).
-                let resultsDirectory = MirroredTestResultsDirectory(artifactDirectory)
-                Directory.CreateDirectory(resultsDirectory)
-                for stale in Directory.EnumerateFiles(resultsDirectory, "*.trx") {
-                    File.Delete(stale)
-                }
-                return ProcessRunner.Run(
-                    "dotnet",
-                    []string{
-                        "test",
+                // Issue #6299: `dotnet test <project> --no-build` launches MSBuild, which
+                // exports MSBuildSDKsPath into testhost. Evaluate project properties first
+                // so inherited runsettings and multi-target projects retain the project path.
+                if !string.IsNullOrEmpty(resolvedAssemblyPath) {
+                    let metadata MirroredTestProjectMetadata? = ResolveMirroredTestMetadata(
                         generatedProjectPath,
-                        "--no-build",
-                        "-c",
-                        config ?? "Release",
-                        "-p:Cs2GsArtifactRoot=" + artifactDirectory,
-                        "--logger",
-                        "trx;LogFilePrefix=parity",
-                        "--results-directory",
-                        resultsDirectory,
-                        "--",
-                        CSharpTestOracle.RunSettingsArgument
-                    },
-                    BuildWorkingDirectory(repoRoot, projectDirectory!!),
-                    timeout,
-                    MirroredTestEnvironment(SharedMirroredNugetRoot(artifactDirectory), sourceRoot)
-                )
+                        buildWorkingDirectory,
+                        config,
+                        artifactDirectory
+                    )
+                    runDirectly = CanRunMirroredAssemblyDirectly(
+                        resolvedAssemblyPath,
+                        metadata,
+                        out directTargetFramework
+                    )
+                }
+                if !runDirectly {
+                    return ProcessRunner.Run(
+                        "dotnet",
+                        []string{
+                            "test",
+                            generatedProjectPath,
+                            "--no-build",
+                            "-c",
+                            config ?? "Release",
+                            "-p:Cs2GsArtifactRoot=" + artifactDirectory,
+                            "--logger",
+                            "trx;LogFilePrefix=parity",
+                            "--results-directory",
+                            resultsDirectory,
+                            "--",
+                            CSharpTestOracle.RunSettingsArgument
+                        },
+                        buildWorkingDirectory,
+                        timeout,
+                        MirroredTestEnvironment(SharedMirroredNugetRoot(artifactDirectory), sourceRoot)
+                    )
+                }
             } finally {
                 RestoreTemporaryBuildProps(temporaryBuildProps)
                 if originalNugetConfig == nil {
@@ -1059,6 +1304,13 @@ class SdkCompileRunner {
                     File.WriteAllBytes(projectNugetConfig, originalNugetConfig)
                 }
             }
+            return ProcessRunner.Run(
+                "dotnet",
+                BuildMirroredAssemblyTestArguments(resolvedAssemblyPath!!, directTargetFramework!!, resultsDirectory),
+                buildWorkingDirectory,
+                timeout,
+                MirroredTestEnvironment(SharedMirroredNugetRoot(artifactDirectory), sourceRoot)
+            )
         }
 
         internal func PrepareTemporaryBuildProps(generatedProjectPaths IEnumerable[string]) IReadOnlyList[
@@ -1863,6 +2115,60 @@ internal class SdkBuildFailureDiagnostics {
     }
 
     prop DotnetSdkStderr string {
+        get;
+    }
+}
+
+internal class MirroredTestProjectMetadata {
+    init(
+        targetFrameworks string?,
+        targetFramework string?,
+        runSettingsFilePath string?,
+        gsharpShouldGenerateRunSettings string?,
+        vsTestTestAdapterPath string? = nil,
+        vsTestTestCaseFilter string? = nil,
+        vsTestSetting string? = nil,
+        vsTestCliRunSettings string? = nil
+    ) {
+        this.TargetFrameworks = targetFrameworks ?? string.Empty
+        this.TargetFramework = targetFramework ?? string.Empty
+        this.RunSettingsFilePath = runSettingsFilePath ?? string.Empty
+        this.GsharpShouldGenerateRunSettings = gsharpShouldGenerateRunSettings ?? string.Empty
+        this.VsTestTestAdapterPath = vsTestTestAdapterPath ?? string.Empty
+        this.VsTestTestCaseFilter = vsTestTestCaseFilter ?? string.Empty
+        this.VsTestSetting = vsTestSetting ?? string.Empty
+        this.VsTestCliRunSettings = vsTestCliRunSettings ?? string.Empty
+    }
+
+    prop TargetFrameworks string {
+        get;
+    }
+
+    prop TargetFramework string {
+        get;
+    }
+
+    prop RunSettingsFilePath string {
+        get;
+    }
+
+    prop GsharpShouldGenerateRunSettings string {
+        get;
+    }
+
+    prop VsTestTestAdapterPath string {
+        get;
+    }
+
+    prop VsTestTestCaseFilter string {
+        get;
+    }
+
+    prop VsTestSetting string {
+        get;
+    }
+
+    prop VsTestCliRunSettings string {
         get;
     }
 }
