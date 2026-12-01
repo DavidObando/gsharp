@@ -6105,6 +6105,22 @@ public sealed class IndependentFactoryResultsClean : ITaskInt
     }
 }
 `)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class FactoryIgnoringArgumentClean : ITaskInt
+{
+    static Task<int>[] Fresh(Task<int>[] seed) => new Task<int>[] { Task.FromResult(2) };
+    public Task<int> Read()
+    {
+        var other = new Task<int>[1];
+        var kept = Fresh(other);
+        System.Array.Clear(Fresh(other), 0, 1);
+        return kept[0];
+    }
+}
+`)
         // Returned shared storage still escapes through each call.
         AssertEnvelopeRejected("SharedReturnedStorageImpl", `
 #nullable disable
