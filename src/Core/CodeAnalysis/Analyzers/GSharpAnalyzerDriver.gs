@@ -68,7 +68,7 @@ class GSharpAnalyzerDriver {
 
     private func RunCore(analyzers ImmutableArray[GSharpDiagnosticAnalyzer]) {
         // Serialize runs that share the same analyzer instance so stateful analyzers cannot race across compilations.
-        let locks = AcquireAnalyzerLocks(analyzers)
+        let locks = AcquireAnalyzerLocks(analyzers, cancellationToken)
         try {
             InitializeAnalyzers(analyzers)
             for entry in registry.CompilationStartActions.ToArray() {
@@ -101,7 +101,7 @@ class GSharpAnalyzerDriver {
         function FunctionSymbol,
         body BoundBlockStatement
     ) bool {
-        let locks = AcquireAnalyzerLocks(analyzers)
+        let locks = AcquireAnalyzerLocks(analyzers, cancellationToken)
         try {
             InitializeAnalyzers(analyzers)
             if !registry.IsBodyLocal(analyzers) {
@@ -487,9 +487,14 @@ class GSharpAnalyzerDriver {
     private class AnalyzerRunLock {
         init() {
             Id = Interlocked.Increment(&nextId)
+            Gate = SemaphoreSlim(1, 1)
         }
 
         internal prop Id int64 {
+            get;
+        }
+
+        internal prop Gate SemaphoreSlim {
             get;
         }
 
@@ -504,9 +509,13 @@ class GSharpAnalyzerDriver {
             AnalyzerRunLock
         ] = ConditionalWeakTable[GSharpDiagnosticAnalyzer, AnalyzerRunLock]()
 
-        // Acquires per-instance analyzer locks in strict monotonic Id order so concurrent runs
-        // sharing stateful analyzers serialize without deadlocking or leaking memory.
-        private func AcquireAnalyzerLocks(analyzers ImmutableArray[GSharpDiagnosticAnalyzer])[]AnalyzerRunLock {
+        // Acquires per-instance analyzer locks in strict monotonic Id order with cancellation support
+        // so concurrent runs sharing stateful analyzers serialize without deadlocking, leaking, or
+        // blocking a cancelled waiter.
+        private func AcquireAnalyzerLocks(
+            analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
+            cancellationToken CancellationToken
+        )[]AnalyzerRunLock {
             if analyzers.IsDefaultOrEmpty {
                 return Array.Empty[AnalyzerRunLock]()
             }
@@ -524,13 +533,13 @@ class GSharpAnalyzerDriver {
             var acquired = 0
             try {
                 for var i = 0; i < ordered.Length; i++ {
-                    Monitor.Enter(ordered[i])
+                    ordered[i].Gate.Wait(cancellationToken)
                     acquired++
                 }
                 return ordered
             } catch {
                 for var i = acquired - 1; i >= 0; i-- {
-                    Monitor.Exit(ordered[i])
+                    ordered[i].Gate.Release()
                 }
                 rethrow
             }
@@ -538,7 +547,7 @@ class GSharpAnalyzerDriver {
 
         private func ReleaseAnalyzerLocks(locks[]AnalyzerRunLock) {
             for var i = locks.Length - 1; i >= 0; i-- {
-                Monitor.Exit(locks[i])
+                locks[i].Gate.Release()
             }
         }
 
@@ -623,11 +632,20 @@ class GSharpAnalyzerDriver {
         }
 
         // Issue #6165: whether every analyzer is body-local in scope. It initializes the analyzers on a
-        // registry of its own.
-        internal func AreBodyLocal(analyzers ImmutableArray[GSharpDiagnosticAnalyzer], compilation Compilation) bool {
-            let driver = GSharpAnalyzerDriver(compilation, AnalyzerOptions(), default(CancellationToken))
-            driver.InitializeAnalyzers(analyzers)
-            return driver.diagnostics.Count == 0 && driver.registry.IsBodyLocal(analyzers)
+        // registry of its own under the per-instance locks so concurrent runs cannot race.
+        internal func AreBodyLocal(
+            analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
+            compilation Compilation,
+            cancellationToken CancellationToken = default(CancellationToken)
+        ) bool {
+            let locks = AcquireAnalyzerLocks(analyzers, cancellationToken)
+            try {
+                let driver = GSharpAnalyzerDriver(compilation, AnalyzerOptions(), cancellationToken)
+                driver.InitializeAnalyzers(analyzers)
+                return driver.diagnostics.Count == 0 && driver.registry.IsBodyLocal(analyzers)
+            } finally {
+                ReleaseAnalyzerLocks(locks)
+            }
         }
 
         private func IsEntirelyGenerated(body BoundBlockStatement) bool {

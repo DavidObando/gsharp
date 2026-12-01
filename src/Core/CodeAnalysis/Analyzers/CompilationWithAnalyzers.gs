@@ -65,36 +65,46 @@ class CompilationWithAnalyzers {
     func GetAnalyzerDiagnostics(cancellationToken CancellationToken = default(CancellationToken)) ImmutableArray[
         Diagnostic
     ] {
-        Compilation.ThrowIfDisposed()
-        cancellationToken.ThrowIfCancellationRequested()
-        let published = Volatile.Read[DiagnosticSnapshot?](&cachedAnalyzerDiagnostics)
-        if published != nil {
-            return published.Items
-        }
-        gate.Wait(cancellationToken)
-        try {
+        while true {
             Compilation.ThrowIfDisposed()
             cancellationToken.ThrowIfCancellationRequested()
-            let existing = Volatile.Read[DiagnosticSnapshot?](&cachedAnalyzerDiagnostics)
-            if existing != nil {
-                return existing.Items
+            let generation = Compilation.BindingGeneration
+            let published = Volatile.Read[DiagnosticSnapshot?](&cachedAnalyzerDiagnostics)
+            if published != nil && published.BindingGeneration == generation {
+                return published.Items
             }
-            let severityOptions = AnalysisOptions.SeverityOptions
-            let produced = GSharpAnalyzerDriver.Run(
-                Compilation,
-                Analyzers,
-                AnalysisOptions.AnalyzerOptions,
-                severityOptions,
-                cancellationToken
-            )
-            // Recheck cancellation after driver execution so an early-returning callback cannot cache partial results.
-            cancellationToken.ThrowIfCancellationRequested()
-            let configured = severityOptions.Apply(produced)
-            let sorted = SortDiagnostics(Compilation, configured)
-            Volatile.Write[DiagnosticSnapshot?](&cachedAnalyzerDiagnostics, DiagnosticSnapshot(sorted))
-            return sorted
-        } finally {
-            gate.Release()
+            gate.Wait(cancellationToken)
+            try {
+                Compilation.ThrowIfDisposed()
+                cancellationToken.ThrowIfCancellationRequested()
+                let currentGeneration = Compilation.BindingGeneration
+                let existing = Volatile.Read[DiagnosticSnapshot?](&cachedAnalyzerDiagnostics)
+                if existing != nil && existing.BindingGeneration == currentGeneration {
+                    return existing.Items
+                }
+                let severityOptions = AnalysisOptions.SeverityOptions
+                let produced = GSharpAnalyzerDriver.Run(
+                    Compilation,
+                    Analyzers,
+                    AnalysisOptions.AnalyzerOptions,
+                    severityOptions,
+                    cancellationToken
+                )
+                // Recheck cancellation after driver execution so an early-returning callback cannot cache partial results.
+                cancellationToken.ThrowIfCancellationRequested()
+                if Compilation.BindingGeneration != currentGeneration {
+                    continue
+                }
+                let configured = severityOptions.Apply(produced)
+                let sorted = SortDiagnostics(Compilation, configured)
+                Volatile.Write[DiagnosticSnapshot?](
+                    &cachedAnalyzerDiagnostics,
+                    DiagnosticSnapshot(currentGeneration, sorted)
+                )
+                return sorted
+            } finally {
+                gate.Release()
+            }
         }
     }
 
@@ -106,36 +116,51 @@ class CompilationWithAnalyzers {
     func GetAllDiagnostics(cancellationToken CancellationToken = default(CancellationToken)) ImmutableArray[
         Diagnostic
     ] {
-        Compilation.ThrowIfDisposed()
-        cancellationToken.ThrowIfCancellationRequested()
-        let published = Volatile.Read[DiagnosticSnapshot?](&cachedAllDiagnostics)
-        if published != nil {
-            return published.Items
-        }
-        let compilerDiagnostics = Compilation.GetDiagnostics(cancellationToken)
-        let analyzerDiagnostics = GetAnalyzerDiagnostics(cancellationToken)
-        gate.Wait(cancellationToken)
-        try {
+        while true {
             Compilation.ThrowIfDisposed()
             cancellationToken.ThrowIfCancellationRequested()
-            let existing = Volatile.Read[DiagnosticSnapshot?](&cachedAllDiagnostics)
-            if existing != nil {
-                return existing.Items
+            let generation = Compilation.BindingGeneration
+            let published = Volatile.Read[DiagnosticSnapshot?](&cachedAllDiagnostics)
+            if published != nil && published.BindingGeneration == generation {
+                return published.Items
             }
-            let severityOptions = AnalysisOptions.SeverityOptions
-            let configuredCompiler = severityOptions.Apply(compilerDiagnostics)
-            let combined = configuredCompiler.AddRange(analyzerDiagnostics)
-            let sorted = SortDiagnostics(Compilation, combined)
-            Volatile.Write[DiagnosticSnapshot?](&cachedAllDiagnostics, DiagnosticSnapshot(sorted))
-            return sorted
-        } finally {
-            gate.Release()
+            let compilerDiagnostics = Compilation.GetDiagnostics(cancellationToken)
+            let analyzerDiagnostics = GetAnalyzerDiagnostics(cancellationToken)
+            gate.Wait(cancellationToken)
+            try {
+                Compilation.ThrowIfDisposed()
+                cancellationToken.ThrowIfCancellationRequested()
+                let currentGeneration = Compilation.BindingGeneration
+                if currentGeneration != generation {
+                    continue
+                }
+                let existing = Volatile.Read[DiagnosticSnapshot?](&cachedAllDiagnostics)
+                if existing != nil && existing.BindingGeneration == currentGeneration {
+                    return existing.Items
+                }
+                let severityOptions = AnalysisOptions.SeverityOptions
+                let configuredCompiler = severityOptions.Apply(compilerDiagnostics)
+                let combined = configuredCompiler.AddRange(analyzerDiagnostics)
+                let sorted = SortDiagnostics(Compilation, combined)
+                Volatile.Write[DiagnosticSnapshot?](
+                    &cachedAllDiagnostics,
+                    DiagnosticSnapshot(currentGeneration, sorted)
+                )
+                return sorted
+            } finally {
+                gate.Release()
+            }
         }
     }
 
     private class DiagnosticSnapshot {
-        internal init(items ImmutableArray[Diagnostic]) {
+        internal init(bindingGeneration int64, items ImmutableArray[Diagnostic]) {
+            BindingGeneration = bindingGeneration
             Items = items
+        }
+
+        internal prop BindingGeneration int64 {
+            get;
         }
 
         internal prop Items ImmutableArray[Diagnostic] {

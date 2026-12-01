@@ -592,6 +592,277 @@ dotnet_diagnostic.RULE_SUGGESTION.severity = suggestion
         }
     }
 
+    @Fact
+    func CompilationWithAnalyzers_PreprocessorSymbolsChange_InvalidatesAnalyzerAndAllDiagnosticCaches() {
+        const conditionalSource = `package App
+func Run() {
+    @If(@defined("ENABLE_BAD")) {
+        Helper()
+        MissingSymbol()
+    }
+}
+
+func Helper() { }
+`
+        let tree = SyntaxTree.Parse(SourceText.From(conditionalSource, "conditional.gs"))
+        using let compilation = Compilation(tree){IsLibrary = true}
+        let withAnalyzers = compilation.WithAnalyzers(
+            ImmutableArray.Create[GSharpDiagnosticAnalyzer](CallProbeAnalyzer())
+        )
+        // Before enabling ENABLE_BAD, both analyzer and combined caches observe clean code.
+        Assert.Empty(withAnalyzers.GetAnalyzerDiagnostics())
+        Assert.Empty(withAnalyzers.GetAllDiagnostics())
+        // Mutating PreprocessorSymbols advances BindingGeneration and must invalidate both caches.
+        compilation.PreprocessorSymbols = ImmutableHashSet.Create("ENABLE_BAD")
+        let updatedAnalyzer = withAnalyzers.GetAnalyzerDiagnostics()
+        Assert.Contains(updatedAnalyzer, (d Diagnostic) -> d.Id == "PROBE6277_CALL")
+        let updatedAll = withAnalyzers.GetAllDiagnostics()
+        Assert.Contains(updatedAll, (d Diagnostic) -> d.Id == "PROBE6277_CALL")
+        Assert.Contains(updatedAll, (d Diagnostic) -> d.Id == "GS0130")
+    }
+
+    @Fact
+    func GSharpAnalyzerDriver_ConcurrentAreBodyLocalAndRun_SerializeSharedStatefulAnalyzer() {
+        let tree = SyntaxTree.Parse(SourceText.From(SimpleSource, "bodylocal.gs"))
+        using let compilation = Compilation(tree)
+        let sharedAnalyzer = InitResettingStatefulAnalyzer()
+        let analyzers = ImmutableArray.Create[GSharpDiagnosticAnalyzer](sharedAnalyzer)
+        using let done = ManualResetEventSlim(false)
+        let probeTask = Task.Run(
+            func () {
+                while !done.IsSet {
+                    let _ = GSharpAnalyzerDriver.AreBodyLocal(analyzers, compilation)
+                }
+            }
+        )
+        try {
+            for var i = 0; i < 40; i++ {
+                let produced = GSharpAnalyzerDriver.Run(compilation, analyzers)
+                let diag = Assert.Single(produced)
+                Assert.Equal("PROBE6277_INIT", diag.Id)
+                Assert.Equal("OK", diag.Message)
+            }
+        } finally {
+            done.Set()
+            probeTask.GetAwaiter().GetResult()
+        }
+    }
+
+    @Fact
+    func AnalyzerAssemblyLoader_PrivateDependencyRebuiltBesideAnalyzer_ReloadsUpdatedDependency() {
+        let tempDir = CreateTempDirectory("private-dep-reload")
+        try {
+            let helperDll = Path.Combine(tempDir, "Helper6277.dll")
+            let analyzerDll = Path.Combine(tempDir, "Analyzer6277.dll")
+            EmitTestPluginAssembly(helperDll, `package Helper6277
+shared class Tag {
+    func Value() string -> "v1"
+}
+`)
+            EmitTestPluginAssembly(analyzerDll, `package Analyzer6277
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
+import Helper6277
+import System.Collections.Immutable
+
+@GSharpDiagnosticAnalyzer
+class DepUsingAnalyzer : GSharpDiagnosticAnalyzer {
+    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
+    override func Initialize(context AnalysisContext) {
+        context.RegisterCompilationAction(
+            (ctx CompilationAnalysisContext) -> ctx.ReportDiagnostic(
+                Diagnostic.Create(Rule, default(GSharp.Core.CodeAnalysis.Text.TextLocation), Tag.Value())
+            )
+        )
+    }
+    shared {
+        let Rule DiagnosticDescriptor = DiagnosticDescriptor("DEP6277", "t", "{0}", "c", DiagnosticSeverity.Warning, true)
+    }
+}
+`, extraReferences: []string{helperDll})
+            let tree = SyntaxTree.Parse(SourceText.From(SimpleSource, "dep.gs"))
+            using let compilation = Compilation(tree)
+            using let loader = AnalyzerAssemblyLoader()
+            let first = CompilationWithAnalyzers.FromAnalyzerPaths(
+                compilation,
+                []string{analyzerDll},
+                out var firstHostDiags,
+                loader: loader
+            )
+            Assert.Empty(firstHostDiags)
+            let firstDiag = Assert.Single(first.GetAnalyzerDiagnostics())
+            Assert.Equal("v1", firstDiag.Message)
+            // Rebuild ONLY the private helper dependency while leaving Analyzer6277.dll untouched.
+            EmitTestPluginAssembly(helperDll, `package Helper6277
+shared class Tag {
+    func Value() string -> "v2-updated"
+}
+`)
+            File.SetLastWriteTimeUtc(helperDll, File.GetLastWriteTimeUtc(helperDll).AddSeconds(5.0))
+            let second = CompilationWithAnalyzers.FromAnalyzerPaths(
+                compilation,
+                []string{analyzerDll},
+                out var secondHostDiags,
+                loader: loader
+            )
+            Assert.Empty(secondHostDiags)
+            let secondDiag = Assert.Single(second.GetAnalyzerDiagnostics())
+            Assert.Equal("v2-updated", secondDiag.Message)
+        } finally {
+            TryDeleteDirectory(tempDir)
+        }
+    }
+
+    @Fact
+    func AnalyzerAssemblyLoader_PathComparer_PreservesCaseSensitivityOnNonWindows() {
+        let expected = if OperatingSystem.IsWindows() {
+            StringComparer.OrdinalIgnoreCase
+        } else {
+            StringComparer.Ordinal
+        }
+        Assert.Same(expected, AnalyzerAssemblyLoader.PathComparer)
+        if !OperatingSystem.IsWindows() {
+            Assert.False(AnalyzerAssemblyLoader.PathComparer.Equals("/analyzers/Rules.dll", "/analyzers/rules.dll"))
+        }
+    }
+
+    @Fact
+    func CompilationWithAnalyzers_CancelledWaiterOnSharedSlowAnalyzer_ThrowsPromptlyAndReleasesLocks() {
+        let tree1 = SyntaxTree.Parse(SourceText.From(SimpleSource, "slow1.gs"))
+        let tree2 = SyntaxTree.Parse(SourceText.From(SimpleSource, "slow2.gs"))
+        let tree3 = SyntaxTree.Parse(SourceText.From(SimpleSource, "fast3.gs"))
+        using let comp1 = Compilation(tree1)
+        using let comp2 = Compilation(tree2)
+        using let comp3 = Compilation(tree3)
+        using let started = ManualResetEventSlim(false)
+        using let releaseGate = ManualResetEventSlim(false)
+        let fastAnalyzer = CallProbeAnalyzer()
+        let slowAnalyzer = BlockingProbeAnalyzer(started, releaseGate)
+        let slowTask = Task.Run(
+            func () ImmutableArray[Diagnostic] {
+                return comp1.WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](slowAnalyzer))
+                    .GetAnalyzerDiagnostics()
+            }
+        )
+        try {
+            Assert.True(started.Wait(TimeSpan.FromSeconds(5.0)), "Slow analyzer did not enter callback.")
+            using let cts = CancellationTokenSource()
+            let waiterTask = Task.Run(
+                func () ImmutableArray[Diagnostic] {
+                    return comp2.WithAnalyzers(
+                        ImmutableArray.Create[GSharpDiagnosticAnalyzer](fastAnalyzer, slowAnalyzer)
+                    )
+                        .GetAnalyzerDiagnostics(cts.Token)
+                }
+            )
+            Thread.Sleep(50)
+            cts.Cancel()
+            // Waiter must abort promptly without waiting for slowTask's releaseGate.
+            let waiterCompleted = Task
+                .WhenAny(waiterTask, Task.Delay(TimeSpan.FromSeconds(3.0)))
+                .GetAwaiter()
+                .GetResult()
+            Assert.True(
+                object.ReferenceEquals(waiterTask, waiterCompleted),
+                "Cancelled waiter stayed blocked on shared analyzer lock."
+            )
+            Assert.ThrowsAny[OperationCanceledException](
+                func () object? {
+                    return waiterTask.GetAwaiter().GetResult()
+                }
+            )
+            // fastAnalyzer's lock must have been released when acquiring slowAnalyzer's lock was cancelled.
+            let fastTask = Task.Run(
+                func () ImmutableArray[Diagnostic] {
+                    return comp3.WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](fastAnalyzer))
+                        .GetAnalyzerDiagnostics()
+                }
+            )
+            let fastCompleted = Task.WhenAny(fastTask, Task.Delay(TimeSpan.FromSeconds(3.0))).GetAwaiter().GetResult()
+            Assert.True(
+                object.ReferenceEquals(fastTask, fastCompleted),
+                "Already-acquired lock for fastAnalyzer was not released on cancellation."
+            )
+            Assert.Single(fastTask.GetAwaiter().GetResult())
+        } finally {
+            releaseGate.Set()
+            let _ = slowTask.GetAwaiter().GetResult()
+        }
+    }
+
+    @GSharpDiagnosticAnalyzer
+    private class InitResettingStatefulAnalyzer : GSharpDiagnosticAnalyzer {
+        private var state int32 = 0
+
+        override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
+
+        override func Initialize(context AnalysisContext) {
+            state = 0
+            context.RegisterSyntaxTreeAction(
+                (ctx SyntaxTreeAnalysisContext) -> {
+                    state = 1
+                    Thread.Yield()
+                }
+            )
+            context.RegisterCompilationAction(
+                (ctx CompilationAnalysisContext) -> {
+                    Thread.Yield()
+                    let status = if state == 1 {
+                        "OK"
+                    } else {
+                        "MISMATCH"
+                    }
+                    ctx.ReportDiagnostic(Diagnostic.Create(Rule, default(TextLocation), status))
+                }
+            )
+        }
+
+        shared {
+            let Rule DiagnosticDescriptor = DiagnosticDescriptor(
+                "PROBE6277_INIT",
+                "Init reset probe",
+                "{0}",
+                "Testing",
+                DiagnosticSeverity.Warning,
+                isEnabledByDefault: true
+            )
+        }
+    }
+
+    @GSharpDiagnosticAnalyzer
+    private class BlockingProbeAnalyzer : GSharpDiagnosticAnalyzer {
+        private let started ManualResetEventSlim
+        private let releaseGate ManualResetEventSlim
+
+        init(started ManualResetEventSlim, releaseGate ManualResetEventSlim) {
+            this.started = started
+            this.releaseGate = releaseGate
+        }
+
+        override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
+
+        override func Initialize(context AnalysisContext) {
+            context.RegisterCompilationAction(
+                (ctx CompilationAnalysisContext) -> {
+                    started.Set()
+                    releaseGate.Wait()
+                    ctx.ReportDiagnostic(Diagnostic.Create(Rule, default(TextLocation)))
+                }
+            )
+        }
+
+        shared {
+            let Rule DiagnosticDescriptor = DiagnosticDescriptor(
+                "PROBE6277_BLOCK",
+                "Blocking probe",
+                "Blocked run finished.",
+                "Testing",
+                DiagnosticSeverity.Warning,
+                isEnabledByDefault: true
+            )
+        }
+    }
+
     @GSharpDiagnosticAnalyzer
     private class StatefulTreeRecordingAnalyzer : GSharpDiagnosticAnalyzer {
         private var recordedTree string = string.Empty
@@ -869,10 +1140,13 @@ func Third() int32 -> Second()
             return (references, defines.ToImmutable(), sources)
         }
 
-        private func EmitTestPluginAssembly(outputPath string, source string) {
+        private func EmitTestPluginAssembly(outputPath string, source string, extraReferences[]?string = nil) {
             let tree = SyntaxTree.Parse(SourceText.From(source, Path.ChangeExtension(outputPath, ".gs")))
-            let coreLocation = typeof(GSharpDiagnosticAnalyzer).Assembly.Location
-            using let references = ReferenceResolver.WithRuntimeReferences([]string{coreLocation})
+            let refPaths = List[string]{typeof(GSharpDiagnosticAnalyzer).Assembly.Location}
+            if extraReferences != nil {
+                refPaths.AddRange(extraReferences)
+            }
+            using let references = ReferenceResolver.WithRuntimeReferences(refPaths)
             using let compilation = Compilation(references, tree){
                 AssemblyName = Path.GetFileNameWithoutExtension(outputPath),
                 IsLibrary = true

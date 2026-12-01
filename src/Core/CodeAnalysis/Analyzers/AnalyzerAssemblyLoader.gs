@@ -307,7 +307,9 @@ class AnalyzerAssemblyLoader : IDisposable {
                     let length = info.Length
                     let mtimeTicks = info.LastWriteTimeUtc.Ticks
                     if cache.TryGetValue(fullPath, out var existing) {
-                        if existing.FileLength == length && existing.LastWriteTimeUtcTicks == mtimeTicks {
+                        if existing.FileLength == length &&
+                            existing.LastWriteTimeUtcTicks == mtimeTicks &&
+                            existing.LoadContext.AllLoadedDependenciesMatchDisk() {
                             return existing
                         }
                         cache.Remove(fullPath)
@@ -430,10 +432,40 @@ class AnalyzerAssemblyLoader : IDisposable {
         }
     }
 
+    private class DependencyFileStamp {
+        internal init(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64) {
+            FullPath = fullPath
+            FileLength = fileLength
+            LastWriteTimeUtcTicks = lastWriteTimeUtcTicks
+        }
+
+        internal prop FullPath string {
+            get;
+        }
+
+        internal prop FileLength int64 {
+            get;
+        }
+
+        internal prop LastWriteTimeUtcTicks int64 {
+            get;
+        }
+
+        internal func MatchesDisk() bool {
+            let info = FileInfo(FullPath)
+            return info.Exists && info.Length == FileLength && info.LastWriteTimeUtc.Ticks == LastWriteTimeUtcTicks
+        }
+    }
+
     /// A collectible load context that resolves host-owned assemblies (`GSharp.Core` and its
     /// siblings) to the host's copy and probes beside the analyzer for private dependencies.
     private class AnalyzerLoadContext : AssemblyLoadContext {
         private let analyzerDirectory string
+        private let dependencyGate object = SystemObject()
+        private let loadedDependencies Dictionary[string, DependencyFileStamp] = Dictionary[
+            string,
+            DependencyFileStamp
+        ](PathComparer)
 
         init(analyzerPath string) : base("gsanalyzer:${Path.GetFileName(analyzerPath)}", true) {
             analyzerDirectory = Path.GetDirectoryName(analyzerPath) ?? string.Empty
@@ -443,6 +475,22 @@ class AnalyzerAssemblyLoader : IDisposable {
             let bytes = File.ReadAllBytes(fullPath)
             using let stream = MemoryStream(bytes, writable: false)
             return LoadFromStream(stream)
+        }
+
+        internal func AllLoadedDependenciesMatchDisk() bool {
+            var snapshot[]DependencyFileStamp
+            lock dependencyGate {
+                if loadedDependencies.Count == 0 {
+                    return true
+                }
+                snapshot = loadedDependencies.Values.ToArray()
+            }
+            for stamp in snapshot {
+                if !stamp.MatchesDisk() {
+                    return false
+                }
+            }
+            return true
         }
 
         protected override func Load(assemblyName AssemblyName) Assembly? {
@@ -467,15 +515,24 @@ class AnalyzerAssemblyLoader : IDisposable {
                 }
             }
             let candidate = Path.Combine(analyzerDirectory, assemblyName.Name + ".dll")
-            if File.Exists(candidate) {
-                return LoadFromFileBytes(candidate)
+            let candidateInfo = FileInfo(candidate)
+            if candidateInfo.Exists {
+                let fullCandidate = candidateInfo.FullName
+                let length = candidateInfo.Length
+                let mtimeTicks = candidateInfo.LastWriteTimeUtc.Ticks
+                let loaded = LoadFromFileBytes(fullCandidate)
+                lock dependencyGate {
+                    loadedDependencies[fullCandidate] = DependencyFileStamp(fullCandidate, length, mtimeTicks)
+                }
+                return loaded
             }
             return nil
         }
     }
 
     shared {
-        private let PathComparer StringComparer = if OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() {
+        // Preserve case-sensitive path identity on macOS (supports case-sensitive volumes) and Linux.
+        internal let PathComparer StringComparer = if OperatingSystem.IsWindows() {
             StringComparer.OrdinalIgnoreCase
         } else {
             StringComparer.Ordinal
