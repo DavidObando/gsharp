@@ -126,6 +126,8 @@ func Compute(c Counter) int32 -> c.Next() + 10
             Assert.Equal(2, iterations.Length)
             Assert.False(iterations[0].GetProperty("reusedResolver").GetBoolean())
             Assert.True(iterations[1].GetProperty("reusedResolver").GetBoolean())
+            Assert.False(iterations[0].GetProperty("resolverReclaimed").GetBoolean())
+            Assert.True(iterations[1].GetProperty("resolverReclaimed").GetBoolean())
             Assert.Equal(
                 0L,
                 iterations[1].GetProperty("phases").GetProperty("references").GetProperty("allocatedBytes").GetInt64()

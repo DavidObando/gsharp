@@ -210,53 +210,23 @@ internal shared class InProcessBindBench {
             useSdkToolsVariable: false
         )
         let results = List[IterationResult](benchOptions.Iterations)
-        var sharedResolver ReferenceResolver? = nil
-        var hasErrors = false
-        try {
-            for var iter = 0; iter < benchOptions.Iterations; iter++ {
-                let recordMeasurements = iter == benchOptions.Iterations - 1
-                var result IterationResult
-                if recordMeasurements {
-                    EnsurePhaseOutputDirectory()
-                    using let measurements = CompilationMeasurements.StartFromEnvironment("gsc-inprocess-bind")
-                    result = RunIteration(
-                        iter,
-                        parsed,
-                        fullPaths,
-                        totalSourceBytes,
-                        largestSourceBytes,
-                        referencePaths,
-                        benchOptions,
-                        &sharedResolver
-                    )
-                } else {
-                    result = RunIteration(
-                        iter,
-                        parsed,
-                        fullPaths,
-                        totalSourceBytes,
-                        largestSourceBytes,
-                        referencePaths,
-                        benchOptions,
-                        &sharedResolver
-                    )
-                }
-                results.Add(result)
-                if result.ErrorCount > 0 {
-                    hasErrors = true
-                    for sample in result.ErrorSamples {
-                        Console.Error.WriteLine(sample)
-                    }
-                    break
-                }
-            }
-        } finally {
-            if sharedResolver != nil {
-                sharedResolver.Dispose()
-                sharedResolver = nil
-                if results.Count > 0 {
-                    results[results.Count - 1].AfterFullDisposeManagedBytes = ForceFullGc()
-                }
+        let hasErrors = RunAllIterations(
+            parsed,
+            fullPaths,
+            totalSourceBytes,
+            largestSourceBytes,
+            referencePaths,
+            benchOptions,
+            results,
+            out var sharedResolverRef
+        )
+        if sharedResolverRef != nil && results.Count > 0 {
+            let finalIteration = results[results.Count - 1]
+            finalIteration.AfterFullDisposeManagedBytes = ForceFullGc()
+            finalIteration.ResolverReclaimed = !sharedResolverRef.IsAlive
+            if benchOptions.MemoryProfile {
+                Compilation.ClearProcessCaches()
+                finalIteration.AfterClearProcessCachesManagedBytes = ForceFullGc()
             }
         }
         let json = BuildReportJson(parsed, benchOptions, results)
@@ -347,6 +317,68 @@ internal shared class InProcessBindBench {
             i++
         }
         return true
+    }
+
+    @MethodImpl(MethodImplOptions.NoInlining)
+    private func RunAllIterations(
+        parsed Program.CommandLineArgs,
+        fullPaths[]string,
+        totalSourceBytes int64,
+        largestSourceBytes int64,
+        referencePaths IReadOnlyList[string],
+        benchOptions BenchOptions,
+        results List[IterationResult],
+        out sharedResolverRef WeakReference?
+    ) bool {
+        var sharedResolver ReferenceResolver? = nil
+        var hasErrors = false
+        sharedResolverRef = nil
+        try {
+            for var iter = 0; iter < benchOptions.Iterations; iter++ {
+                let recordMeasurements = iter == benchOptions.Iterations - 1
+                var result IterationResult
+                if recordMeasurements {
+                    EnsurePhaseOutputDirectory()
+                    using let measurements = CompilationMeasurements.StartFromEnvironment("gsc-inprocess-bind")
+                    result = RunIteration(
+                        iter,
+                        parsed,
+                        fullPaths,
+                        totalSourceBytes,
+                        largestSourceBytes,
+                        referencePaths,
+                        benchOptions,
+                        &sharedResolver
+                    )
+                } else {
+                    result = RunIteration(
+                        iter,
+                        parsed,
+                        fullPaths,
+                        totalSourceBytes,
+                        largestSourceBytes,
+                        referencePaths,
+                        benchOptions,
+                        &sharedResolver
+                    )
+                }
+                results.Add(result)
+                if result.ErrorCount > 0 {
+                    hasErrors = true
+                    for sample in result.ErrorSamples {
+                        Console.Error.WriteLine(sample)
+                    }
+                    break
+                }
+            }
+        } finally {
+            if sharedResolver != nil {
+                sharedResolverRef = WeakReference(sharedResolver)
+                sharedResolver.Dispose()
+                sharedResolver = nil
+            }
+        }
+        return hasErrors
     }
 
     private func EnsurePhaseOutputDirectory() {
