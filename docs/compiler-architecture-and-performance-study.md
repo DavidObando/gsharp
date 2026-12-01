@@ -1534,3 +1534,123 @@ dotnet-trace report ~/.cache/compiler-study/core.nettrace topN -n 40 --inclusive
 The hello-world response files take the `/r:` lines from the Core response
 file; the `csc` file replaces `/r:` with `/reference:`, drops the three G#
 runtime assemblies, and adds `/noconfig /nostdlib+`.
+
+## 12. In-process full bind of `src/Core` (#6274)
+
+Issue [#6274](https://github.com/DavidObando/gsharp/issues/6274) reported that
+hosting `GSharp.Core` in process to bind `src/Core` and its references took
+29–72 s (p50 42 s, p95 50 s under load on a 20-core machine) and retained
+1.2–1.8 GB per compilation. This section records the measured in-process
+profile on `main` at `90f9f5ff7` (`0.6.11`), maps its costs onto the existing
+perf roadmap, sets explicit reduction targets, and documents current and
+planned host reuse contracts.
+
+### 12.1 Measured profile (`src/Core`, 833 files, 22.55 MB source, 176 references, 13,781 methods)
+
+Measured on macOS arm64 (Apple silicon, 18 logical cores), .NET 10.0.15,
+Release `GSharp.Core.dll` / `gsc.dll --bench-inprocess-bind`, zero compiler
+errors and zero warnings. Wall times come from runs without forced GCs during
+the timed window; per-structure retained live heap deltas come from
+`--memory-profile` (which forces full compacting GCs at each phase boundary
+and excludes GC-probe time from `wallMs`).
+
+**Summary across host configurations:**
+
+| Mode | Bind wall s | Peak managed MiB | Live retained MiB | Allocated GiB | After `Compilation.Dispose()` MiB | After resolver dispose MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold, 1 worker, `TieredPGO=1` (default .NET host) | **29.37** | 1,289.7 | 1,162.1 | 18.83 | 306.6 | 256.0 |
+| Cold, 1 worker, `TieredPGO=0` (`gsc` default) | **22.59** | 1,295.6 | 1,164.6 | 19.23 | 307.7 | 257.1 |
+| Cold, 4 workers, `TieredPGO=0` | **21.28** | 1,260.9 | 1,160.5 | 19.19 | 256.8 | 256.8 |
+| Warm JIT + reused `ReferenceResolver`, 1 worker, `TieredPGO=0` | **17.17** | 1,206.3 | 1,149.9 | 18.39 | 306.5 (resolver open) | 255.9 |
+
+**Phase time, allocation, and retained live managed heap (`--memory-profile`, 1 worker, `TieredPGO=0`):**
+
+| Phase / retained structure | Wall ms | Share of wall | Allocated MiB | Live heap after phase MiB | Retained delta MiB | Share of live heap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline (before bind) | — | — | — | 0.7 | — | — |
+| `references` (`ReferenceResolver` + 176 images + MLC) | 57.8 | 0.3% | 86.7 | 91.6 | **90.8** | **7.9%** |
+| `parse` (833 `SyntaxTree`s, 22.55 MB UTF-8 source) | 1,975.9 | 8.8% | 1,050.9 | 584.7 | **493.2** | **42.9%** |
+| `declarations` (`BoundGlobalScope` + symbols) | 2,420.6 | 10.8% | 1,977.1 | 722.9 | **138.2** | **12.0%** |
+| `bodies` (`BoundProgram` + 13,781 bodies + doc validation) | **18,053.8** | **80.2%** | **16,549.0** | 1,149.2 | **426.3** | **37.1%** |
+| `dispose` (`Compilation.Dispose()`) | 0.2 | 0.0% | 0.0 | — | — | — |
+| **Total live compilation** | **22,509.5** | **100%** | **19,667.7** | **1,149.2** | **1,148.5** | **100%** |
+
+Key internal `GSHARP_MEASURE_PHASES` counters from the same bind:
+
+- `bodies`: 17,939 ms, 16,553 MiB allocated (including `bodies.whole-program-analyses`: 433 ms, 124.5 MiB).
+- `declarations`: 2,219 ms, 1,809 MiB allocated; `documentation.validation`: 22.9 ms, 17.7 MiB.
+- Reference indexing is now cheap on `src/Core`: `references.type-name-index` 8.0 ms, `references.namespace-index` 11.7 ms, `references.arity-name-index` 10.6 ms, `references.extension-holders` 1.5 ms (count 1), `references.extension-name-index` 69.9 ms (count 6,555), `references.record-shape` 52.5 ms (count 723).
+- Metadata/reflection traffic inside body binding remains high: `metadata.contract-requests` 272,577 (`metadata.signature-cache-hits` 157,428, `metadata.signature-decodes` 14,182), `metadata.definition-requests` 70,450 (`metadata.definition-scans` 9,118), `metadata.attribute-requests` 63,387 (`metadata.attribute-reads` 25,281), `metadata.receiver-context-visits` 196,184, `metadata.construction-hits` 102,159 (`metadata.constructions` 8,451).
+- Narrowing and flow traffic: `narrowing.effect-walks` 209,493 (`narrowing.effect-reuses` 81,880, `narrowing.effect-node-visits` 567,153, `narrowing.path-lookup-work` 672,340), `definite-assignment.region-analyses` 41,558 (`definite-assignment.region-replays` 25,190), `conditional.regions.probed` 4,934,232 (`conditional.rollback.snapshots` 188,284), `bodyfacts.yield-walks` 30,328 (`bodyfacts.yield-reuses` 14,996), `bodyfacts.lambda-lowerings` 2,686 (`bodyfacts.lambda-lowering-reuses` 2,636).
+- **Disposal and steady-state memory (#6275)**: `Compilation.Dispose()` immediately drops live managed heap from 1,162 MiB to 306.5 MiB while keeping a shared `ReferenceResolver` open, and a second full bind on the same resolver returns to 1,149.9 MiB live / 306.5 MiB post-dispose (zero growth; `Compilation`, `SyntaxTree`, `BoundGlobalScope`, and `BoundProgram` are all reclaimed). Calling `Compilation.ClearProcessCaches()` when idle reclaims an additional ~56 MiB of process-wide reference byte/index caches (`SharedHostAssemblyBytes` and `ImageTypeNameIndexes`).
+
+### 12.2 Overlap with existing perf items
+
+| Existing item | Overlap with #6274 | Measured impact on `src/Core` in-process bind |
+| --- | --- | --- |
+| **#5131** (M2: `BodyFacts`, single lambda lowering, unified purity/capture walkers) | **High overlap on body wall time & allocation.** Yield detection and lambda single-lowering partially landed (#5181: 14,996 yield reuses, 2,636 lambda reuses). Remaining multi-walker fusion (`contains-await`, `fixed`, `goto`, purity, capture collectors) and flow/narrowing walk reduction directly attack the 18.0 s / 16.5 GiB `bodies` phase. | Targets the **80% wall / 84% allocation** `bodies` phase. |
+| **#5141** (B2: stable synthesized identities, concurrent synthesis caches, wider body-worker eligibility) | **Largest wall-time lever for full bind.** Today `--workers:4` cuts `parse` by 50% (2.07 s -> 1.04 s) but leaves `bodies` nearly unchanged (17.96 s -> 17.49 s, -2.6%) because `IndependentBodyClassifier` still excludes bodies with calls, member accesses, or receivers. | Divides the ~18 s `bodies` phase across worker cores (Amdahl floor on 4 workers: ~4.5–6 s for bodies). |
+| **#5167** (remaining items of #5124: persisted index in `gsc`, mapped images, hello declarations < 150 ms) | **Low wall-time overlap on `src/Core`, high overlap on small projects & startup.** Reference setup + metadata name indexing total < 120 ms (< 0.5%) on `src/Core` after #5166. However, eager `byte[]` copies (`SharedHostAssemblyBytes`, ~85 MiB) and unshared metadata images matter when hosting many small projects. | < 1% wall on `src/Core`; cuts ~50–85 MiB of reference byte overhead in multi-project hosts. |
+| **#5144** (B4 / ADR-0209: handle-backed imported symbols, retire `MetadataLoadContext`) and **#5134** (M5: resolver-owned caches) | **Medium wall & memory overlap.** Eliminates `MetadataLoadContext` reflection overhead across the 272k signature contract requests, 70k definition requests, and 63k attribute requests, and shrinks per-resolver retained memory (currently 91 MiB). | Cuts metadata CPU inside `declarations` + `bodies` and shrinks resolver footprint toward <= 40 MiB. |
+| **Unique to #6274 (not covered by #5131/#5141/#5167 alone)** | **Live memory footprint & host JIT policy.** (1) **493 MiB (42.9% of live heap)** is `SyntaxTree` retention (22.55 MB source -> 22.9× expansion). Cutting per-compilation memory below 600 MiB requires syntax compaction (S8 generated children, compact token/node layout, shared string interning). (2) **426 MiB (37.1%)** is eager `BoundProgram` retention for all 13,781 bodies; on-demand/per-file body binding or declaration-only queries avoid retaining unused bodies. (3) Host default `DOTNET_TieredPGO=1` adds **+6.8 s (+30%)** cold bind wall time (29.37 s vs 22.59 s with `TieredPGO=0`). | Directly governs the 1.15 GiB live heap ceiling and cold-host startup latency. |
+
+### 12.3 Reduction targets
+
+Tracked on the `core-inprocess-bind` benchmark row (`build/compiler-bench.py --inprocess-bind core-inprocess-bind out/obj/Core/Release/GSharp.Core.rsp src/Core`):
+
+| Metric (`src/Core`, 833 files, 176 refs, 13,781 methods) | Current (`0.6.11`) | Near-term target | Long-term target | Primary enablers |
+| --- | ---: | ---: | ---: | --- |
+| Cold full bind wall time (4 workers, `TieredPGO=0`) | 21.3 s | **<= 8.0 s** | **<= 5.0 s** | #5141 (body workers), #5131 (walker fusion), #5144 (handle metadata) |
+| Cold full bind wall time (1 worker, `TieredPGO=0`) | 22.6 s | **<= 14.0 s** | **<= 10.0 s** | #5131, #5144, narrowing/conditional-region walk reduction |
+| Warm full bind wall time (reused resolver, 4 workers) | ~16 s (1w: 17.2 s) | **<= 6.0 s** | **<= 3.5 s** | #5141, #5144, shared resolver |
+| Declaration-only bind (`GlobalScope` + parse, 4 workers) | ~3.5 s (1w: 4.4 s) | **<= 2.0 s** | **<= 1.2 s** | #5144, parallel declaration shells |
+| Peak managed memory (full bind) | 1,296 MiB | **<= 850 MiB** | **<= 650 MiB** | Syntax compaction (S8), reduced body allocation churn |
+| Live retained managed memory per compilation | 1,149 MiB | **<= 650 MiB** | **<= 450 MiB** | `SyntaxTree`s 493 -> <= 200 MiB, `BoundProgram` 426 -> <= 180 MiB (or on-demand), `BoundGlobalScope` 138 -> <= 90 MiB, shared `ReferenceResolver` amortized |
+| Single-file edit rebind (warm host, `Compilation.Fork`) | available (`BodyOnlyReuse` / `MemberLevelReuse`, #6269/#6270) | **<= 500 ms** (body-only) | **<= 250 ms** (body or member-level edit) | #6269/#6270 (implemented), #5144 (handle metadata), #5131 |
+
+Reaching `<= 650 MiB` live retained memory lets a host hold 3–4 `src/Core`-sized compilations concurrently in ~2.5 GiB instead of hitting GC thrash at 1–2 compilations.
+
+### 12.4 Host guidance: current in-process reuse and planned cross-process reuse
+
+**Available today (in-process hosts):**
+
+1. **Share one `ReferenceResolver` per reference closure** (`Compilation(references, ownsReferences: false, syntaxTrees)`, #6275). Eliminates repeated `MetadataLoadContext` construction (~60–80 ms and ~53–91 MiB per compilation) and lets concurrent compilations with distinct `AssemblyName` values share one resolver (#6070, #6273).
+2. **Dispose finished compilations promptly** (`Compilation.Dispose()`, #6275). Releases `BoundGlobalScope`, `BoundProgram`, diagnostics, and semantic model caches immediately while keeping the borrowed resolver open. Call `Compilation.ClearProcessCaches()` only when idle (no active compilations) to reclaim bounded process-wide reference byte and index caches.
+3. **Disable TieredPGO in dedicated compiler-host processes** (`<TieredPGO>false</TieredPGO>` or `DOTNET_TieredPGO=0`) when cold-to-first-bind latency dominates: cuts cold `src/Core` bind from 29.4 s to 22.6 s (-23.1%) with zero semantic or output change.
+4. **Share one `Compilation` across concurrent read-only workers** (#6273) instead of creating duplicate compilations per thread, and pass `--workers:N` / `CompilationWorkBudget(N)` to parallelize parsing immediately (2.07 s -> 1.04 s at 4 workers) and pick up parallel body binding automatically once #5141 lands.
+5. **Bind only declarations when bodies are not needed**: `compilation.GlobalScope` / `compilation.GetDeclarationDiagnostics()` costs 4.4 s and 723 MiB (1w) instead of 22.6 s and 1,149 MiB for full `BoundProgram` / `GetDiagnostics()`.
+6. **Non-retiring incremental forks and member-level reuse (#6269, #6270)**: call `compilation.Fork(oldTree, newTree)` or `compilation.Fork(oldTrees, newTrees)` to evaluate sequential or concurrent candidate edits against one warm base compilation without mutating or retiring the base. Inspect `fork.IncrementalReuse` (`IncrementalReuseReport`) to observe the tier selected (`BodyOnlyReuse`, `MemberLevelReuse`, or `FullRebind`), fallback explanation (`MissReason` and `MissDetail`), and reused versus rebound body counts. `BodyOnlyReuse` rebinds only edited trees for body-only edits (including partial types and files with declaration-level warnings); `MemberLevelReuse` rebinds only changed ordinary method or top-level function declarations, edited trees, and dependent bodies, falling back cleanly to `FullRebind` for package/import, type-hierarchy, field/layout, interface/override, or extension/operator changes.
+
+**Planned on-disk / cross-process reuse of declaration-level state:**
+
+- **Reference-level metadata persistence (available / extending):** `ReferenceResolver.ExportMetadataIndex` and `ReferenceResolver.TryUseMetadataIndex` (ADR-0107) already persist content-fingerprinted reference type-name indexes across processes in the language server (#5167 tracks `gsc` adoption). For multi-project hosts (such as Oats loading `src/Core` and upstream projects), reference assemblies (`/refout:` deterministic PEs) already represent upstream project declarations on disk without re-binding upstream method bodies.
+- **Declaration-level (`BoundGlobalScope`) cross-process persistence (not yet implemented):** `BoundGlobalScope` currently carries live `SyntaxNode` references and `MetadataLoadContext`-bound `System.Type` handles, so it cannot be serialized safely across processes today.
+- **How a host will use it once implemented (post-#5144):** Building on incremental member-level reuse (#6270), once ADR-0209 (#5144) decouples imported symbols from `MetadataLoadContext`, a host will opt into an on-disk declaration cache directory (mirroring ADR-0107's fail-closed contract):
+  - **Cache key:** `(compilerInformationalVersion, targetFramework, nullabilityMode, platformNilChecks, implicitSystemImport, isLibrary, assemblyName, sortedPreprocessorSymbols, orderedReferenceMvidAndSha256Fingerprints, orderedSourcePathAndSha256Hashes)`.
+  - **Fail-closed contract:** any key mismatch, corrupt payload, or schema version mismatch discards the cached entry and falls back transparently to a normal in-process declaration bind.
+  - **Host workflow:** construct a shared `ReferenceResolver` (adopting any cached `ReferenceMetadataIndex`), load or pass the project's deterministic `/refout:` PEs for unchanged upstream project references, and open the target project's `Compilation` against the declaration cache directory so cold processes skip rebuilding `BoundGlobalScope` and pay only for edited files and queried bodies.
+
+### 12.5 Reproducing the `#6274` benchmark row
+
+`gsc --bench-inprocess-bind` samples managed heap high-water marks every 10 ms on a background thread plus at phase boundaries (`peakSampleIntervalMs`, `peakSampleCount`). Transient spikes allocated and collected between 10 ms ticks are bounded by the sampling interval, and `peakGcHeapSizeBytes` reflects the maximum observed `GC.GetGCMemoryInfo().HeapSizeBytes` after completed GCs rather than a hardware high-water mark.
+
+```sh
+# 1. Build Release solution (creates out/obj/Core/Release/GSharp.Core.rsp and out/bin/Release/Compiler/gsc.dll)
+dotnet build GSharp.slnx --configuration Release --no-restore -graph -m:4
+
+# 2. Tracked perf-suite row (interleaved baseline vs candidate across releases)
+python3 build/compiler-bench.py \
+  --baseline out/bin/Release/Compiler/gsc.dll \
+  --candidate out/bin/Release/Compiler/gsc.dll \
+  --inprocess-bind core-inprocess-bind out/obj/Core/Release/GSharp.Core.rsp src/Core \
+  --runs 3 --warmup 1
+
+# 3. Single-run per-phase retained memory profile (excludes forced-GC probe time from wallMs)
+mkdir -p ~/.cache/core-bind
+cd src/Core
+GSHARP_MEASURE_PHASES=~/.cache/core-bind/phases.json \
+  dotnet ../../out/bin/Release/Compiler/gsc.dll \
+  --bench-inprocess-bind --memory-profile \
+  --report ~/.cache/core-bind/report.json \
+  @../../out/obj/Core/Release/GSharp.Core.rsp
+```
