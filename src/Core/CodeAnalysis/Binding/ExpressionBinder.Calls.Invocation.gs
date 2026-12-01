@@ -1692,7 +1692,7 @@ internal partial class ExpressionBinder {
             classSymbol != nil &&
             layoutOk &&
             ShouldBindNestedClrNonConstructorCallBeforeArguments(classSymbol, ce) &&
-            TryBindNestedTypeConstructorCall(classSymbol, ce, out var earlyNestedCall) {
+            TryBindNestedTypeConstructorCall(classSymbol, ce, out var earlyNestedCall, argumentsAlreadyBound: false) {
             return earlyNestedCall
         }
         // Issue #311: resolve an explicit `[T1, T2]` type-argument list (e.g.
@@ -2454,7 +2454,8 @@ internal partial class ExpressionBinder {
                 classSymbol,
                 ce,
                 out var nestedCtorResult,
-                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+                argumentsAlreadyBound: true
             ) {
                 return nestedCtorResult
             }

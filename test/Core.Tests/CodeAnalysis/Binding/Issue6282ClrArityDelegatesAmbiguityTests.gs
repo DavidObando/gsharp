@@ -619,6 +619,65 @@ func F() {
     }
 
     @Fact
+    func ConstrainedNestedClrDelegateFailure_RecoversArgumentsOnceAndPreservesSemanticModel() {
+        let librarySource = `namespace Issue6288ConstrainedNestedLib
+{
+    public class Host<T>
+    {
+        public delegate U D<U>(U value) where U : struct;
+
+        public class Box<U> where U : struct
+        {
+            public Box(int x) { }
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let missingArgSource = `package App
+import Issue6288ConstrainedNestedLib
+
+func F() {
+    let badDel = Host[int32].D[string](missingDelArg)
+    let badBox = Host[int32].Box[string](missingBoxArg)
+}
+`
+        let errors = ErrorsOfWithResolver(missingArgSource, resolver)
+        Assert.Equal(2, errors.Count((d Diagnostic) -> d.Id == "GS0152"))
+        Assert.Equal(1, errors.Count((d Diagnostic) -> d.Id == "GS0125" && d.Message.Contains("missingDelArg")))
+        Assert.Equal(1, errors.Count((d Diagnostic) -> d.Id == "GS0125" && d.Message.Contains("missingBoxArg")))
+
+        let semanticSource = `package App
+import Issue6288ConstrainedNestedLib
+
+func F() {
+    let argLocal = 42
+    let bad = Host[int32].D[string](argLocal)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(semanticSource, "issue6288_constrained_semantic.gs"))
+        let compilation = Compilation(resolver, tree)
+        let semanticErrors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Single(semanticErrors)
+        Assert.Equal("GS0152", semanticErrors[0].Id)
+
+        let model = compilation.GetSemanticModel(tree)
+        let argNode = tree
+            .Root
+            .DescendantNodes()
+            .OfType[NameExpressionSyntax]()
+            .First((n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "argLocal")
+        Assert.Equal(TypeSymbol.Int32, model.GetTypeInfo(argNode).Type)
+        let argSymbol = Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(argNode).Symbol)
+        Assert.Equal("argLocal", argSymbol.Name)
+    }
+
+    @Fact
     func SourceGenericDelegateShadowingClrDelegate_WinsAtMatchingArity() {
         let source = `package App
 import System

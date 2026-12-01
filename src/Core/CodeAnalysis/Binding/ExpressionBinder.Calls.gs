@@ -3156,7 +3156,8 @@ internal partial class ExpressionBinder {
         classSymbol ImportedClassSymbol,
         syntax CallExpressionSyntax,
         @NotNullWhen(true) out result BoundExpression?,
-        typeArgumentsAlreadyBound bool = false
+        typeArgumentsAlreadyBound bool = false,
+        argumentsAlreadyBound bool = false
     ) bool {
         result = nil
         if typeArgumentsAlreadyBound && syntax.TypeArgumentList is {} failedTypeArguments {
@@ -3167,6 +3168,9 @@ internal partial class ExpressionBinder {
                 out var expectedArity,
                 honorStaticMemberHiding: true
             ) {
+                if !argumentsAlreadyBound {
+                    BindCallArgumentsForErrorRecovery(syntax.Arguments)
+                }
                 if expectedArity != failedTypeArguments.Arguments.Count {
                     Diagnostics.ReportWrongTypeArgumentCount(
                         failedTypeArguments.Location,
@@ -3192,12 +3196,10 @@ internal partial class ExpressionBinder {
             out var typeArgumentsFailed,
             honorStaticMemberHiding: true
         ) {
-            if constraintFailed {
-                result = BoundErrorExpression(syntax)
-                return true
-            }
-            if typeArgumentsFailed {
-                BindCallArgumentsForErrorRecovery(syntax.Arguments)
+            if constraintFailed || typeArgumentsFailed {
+                if !argumentsAlreadyBound {
+                    BindCallArgumentsForErrorRecovery(syntax.Arguments)
+                }
                 result = BoundErrorExpression(syntax)
                 return true
             }
@@ -3210,6 +3212,9 @@ internal partial class ExpressionBinder {
                 honorStaticMemberHiding: true
             ) &&
                 expectedArity != unexpectedTypeArguments.Arguments.Count {
+                if !argumentsAlreadyBound {
+                    BindCallArgumentsForErrorRecovery(syntax.Arguments)
+                }
                 Diagnostics.ReportWrongTypeArgumentCount(
                     unexpectedTypeArguments.Location,
                     syntax.Identifier.ValueText,
