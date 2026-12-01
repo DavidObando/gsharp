@@ -5021,7 +5021,7 @@ partial class CSharpToGSharpTranslator {
                 ISymbol,
                 List[(Creation SyntaxNode, Tree SyntaxTree)]
             ](SymbolEqualityComparer.Default)
-            // Source types of the compilation by each base type that they derive from.
+            // Source types of the compilation by each base type and interface that they derive from.
             let DerivedSourceTypes Dictionary[ISymbol, List[INamedTypeSymbol]] = Dictionary[
                 ISymbol,
                 List[INamedTypeSymbol]
@@ -5654,6 +5654,19 @@ partial class CSharpToGSharpTranslator {
                             propertyReference,
                             model
                         )
+                    }
+                    // An indexer getter that returns a parameter returns the argument of this access.
+                    if propertyReference.Property.GetMethod is {} indexerGetter &&
+                        !propertyReference.Arguments.IsEmpty {
+                        let indexActuals = [indexerGetter.Parameters.Length]IOperation?
+                        for argument in propertyReference.Arguments {
+                            if argument.Parameter is {} indexFormal && indexFormal.Ordinal < indexActuals.Length {
+                                indexActuals[indexFormal.Ordinal] = argument.Value
+                            }
+                        }
+                        if this.BoundActualsMayBeNull(indexerGetter, indexActuals, model, state) {
+                            return true
+                        }
                     }
                     return this.PropertyOrIndexerReturnsNullableEnvelope(propertyReference.Property, state)
                 }
@@ -6675,6 +6688,16 @@ partial class CSharpToGSharpTranslator {
             actuals[]IOperation?,
             model SemanticModel,
             state EnvelopeQueryState?
+        ) bool -> this.BoundActualsMayBeNull(callee, actuals, model, state) || this.MethodSymbolReturnsNullableEnvelope(
+            callee,
+            state
+        )
+
+        private func BoundActualsMayBeNull(
+            callee IMethodSymbol,
+            actuals[]IOperation?,
+            model SemanticModel,
+            state EnvelopeQueryState?
         ) bool {
             let memo = state?.ReturnedValueFormals ??
                 Dictionary[ISymbol, HashSet[int32]](SymbolEqualityComparer.Default)
@@ -6683,7 +6706,7 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
             }
-            return this.MethodSymbolReturnsNullableEnvelope(callee, state)
+            return false
         }
 
         // Issue #5964: the formals that a fixed source body of this compilation returns, also through
@@ -6738,9 +6761,16 @@ partial class CSharpToGSharpTranslator {
                                 }
                             }
                         ) {
-                            if src is IParameterSymbol formal && SymbolEqualityComparer.Default.Equals(
-                                formal.ContainingSymbol.OriginalDefinition,
-                                canonical
+                            if src is IParameterSymbol formal &&
+                                (
+                                SymbolEqualityComparer.Default.Equals(
+                                    formal.ContainingSymbol.OriginalDefinition,
+                                    canonical
+                                ) ||
+                                    SymbolEqualityComparer.Default.Equals(
+                                    formal.ContainingSymbol.OriginalDefinition,
+                                    canonical.AssociatedSymbol?.OriginalDefinition
+                                )
                             ) {
                                 if ordinals.Add(formal.Ordinal) {
                                     grew = true
@@ -6777,6 +6807,10 @@ partial class CSharpToGSharpTranslator {
                     }
                     let bodyModel = this.context.SemanticModel
                     let body SyntaxNode? = switch syntax {
+                        case accessor is AccessorDeclarationSyntax: cast[SyntaxNode?](accessor.Body) ??
+                            accessor.ExpressionBody
+                        case arrowBody is ArrowExpressionClauseSyntax: arrowBody
+                        case indexer is IndexerDeclarationSyntax: indexer.ExpressionBody
                         case method is BaseMethodDeclarationSyntax: cast[SyntaxNode?](method.Body) ??
                             method.ExpressionBody
                         case localFunc is LocalFunctionStatementSyntax: cast[SyntaxNode?](localFunc.Body) ??
@@ -8479,6 +8513,18 @@ partial class CSharpToGSharpTranslator {
                     CompilationMeasurements.Count("translation.cross_project_envelope_compilation_index_node_visits")
                     if candidate is TypeDeclarationSyntax typeDecl && owningModel.GetDeclaredSymbol(typeDecl)
                         ?.OriginalDefinition is INamedTypeSymbol declaredType {
+                        for contract in declaredType.AllInterfaces {
+                            if !index.DerivedSourceTypes.TryGetValue(
+                                contract.OriginalDefinition,
+                                out var implementers
+                            ) {
+                                implementers = List[INamedTypeSymbol]()
+                                index.DerivedSourceTypes.Add(contract.OriginalDefinition, implementers)
+                            }
+                            if !implementers.Contains(declaredType, SymbolEqualityComparer.Default) {
+                                implementers.Add(declaredType)
+                            }
+                        }
                         var baseType = declaredType.BaseType
                         while baseType != nil {
                             if !index.DerivedSourceTypes.TryGetValue(baseType.OriginalDefinition, out var derived) {
@@ -10048,39 +10094,34 @@ partial class CSharpToGSharpTranslator {
                     this.MethodMayExposeMemberBeforeInit(sourceMethod, member, setterBackedProperty, visiting)
             }
             // Metadata code can call back into the overrides and interface implementations of a
-            // source value. An `object`, interface, or type-parameter value from source storage can
-            // hold any source type. A value that metadata code creates or returns is a metadata object.
-            // Only a static member is reachable that way; another instance cannot reach `this`.
+            // source value, or of the elements of a source array. The runtime type is the static
+            // type or any source type that derives from it or implements it; an `object` or
+            // type-parameter value can be any source type. Only a literal or a creation proves a
+            // runtime type. Only a static member is reachable that way; another instance cannot
+            // reach `this`.
             let ValueCallbacksMayExpose = (value IOperation?) -> {
                 var cur = value
                 while cur is IConversionOperation conv && conv.OperatorMethod == nil {
                     cur = conv.Operand
                 }
-                let metadataProduced = cur is ILiteralOperation or
-                    IArrayCreationOperation ||
-                    (
-                    cur is IInvocationOperation produced &&
-                        produced.TargetMethod.DeclaringSyntaxReferences.IsDefaultOrEmpty
-                ) ||
-                    (
-                    cur is IObjectCreationOperation createdValue &&
-                        createdValue.Type?.DeclaringSyntaxReferences.IsDefaultOrEmpty != false
-                )
-                if cur?.Type is ITypeParameterSymbol {
-                    return !metadataProduced
+                var staticType = cur?.Type
+                while staticType is IArrayTypeSymbol arrayType {
+                    staticType = arrayType.ElementType
                 }
-                if cur?.Type is not INamedTypeSymbol valueType ||
+                if staticType is ITypeParameterSymbol typeParameter {
+                    staticType = typeParameter.ConstraintTypes.FirstOrDefault(
+                        (t ITypeSymbol) -> t.TypeKind == TypeKind.Class
+                    ) ??
+                        cast[ITypeSymbol?](this.context.Compilation.GetSpecialType(SpecialType.System_Object))
+                }
+                if staticType is not INamedTypeSymbol valueType ||
                     valueType.IsValueType &&
                     valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
                     return false
                 }
-                if valueType.SpecialType == SpecialType.System_Object || valueType.TypeKind == TypeKind.Interface {
-                    return !metadataProduced
-                }
-                // The runtime type is the static type or a source type derived from it. A value that
-                // metadata code creates or returns has no source runtime type.
+                let createdExactly = cur is ILiteralOperation or IObjectCreationOperation
                 let staticTypeIsSource = !valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty
-                if !staticTypeIsSource && (metadataProduced || valueType.IsSealed) {
+                if !staticTypeIsSource && (createdExactly || valueType.IsSealed) {
                     return false
                 }
                 let runtimeTypes = List[INamedTypeSymbol]()

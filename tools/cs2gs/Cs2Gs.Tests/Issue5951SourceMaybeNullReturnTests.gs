@@ -7358,6 +7358,27 @@ public sealed class NestedReturnedFormalDefaultImpl : ITaskInt
     public Task<int> Read() => Outer((new Task<int>[1])[0]);
 }
 `)
+        // An indexer getter that returns its parameter returns the argument of each access.
+        AssertEnvelopeRejected("IndexerFormalDefaultImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class IndexerFormalDefaultImpl : ITaskInt
+{
+    Task<int> this[Task<int> t] => t;
+    public Task<int> Read() => this[(new Task<int>[1])[0]];
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class IndexerFormalPresentClean : ITaskInt
+{
+    Task<int> this[Task<int> t] => t;
+    public Task<int> Read() => this[Task.FromResult(1)];
+}
+`)
         // A returned local returns each value that the body stores in it.
         AssertEnvelopeRejected("ReturnedLocalFormalImpl", `
 #nullable disable
@@ -7944,6 +7965,58 @@ public sealed class FrameworkCallbackAfterInitClean : ITaskInt
         T = Task.FromResult(1);
         System.IO.TextWriter writer = new LateWriterProbe();
         writer.Write(1);
+    }
+    public Task<int> Read() => T;
+}
+`)
+        // A metadata result and a stored array can hold source objects whose overrides run.
+        AssertEnvelopeRejected("MetadataResultCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class QueuedProbe { public override string ToString() => (new MetadataResultCallbackImpl().Read() == null).ToString(); }
+public static class ProbeHolder
+{
+    public static readonly System.Collections.Generic.Queue<object> Queue = new System.Collections.Generic.Queue<object>();
+    public static void Install() { Queue.Enqueue(new QueuedProbe()); }
+}
+public sealed class MetadataResultCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static MetadataResultCallbackImpl() { System.Console.WriteLine(ProbeHolder.Queue.Peek()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("StoredArrayCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class JoinProbe { public override string ToString() => (new StoredArrayCallbackImpl().Read() == null).ToString(); }
+public sealed class StoredArrayCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static StoredArrayCallbackImpl()
+    {
+        var probes = new[] { new JoinProbe() };
+        System.Console.WriteLine(string.Join<JoinProbe>(",", probes));
+        T = Task.FromResult(1);
+    }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class QuietJoinProbe { public override string ToString() => "probe"; }
+public sealed class StoredArrayNoOpClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static StoredArrayNoOpClean()
+    {
+        var probes = new[] { new QuietJoinProbe() };
+        System.Console.WriteLine(string.Join<QuietJoinProbe>(",", probes));
+        T = Task.FromResult(1);
     }
     public Task<int> Read() => T;
 }
