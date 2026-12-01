@@ -7884,10 +7884,12 @@ partial class CSharpToGSharpTranslator {
             return ordinals
         }
 
+        // `addCall` receives each paired call whose result a target holds, for call-site alias binding.
         private func RecordDeconstructionAliasEdges(
             targetOp IOperation?,
             valueOp IOperation?,
-            addAlias Action[ISymbol, ISymbol]
+            addAlias Action[ISymbol, ISymbol],
+            addCall Action[ISymbol, IInvocationOperation]
         ) {
             var currentTarget = targetOp
             while currentTarget is IConversionOperation conv && conv.OperatorMethod == nil {
@@ -7907,26 +7909,34 @@ partial class CSharpToGSharpTranslator {
                 switch currentValue {
                     case valueTuple is ITupleOperation when valueTuple.Elements.Length == targetTuple.Elements.Length {
                         for var i = 0; i < targetTuple.Elements.Length; i++ {
-                            RecordDeconstructionAliasEdges(targetTuple.Elements[i], valueTuple.Elements[i], addAlias)
+                            RecordDeconstructionAliasEdges(
+                                targetTuple.Elements[i],
+                                valueTuple.Elements[i],
+                                addAlias,
+                                addCall
+                            )
                         }
                     }
                     case cond is IConditionalOperation {
-                        RecordDeconstructionAliasEdges(currentTarget, cond.WhenTrue, addAlias)
-                        RecordDeconstructionAliasEdges(currentTarget, cond.WhenFalse, addAlias)
+                        RecordDeconstructionAliasEdges(currentTarget, cond.WhenTrue, addAlias, addCall)
+                        RecordDeconstructionAliasEdges(currentTarget, cond.WhenFalse, addAlias, addCall)
                     }
                     case coal is ICoalesceOperation {
-                        RecordDeconstructionAliasEdges(currentTarget, coal.Value, addAlias)
-                        RecordDeconstructionAliasEdges(currentTarget, coal.WhenNull, addAlias)
+                        RecordDeconstructionAliasEdges(currentTarget, coal.Value, addAlias, addCall)
+                        RecordDeconstructionAliasEdges(currentTarget, coal.WhenNull, addAlias, addCall)
                     }
                     case sw is ISwitchExpressionOperation {
                         for arm in sw.Arms {
-                            RecordDeconstructionAliasEdges(currentTarget, arm.Value, addAlias)
+                            RecordDeconstructionAliasEdges(currentTarget, arm.Value, addAlias, addCall)
                         }
                     }
                     default {
                         for entry in this.EnumerateDeconstructionTargetSymbols(currentTarget) {
                             if !entry.IsArrayElement && IsArrayOrErasedCarrierSymbol(entry.Symbol) {
-                                for src in EnumerateEnvelopeOperandSymbols(currentValue) {
+                                for src in EnumerateEnvelopeOperandSymbols(
+                                    currentValue,
+                                    onInvocation: (call IInvocationOperation) -> addCall(entry.Symbol, call)
+                                ) {
                                     if IsArrayOrErasedCarrierSymbol(src) {
                                         addAlias(entry.Symbol, src)
                                     }
@@ -7944,10 +7954,13 @@ partial class CSharpToGSharpTranslator {
                 case parameter is IParameterReferenceOperation: parameter.Parameter.OriginalDefinition
                 default: default(ISymbol?)
             }
-            if targetSym != nil && IsArrayOrErasedCarrierSymbol(targetSym) {
-                for src in EnumerateEnvelopeOperandSymbols(currentValue) {
+            if targetSym is {} heldTarget && IsArrayOrErasedCarrierSymbol(heldTarget) {
+                for src in EnumerateEnvelopeOperandSymbols(
+                    currentValue,
+                    onInvocation: (call IInvocationOperation) -> addCall(heldTarget, call)
+                ) {
                     if IsArrayOrErasedCarrierSymbol(src) {
-                        addAlias(targetSym, src)
+                        addAlias(heldTarget, src)
                     }
                 }
             }
@@ -8335,7 +8348,8 @@ partial class CSharpToGSharpTranslator {
                                     aliasSources,
                                     targetSym,
                                     sourceSym
-                                )
+                                ),
+                                (targetSym ISymbol, call IInvocationOperation) -> consumerCalls.Add((targetSym, call))
                             )
                             for entry in this.EnumerateDeconstructionTargetSymbols(deconstruct.Target) {
                                 if !entry.IsArrayElement && entry.Symbol is ILocalSymbol{RefKind: RefKind.Ref} {
@@ -8446,33 +8460,6 @@ partial class CSharpToGSharpTranslator {
                     }
                 )
             }
-            for elemWrite in aliasElementWrites {
-                let visited = HashSet[ISymbol](SymbolEqualityComparer.Default)
-                let queue = Queue[ISymbol]()
-                visited.Add(elemWrite.Root)
-                queue.Enqueue(elemWrite.Root)
-                while queue.Count != 0 {
-                    let cur = queue.Dequeue()
-                    if aliasSources.TryGetValue(cur, out var sources) {
-                        for src in sources {
-                            if visited.Add(src) {
-                                queue.Enqueue(src)
-                                // A deconstruction value is paired by target symbol, so each source
-                                // of a deconstructed alias element escapes instead.
-                                if elemWrite.Assignment.Left is not ElementAccessExpressionSyntax {
-                                    if IsArrayOrErasedCarrierSymbol(src) {
-                                        pendingEscapes.Add((src, default(SyntaxNode?), elemWrite.Tree))
-                                    }
-                                } else if src is IPropertySymbol ||
-                                    src is ILocalSymbol ||
-                                    (src is IFieldSymbol srcField && !srcField.ContainingType.IsTupleType) {
-                                    AddElemEntry(src, elemWrite.Assignment, elemWrite.Tree)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             let ResolveRefAliasRoots = (seed ISymbol) -> {
                 let targets = List[ISymbol]()
                 let elemArrays = List[ISymbol]()
@@ -8562,25 +8549,78 @@ partial class CSharpToGSharpTranslator {
                 }
                 return computed
             }
+            // A local is shared when storage that outlives one call can hold it: a non-local storage
+            // edge, a capture or by-ref use, or a local that is itself shared. Local-only chains
+            // inside one call stay fresh.
             let sharedLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let sharedQueue = Queue[ISymbol]()
+            let ShareLocal = (local ISymbol) -> {
+                if local is ILocalSymbol && sharedLocals.Add(local) {
+                    sharedQueue.Enqueue(local)
+                }
+            }
+            for captured in index.CapturedOrByRefArrayVariables {
+                ShareLocal(captured)
+            }
             for entry in aliasSources {
+                if entry.Key is ILocalSymbol {
+                    continue
+                }
                 let returned = if returnedSources.TryGetValue(entry.Key, out var returnedSet) {
                     returnedSet
                 } else {
                     default(HashSet[ISymbol]?)
                 }
                 for src in entry.Value {
-                    if src is ILocalSymbol && (returned == nil || !returned.Contains(src)) {
-                        sharedLocals.Add(src)
+                    if returned == nil || !returned.Contains(src) {
+                        ShareLocal(src)
+                    }
+                }
+            }
+            while sharedQueue.Count != 0 {
+                if aliasSources.TryGetValue(sharedQueue.Dequeue(), out var heldSources) {
+                    for src in heldSources {
+                        ShareLocal(src)
+                    }
+                }
+            }
+            // One freshness rule for every alias walk: a fresh node passes freshness to an unshared local.
+            let IsFreshLocal = (symbol ISymbol) -> symbol is ILocalSymbol && !sharedLocals.Contains(symbol)
+            for elemWrite in aliasElementWrites {
+                let visited = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                let fresh = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                let queue = Queue[ISymbol]()
+                visited.Add(elemWrite.Root)
+                queue.Enqueue(elemWrite.Root)
+                while queue.Count != 0 {
+                    let cur = queue.Dequeue()
+                    let curFresh = IsCallableResult(cur) || fresh.Contains(cur)
+                    if aliasSources.TryGetValue(cur, out var sources) {
+                        for src in sources {
+                            if visited.Add(src) {
+                                queue.Enqueue(src)
+                                if curFresh && IsFreshLocal(src) {
+                                    // A write through one call result does not reach another call's array.
+                                    fresh.Add(src)
+                                } else if elemWrite.Assignment.Left is not ElementAccessExpressionSyntax {
+                                    // A deconstruction value is paired by target symbol, so each source
+                                    // of a deconstructed alias element escapes instead.
+                                    if IsArrayOrErasedCarrierSymbol(src) {
+                                        pendingEscapes.Add((src, default(SyntaxNode?), elemWrite.Tree))
+                                    }
+                                } else if src is IPropertySymbol ||
+                                    src is ILocalSymbol ||
+                                    (src is IFieldSymbol srcField && !srcField.ContainingType.IsTupleType) {
+                                    AddElemEntry(src, elemWrite.Assignment, elemWrite.Tree)
+                                }
+                            }
+                        }
                     }
                 }
             }
             let expandedResults = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let MarkEscaped = (symbol ISymbol, fromResult bool) -> if IsCallableResult(symbol) ||
-                (
-                fromResult && symbol is ILocalSymbol && !sharedLocals.Contains(symbol) &&
-                    !index.CapturedOrByRefArrayVariables.Contains(symbol)
-            ) {
+                (fromResult && IsFreshLocal(symbol)) {
                 expandedResults.Add(symbol)
             } else {
                 index.ArrayContentEscapes.Add(symbol)
@@ -8622,7 +8662,7 @@ partial class CSharpToGSharpTranslator {
                         ?.OriginalDefinition
                     if fallbackOwner != nil && !SymbolEqualityComparer.Default.Equals(fallbackOwner, current) {
                         CompilationMeasurements.Count("translation.cross_project_envelope_alias_edge_visits")
-                        if MarkEscaped(fallbackOwner, false) {
+                        if MarkEscaped(fallbackOwner, expandedResults.Contains(current)) {
                             queue.Enqueue(fallbackOwner)
                         }
                     }
@@ -9657,12 +9697,19 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                         case deconstruct is IDeconstructionAssignmentOperation {
+                            // C# writes the targets left to right, so each setter sees the earlier stores.
+                            var stored = false
                             for target in DeconstructionTargets(deconstruct.Target) {
                                 if Weak() && SetterMayExpose(target) {
                                     exposes = true
+                                    break
+                                }
+                                if !stored && store != nil && MatchesOwnMember(target) {
+                                    assigned = store(deconstruct, assigned)
+                                    stored = true
                                 }
                             }
-                            if store != nil {
+                            if !stored && store != nil {
                                 assigned = store(deconstruct, assigned)
                             }
                         }

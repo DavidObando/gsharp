@@ -6196,6 +6196,79 @@ public sealed class FieldHeldFactoryLocalImpl : ITaskInt
     }
 }
 `)
+        // A write through one factory result, or a local-only alias chain inside the factory, does
+        // not reach another call's array. A write through returned shared storage does.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class FactoryResultElementWriteClean : ITaskInt
+{
+    static Task<int>[] Fresh()
+    {
+        var items = new[] { Task.FromResult(1) };
+        return items;
+    }
+    public Task<int> Read()
+    {
+        var kept = Fresh();
+        Fresh()[0] = null;
+        return kept[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class FactoryLocalAliasChainClean : ITaskInt
+{
+    static Task<int>[] Fresh()
+    {
+        var items = new[] { Task.FromResult(1) };
+        var alias = items;
+        return alias;
+    }
+    public Task<int> Read()
+    {
+        var kept = Fresh();
+        System.Array.Clear(Fresh(), 0, 1);
+        return kept[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SharedResultElementWriteImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class SharedResultElementWriteImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    Task<int>[] Get() => _items;
+    public Task<int> Read()
+    {
+        Get()[0] = null;
+        return _items[0];
+    }
+}
+`)
+        // A deconstructed call result aliases the returned argument.
+        AssertEnvelopeRejected("DeconstructedReturnedFormalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class DeconstructedReturnedFormalImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    static Task<int>[] Pass(Task<int>[] xs) => xs;
+    public Task<int> Read()
+    {
+        var (alias, unused) = (Pass(_items), 0);
+        System.Array.Clear(alias, 0, 1);
+        return _items[0];
+    }
+}
+`)
         // An assignment through a computed property or a `ref` return is storage, not a fresh result.
         AssertEnvelopeRejected("AssignedComputedPropertyImpl", `
 #nullable disable
@@ -6658,6 +6731,12 @@ public sealed class HolderNAME
         AssertEnvelopeRejected(
             "CompoundSetterBeforeAssignImpl",
             Source("CompoundSetterBeforeAssignImpl", "Count += 1; _current = Task.FromResult(1);")
+        )
+        // A deconstruction writes its targets left to right.
+        AssertEnvelopeClean(Source("DeconstructAssignThenSetterClean", "(_current, Count) = (Task.FromResult(1), 1);"))
+        AssertEnvelopeRejected(
+            "DeconstructSetterThenAssignImpl",
+            Source("DeconstructSetterThenAssignImpl", "(Count, _current) = (1, Task.FromResult(1));")
         )
     }
 
