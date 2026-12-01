@@ -288,14 +288,16 @@ public static class Use
     public static T[] Pack<T>(this T value) { return new[] { value }; }
     static T[] Collide<T>(IEnumerable<T> xs) { return new List<T>(xs).ToArray(); }
     static object[] Collide(IEnumerable<object> xs) { return new object[] { "o" }; }
-    public static int StaticForm(string p) { string?[] xs = Use.Pack(p); xs[0] = null; return xs.Length + (xs[0] == null ? 10 : 0); }
-    public static int BareForm(string p) { string?[] xs = Pack(p); xs[0] = null; return xs.Length + (xs[0] == null ? 20 : 0); }
+    public static int StaticForm(string p) { string?[] xs = Use.Pack(p.Trim()); xs[0] = null; return xs.Length + (xs[0] == null ? 10 : 0); }
+    public static int BareForm(string p) { string?[] xs = Pack(p.ToUpperInvariant()); xs[0] = null; return xs.Length + (xs[0] == null ? 20 : 0); }
     public static int InstanceForm(string p) { string?[] xs = p.Pack(); xs[0] = null; return xs.Length + (xs[0] == null ? 30 : 0); }
     public static int Authored(string p) { string[] xs = Use.Pack<string>(p); return xs[0].Length; }
     public static int NonNullSink(string p) { string[] xs = Pack(p); return xs[0].Length; }
     public static int Collision(string p) { Item?[] xs = Collide(new[] { new Item() }); xs[0] = null; return xs.Length + (xs[0] == null ? 40 : 0); }
     public static int CollisionNonNull(string p) { Item[] xs = Collide(new[] { new Item() }); return xs.Length; }
 }`, []string{
+                "let xs = p.Trim().Pack[string?]()",
+                "let xs = p.ToUpperInvariant().Pack[string?]()",
                 "let xs = p.Pack[string?]()",
                 "let xs = p.Pack[string]()",
                 "let xs = p.Pack()",
