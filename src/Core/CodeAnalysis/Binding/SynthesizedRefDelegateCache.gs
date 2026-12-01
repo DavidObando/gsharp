@@ -38,6 +38,12 @@ internal class SynthesizedRefDelegateCache {
         private set;
     }
 
+    /// Gets the number of delegate lookups made against this cache instance (#6270).
+    internal prop QueryCount int32 {
+        get;
+        private set;
+    }
+
     /// Returns a copy for a speculative body bind (ADR-0227 D4, issue #6128), so the bind cannot
     /// add a delegate to the cache of the compilation it binds against.
     func CreateSpeculativeCopy() SynthesizedRefDelegateCache {
@@ -64,6 +70,7 @@ internal class SynthesizedRefDelegateCache {
         packageName string?
     ) DelegateTypeSymbol {
         WasQueried = true
+        QueryCount++
         let key = BuildKey(parameters, returnType)
         if byShape.TryGetValue(key, out var existing) {
             return existing

@@ -7201,8 +7201,8 @@ internal partial class StatementBinder {
                     }
                     if name == "GetFormat" &&
                         m.Parameters.Length == 1 &&
-                        m.ReceiverType != nil &&
-                        Conversion.IsRepresentationPreservingImplicit(m.ReceiverType, formatProviderType) {
+                        m.ReceiverType is {} formatReceiver &&
+                        Conversion.IsRepresentationPreservingImplicit(formatReceiver, formatProviderType) {
                         let s = GetFunctionEffectSummaryCore(m, includeOverrides: false, visiting, out _)
                         summary.MergeFrom(s)
                         if summary.WritesAnyStorage {
@@ -7210,8 +7210,8 @@ internal partial class StatementBinder {
                         }
                     } else if name == "Format" &&
                         m.Parameters.Length == 3 &&
-                        m.ReceiverType != nil &&
-                        Conversion.IsRepresentationPreservingImplicit(m.ReceiverType, customFormatterType) {
+                        m.ReceiverType is {} customReceiver &&
+                        Conversion.IsRepresentationPreservingImplicit(customReceiver, customFormatterType) {
                         let s = GetFunctionEffectSummaryCore(m, includeOverrides: false, visiting, out _)
                         summary.MergeFrom(s)
                         if summary.WritesAnyStorage {

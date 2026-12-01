@@ -44,10 +44,7 @@ class MapTypeSymbol : TypeSymbol {
         /// The full name of the CLR type a `map[K, V]` IS (ADR-0104).
         private const DictionaryFullName string = "System.Collections.Generic.Dictionary`2"
 
-        private let Cache ConcurrentDictionary[(TypeSymbol, TypeSymbol), MapTypeSymbol] = ConcurrentDictionary[
-            (TypeSymbol, TypeSymbol),
-            MapTypeSymbol
-        ]()
+        private let Cache WeakTypeInternTable[MapTypeSymbol] = WeakTypeInternTable[MapTypeSymbol]()
 
         /// Issue #4023: per-reference-context projectors, registered by
         /// (cref:ReferenceResolver) for every assembly it loaded. Keyed
@@ -72,7 +69,7 @@ class MapTypeSymbol : TypeSymbol {
             if valueType == nil {
                 throw ArgumentNullException("valueType")
             }
-            return Cache.GetOrAdd((keyType, valueType), (k(TypeSymbol, TypeSymbol)) -> MapTypeSymbol(k.Item1, k.Item2))
+            return Cache.GetOrAdd(keyType, valueType, () -> MapTypeSymbol(keyType, valueType))
         }
 
         /// Issue #3987: recognizes a map-shaped type by SHAPE rather than by

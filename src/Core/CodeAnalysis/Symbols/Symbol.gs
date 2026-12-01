@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Immutable
 import System.IO
+import System.Threading
 
 /// Represents a symbol in the language.
 abstract class Symbol {
@@ -85,6 +86,15 @@ abstract class Symbol {
         default(TextLocation)
     }
 
+    internal prop RawAnchoredContainingType TypeSymbol? -> Volatile.Read(&anchoredContainingType)
+
+    internal func RemapContainingTypeForForkView(overlay SymbolMemberOverlay) {
+        let anchored = Volatile.Read(&anchoredContainingType)
+        if anchored != nil {
+            anchoredContainingType = overlay.MaterializeType_Locked(anchored) ?? anchored
+        }
+    }
+
     /// Gets the type that declares this member, or `null` for
     /// top-level symbols — the Roslyn `ContainingType` analogue
     /// (ADR-0169). Anchored fill-once when symbols surface through the
@@ -92,10 +102,18 @@ abstract class Symbol {
     /// name its own declaring type says so through
     /// (cref:DefaultContainingType) instead of depending on having been
     /// anchored (issue #3920), and only a symbol with neither reports null.
-    prop ContainingType TypeSymbol? -> if anchoredContainingType == nil {
-        (anchoredContainingType = DefaultContainingType())
-    } else {
-        anchoredContainingType
+    prop ContainingType TypeSymbol? {
+        get {
+            let existing = Volatile.Read(&anchoredContainingType)
+            if existing != nil {
+                return existing
+            }
+            let computed = DefaultContainingType()
+            if computed == nil {
+                return nil
+            }
+            return Interlocked.CompareExchange(&anchoredContainingType, computed, nil) ?? computed
+        }
     }
 
     /// Gets the display name of the package (namespace) this symbol lives in,
@@ -167,14 +185,17 @@ abstract class Symbol {
     /// (idempotent, mirroring `BoundNode.AnchorSyntax`).
     /// @param containingType The declaring type.
     internal func AnchorContainingType(containingType TypeSymbol) {
-        anchoredContainingType ??= containingType
+        Interlocked.CompareExchange(&anchoredContainingType, containingType, nil)
     }
 
     /// Assigns the declaring type outright, replacing whatever was there. The
     /// binder's `SetContainingType` entry points use this; analyzer-side
     /// anchoring uses (cref:AnchorContainingType), which is fill-once.
     /// @param containingType The declaring type, or null.
-    internal func SetContainingTypeCore(containingType TypeSymbol?) -> anchoredContainingType = containingType
+    internal func SetContainingTypeCore(containingType TypeSymbol?) -> Volatile.Write(
+        &anchoredContainingType,
+        containingType
+    )
 
     /// The declaring type this symbol can determine on its own, consulted when
     /// nothing has anchored one (issue #3920). Null by default: most symbols

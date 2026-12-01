@@ -28,12 +28,25 @@ import GSharp.Core.CodeAnalysis.Lowering.Async
 import System.Globalization
 import System.Runtime.CompilerServices
 
-/// Chained compilation facilities.
-open class Compilation {
+/// Represents a G# compilation over a fixed set of syntax trees and references.
+/// @remarks Concurrency contract (#6273, ADR-0212 §8, ADR-0223 D5): configure compilation options
+/// before the first semantic query. After configuration, read-only queries — (cref:GetDiagnostics),
+/// (cref:GetDeclarationDiagnostics), (cref:GetBodyDiagnostics), (cref:GetTypeByMetadataName),
+/// (cref:GetSemanticModel), (cref:GlobalScope), (cref:BoundProgram), and every read-only query on
+/// its (cref:SemanticModel) instances — are safe for concurrent use from multiple threads. Lazy
+/// binds run single-flight under the build gate. Concurrent (cref:Emit()) calls on one compilation
+/// are not supported.
+///
+/// Ownership and lifetime (#6275): call (cref:Dispose) when finished with a compilation to release
+/// its bound global scope, bound program, diagnostics, and semantic model caches. A caller-supplied
+/// (cref:ReferenceResolver) is borrowed by default and stays usable after (cref:Dispose); pass
+/// `ownsReferences: true` to transfer resolver disposal to the compilation.
+open class Compilation : IDisposable {
     private let semanticModels ConditionalWeakTable[SyntaxTree, SemanticModel] = ConditionalWeakTable[
         SyntaxTree,
         SemanticModel
     ]()
+    private let ownsReferences bool
     private var globalScope BoundGlobalScope?
     private var boundProgram BoundProgram?
     private var diagnosticSuppressions DiagnosticSuppressionMap?
@@ -50,6 +63,7 @@ open class Compilation {
     // Set when ReplaceSyntaxTree re-points this compilation's symbols at a successor's tree.
     // A second re-point would map the wrong declarations, so a retired compilation never reuses.
     private var retired bool
+    private var disposed bool
     internal let FailedCalls ConcurrentDictionary[SyntaxNode, BoundErrorExpression] = ConcurrentDictionary[
         SyntaxNode,
         BoundErrorExpression
@@ -59,23 +73,109 @@ open class Compilation {
     private var declarationDiagnostics DiagnosticList?
     private var bodyDiagnostics DiagnosticList?
     private var allDiagnostics DiagnosticList?
+    private var incrementalReuse IncrementalReuseReport?
+    private var symbolOverlay SymbolMemberOverlay?
+    private var forkBaseCompilation Compilation?
+    private var forkBaseProgram BoundProgram?
+    private var isForkCompilation bool
+    // Set when a non-retiring fork shares this compilation's symbol graph; prevents later
+    // ReplaceSyntaxTree calls from mutating shared symbols in place (#6269).
+    private var sharedWithForks bool
+    private var dirtyBodyMembers ImmutableHashSet[FunctionSymbol]?
+    private var identifierBodyIndex IdentifierBodyIndex?
 
     /// Initializes a new instance of the (cref:Compilation) class.
     /// @param syntaxTrees The syntax trees.
     convenience init(syntaxTrees ...SyntaxTree) {
-        init(nil, syntaxTrees)
+        init(nil, ownsReferences: false, syntaxTrees)
     }
 
     /// Initializes a new instance of the (cref:Compilation) class with
-    /// an explicit reference resolver.
+    /// a borrowed (cref:ReferenceResolver).
+    /// @remarks The caller retains ownership of [`references`](paramref): calling (cref:Dispose)
+    /// releases this compilation's caches and leaves [`references`](paramref) open so other
+    /// compilations can share it (#6275).
     /// @param references The reference resolver to use for imported CLR type lookups.
     /// @param syntaxTrees The syntax trees.
-    init(references ReferenceResolver?, syntaxTrees ...SyntaxTree) {
+    convenience init(references ReferenceResolver?, syntaxTrees ...SyntaxTree) {
+        init(references, ownsReferences: false, syntaxTrees)
+    }
+
+    /// Initializes a new instance of the (cref:Compilation) class with an explicit
+    /// (cref:ReferenceResolver) and ownership choice (#6275).
+    /// @remarks When [`ownsReferences`](paramref) is `true`, calling (cref:Dispose) on this
+    /// compilation also disposes [`references`](paramref). Successor compilations created from
+    /// this compilation borrow [`references`](paramref) and never dispose it.
+    /// @param references The reference resolver to use for imported CLR type lookups.
+    /// @param ownsReferences `true` to dispose [`references`](paramref) when this compilation is disposed;
+    /// `false` when the caller owns and shares [`references`](paramref).
+    /// @param syntaxTrees The syntax trees.
+    init(references ReferenceResolver?, ownsReferences bool, syntaxTrees ...SyntaxTree) {
         SyntaxTrees = syntaxTrees.ToImmutableArray()
         References = references
+        this.ownsReferences = ownsReferences
         ImplicitSystemImport = true
         EmbeddedResources = ImmutableArray[(Name string, Data[]uint8, IsPublic bool)].Empty
         debugInformation = CloneDebugInformation(nil)
+    }
+
+    /// Releases compilation-owned caches, bound trees, diagnostics, and semantic models (#6275).
+    /// @remarks Safe to call more than once. Disposes (cref:References) only when this
+    /// compilation was created with `ownsReferences: true`; a borrowed shared resolver stays
+    /// usable for other compilations. Do not call while another thread queries this compilation.
+    func Dispose() {
+        var shouldDisposeReferences = false
+        buildGate.Wait()
+        try {
+            if Volatile.Read(&disposed) {
+                return
+            }
+            Volatile.Write(&disposed, true)
+            Volatile.Write(&this.bindingGeneration, this.bindingGeneration + 1)
+            Volatile.Write[BoundGlobalScope?](&this.globalScope, nil)
+            Volatile.Write[BoundProgram?](&this.boundProgram, nil)
+            ReusedGlobalScope = nil
+            DirtyBodyTrees = nil
+            dirtyBodyMembers = nil
+            Volatile.Write[SymbolMemberOverlay?](&this.symbolOverlay, nil)
+            Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
+            Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
+            Volatile.Write[IdentifierBodyIndex?](&this.identifierBodyIndex, nil)
+            isForkCompilation = false
+            Volatile.Write[DiagnosticSuppressionMap?](&this.diagnosticSuppressions, nil)
+            Volatile.Write[DiagnosticList?](&this.declarationDiagnostics, nil)
+            Volatile.Write[DiagnosticList?](&this.bodyDiagnostics, nil)
+            Volatile.Write[DiagnosticList?](&this.allDiagnostics, nil)
+            Interlocked.Exchange(&conditionalCompilation, nil)
+            FailedCalls.Clear()
+            semanticModels.Clear()
+            bodyCache = nil
+            shouldDisposeReferences = ownsReferences
+        } finally {
+            buildGate.Release()
+        }
+        if shouldDisposeReferences {
+            References?.Dispose()
+        }
+    }
+
+    internal func ThrowIfDisposed() {
+        if Volatile.Read(&disposed) {
+            throw ObjectDisposedException("Compilation")
+        }
+    }
+
+    /// Creates a (cref:CompilationWithAnalyzers) that runs [`analyzers`](paramref) against this
+    /// compilation with optional driver and build-equivalent severity settings (issue #6277).
+    /// @param analyzers The analyzers to run.
+    /// @param options Optional driver and severity options; `null` uses defaults.
+    /// @returns A (cref:CompilationWithAnalyzers) bound to this compilation.
+    func WithAnalyzers(
+        analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
+        options CompilationWithAnalyzersOptions? = nil
+    ) CompilationWithAnalyzers {
+        ThrowIfDisposed()
+        return CompilationWithAnalyzers(this, analyzers, options)
     }
 
     /// Gets the syntax trees.
@@ -321,6 +421,12 @@ open class Compilation {
         boundProgram = nil
         ReusedGlobalScope = nil
         DirtyBodyTrees = nil
+        dirtyBodyMembers = nil
+        Volatile.Write[SymbolMemberOverlay?](&this.symbolOverlay, nil)
+        Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
+        Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
+        Volatile.Write[IdentifierBodyIndex?](&this.identifierBodyIndex, nil)
+        isForkCompilation = false
         declarationDiagnostics = nil
         bodyDiagnostics = nil
         allDiagnostics = nil
@@ -350,10 +456,13 @@ open class Compilation {
     /// (cref:ApplySourceSuppressions) filters the compiler's own.
     prop DiagnosticSuppressions DiagnosticSuppressionMap {
         get {
-            if diagnosticSuppressions == nil {
-                Interlocked.CompareExchange(&diagnosticSuppressions, DiagnosticSuppressionMap.Build(SyntaxTrees), nil)
+            ThrowIfDisposed()
+            let existing = Volatile.Read(&diagnosticSuppressions)
+            if existing != nil {
+                return existing
             }
-            return diagnosticSuppressions!!
+            let created = DiagnosticSuppressionMap.Build(SyntaxTrees)
+            return Interlocked.CompareExchange(&diagnosticSuppressions, created, nil) ?? created
         }
     }
 
@@ -381,6 +490,7 @@ open class Compilation {
     /// @param cancellationToken Cancels this caller's wait for a build in flight. It never cancels the build,
     /// which runs under (cref:WorkBudget)'s token (ADR-0212 §8).
     internal func GetGlobalScope(cancellationToken CancellationToken) BoundGlobalScope {
+        ThrowIfDisposed()
         let published = Volatile.Read[BoundGlobalScope?](&this.globalScope)
         if published != nil {
             return published
@@ -412,10 +522,95 @@ open class Compilation {
 
     private var recordMemberGroups bool
 
+    /// Gets the incremental reuse report when this compilation was created by
+    /// (cref:Fork(SyntaxTree, SyntaxTree)),
+    /// (cref:Fork(ImmutableArray{SyntaxTree}, ImmutableArray{SyntaxTree})), or
+    /// (cref:ReplaceSyntaxTree), or `null` for a root compilation (#6269, #6270).
+    prop IncrementalReuse IncrementalReuseReport? -> Volatile.Read[IncrementalReuseReport?](&this.incrementalReuse)
+
+    /// Enters this compilation's non-mutating symbol overlay scope for the current logical call (#6269).
+    internal func EnterSymbolOverlay() SymbolMemberOverlayContext.Scope -> SymbolMemberOverlayContext.Enter(
+        Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+    )
+
+    /// Returns a compilation-bound symbol view for public queries so returned symbols keep the fork's
+    /// overlaid declaration and member lists after the query exits (#6269, #6270).
+    internal func MaterializeSymbolForCaller(symbol Symbol?) Symbol? {
+        if symbol == nil {
+            return nil
+        }
+        let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+        return if overlay != nil {
+            overlay.MaterializeSymbol(symbol)
+        } else {
+            symbol
+        }
+    }
+
+    internal func MaterializeTypeForCaller(type TypeSymbol?) TypeSymbol? {
+        if type == nil {
+            return nil
+        }
+        let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+        return if overlay != nil {
+            overlay.MaterializeType(type)
+        } else {
+            type
+        }
+    }
+
+    internal func MaterializeSymbolsForCaller(symbols ImmutableArray[Symbol]) ImmutableArray[Symbol] {
+        let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+        return if overlay != nil {
+            overlay.MaterializeSymbols(symbols)
+        } else {
+            symbols
+        }
+    }
+
+    internal func UnwrapTypeForLookup(type TypeSymbol) TypeSymbol {
+        let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+        return if overlay != nil {
+            overlay.UnwrapType(type)
+        } else {
+            type
+        }
+    }
+
+    /// Lazily builds and caches the immutable identifier-to-body index used by member-level reuse (#6270).
+    internal func GetOrBuildIdentifierBodyIndex(declarations BoundGlobalScope) IdentifierBodyIndex {
+        let existing = Volatile.Read[IdentifierBodyIndex?](&this.identifierBodyIndex)
+        if existing != nil {
+            return existing
+        }
+        using let overlayScope = EnterSymbolOverlay()
+        let built = IdentifierBodyIndex.Build(SyntaxTrees, declarations)
+        return Interlocked.CompareExchange(&this.identifierBodyIndex, built, nil) ?? built
+    }
+
+    internal func TryGetBoundProgramForFork(cancellationToken CancellationToken) BoundProgram? {
+        let published = Volatile.Read[BoundProgram?](&this.boundProgram)
+        if published != nil {
+            return published
+        }
+        if Volatile.Read(&disposed) || retired || WorkBudget.CancellationToken.IsCancellationRequested {
+            return nil
+        }
+        using let suspendOverlay = SymbolMemberOverlayContext.Enter(nil)
+        try {
+            return GetBoundProgram(cancellationToken)
+        } catch (_ ObjectDisposedException) {
+            return nil
+        } catch (_ OperationCanceledException) {
+            return nil
+        }
+    }
+
     /// Returns the bound program, binding it first when no caller has.
     /// @param cancellationToken Cancels this caller's wait for a build in flight, never the build itself.
     internal func GetBoundProgram(cancellationToken CancellationToken) BoundProgram {
         while true {
+            ThrowIfDisposed()
             let published = Volatile.Read[BoundProgram?](&this.boundProgram)
             if published != nil {
                 return published
@@ -423,6 +618,15 @@ open class Compilation {
             let generation = Volatile.Read(&this.bindingGeneration)
             // The declaration bind takes the gate itself, so it must finish before this thread holds it.
             let declarations = GetGlobalScope(cancellationToken)
+            var baseProgram BoundProgram? = Volatile.Read[BoundProgram?](&this.forkBaseProgram)
+            if isForkCompilation && baseProgram == nil {
+                if Volatile.Read[Compilation?](&this.forkBaseCompilation) is {} baseComp {
+                    baseProgram = baseComp.TryGetBoundProgramForFork(cancellationToken)
+                    if baseProgram != nil {
+                        Volatile.Write[BoundProgram?](&this.forkBaseProgram, baseProgram)
+                    }
+                }
+            }
             buildGate.Wait(cancellationToken)
             try {
                 if Volatile.Read(&this.bindingGeneration) != generation {
@@ -432,21 +636,40 @@ open class Compilation {
                     return boundProgram!!
                 }
                 using let measurement = CompilationMeasurements.BeginPhase("bodies")
+                using let overlayScope = EnterSymbolOverlay()
                 // ADR-0186: body binding reads imported member signatures too.
                 using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
                 using let recordingScope = CallCandidateRecorder.Enter(RecordMemberGroups, FailedCalls)
                 using let prefixScope = PrefixBindingContext.Enter(FindPrefixCut())
                 ThrowIfCannotBuild_Locked()
                 BodyBindProbe?.Invoke()
+                let reuseCounter = if Volatile.Read[IncrementalReuseReport?](&this.incrementalReuse) != nil {
+                    ForkBodyReuseCounter()
+                } else {
+                    default(ForkBodyReuseCounter?)
+                }
                 let bp = Binder.BindProgram(
                     declarations,
                     References,
-                    BodyBindingOptions(BodyCache, DirtyBodyTrees),
+                    BodyBindingOptions(
+                        BodyCache,
+                        DirtyBodyTrees,
+                        baseProgram,
+                        dirtyBodyMembers,
+                        isForkCompilation,
+                        reuseCounter
+                    ),
                     WorkBudget
                 )
                 CompilationMeasurements.Count("input.methods", bp.Functions.Count)
                 // A cancelled build publishes nothing: the compilation is dead (ADR-0212 §8).
                 WorkBudget.CancellationToken.ThrowIfCancellationRequested()
+                if reuseCounter != nil && Volatile.Read[IncrementalReuseReport?](&this.incrementalReuse) is {} report {
+                    Volatile.Write[IncrementalReuseReport?](
+                        &this.incrementalReuse,
+                        report.WithBodyCounts(reuseCounter.ReusedCount, reuseCounter.ReboundCount)
+                    )
+                }
                 // #6177: the body bind reports these; a diagnostic of the declarations keeps its phase.
                 Diagnostic.StampPhase(bp.Diagnostics, DiagnosticPhase.Body)
                 Volatile.Write[BoundProgram?](&this.boundProgram, bp)
@@ -489,6 +712,7 @@ open class Compilation {
         if reused != nil {
             CompilationMeasurements.Count("declarations.reuses")
         }
+        using let overlayScope = EnterSymbolOverlay()
         // ADR-0186: metadata import happens under this bind, and the
         // reader that decides what an oblivious byte means is a static
         // leaf with no Compilation in reach.
@@ -534,6 +758,7 @@ open class Compilation {
     // Must run while the build gate is held. A build needs a live lifetime token and a compilation
     // that no successor re-pointed: both cases throw (ADR-0212 §8, Q7).
     private func ThrowIfCannotBuild_Locked() {
+        ThrowIfDisposed()
         WorkBudget.CancellationToken.ThrowIfCancellationRequested()
         if retired {
             throw OperationCanceledException("A successor compilation retired this compilation.")
@@ -563,7 +788,7 @@ open class Compilation {
     /// cannot build: a successor retired it or its lifetime token is cancelled (ADR-0227 D4).
     internal func TryEnterBuildGate(cancellationToken CancellationToken) bool {
         buildGate.Wait(cancellationToken)
-        if retired || WorkBudget.CancellationToken.IsCancellationRequested {
+        if Volatile.Read(&disposed) || retired || WorkBudget.CancellationToken.IsCancellationRequested {
             buildGate.Release()
             return false
         }
@@ -597,6 +822,7 @@ open class Compilation {
         Diagnostic
     ] {
         while true {
+            ThrowIfDisposed()
             let published = Volatile.Read[DiagnosticList?](&this.declarationDiagnostics)
             if published != nil {
                 return published.Items
@@ -632,6 +858,7 @@ open class Compilation {
         Diagnostic
     ] {
         while true {
+            ThrowIfDisposed()
             let published = Volatile.Read[DiagnosticList?](&this.bodyDiagnostics)
             if published != nil {
                 return published.Items
@@ -666,6 +893,7 @@ open class Compilation {
     /// @returns The diagnostics, or an empty array.
     func GetDiagnostics(cancellationToken CancellationToken = default(CancellationToken)) ImmutableArray[Diagnostic] {
         while true {
+            ThrowIfDisposed()
             let published = Volatile.Read[DiagnosticList?](&this.allDiagnostics)
             if published != nil {
                 return published.Items
@@ -707,6 +935,7 @@ open class Compilation {
         if IsLibrary || Submission != nil || SyntaxTrees.IsDefaultOrEmpty {
             return ImmutableArray[Diagnostic].Empty
         }
+        using let overlayScope = EnterSymbolOverlay()
         let bound = GlobalScope
         if bound.EntryPoint != nil {
             return ImmutableArray[Diagnostic].Empty
@@ -732,6 +961,7 @@ open class Compilation {
 
     // The documentation pass of Emit and of GetDiagnostics: one rule (ADR-0212 §7a).
     private func ValidateDocumentation(program BoundProgram) DiagnosticBag {
+        using let overlayScope = EnterSymbolOverlay()
         let documentationDiagnostics = DiagnosticBag()
         using let documentationValidationPhase = CompilationMeasurements.BeginPhase("documentation.validation")
         DocumentationValidator.ValidateActive(
@@ -770,6 +1000,7 @@ open class Compilation {
     /// @param newTree The tree that replaces it.
     /// @returns The successor compilation.
     func ReplaceSyntaxTree(oldTree SyntaxTree, newTree SyntaxTree) Compilation {
+        ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(oldTree, paramName: "oldTree")
         ArgumentNullException.ThrowIfNull(newTree, paramName: "newTree")
         let index = SyntaxTrees.IndexOf(oldTree)
@@ -781,8 +1012,29 @@ open class Compilation {
         // The host cancels the token of a compilation it retires; a dead compilation cannot bind, so
         // the successor then binds from scratch.
         buildGate.Wait()
+        var declarationsForFork BoundGlobalScope? = nil
+        var shouldTryForkReuse = false
+        var immediateMiss IncrementalReuseReport? = nil
         try {
-            if Submission == nil && !retired {
+            if Submission != nil {
+                immediateMiss = IncrementalReuseReport(
+                    IncrementalReuseKind.FullRebind,
+                    IncrementalReuseMissReason.SubmissionCompilation,
+                    "Interactive submission compilations always bind from scratch.",
+                    changedTreeCount: 1,
+                    changedMemberCount: 0,
+                    dependentBodyCount: 0
+                )
+            } else if retired {
+                immediateMiss = IncrementalReuseReport(
+                    IncrementalReuseKind.FullRebind,
+                    IncrementalReuseMissReason.BaseRetired,
+                    "A prior replacement retired the base compilation.",
+                    changedTreeCount: 1,
+                    changedMemberCount: 0,
+                    dependentBodyCount: 0
+                )
+            } else {
                 // A predecessor that was itself re-pointed holds the shared scope as ReusedGlobalScope until its first query.
                 var declarations BoundGlobalScope? = globalScope ??
                     (
@@ -795,7 +1047,11 @@ open class Compilation {
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     declarations = BuildGlobalScope_Locked()
                 }
-                if IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(declarations, oldTree, newTree) {
+                if !isForkCompilation && !sharedWithForks && IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
+                    declarations,
+                    oldTree,
+                    newTree
+                ) {
                     successor.ReusedGlobalScope = declarations
                     // The successor shares this compilation's mutable symbols, so one gate must order
                     // every build and re-point over them, whichever compilation starts it.
@@ -807,13 +1063,218 @@ open class Compilation {
                         dirty = pending.Remove(oldTree).Add(newTree)
                     }
                     successor.DirtyBodyTrees = dirty
+                    successor.incrementalReuse = IncrementalReuseReport(
+                        IncrementalReuseKind.BodyOnlyReuse,
+                        IncrementalReuseMissReason.None,
+                        missDetail: nil,
+                        changedTreeCount: 1,
+                        changedMemberCount: 0,
+                        dependentBodyCount: 0
+                    )
                     retired = true
+                } else if declarations == nil {
+                    immediateMiss = IncrementalReuseReport(
+                        IncrementalReuseKind.FullRebind,
+                        IncrementalReuseMissReason.BaseNotBound,
+                        "The base compilation could not bind its declarations.",
+                        changedTreeCount: 1,
+                        changedMemberCount: 0,
+                        dependentBodyCount: 0
+                    )
+                } else if !isForkCompilation {
+                    sharedWithForks = true
+                    declarationsForFork = declarations
+                    shouldTryForkReuse = true
+                } else {
+                    immediateMiss = IncrementalReuseReport(
+                        IncrementalReuseKind.FullRebind,
+                        IncrementalReuseMissReason.OverlayMappingFailed,
+                        "Incremental replacement after a non-retiring fork binds from scratch.",
+                        changedTreeCount: 1,
+                        changedMemberCount: 0,
+                        dependentBodyCount: 0
+                    )
                 }
             }
         } finally {
             buildGate.Release()
         }
+        if immediateMiss != nil {
+            successor.incrementalReuse = immediateMiss
+        } else if shouldTryForkReuse {
+            ApplyForkPlan(
+                successor,
+                declarationsForFork,
+                ImmutableArray.Create(oldTree),
+                ImmutableArray.Create(newTree)
+            )
+        }
         return successor
+    }
+
+    /// Returns a non-retiring incremental successor compilation in which [`newTree`](paramref) replaces
+    /// [`oldTree`](paramref) (#6269, #6270).
+    /// @remarks Unlike (cref:ReplaceSyntaxTree), this method never mutates or retires the base
+    /// compilation. Multiple sequential or concurrent forks can share one base compilation while
+    /// keeping the base compilation's diagnostics, semantic models, and emitted output byte-identical.
+    ///
+    /// Reuse applies in two tiers and is reported through (cref:IncrementalReuse):
+    /// - (cref:IncrementalReuseKind.BodyOnlyReuse): applies when every edited tree keeps the same
+    ///   non-body declaration skeleton (including partial types and files with declaration-level
+    ///   warnings). Only bodies in the edited trees bind again; unchanged bodies are served read-only
+    ///   from the base compilation.
+    /// - (cref:IncrementalReuseKind.MemberLevelReuse): applies when edits add, remove, or change
+    ///   signatures of ordinary methods or top-level functions while keeping package, imports, type
+    ///   headers, fields, properties, events, constructors, and hierarchy contracts unchanged. Only
+    ///   changed declarations, edited trees, and dependent bodies bind again.
+    /// - (cref:IncrementalReuseKind.FullRebind): applies otherwise, with (cref:IncrementalReuseReport.MissReason)
+    ///   and (cref:IncrementalReuseReport.MissDetail) explaining the fallback.
+    /// @param oldTree A syntax tree of this compilation.
+    /// @param newTree The syntax tree that replaces it.
+    /// @returns The forked successor compilation.
+    func Fork(oldTree SyntaxTree, newTree SyntaxTree) Compilation {
+        ThrowIfDisposed()
+        ArgumentNullException.ThrowIfNull(oldTree, paramName: "oldTree")
+        ArgumentNullException.ThrowIfNull(newTree, paramName: "newTree")
+        return Fork(ImmutableArray.Create(oldTree), ImmutableArray.Create(newTree))
+    }
+
+    /// Returns a non-retiring incremental successor compilation in which each tree of
+    /// [`oldTrees`](paramref) is replaced by the tree at the same index of [`newTrees`](paramref)
+    /// (#6269, #6270).
+    /// @remarks Leaves this compilation unmutated and usable for additional sequential or concurrent
+    /// forks. Inspect (cref:IncrementalReuse) on the returned compilation to determine whether
+    /// body-only reuse, member-level reuse, or a full rebind occurred.
+    /// @param oldTrees Distinct syntax trees of this compilation.
+    /// @param newTrees Replacement syntax trees, one for each old tree.
+    /// @returns The forked successor compilation.
+    func Fork(oldTrees ImmutableArray[SyntaxTree], newTrees ImmutableArray[SyntaxTree]) Compilation {
+        ThrowIfDisposed()
+        if oldTrees.IsDefault || newTrees.IsDefault || oldTrees.Length != newTrees.Length {
+            throw ArgumentException("Give one new tree for each old tree.", "newTrees")
+        }
+        var next = SyntaxTrees
+        let seen = HashSet[SyntaxTree]()
+        for var i = 0; i < oldTrees.Length; i++ {
+            let oldTree = oldTrees[i]
+            let newTree = newTrees[i]
+            ArgumentNullException.ThrowIfNull(oldTree, paramName: "oldTrees")
+            ArgumentNullException.ThrowIfNull(newTree, paramName: "newTrees")
+            let index = SyntaxTrees.IndexOf(oldTree)
+            if index < 0 || !seen.Add(oldTree) {
+                throw ArgumentException("A syntax tree is not part of this compilation or is given twice.", "oldTrees")
+            }
+            next = next.SetItem(index, newTree)
+        }
+        let successor = CreateSuccessor(next, shareBodyCache: false)
+        if Submission != nil {
+            successor.incrementalReuse = IncrementalReuseReport(
+                IncrementalReuseKind.FullRebind,
+                IncrementalReuseMissReason.SubmissionCompilation,
+                "Interactive submission compilations always bind from scratch.",
+                changedTreeCount: oldTrees.Length,
+                changedMemberCount: 0,
+                dependentBodyCount: 0
+            )
+            return successor
+        }
+        if retired {
+            successor.incrementalReuse = IncrementalReuseReport(
+                IncrementalReuseKind.FullRebind,
+                IncrementalReuseMissReason.BaseRetired,
+                "A prior replacement retired the base compilation.",
+                changedTreeCount: oldTrees.Length,
+                changedMemberCount: 0,
+                dependentBodyCount: 0
+            )
+            return successor
+        }
+        if isForkCompilation {
+            successor.incrementalReuse = IncrementalReuseReport(
+                IncrementalReuseKind.FullRebind,
+                IncrementalReuseMissReason.OverlayMappingFailed,
+                "Forking from an existing fork requires a full rebind; fork from the base compilation.",
+                changedTreeCount: oldTrees.Length,
+                changedMemberCount: 0,
+                dependentBodyCount: 0
+            )
+            return successor
+        }
+        // Take the build gate so marking `sharedWithForks` is serialized against any concurrent
+        // `ReplaceSyntaxTree` repoint on this base compilation (#6269).
+        var declarations BoundGlobalScope? = nil
+        var baseRetired = false
+        buildGate.Wait()
+        try {
+            if retired {
+                baseRetired = true
+            } else {
+                declarations = globalScope ??
+                    (
+                    if ReusedGlobalScope is {} pendingScope && !pendingScope.HasNativeProtocols {
+                        pendingScope
+                    } else {
+                        default(BoundGlobalScope?)
+                    }
+                )
+                if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
+                    try {
+                        declarations = BuildGlobalScope_Locked()
+                    } catch (_ OperationCanceledException) {
+                        declarations = nil
+                    }
+                }
+                if declarations != nil {
+                    sharedWithForks = true
+                }
+            }
+        } finally {
+            buildGate.Release()
+        }
+        if baseRetired {
+            successor.incrementalReuse = IncrementalReuseReport(
+                IncrementalReuseKind.FullRebind,
+                IncrementalReuseMissReason.BaseRetired,
+                "A prior replacement retired the base compilation.",
+                changedTreeCount: oldTrees.Length,
+                changedMemberCount: 0,
+                dependentBodyCount: 0
+            )
+            return successor
+        }
+        if declarations == nil {
+            successor.incrementalReuse = IncrementalReuseReport(
+                IncrementalReuseKind.FullRebind,
+                IncrementalReuseMissReason.BaseNotBound,
+                "The base compilation could not bind its declarations.",
+                changedTreeCount: oldTrees.Length,
+                changedMemberCount: 0,
+                dependentBodyCount: 0
+            )
+            return successor
+        }
+        ApplyForkPlan(successor, declarations, oldTrees, newTrees)
+        return successor
+    }
+
+    private func ApplyForkPlan(
+        successor Compilation,
+        baseScope BoundGlobalScope?,
+        oldTrees ImmutableArray[SyntaxTree],
+        newTrees ImmutableArray[SyntaxTree]
+    ) {
+        using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
+        let plan = IncrementalForkPlanner.TryPlan(this, baseScope, oldTrees, newTrees)
+        if plan.Succeeded {
+            successor.isForkCompilation = true
+            successor.ReusedGlobalScope = plan.ForkGlobalScope
+            successor.symbolOverlay = plan.Overlay
+            successor.DirtyBodyTrees = plan.DirtyTrees
+            successor.dirtyBodyMembers = plan.DirtyMembers
+            successor.forkBaseCompilation = this
+            successor.forkBaseProgram = PublishedBoundProgram
+        }
+        successor.incrementalReuse = plan.Report
     }
 
     /// Returns a successor compilation with [`trees`](paramref) added. It binds from scratch and
@@ -822,6 +1283,7 @@ open class Compilation {
     /// @param trees The trees to add. None may already be part of this compilation.
     /// @returns The successor compilation.
     func AddSyntaxTrees(trees ...SyntaxTree) Compilation {
+        ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(trees, paramName: "trees")
         var next = SyntaxTrees
         for tree in trees {
@@ -840,6 +1302,7 @@ open class Compilation {
     /// @param trees The trees to remove. All must be part of this compilation.
     /// @returns The successor compilation.
     func RemoveSyntaxTrees(trees ...SyntaxTree) Compilation {
+        ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(trees, paramName: "trees")
         var next = SyntaxTrees
         for tree in trees {
@@ -862,6 +1325,7 @@ open class Compilation {
     /// @param newTree The tree that replaces it.
     /// @returns The snapshot compilation.
     func WithReplacedSyntaxTree(oldTree SyntaxTree, newTree SyntaxTree) Compilation {
+        ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(oldTree, paramName: "oldTree")
         ArgumentNullException.ThrowIfNull(newTree, paramName: "newTree")
         let index = SyntaxTrees.IndexOf(oldTree)
@@ -880,6 +1344,7 @@ open class Compilation {
     /// @param newTrees The replacements, one for each old tree.
     /// @returns The snapshot compilation.
     func WithReplacedSyntaxTrees(oldTrees ImmutableArray[SyntaxTree], newTrees ImmutableArray[SyntaxTree]) Compilation {
+        ThrowIfDisposed()
         if oldTrees.IsDefault || newTrees.IsDefault || oldTrees.Length != newTrees.Length {
             throw ArgumentException("Give one new tree for each old tree.", "newTrees")
         }
@@ -911,25 +1376,26 @@ open class Compilation {
         cancellationToken CancellationToken = default(CancellationToken)
     ) TypeSymbol? {
         ArgumentNullException.ThrowIfNull(fullyQualifiedMetadataName, paramName: "fullyQualifiedMetadataName")
+        using let overlayScope = EnterSymbolOverlay()
         let declarations = GetGlobalScope(cancellationToken)
         for candidate in declarations.Structs {
             if MetadataNameMatches(candidate, fullyQualifiedMetadataName) {
-                return candidate
+                return MaterializeTypeForCaller(candidate)
             }
         }
         for candidate in declarations.Enums {
             if MetadataNameMatches(candidate, fullyQualifiedMetadataName) {
-                return candidate
+                return MaterializeTypeForCaller(candidate)
             }
         }
         for candidate in declarations.Interfaces {
             if MetadataNameMatches(candidate, fullyQualifiedMetadataName) {
-                return candidate
+                return MaterializeTypeForCaller(candidate)
             }
         }
         for candidate in declarations.Delegates {
             if MetadataNameMatches(candidate, fullyQualifiedMetadataName) {
-                return candidate
+                return MaterializeTypeForCaller(candidate)
             }
         }
         return nil
@@ -978,6 +1444,7 @@ open class Compilation {
         previous PrefixBindResult?,
         cancellationToken CancellationToken = default(CancellationToken)
     ) PrefixBindResult {
+        ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(tree, paramName: "tree")
         ArgumentNullException.ThrowIfNull(options, paramName: "options")
         let index = SyntaxTrees.IndexOf(tree)
@@ -1207,6 +1674,7 @@ open class Compilation {
     /// @param syntaxTree A tree belonging to this compilation.
     /// @returns The semantic model for the tree.
     func GetSemanticModel(syntaxTree SyntaxTree) SemanticModel {
+        ThrowIfDisposed()
         if !SyntaxTrees.Contains(syntaxTree) {
             throw ArgumentException("The syntax tree is not part of this compilation.", "syntaxTree")
         }
@@ -1216,6 +1684,7 @@ open class Compilation {
     /// Emits a tree for this program to the specified writer.
     /// @param writer The writer.
     func EmitTree(writer TextWriter) {
+        ThrowIfDisposed()
         let program = BoundProgram
         if program.Statement.Statements.Any() {
             BoundNodePrinter.WriteTo(program.Statement, writer)
@@ -1235,6 +1704,8 @@ open class Compilation {
     /// current working directory.
     /// @returns An emit result.
     func Emit() EmitResult {
+        ThrowIfDisposed()
+        using let overlayScope = EnterSymbolOverlay()
         // ADR-0186: see the stream-based overload.
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         let (lowered, program, diagnostics) = PrepareForEmit()
@@ -1336,8 +1807,10 @@ open class Compilation {
         assemblyVersion string? = nil,
         targetFrameworkMoniker string? = nil
     ) EmitResult {
+        ThrowIfDisposed()
         let effectiveAssemblyName = assemblyName ?? AssemblyName
         AssemblyName = effectiveAssemblyName
+        using let overlayScope = EnterSymbolOverlay()
         // ADR-0186: emit re-reads declaration nullability through
         // `NullableFlagsBuilder`, so the mode must still be installed here and
         // not only around the lazy binding properties above.
@@ -1613,6 +2086,15 @@ open class Compilation {
     }
 
     shared {
+        /// Clears process-wide symbol, metadata, reflection, and reference-index caches (#6275).
+        /// @remarks Most hosts do not need this method because weak symbol and reflection caches
+        /// reclaim entries automatically when compilations and resolvers are dropped. Call it only
+        /// when no compilation or (cref:SemanticModel) is actively running to reclaim bounded
+        /// process-wide reference byte and index caches.
+        func ClearProcessCaches() {
+            ReferenceResolver.ClearAllProcessCaches()
+        }
+
         /// Creates a GS9998 diagnostic for an unexpected compiler exception.
         /// @param ex The exception that escaped the compiler pipeline.
         /// @returns A diagnostic anchored at an (cref:EmitDiagnosticException) source

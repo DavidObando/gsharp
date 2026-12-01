@@ -39,12 +39,6 @@ open class Issue6203NotGenericTypeArgumentsTests {
     @InlineData("let o = Owner.Leaf[int32, int32]()", "[int32, int32]", "Leaf") // `Owner[T].Leaf[U]` has another owner
     @InlineData("let o = OpAlias[int32, int32]()", "[int32, int32]", "OpAlias") // the alias does not denote `Op[T]`
     @InlineData("let c = ClosedAlias[int32, int32]()", "[int32, int32]", "ClosedAlias") // a closed `GBox[int32]`
-    // #6283: the instance method `Hidden` hides the extension `Hidden[T]`. GS0148 follows when extensions join
-    // the candidate set.
-    @InlineData("let k = c.Hidden[int32](x)", "[int32]", "Hidden")
-    // #6289: the nested `DerivedRack.Slot` hides the inherited `BaseRack.Slot[T]`, because nested-type lookup
-    // does not filter by arity.
-    @InlineData("let s = DerivedRack.Slot[int32]()", "[int32]", "Slot")
     func TypeArgumentsOnANonGenericCalleeOrType_ReportGS0643(statement string, span string, name string) {
         AssertSingleError(
             statement,
@@ -83,6 +77,12 @@ open class Issue6203NotGenericTypeArgumentsTests {
         int32(2)
     ) // the lowest arity of `Tri[X, Y]` and `Tri[X, Y, Z]`
     @InlineData("let h = Host.Twin[int32, int32]()", "[int32, int32]", "Twin", int32(1))
+    // #6289: nested-type lookup filters by arity before hiding, so `DerivedRack.Slot[int32, int32]()` reaches
+    // the inherited `BaseRack.Slot[T]` and reports its arity.
+    @InlineData("let s = DerivedRack.Slot[int32, int32]()", "[int32, int32]", "Slot", int32(1))
+    // #6283: extension methods join the candidate set alongside instance methods, so `c.Hidden[int32, int32](x)`
+    // reaches `func (c C) Hidden[T](x T) T` and reports its arity.
+    @InlineData("let k = c.Hidden[int32, int32](x)", "[int32, int32]", "Hidden", int32(1))
     @InlineData("let b = Big[int32]()", "[int32]", "Big", int32(17)) // no limit on the number of type parameters
     @InlineData(
         "let i = ItemAlias[int32, int32]()",

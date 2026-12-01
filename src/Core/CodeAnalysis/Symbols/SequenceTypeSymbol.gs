@@ -6,9 +6,10 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import GSharp.Core.CodeAnalysis.Binding
 import System
-import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Runtime.CompilerServices
+import System.Threading
 
 /// Represents a sequence type `sequence[T]` — alias for `IEnumerable<T>` (ADR-0040).
 class SequenceTypeSymbol : TypeSymbol {
@@ -22,10 +23,12 @@ class SequenceTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private let Cache ConcurrentDictionary[TypeSymbol, SequenceTypeSymbol] = ConcurrentDictionary[
+        private var cache ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol] = ConditionalWeakTable[
             TypeSymbol,
             SequenceTypeSymbol
         ]()
+        private let CreateCallback ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol].CreateValueCallback =
+        (et TypeSymbol) -> SequenceTypeSymbol(et)
 
         /// Gets or creates the sequence type symbol for the given element type.
         /// @param elementType The element type.
@@ -34,14 +37,14 @@ class SequenceTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            return Cache.GetOrAdd(elementType, (et TypeSymbol) -> SequenceTypeSymbol(et))
+            return Volatile.Read(&cache).GetValue(elementType, CreateCallback)
         }
 
         /// Removes all entries from the static type cache. Called by
         /// (cref:ReferenceResolver.Dispose) to release stale
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Cache.Clear()
+        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol]())
 
         /// Issue #3093: projects the G# sequence aliases and their CLR interface
         /// spellings onto one common generic-interface shape.

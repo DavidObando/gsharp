@@ -165,8 +165,8 @@ shared class AsyncStateMachineTypeBuilder {
         let builderField = FieldSymbol(GeneratedNames.BuilderField, builderFieldType, Accessibility.Public)
         sm.AddField(builderField)
         sm.BuilderField = builderField
-        if kickoff.ReceiverType != nil {
-            let thisField = FieldSymbol(GeneratedNames.ThisField, kickoff.ReceiverType, Accessibility.Public)
+        if kickoff.ReceiverType is {} receiverType {
+            let thisField = FieldSymbol(GeneratedNames.ThisField, receiverType, Accessibility.Public)
             sm.AddField(thisField)
             sm.ThisField = thisField
         }

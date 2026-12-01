@@ -7,12 +7,13 @@ package GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Syntax
 import System
-import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics
 import System.Diagnostics.CodeAnalysis
 import System.Linq
+import System.Threading
+import SystemObject = System.Object
 
 /// Represents a user-defined interface type (Phase 3.B.4 / ADR-0018).
 /// Interfaces are CLR reference types (TypeAttributes.Interface | Abstract)
@@ -35,19 +36,48 @@ class InterfaceSymbol : TypeSymbol {
 
     // ADR-0087 R5 / issue #765: constructed instances of a generic interface
     // may be created (e.g. as a base type on a class declaration) BEFORE the
-    // definition's member-binding pass has run. <see cref="EnsureMembersResolved"/>
-    // detects the staleness on the accessor hot-paths and re-substitutes
-    // lazily so call-site dispatch through a constructed interface
-    // (e.g. <c>IBox[int32].Get()</c>) succeeds.
-    private var membersResolved bool
+    // definition's member-binding pass has run. GetResolvedMembers detects
+    // staleness lock-free and publishes one immutable snapshot via CAS (#6273),
+    // avoiding per-instance locks that could deadlock on mutually recursive
+    // generic interfaces (#3905).
     private var signatureVersion int32
-    private var resolvedSignatureVersion int32 = -1
+    private var resolvedMembers ResolvedMembersSnapshot?
 
-    // Issue #3905: the managed thread currently substituting this instance's
-    // member tables, or 0 when none is. Guards <see cref="TryResolveMembers"/>
-    // against re-entering itself on the same thread through a
-    // mutually-referential generic type.
-    private var resolvingThreadId int32
+    private sealed class ResolvedMembersSnapshot {
+        internal init(
+            version int32,
+            methods ImmutableArray[FunctionSymbol],
+            staticMethods ImmutableArray[FunctionSymbol],
+            privateMethods ImmutableArray[FunctionSymbol],
+            staticPrivateMethods ImmutableArray[FunctionSymbol]
+        ) {
+            Version = version
+            Methods = methods
+            StaticMethods = staticMethods
+            PrivateMethods = privateMethods
+            StaticPrivateMethods = staticPrivateMethods
+        }
+
+        internal prop Version int32 {
+            get;
+        }
+
+        internal prop Methods ImmutableArray[FunctionSymbol] {
+            get;
+        }
+
+        internal prop StaticMethods ImmutableArray[FunctionSymbol] {
+            get;
+        }
+
+        internal prop PrivateMethods ImmutableArray[FunctionSymbol] {
+            get;
+        }
+
+        internal prop StaticPrivateMethods ImmutableArray[FunctionSymbol] {
+            get;
+        }
+    }
 
     /// Initializes a new instance of the (cref:InterfaceSymbol) class.
     /// @param name The interface type name.
@@ -58,7 +88,7 @@ class InterfaceSymbol : TypeSymbol {
         name
     ) {
         Accessibility = accessibility
-        Declaration = declaration
+        _declaration = declaration
         PackageName = packageName
         Methods = ImmutableArray[FunctionSymbol].Empty
         Definition = this
@@ -72,7 +102,7 @@ class InterfaceSymbol : TypeSymbol {
         enclosingTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) : base(constructedName) {
         Accessibility = definition.Accessibility
-        Declaration = definition.Declaration
+        _declaration = definition._declaration
         PackageName = definition.PackageName
         Methods = ImmutableArray[FunctionSymbol].Empty
         TypeParameters = if typeArguments.IsDefaultOrEmpty {
@@ -96,10 +126,18 @@ class InterfaceSymbol : TypeSymbol {
         get;
     }
 
+    private var _declaration InterfaceDeclarationSyntax
+
+    internal prop RawDeclaration InterfaceDeclarationSyntax -> _declaration
+
     /// Gets the declaring syntax node.
     prop Declaration InterfaceDeclarationSyntax {
-        get;
-        private set;
+        get -> if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+            definition.Declaration
+        } else {
+            SymbolMemberOverlayContext.ResolveNonNullSyntax(_declaration)
+        }
+        private set -> _declaration = value
     }
 
     /// ```xmldoc
@@ -137,7 +175,9 @@ class InterfaceSymbol : TypeSymbol {
     /// (cref:SetMethods).
     prop Methods ImmutableArray[FunctionSymbol] {
         get {
-            EnsureMembersResolved()
+            if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+                return GetResolvedMembers()?.Methods ?? methods
+            }
             return methods
         }
         private set -> methods = value
@@ -147,7 +187,9 @@ class InterfaceSymbol : TypeSymbol {
     /// Populated by the binder via (cref:SetStaticMethods).
     prop StaticMethods ImmutableArray[FunctionSymbol] {
         get {
-            EnsureMembersResolved()
+            if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+                return GetResolvedMembers()?.StaticMethods ?? staticMethods
+            }
             return staticMethods
         }
         private set -> staticMethods = value
@@ -161,7 +203,9 @@ class InterfaceSymbol : TypeSymbol {
     /// (cref:SetPrivateMethods).
     prop PrivateMethods ImmutableArray[FunctionSymbol] {
         get {
-            EnsureMembersResolved()
+            if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+                return GetResolvedMembers()?.PrivateMethods ?? privateMethods
+            }
             return privateMethods
         }
         private set -> privateMethods = value
@@ -175,7 +219,9 @@ class InterfaceSymbol : TypeSymbol {
     /// (cref:SetStaticPrivateMethods).
     prop StaticPrivateMethods ImmutableArray[FunctionSymbol] {
         get {
-            EnsureMembersResolved()
+            if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+                return GetResolvedMembers()?.StaticPrivateMethods ?? staticPrivateMethods
+            }
             return staticPrivateMethods
         }
         private set -> staticPrivateMethods = value
@@ -241,6 +287,28 @@ class InterfaceSymbol : TypeSymbol {
         }
     }
 
+    private var forkViewOverlay SymbolMemberOverlay?
+    private var forkViewOriginal InterfaceSymbol?
+    private var materializedStaticFieldInitializers FieldInitializerMapSnapshot?
+
+    private sealed class FieldInitializerMapSnapshot {
+        internal init(
+            source ImmutableDictionary[FieldSymbol, BoundExpression],
+            materialized ImmutableDictionary[FieldSymbol, BoundExpression]
+        ) {
+            Source = source
+            Materialized = materialized
+        }
+
+        internal prop Source ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+
+        internal prop Materialized ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+    }
+
     /// Gets the bound initializer expressions for interface static fields with
     /// non-default values (issue #1030). Keyed by field symbol; run in the
     /// interface's synthesized `.cctor` in (cref:StaticFields)
@@ -252,7 +320,24 @@ class InterfaceSymbol : TypeSymbol {
 
     prop StaticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
-            return _staticFieldInitializers
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            var raw = _staticFieldInitializers
+            if overlay != nil {
+                let overlaid = overlay.TryGetInterfaceStaticFieldInitializers(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    raw = overlaid.Initializers
+                }
+            }
+            if forkViewOverlay is {} viewOverlay && raw.Count > 0 {
+                let cached = Volatile.Read(&materializedStaticFieldInitializers)
+                if cached != nil && object.ReferenceEquals(cached.Source, raw) {
+                    return cached.Materialized
+                }
+                let remapped = viewOverlay.MaterializeFieldInitializerMap(raw)
+                Volatile.Write(&materializedStaticFieldInitializers, FieldInitializerMapSnapshot(raw, remapped))
+                return remapped
+            }
+            return raw
         }
         private set {
             _staticFieldInitializers = value
@@ -264,11 +349,11 @@ class InterfaceSymbol : TypeSymbol {
     /// (cref:SetBaseInterfaces). A base interface contributes its
     /// members to this interface's member-lookup surface and is emitted as an
     /// InterfaceImpl row on this interface's TypeDef.
-    prop BaseInterfaces ImmutableArray[InterfaceSymbol] -> if Definition != nil && !object.ReferenceEquals(
-        Definition,
+    prop BaseInterfaces ImmutableArray[InterfaceSymbol] -> if Definition is {} definition && !object.ReferenceEquals(
+        definition,
         this
     ) {
-        SubstituteBaseInterfaces(Definition.BaseInterfaces)
+        SubstituteBaseInterfaces(definition.BaseInterfaces)
     } else {
         baseInterfaces
     }
@@ -277,11 +362,11 @@ class InterfaceSymbol : TypeSymbol {
     /// (issue #1006), e.g. `System.IDisposable` in
     /// `interface B : System.IDisposable`. These are CLR interface types
     /// surfaced through their (cref:TypeSymbol.ClrType).
-    prop BaseClrInterfaces ImmutableArray[TypeSymbol] -> if Definition != nil && !object.ReferenceEquals(
-        Definition,
+    prop BaseClrInterfaces ImmutableArray[TypeSymbol] -> if Definition is {} definition && !object.ReferenceEquals(
+        definition,
         this
     ) {
-        SubstituteBaseClrInterfaces(Definition.BaseClrInterfaces)
+        SubstituteBaseClrInterfaces(definition.BaseClrInterfaces)
     } else {
         baseClrInterfaces
     }
@@ -295,6 +380,12 @@ class InterfaceSymbol : TypeSymbol {
 
     prop TypeParameters ImmutableArray[TypeParameterSymbol] {
         get {
+            if EmitTypeParameterContext.Active is {} emitOverlay && emitOverlay.TryGetInterfaceTypeParameters(
+                this,
+                out var reified
+            ) {
+                return reified
+            }
             return _typeParameters
         }
         private set {
@@ -344,6 +435,7 @@ class InterfaceSymbol : TypeSymbol {
     /// Gets the original generic definition when this is a constructed instance; otherwise `this`.
     prop Definition InterfaceSymbol? {
         get;
+        private set;
     }
 
     /// Sets (cref:Symbol.ContainingType) (ADR-0110 / issue #910).
@@ -515,7 +607,43 @@ class InterfaceSymbol : TypeSymbol {
     /// #1030).
     /// @param initializers The bound initializer expressions keyed by field.
     func SetStaticFieldInitializers(initializers ImmutableDictionary[FieldSymbol, BoundExpression]) {
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetInterfaceStaticFieldInitializers(this, initializers)
+            return
+        }
         StaticFieldInitializers = initializers
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) InterfaceSymbol {
+        let clone = cast[InterfaceSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.forkViewOverlay = overlay
+        clone.forkViewOriginal = this
+        if Definition == nil || object.ReferenceEquals(Definition, this) {
+            clone.Definition = clone
+            clone._declaration = overlay.ResolveNonNullSyntax(_declaration)
+            clone.methods = overlay.MaterializeFunctionArray(methods)
+            clone.staticMethods = overlay.MaterializeFunctionArray(staticMethods)
+            clone.privateMethods = overlay.MaterializeFunctionArray(privateMethods)
+            clone.staticPrivateMethods = overlay.MaterializeFunctionArray(staticPrivateMethods)
+            clone._properties = overlay.MaterializePropertyArray(_properties)
+            clone._events = overlay.MaterializeEventArray(_events)
+            clone._staticFields = overlay.MaterializeFieldArray(_staticFields)
+            clone._constFields = overlay.MaterializeFieldArray(_constFields)
+            clone.baseInterfaces = overlay.MaterializeInterfaceArray_Locked(baseInterfaces)
+        } else if Definition is {} def {
+            clone.Definition = overlay.MaterializeSymbol_Locked(def) as InterfaceSymbol ?? def
+            clone.TypeArguments = overlay.MaterializeTypeArray_Locked(TypeArguments)
+            clone.EnclosingTypeArguments = overlay.MaterializeTypeArray_Locked(EnclosingTypeArguments)
+        }
+        clone.RemapContainingTypeForForkView(overlay)
+        let staticInits = overlay.TryGetInterfaceStaticFieldInitializers(this)
+        if staticInits.HasValue {
+            clone._staticFieldInitializers = staticInits.Initializers
+        }
+        clone.materializedStaticFieldInitializers = nil
+        clone.resolvedMembers = nil
+        return clone
     }
 
     /// Looks up an interface static field (storage or const) by name (issue
@@ -553,6 +681,10 @@ class InterfaceSymbol : TypeSymbol {
     /// and keeps (cref:DeclaredTypeParameters).
     /// @param typeParameters The reified enclosing-plus-own type parameters.
     internal func SetReifiedTypeParameters(typeParameters ImmutableArray[TypeParameterSymbol]) {
+        if EmitTypeParameterContext.Active is {} emitOverlay {
+            emitOverlay.SetInterfaceTypeParameters(this, typeParameters)
+            return
+        }
         if !_hasReifiedTypeParameters {
             _declaredTypeParameters = _typeParameters
             _hasReifiedTypeParameters = true
@@ -604,11 +736,11 @@ class InterfaceSymbol : TypeSymbol {
     /// @param declaration The corresponding declaration in the re-parsed tree.
     internal func RepointDeclaration(declaration InterfaceDeclarationSyntax) {
         Declaration = declaration
-        signatureVersion++
+        Interlocked.Increment(&signatureVersion)
     }
 
     internal func NotifyParameterDefaultAttached() {
-        signatureVersion++
+        Interlocked.Increment(&signatureVersion)
     }
 
     /// Ensures the lazy member tables ((cref:Methods), (cref:StaticMethods),
@@ -617,14 +749,7 @@ class InterfaceSymbol : TypeSymbol {
     /// `internal` (ADR-0112 A9) so (cref:TypeMemberModel) can guarantee the same
     /// resolution the per-accessor getters perform before enumerating member tables directly.
     internal func EnsureMembersResolved() {
-        if membersResolved &&
-            (
-            Definition == nil || object.ReferenceEquals(Definition, this) ||
-                resolvedSignatureVersion == Definition.signatureVersion
-        ) {
-            return
-        }
-        TryResolveMembers()
+        let _ = GetResolvedMembers()
     }
 
     /// Substitutes a member type through this interface construction.
@@ -682,94 +807,92 @@ class InterfaceSymbol : TypeSymbol {
         return subst
     }
 
-    private func TryResolveMembers() {
+    private func GetResolvedMembers() ResolvedMembersSnapshot? {
         // Only constructed instances need substitution. Definitions return
         // their own pre-populated member lists.
-        if Definition == nil || object.ReferenceEquals(Definition, this) {
-            membersResolved = true
-            return
+        if Definition is not{} definition || object.ReferenceEquals(definition, this) {
+            return nil
         }
-        let definition = Definition
-        // Issue #3905: substituting this instance's members can, through a
-        // mutually-referential generic type, come back round and read one of
-        // this instance's member tables. That read must not restart the
-        // substitution that is already in flight on this thread — it would
-        // recurse until the stack overflowed. Returning early leaves the
-        // re-entrant reader with the (still empty) tables, which is the same
-        // "members aren't populated yet; try again later" state the method
-        // already produces for a definition whose body has not been bound; the
-        // outer call completes the tables and the next read observes them. The
-        // guard is per-thread so a genuinely concurrent resolution on another
-        // thread still proceeds, exactly as it did before.
-        if resolvingThreadId == Environment.CurrentManagedThreadId {
-            return
+        let currentVersion = Volatile.Read(&definition.signatureVersion)
+        let existing = Volatile.Read(&resolvedMembers)
+        if existing != nil && existing.Version == currentVersion {
+            return existing
         }
-        let defMethods = definition.Methods
-        let defStatic = definition.StaticMethods
-        let defPriv = definition.PrivateMethods
-        let defStaticPriv = definition.StaticPrivateMethods
-        // Members aren't populated yet on the definition; try again later.
-        let defHasAnything = (!defMethods.IsDefaultOrEmpty) ||
-            (!defStatic.IsDefaultOrEmpty) ||
-            (!defPriv.IsDefaultOrEmpty) ||
-            (!defStaticPriv.IsDefaultOrEmpty)
-        if !defHasAnything {
-            return
+        let active = activeMemberResolutions ?? {
+            let created = HashSet[InterfaceSymbol](ReferenceEqualityComparer.Instance)
+            activeMemberResolutions = created
+            created
         }
-        resolvingThreadId = Environment.CurrentManagedThreadId
+        // Issue #3905: per-thread cycle guard stops re-entrant substitution of
+        // mutually-referential generic interfaces without holding any lock.
+        if !active.Add(this) {
+            return existing
+        }
+        var builtMethods = ImmutableArray[FunctionSymbol].Empty
+        var builtStatic = ImmutableArray[FunctionSymbol].Empty
+        var builtPriv = ImmutableArray[FunctionSymbol].Empty
+        var builtStaticPriv = ImmutableArray[FunctionSymbol].Empty
         try {
+            let defMethods = definition.Methods
+            let defStatic = definition.StaticMethods
+            let defPriv = definition.PrivateMethods
+            let defStaticPriv = definition.StaticPrivateMethods
+            // Members aren't populated yet on the definition; try again later.
+            let defHasAnything = (!defMethods.IsDefaultOrEmpty) ||
+                (!defStatic.IsDefaultOrEmpty) ||
+                (!defPriv.IsDefaultOrEmpty) ||
+                (!defStaticPriv.IsDefaultOrEmpty)
+            if !defHasAnything {
+                return existing
+            }
             let subst = GetTypeSubstitution()
             if !defMethods.IsDefaultOrEmpty {
                 let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defMethods.Length)
                 for m in defMethods {
                     builder.Add(SubstituteMethod(m, subst, this, isStatic: false, isPrivate: false, mapClrType))
                 }
-                Methods = builder.MoveToImmutable()
+                builtMethods = builder.MoveToImmutable()
             }
             if !defStatic.IsDefaultOrEmpty {
                 let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defStatic.Length)
                 for m in defStatic {
                     builder.Add(SubstituteMethod(m, subst, this, isStatic: true, isPrivate: false, mapClrType))
                 }
-                StaticMethods = builder.MoveToImmutable()
+                builtStatic = builder.MoveToImmutable()
             }
             if !defPriv.IsDefaultOrEmpty {
                 let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defPriv.Length)
                 for m in defPriv {
                     builder.Add(SubstituteMethod(m, subst, this, isStatic: false, isPrivate: true, mapClrType))
                 }
-                PrivateMethods = builder.MoveToImmutable()
+                builtPriv = builder.MoveToImmutable()
             }
             if !defStaticPriv.IsDefaultOrEmpty {
                 let builder = ImmutableArray.CreateBuilder[FunctionSymbol](defStaticPriv.Length)
                 for m in defStaticPriv {
                     builder.Add(SubstituteMethod(m, subst, this, isStatic: true, isPrivate: true, mapClrType))
                 }
-                StaticPrivateMethods = builder.MoveToImmutable()
+                builtStaticPriv = builder.MoveToImmutable()
             }
         } finally {
-            resolvingThreadId = 0
+            active.Remove(this)
         }
-        resolvedSignatureVersion = definition.signatureVersion
-        membersResolved = true
+        let snapshot = ResolvedMembersSnapshot(currentVersion, builtMethods, builtStatic, builtPriv, builtStaticPriv)
+        let prior = Interlocked.CompareExchange(&resolvedMembers, snapshot, existing)
+        if prior != nil && !object.ReferenceEquals(prior, existing) && prior.Version == currentVersion {
+            return prior
+        }
+        return snapshot
     }
 
     shared {
-        private let ConstructedCache ConcurrentDictionary[
-            (Def InterfaceSymbol, Args TypeArgsKey),
-            InterfaceSymbol
-        ] = ConcurrentDictionary[(Def InterfaceSymbol, Args TypeArgsKey), InterfaceSymbol]()
+        @ThreadStatic
+        private var activeMemberResolutions HashSet[InterfaceSymbol]?
 
-        private let ConstructedNestedCache ConcurrentDictionary[
-            (Def InterfaceSymbol, EnclosingArgs TypeArgsKey),
-            InterfaceSymbol
-        ] = ConcurrentDictionary[(Def InterfaceSymbol, EnclosingArgs TypeArgsKey), InterfaceSymbol]()
-
-        private let ConstructedNestedGenericCache ConcurrentDictionary[
-            (Def InterfaceSymbol, EnclosingArgs TypeArgsKey, OwnArgs TypeArgsKey),
-            InterfaceSymbol
-        ] = ConcurrentDictionary[
-            (Def InterfaceSymbol, EnclosingArgs TypeArgsKey, OwnArgs TypeArgsKey),
+        private let NestedGenericSeparator object = SystemObject()
+        private let ConstructedCache WeakTypeInternTable[InterfaceSymbol] = WeakTypeInternTable[InterfaceSymbol]()
+        private let ConstructedNestedCache WeakTypeInternTable[InterfaceSymbol] = WeakTypeInternTable[InterfaceSymbol]()
+        private let ConstructedNestedGenericCache WeakTypeInternTable[InterfaceSymbol] = WeakTypeInternTable[
             InterfaceSymbol
         ]()
 
@@ -805,25 +928,13 @@ class InterfaceSymbol : TypeSymbol {
                 return definition
             }
             let def = definition.Definition ?? definition
-            let cacheKey = (def, BuildArgsKey(typeArguments))
-            if ConstructedCache.TryGetValue(cacheKey, out var cached) {
-                return cached
-            }
-            // Issue #3905: publish the (member-less) instance BEFORE resolving its
-            // members. Member substitution can construct other generic types whose
-            // own members mention this very construction — mutually-referential
-            // generic types such as `interface ICore[T] { func Register(node
-            // Node[T]) }` paired with `class Node[T] { var Core ICore[T] }`, or two
-            // interfaces that name each other. Resolving inside the
-            // `ConcurrentDictionary.GetOrAdd` factory meant the entry for this key
-            // was still unpublished when the recursive request arrived (GetOrAdd
-            // gives no re-entrancy protection and does not promise the factory runs
-            // once), so gsc recursed until the stack overflowed and the process
-            // died with no diagnostics at all. Publishing first makes the recursive
-            // request a cache hit that returns this instance, and the members it
-            // still needs resolve lazily on first access via EnsureMembersResolved.
-            let instance = CreateConstructed(def, typeArguments, mapClrType)
-            let published = ConstructedCache.GetOrAdd(cacheKey, instance)
+            // Issue #3905: publish the member-less instance before resolving its members
+            // so mutually-referential generic types hit the cache instead of recursing.
+            let published = ConstructedCache.GetOrAdd(
+                def,
+                typeArguments,
+                () -> CreateConstructed(def, typeArguments, mapClrType)
+            )
             published.EnsureMembersResolved()
             return published
         }
@@ -844,18 +955,17 @@ class InterfaceSymbol : TypeSymbol {
                 return nestedDefinition
             }
             let def = nestedDefinition.Definition ?? nestedDefinition
-            let cacheKey = (def, BuildArgsKey(enclosingTypeArguments))
-            if ConstructedNestedCache.TryGetValue(cacheKey, out var cached) {
-                return cached
-            }
-            let instance = InterfaceSymbol(
+            let published = ConstructedNestedCache.GetOrAdd(
                 def,
-                ImmutableArray[TypeSymbol].Empty,
-                def.Name,
-                mapClrType,
-                enclosingTypeArguments
+                enclosingTypeArguments,
+                () -> InterfaceSymbol(
+                    def,
+                    ImmutableArray[TypeSymbol].Empty,
+                    def.Name,
+                    mapClrType,
+                    enclosingTypeArguments
+                )
             )
-            let published = ConstructedNestedCache.GetOrAdd(cacheKey, instance)
             published.EnsureMembersResolved()
             return published
         }
@@ -884,17 +994,20 @@ class InterfaceSymbol : TypeSymbol {
                 return Construct(nestedDefinition.Definition ?? nestedDefinition, ownTypeArguments, mapClrType)!!
             }
             let def = nestedDefinition.Definition ?? nestedDefinition
-            let cacheKey = (def, BuildArgsKey(enclosingTypeArguments), BuildArgsKey(ownTypeArguments))
-            if ConstructedNestedGenericCache.TryGetValue(cacheKey, out var cached) {
-                return cached
-            }
-            let argParts = [ownTypeArguments.Length]string
-            for var i = 0; i < ownTypeArguments.Length; i++ {
-                argParts[i] = ownTypeArguments[i].Name
-            }
-            let constructedName = "${def.Name}[${string.Join(", ", argParts)}]"
-            let instance = InterfaceSymbol(def, ownTypeArguments, constructedName, mapClrType, enclosingTypeArguments)
-            let published = ConstructedNestedGenericCache.GetOrAdd(cacheKey, instance)
+            let published = ConstructedNestedGenericCache.GetOrAdd(
+                def,
+                enclosingTypeArguments,
+                NestedGenericSeparator,
+                ownTypeArguments,
+                () -> {
+                    let argParts = [ownTypeArguments.Length]string
+                    for var i = 0; i < ownTypeArguments.Length; i++ {
+                        argParts[i] = ownTypeArguments[i].Name
+                    }
+                    let constructedName = "${def.Name}[${string.Join(", ", argParts)}]"
+                    return InterfaceSymbol(def, ownTypeArguments, constructedName, mapClrType, enclosingTypeArguments)
+                }
+            )
             published.EnsureMembersResolved()
             return published
         }
@@ -1000,8 +1113,6 @@ class InterfaceSymbol : TypeSymbol {
             ConstructedNestedCache.Clear()
             ConstructedNestedGenericCache.Clear()
         }
-
-        private func BuildArgsKey(typeArguments ImmutableArray[TypeSymbol]) TypeArgsKey -> TypeArgsKey(typeArguments)
 
         private func CreateConstructed(
             definition InterfaceSymbol,

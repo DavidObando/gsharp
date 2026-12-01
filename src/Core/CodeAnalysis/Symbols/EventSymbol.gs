@@ -53,6 +53,7 @@ class EventSymbol : Symbol {
     /// Gets the event handler type.
     prop Type TypeSymbol {
         get;
+        private set;
     }
 
     /// Gets the event accessibility.
@@ -80,10 +81,57 @@ class EventSymbol : Symbol {
         get;
     }
 
+    private var _declaration EventDeclarationSyntax?
+
+    internal prop RawDeclaration EventDeclarationSyntax? -> _declaration
+
     /// Gets the declaring syntax node, or `null` for synthesized events.
     prop Declaration EventDeclarationSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) EventSymbol {
+        let clone = cast[EventSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
+        if AddMethodSymbol is {} addMethod {
+            clone.AddMethodSymbol = overlay.MaterializeSymbol_Locked(addMethod) as FunctionSymbol ?? addMethod
+        }
+        if RemoveMethodSymbol is {} removeMethod {
+            clone.RemoveMethodSymbol = overlay.MaterializeSymbol_Locked(removeMethod) as FunctionSymbol ?? removeMethod
+        }
+        if RaiseMethodSymbol is {} raiseMethod {
+            clone.RaiseMethodSymbol = overlay.MaterializeSymbol_Locked(raiseMethod) as FunctionSymbol ?? raiseMethod
+        }
+        if BackingField is {} backing {
+            clone.BackingField = overlay.MaterializeSymbol_Locked(backing) as FieldSymbol ?? backing
+        }
+        if OverriddenEvent is {} overridden {
+            clone.OverriddenEvent = overlay.MaterializeSymbol_Locked(overridden) as EventSymbol ?? overridden
+        }
+        if ExternalOverrideContainingType is {} extOverrideOwner {
+            clone.ExternalOverrideContainingType = overlay.MaterializeType_Locked(extOverrideOwner)
+        }
+        if ExplicitInterfaceMember is {} explicitMember {
+            clone.ExplicitInterfaceMember = overlay.MaterializeSymbol_Locked(explicitMember) as EventSymbol ??
+                explicitMember
+        }
+        if ExplicitInterfaceClauseTarget is {} clauseTarget {
+            clone.ExplicitInterfaceClauseTarget = overlay.MaterializeType_Locked(clauseTarget)
+        }
+        if ExplicitInterfaceSlotContainingType is {} slotOwner {
+            clone.ExplicitInterfaceSlotContainingType = overlay.MaterializeType_Locked(slotOwner)
+        }
+        clone.RemapContainingTypeForForkView(overlay)
+        let accessors = overlay.TryGetEventAccessors(this)
+        if accessors.HasValue {
+            clone._addBodySyntax = accessors.Add
+            clone._removeBodySyntax = accessors.Remove
+            clone._raiseBodySyntax = accessors.Raise
+        }
+        return clone
     }
 
     /// Gets or sets the synthesized backing delegate field (null for explicit accessors).
@@ -126,14 +174,51 @@ class EventSymbol : Symbol {
     /// Gets or sets the imported constructed base type that owns the overridden event accessors.
     prop ExternalOverrideContainingType TypeSymbol?
 
+    private var _addBodySyntax BlockStatementSyntax?
+    private var _removeBodySyntax BlockStatementSyntax?
+    private var _raiseBodySyntax BlockStatementSyntax?
+
     /// Gets or sets the explicit add body syntax (null for field-like events).
-    prop AddBodySyntax BlockStatementSyntax?
+    prop AddBodySyntax BlockStatementSyntax? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let accessors = overlay.TryGetEventAccessors(this)
+                if accessors.HasValue {
+                    return accessors.Add
+                }
+            }
+            return _addBodySyntax
+        }
+        set -> _addBodySyntax = value
+    }
 
     /// Gets or sets the explicit remove body syntax (null for field-like events).
-    prop RemoveBodySyntax BlockStatementSyntax?
+    prop RemoveBodySyntax BlockStatementSyntax? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let accessors = overlay.TryGetEventAccessors(this)
+                if accessors.HasValue {
+                    return accessors.Remove
+                }
+            }
+            return _removeBodySyntax
+        }
+        set -> _removeBodySyntax = value
+    }
 
     /// Gets or sets the explicit raise body syntax (issue #257). Null when no `raise` accessor is declared.
-    prop RaiseBodySyntax BlockStatementSyntax?
+    prop RaiseBodySyntax BlockStatementSyntax? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let accessors = overlay.TryGetEventAccessors(this)
+                if accessors.HasValue {
+                    return accessors.Raise
+                }
+            }
+            return _raiseBodySyntax
+        }
+        set -> _raiseBodySyntax = value
+    }
 
     /// Gets or sets the in-compilation (G#) interface member this event
     /// explicitly implements (ADR-0149, generalizing the #2010/#2362

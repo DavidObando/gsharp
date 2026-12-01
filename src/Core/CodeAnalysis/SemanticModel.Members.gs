@@ -85,10 +85,11 @@ partial class SemanticModel {
         if !compilation.ConditionalCompilation.IsActiveAt(syntaxTree, position) {
             return ImmutableArray[Symbol].Empty
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         let result = ImmutableArray.CreateBuilder[Symbol]()
-        let receiver = UnwrapNullability(type)
-        let access = MemberAccessContext(GetEnclosingSymbol(position, cancellationToken))
+        let receiver = UnwrapNullability(compilation.UnwrapTypeForLookup(type))
+        let access = MemberAccessContext(GetEnclosingSymbolCore(position, cancellationToken))
         switch receiver {
             case tuple is TupleTypeSymbol {
                 AddTupleMembers(tuple, name, result)
@@ -129,7 +130,7 @@ partial class SemanticModel {
             }
         }
         AddExtensionMembers(position, receiver, name, cancellationToken, result)
-        return result.ToImmutable()
+        return compilation.MaterializeSymbolsForCaller(result.ToImmutable())
     }
 
     private func AddStructInstanceMembers(
@@ -713,9 +714,10 @@ partial class SemanticModel {
         Imported ImmutableArray[MethodInfo]
     ) {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let globalScope = compilation.GlobalScope
         return Binder.CollectExtensionMembers(
-            compilation.GlobalScope,
-            compilation.References ?? ReferenceResolver.Default(),
+            globalScope,
+            compilation.References ?? globalScope.References ?? ReferenceResolver.Default(),
             function,
             receiver,
             name,
@@ -751,11 +753,11 @@ partial class SemanticModel {
             function?.Package?.Name ?? string.Empty,
             compilation.BindingGeneration
         )
-        var found(Source ImmutableArray[FunctionSymbol], Imported ImmutableArray[MethodInfo])
-        if !extensionMembers.TryGetValue(key, out found) {
-            found = CollectExtensionMembers(receiver, name, function)
-            extensionMembers[key] = found
-        }
+        let found = extensionMembers.GetOrAdd(
+            key,
+            (_(Receiver TypeSymbol, Name string, All bool, Package string, Generation int64)) ->
+            CollectExtensionMembers(receiver, name, function)
+        )
         // Declared extensions by file path (ordinal), then start, so the order does not depend on the order
         // files were bound in. Imported ones keep holder order, then metadata order.
         let declared = found
@@ -826,6 +828,11 @@ partial class SemanticModel {
         if !compilation.IsActive(node) {
             return ImmutableArray[Symbol].Empty
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeSymbolsForCaller(GetMemberGroupCore(node, cancellationToken))
+    }
+
+    private func GetMemberGroupCore(node SyntaxNode, cancellationToken CancellationToken) ImmutableArray[Symbol] {
         index.Get(cancellationToken)
         // Without recording the candidates are unknown, and a group of the selected callee alone would
         // look complete. The query answers nothing instead.
@@ -1311,6 +1318,7 @@ partial class SemanticModel {
     // The type of each member goes through the ADR-0193 readers at the receiver, never through the
     // CLR type, so that `[Nullable]` metadata and the receiver's type arguments apply.
     private func CreateImportedMemberSymbol(receiver TypeSymbol?, member MemberInfo) Symbol {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let owner = receiver ?? ImportedTypeSymbol.GetWithoutNullability(
             member.DeclaringType ?? typeof(object),
             NullabilityFreeReason.TypeStructure

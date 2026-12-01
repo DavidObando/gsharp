@@ -413,8 +413,8 @@ shared class TypeMemberModel {
             // Issue #1006: walk base interfaces too.
             for iface in interfaceSymbol.SelfAndAllBaseInterfaces() {
                 iface.EnsureMembersResolved()
-                let propertyOwner = if iface.Definition != nil && !object.ReferenceEquals(iface.Definition, iface) {
-                    iface.Definition
+                let propertyOwner = if iface.Definition is {} ifaceDef && !object.ReferenceEquals(ifaceDef, iface) {
+                    ifaceDef
                 } else {
                     iface
                 }

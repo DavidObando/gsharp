@@ -12,6 +12,7 @@ import System.Linq
 import System.Reflection
 import System.Reflection.Emit
 import System.Runtime.CompilerServices
+import System.Threading
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
@@ -1352,7 +1353,9 @@ internal class MemberLookup {
                     }
                 }
             }
-            return methodsIncludingSelfAndInterfacesCache.GetValue(
+            return Volatile
+                .Read(&methodsIncludingSelfAndInterfacesCache)
+                .GetValue(
                 clrType,
                 (_ Type) -> ConcurrentDictionary[string, IReadOnlyList[MethodInfo]](StringComparer.Ordinal)
             )
@@ -5266,10 +5269,10 @@ internal class MemberLookup {
         /// Removes every entry from the method cache.
         /// Called by (cref:ReferenceResolver.Dispose) (#1678, mirroring #1622)
         /// alongside (cref:ClrTypeUtilities.ClearCache).
-        internal func ClearCache() -> methodsIncludingSelfAndInterfacesCache = ConditionalWeakTable[
-            Type,
-            ConcurrentDictionary[string, IReadOnlyList[MethodInfo]]
-        ]()
+        internal func ClearCache() -> Volatile.Write(
+            &methodsIncludingSelfAndInterfacesCache,
+            ConditionalWeakTable[Type, ConcurrentDictionary[string, IReadOnlyList[MethodInfo]]]()
+        )
 
         /// ADR-0193 §3: (cref:MapOpenClrTypeToSymbolic(Type, ImportedTypeSymbol))
         /// for an audited, nullability-free position — the projection twin of
@@ -6475,6 +6478,63 @@ internal class MemberLookup {
             openMethod
         } else {
             method
+        }
+
+        /// Resolves the effective enclosing symbolic type arguments for a nested CLR type declared
+        /// on [`declaringContainer`](paramref) when accessed through [`containingType`](paramref),
+        /// projecting nullability and symbolic base arguments for both plain and generic receivers
+        /// (ADR-0193, #6289).
+        /// @param containingType The immediate CLR container type being queried.
+        /// @param outerReceiver The symbolic receiver for [`containingType`](paramref), when generic.
+        /// @param declaringContainer The reflected declaring container in the base chain.
+        /// @param enclosingSymbolicArgs The effective enclosing symbolic type arguments.
+        /// @param enclosingHasSymbolic Whether any enclosing argument requires symbolic retention.
+        @NullabilityFunnel
+        internal func TryGetEffectiveClrNestedEnclosingArguments(
+            containingType Type,
+            outerReceiver ImportedTypeSymbol?,
+            declaringContainer Type,
+            out enclosingSymbolicArgs ImmutableArray[TypeSymbol],
+            out enclosingHasSymbolic bool
+        ) {
+            enclosingHasSymbolic = false
+            if !declaringContainer.IsConstructedGenericType {
+                enclosingSymbolicArgs = ImmutableArray[TypeSymbol].Empty
+                return
+            }
+            let rawClrArgs = declaringContainer.GetGenericArguments()
+            if outerReceiver != nil && !outerReceiver.TypeArguments.IsDefaultOrEmpty && object.ReferenceEquals(
+                declaringContainer,
+                containingType
+            ) &&
+                outerReceiver.TypeArguments.Length == rawClrArgs.Length {
+                enclosingSymbolicArgs = outerReceiver.TypeArguments
+            } else {
+                let effectiveReceiver = outerReceiver ?? ImportedTypeSymbol.Get(containingType)
+                if TryGetSymbolicDeclaringContext(
+                    effectiveReceiver,
+                    declaringContainer,
+                    out _,
+                    out var projectedBaseArgs
+                ) &&
+                    projectedBaseArgs.Length == rawClrArgs.Length {
+                    enclosingSymbolicArgs = projectedBaseArgs
+                } else {
+                    let builder = ImmutableArray.CreateBuilder[TypeSymbol](rawClrArgs.Length)
+                    for arg in rawClrArgs {
+                        builder.Add(TypeSymbol.FromClrTypeWithoutNullability(arg, NullabilityFreeReason.TypeStructure))
+                    }
+                    enclosingSymbolicArgs = builder.MoveToImmutable()
+                }
+            }
+            for arg in enclosingSymbolicArgs {
+                if arg.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(arg) ||
+                    arg is TupleTypeSymbol ||
+                    TypeSymbol.ContainsNamedTupleElements(arg) || TypeSymbol.ContainsSourceArrayShape(arg) {
+                    enclosingHasSymbolic = true
+                    break
+                }
+            }
         }
 
         /// Finds the symbolic generic context for a reflected declaring type.
