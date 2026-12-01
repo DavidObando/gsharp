@@ -175,6 +175,7 @@ partial class Binder {
                 references,
                 default(BodyBindingOptions),
                 recordedBodyDiagnostics: nil,
+                recordedBodyFailedCalls: nil,
                 speculative: true
             )
             RegisterNativeProtocolOperations(globalScope, parentScope)

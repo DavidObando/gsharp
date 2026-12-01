@@ -88,7 +88,7 @@ class InterfaceSymbol : TypeSymbol {
         name
     ) {
         Accessibility = accessibility
-        Declaration = declaration
+        _declaration = declaration
         PackageName = packageName
         Methods = ImmutableArray[FunctionSymbol].Empty
         Definition = this
@@ -102,7 +102,7 @@ class InterfaceSymbol : TypeSymbol {
         enclosingTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) : base(constructedName) {
         Accessibility = definition.Accessibility
-        Declaration = definition.Declaration
+        _declaration = definition._declaration
         PackageName = definition.PackageName
         Methods = ImmutableArray[FunctionSymbol].Empty
         TypeParameters = if typeArguments.IsDefaultOrEmpty {
@@ -126,10 +126,18 @@ class InterfaceSymbol : TypeSymbol {
         get;
     }
 
+    private var _declaration InterfaceDeclarationSyntax
+
+    internal prop RawDeclaration InterfaceDeclarationSyntax -> _declaration
+
     /// Gets the declaring syntax node.
     prop Declaration InterfaceDeclarationSyntax {
-        get;
-        private set;
+        get -> if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+            definition.Declaration
+        } else {
+            SymbolMemberOverlayContext.ResolveNonNullSyntax(_declaration)
+        }
+        private set -> _declaration = value
     }
 
     /// ```xmldoc
@@ -279,6 +287,28 @@ class InterfaceSymbol : TypeSymbol {
         }
     }
 
+    private var forkViewOverlay SymbolMemberOverlay?
+    private var forkViewOriginal InterfaceSymbol?
+    private var materializedStaticFieldInitializers FieldInitializerMapSnapshot?
+
+    private sealed class FieldInitializerMapSnapshot {
+        internal init(
+            source ImmutableDictionary[FieldSymbol, BoundExpression],
+            materialized ImmutableDictionary[FieldSymbol, BoundExpression]
+        ) {
+            Source = source
+            Materialized = materialized
+        }
+
+        internal prop Source ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+
+        internal prop Materialized ImmutableDictionary[FieldSymbol, BoundExpression] {
+            get;
+        }
+    }
+
     /// Gets the bound initializer expressions for interface static fields with
     /// non-default values (issue #1030). Keyed by field symbol; run in the
     /// interface's synthesized `.cctor` in (cref:StaticFields)
@@ -290,7 +320,24 @@ class InterfaceSymbol : TypeSymbol {
 
     prop StaticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
-            return _staticFieldInitializers
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            var raw = _staticFieldInitializers
+            if overlay != nil {
+                let overlaid = overlay.TryGetInterfaceStaticFieldInitializers(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    raw = overlaid.Initializers
+                }
+            }
+            if forkViewOverlay is {} viewOverlay && raw.Count > 0 {
+                let cached = Volatile.Read(&materializedStaticFieldInitializers)
+                if cached != nil && object.ReferenceEquals(cached.Source, raw) {
+                    return cached.Materialized
+                }
+                let remapped = viewOverlay.MaterializeFieldInitializerMap(raw)
+                Volatile.Write(&materializedStaticFieldInitializers, FieldInitializerMapSnapshot(raw, remapped))
+                return remapped
+            }
+            return raw
         }
         private set {
             _staticFieldInitializers = value
@@ -302,11 +349,11 @@ class InterfaceSymbol : TypeSymbol {
     /// (cref:SetBaseInterfaces). A base interface contributes its
     /// members to this interface's member-lookup surface and is emitted as an
     /// InterfaceImpl row on this interface's TypeDef.
-    prop BaseInterfaces ImmutableArray[InterfaceSymbol] -> if Definition != nil && !object.ReferenceEquals(
-        Definition,
+    prop BaseInterfaces ImmutableArray[InterfaceSymbol] -> if Definition is {} definition && !object.ReferenceEquals(
+        definition,
         this
     ) {
-        SubstituteBaseInterfaces(Definition.BaseInterfaces)
+        SubstituteBaseInterfaces(definition.BaseInterfaces)
     } else {
         baseInterfaces
     }
@@ -315,11 +362,11 @@ class InterfaceSymbol : TypeSymbol {
     /// (issue #1006), e.g. `System.IDisposable` in
     /// `interface B : System.IDisposable`. These are CLR interface types
     /// surfaced through their (cref:TypeSymbol.ClrType).
-    prop BaseClrInterfaces ImmutableArray[TypeSymbol] -> if Definition != nil && !object.ReferenceEquals(
-        Definition,
+    prop BaseClrInterfaces ImmutableArray[TypeSymbol] -> if Definition is {} definition && !object.ReferenceEquals(
+        definition,
         this
     ) {
-        SubstituteBaseClrInterfaces(Definition.BaseClrInterfaces)
+        SubstituteBaseClrInterfaces(definition.BaseClrInterfaces)
     } else {
         baseClrInterfaces
     }
@@ -333,6 +380,12 @@ class InterfaceSymbol : TypeSymbol {
 
     prop TypeParameters ImmutableArray[TypeParameterSymbol] {
         get {
+            if EmitTypeParameterContext.Active is {} emitOverlay && emitOverlay.TryGetInterfaceTypeParameters(
+                this,
+                out var reified
+            ) {
+                return reified
+            }
             return _typeParameters
         }
         private set {
@@ -382,6 +435,7 @@ class InterfaceSymbol : TypeSymbol {
     /// Gets the original generic definition when this is a constructed instance; otherwise `this`.
     prop Definition InterfaceSymbol? {
         get;
+        private set;
     }
 
     /// Sets (cref:Symbol.ContainingType) (ADR-0110 / issue #910).
@@ -553,7 +607,43 @@ class InterfaceSymbol : TypeSymbol {
     /// #1030).
     /// @param initializers The bound initializer expressions keyed by field.
     func SetStaticFieldInitializers(initializers ImmutableDictionary[FieldSymbol, BoundExpression]) {
+        if SymbolMemberOverlayContext.Active is {} overlay {
+            overlay.SetInterfaceStaticFieldInitializers(this, initializers)
+            return
+        }
         StaticFieldInitializers = initializers
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) InterfaceSymbol {
+        let clone = cast[InterfaceSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.forkViewOverlay = overlay
+        clone.forkViewOriginal = this
+        if Definition == nil || object.ReferenceEquals(Definition, this) {
+            clone.Definition = clone
+            clone._declaration = overlay.ResolveNonNullSyntax(_declaration)
+            clone.methods = overlay.MaterializeFunctionArray(methods)
+            clone.staticMethods = overlay.MaterializeFunctionArray(staticMethods)
+            clone.privateMethods = overlay.MaterializeFunctionArray(privateMethods)
+            clone.staticPrivateMethods = overlay.MaterializeFunctionArray(staticPrivateMethods)
+            clone._properties = overlay.MaterializePropertyArray(_properties)
+            clone._events = overlay.MaterializeEventArray(_events)
+            clone._staticFields = overlay.MaterializeFieldArray(_staticFields)
+            clone._constFields = overlay.MaterializeFieldArray(_constFields)
+            clone.baseInterfaces = overlay.MaterializeInterfaceArray_Locked(baseInterfaces)
+        } else if Definition is {} def {
+            clone.Definition = overlay.MaterializeSymbol_Locked(def) as InterfaceSymbol ?? def
+            clone.TypeArguments = overlay.MaterializeTypeArray_Locked(TypeArguments)
+            clone.EnclosingTypeArguments = overlay.MaterializeTypeArray_Locked(EnclosingTypeArguments)
+        }
+        clone.RemapContainingTypeForForkView(overlay)
+        let staticInits = overlay.TryGetInterfaceStaticFieldInitializers(this)
+        if staticInits.HasValue {
+            clone._staticFieldInitializers = staticInits.Initializers
+        }
+        clone.materializedStaticFieldInitializers = nil
+        clone.resolvedMembers = nil
+        return clone
     }
 
     /// Looks up an interface static field (storage or const) by name (issue
@@ -591,6 +681,10 @@ class InterfaceSymbol : TypeSymbol {
     /// and keeps (cref:DeclaredTypeParameters).
     /// @param typeParameters The reified enclosing-plus-own type parameters.
     internal func SetReifiedTypeParameters(typeParameters ImmutableArray[TypeParameterSymbol]) {
+        if EmitTypeParameterContext.Active is {} emitOverlay {
+            emitOverlay.SetInterfaceTypeParameters(this, typeParameters)
+            return
+        }
         if !_hasReifiedTypeParameters {
             _declaredTypeParameters = _typeParameters
             _hasReifiedTypeParameters = true

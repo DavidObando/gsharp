@@ -111,6 +111,8 @@ class DelegateTypeSymbol : TypeSymbol {
         }
     }
 
+    internal prop RawDeclaration DelegateDeclarationSyntax? -> declarationSyntax
+
     /// Gets the declaring syntax node. A constructed delegate reads its definition's node, so a
     /// re-point of the definition (issue #5324) reaches every cached construction.
     prop Declaration DelegateDeclarationSyntax? -> if Definition is {} definition && !object.ReferenceEquals(
@@ -119,7 +121,27 @@ class DelegateTypeSymbol : TypeSymbol {
     ) {
         definition.Declaration
     } else {
-        declarationSyntax
+        SymbolMemberOverlayContext.ResolveSyntax(declarationSyntax)
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) DelegateTypeSymbol {
+        let clone = cast[DelegateTypeSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        // A delegate declaration keeps `Definition == nil`; setting `Definition = clone` would
+        // cause `Parameters`/`ReturnType` to recurse through `GetProjectedSignature` (#6269).
+        if Definition == nil {
+            clone.Definition = nil
+            clone.declarationSyntax = overlay.ResolveSyntax(declarationSyntax)
+            clone.parameters = overlay.MaterializeParameterArray(parameters)
+            clone.returnType = overlay.MaterializeType_Locked(returnType) ?? returnType
+        } else if Definition is {} def {
+            clone.Definition = overlay.MaterializeSymbol_Locked(def) as DelegateTypeSymbol ?? def
+            clone.TypeArguments = overlay.MaterializeTypeArray_Locked(TypeArguments)
+        }
+        clone.equivalentFunctionType = nil
+        clone.projectedSignature = nil
+        clone.RemapContainingTypeForForkView(overlay)
+        return clone
     }
 
     /// Re-points this reused delegate at the matching declaration in the edited tree (issue #5324).

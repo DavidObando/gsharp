@@ -85,10 +85,11 @@ partial class SemanticModel {
         if !compilation.ConditionalCompilation.IsActiveAt(syntaxTree, position) {
             return ImmutableArray[Symbol].Empty
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         let result = ImmutableArray.CreateBuilder[Symbol]()
-        let receiver = UnwrapNullability(type)
-        let access = MemberAccessContext(GetEnclosingSymbol(position, cancellationToken))
+        let receiver = UnwrapNullability(compilation.UnwrapTypeForLookup(type))
+        let access = MemberAccessContext(GetEnclosingSymbolCore(position, cancellationToken))
         switch receiver {
             case tuple is TupleTypeSymbol {
                 AddTupleMembers(tuple, name, result)
@@ -129,7 +130,7 @@ partial class SemanticModel {
             }
         }
         AddExtensionMembers(position, receiver, name, cancellationToken, result)
-        return result.ToImmutable()
+        return compilation.MaterializeSymbolsForCaller(result.ToImmutable())
     }
 
     private func AddStructInstanceMembers(
@@ -827,6 +828,11 @@ partial class SemanticModel {
         if !compilation.IsActive(node) {
             return ImmutableArray[Symbol].Empty
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeSymbolsForCaller(GetMemberGroupCore(node, cancellationToken))
+    }
+
+    private func GetMemberGroupCore(node SyntaxNode, cancellationToken CancellationToken) ImmutableArray[Symbol] {
         index.Get(cancellationToken)
         // Without recording the candidates are unknown, and a group of the selected callee alone would
         // look complete. The query answers nothing instead.

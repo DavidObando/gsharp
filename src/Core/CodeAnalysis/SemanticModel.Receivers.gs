@@ -39,6 +39,7 @@ partial class SemanticModel {
         if !compilation.IsActive(expression) {
             return TypeInfo.None
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if !object.ReferenceEquals(expression.SyntaxTree, syntaxTree) {
             return TypeInfo.None
@@ -60,7 +61,7 @@ partial class SemanticModel {
             referenced.Name != anchor.Text {
             return TypeInfo.None
         }
-        return TypeInfo(node.Type)
+        return TypeInfo(compilation.MaterializeTypeForCaller(node.Type))
     }
 
     /// Returns the read or call that [`token`](paramref) names, with the
@@ -78,6 +79,7 @@ partial class SemanticModel {
         if !compilation.IsActive(token) {
             return nil
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if token.Kind != SyntaxKind.IdentifierToken || token.IsMissing || !object.ReferenceEquals(
             token.SyntaxTree,

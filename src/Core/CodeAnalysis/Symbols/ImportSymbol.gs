@@ -27,12 +27,26 @@ class TypeAliasSymbol : Symbol {
     /// Gets the aliased type symbol.
     prop Target TypeSymbol {
         get;
+        private set;
     }
+
+    private var _declaration TypeAliasDeclarationSyntax?
+
+    internal prop RawDeclaration TypeAliasDeclarationSyntax? -> _declaration
 
     /// Gets the declaration of the type alias, or `null` for synthesized aliases.
     prop Declaration TypeAliasDeclarationSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) TypeAliasSymbol {
+        let clone = cast[TypeAliasSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Target = overlay.MaterializeType_Locked(Target) ?? Target
+        clone.RemapContainingTypeForForkView(overlay)
+        return clone
     }
 
     /// Gets or sets the declaring package name.
@@ -118,10 +132,20 @@ class ImportSymbol : Symbol {
     /// the user.
     prop IsImplicit bool -> Declaration == nil
 
+    private var _declaration ImportSyntax?
+
+    internal prop RawDeclaration ImportSyntax? -> _declaration
+
     /// Gets the declaration of the import, or `null` for compiler-synthesized imports.
     prop Declaration ImportSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
+    }
+
+    internal func CloneForForkView(overlay SymbolMemberOverlay) ImportSymbol {
+        let clone = cast[ImportSymbol](MemberwiseClone())
+        clone._declaration = overlay.ResolveSyntax(_declaration)
+        return clone
     }
 
     /// Re-points this reused import at the matching declaration in the edited tree, preserving per-file visibility.
