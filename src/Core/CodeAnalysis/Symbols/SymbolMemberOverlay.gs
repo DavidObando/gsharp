@@ -102,6 +102,9 @@ internal class SymbolMemberOverlay {
     ](ReferenceEqualityComparer.Instance)
 
     private let materializeGate System.Object = System.Object()
+    private let inProgressByOriginal Dictionary[Symbol, Symbol] = Dictionary[Symbol, Symbol](
+        ReferenceEqualityComparer.Instance
+    )
     private let materializedByOriginal ConcurrentDictionary[Symbol, Symbol] = ConcurrentDictionary[Symbol, Symbol](
         ReferenceEqualityComparer.Instance
     )
@@ -321,6 +324,8 @@ internal class SymbolMemberOverlay {
         if originalByMaterialized.ContainsKey(symbol) {
             return symbol
         }
+        // Only fully initialized clones are published to materializedByOriginal; in-progress clones
+        // stay inside inProgressByOriginal under materializeGate (#6269).
         if materializedByOriginal.TryGetValue(symbol, out var cached) {
             return cached
         }
@@ -525,6 +530,9 @@ internal class SymbolMemberOverlay {
         if materializedByOriginal.TryGetValue(symbol, out var cached) {
             return cached
         }
+        if inProgressByOriginal.TryGetValue(symbol, out var pending) {
+            return pending
+        }
         if !NeedsMaterialization(symbol) {
             return symbol
         }
@@ -543,16 +551,17 @@ internal class SymbolMemberOverlay {
             case v is VariableSymbol: v.CloneForForkView(this)
             default: symbol
         }
+        inProgressByOriginal.Remove(symbol)
         if !object.ReferenceEquals(cloned, symbol) {
-            materializedByOriginal[symbol] = cloned
+            // Publish only after CloneForForkView has finished populating every overlaid field.
             originalByMaterialized[cloned] = symbol
+            materializedByOriginal[symbol] = cloned
         }
         return cloned
     }
 
     internal func RegisterMaterialized_Locked(original Symbol, clone Symbol) {
-        materializedByOriginal[original] = clone
-        originalByMaterialized[clone] = original
+        inProgressByOriginal[original] = clone
     }
 
     private func NeedsMaterialization(symbol Symbol) bool {

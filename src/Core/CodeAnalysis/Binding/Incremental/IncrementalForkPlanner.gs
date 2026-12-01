@@ -1700,6 +1700,13 @@ internal shared class IncrementalForkPlanner {
                     HasParameterDefaultMatching(primaryParams, names) {
                     return true
                 }
+                if structDecl.BaseConstructorArguments is {} baseArgs {
+                    for arg in baseArgs {
+                        if IdentifierBodyIndex.ContainsAnyIdentifier(arg, names) {
+                            return true
+                        }
+                    }
+                }
                 if structDecl.SharedBlock is {} sharedBlock {
                     for initBlock in sharedBlock.InitBlocks {
                         if IdentifierBodyIndex.ContainsAnyIdentifier(initBlock.Body, names) {

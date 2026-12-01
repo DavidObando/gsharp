@@ -584,7 +584,7 @@ open class Compilation : IDisposable {
             return existing
         }
         using let overlayScope = EnterSymbolOverlay()
-        let built = IdentifierBodyIndex.Build(declarations)
+        let built = IdentifierBodyIndex.Build(SyntaxTrees, declarations)
         return Interlocked.CompareExchange(&this.identifierBodyIndex, built, nil) ?? built
     }
 

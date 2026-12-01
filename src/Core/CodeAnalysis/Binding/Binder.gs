@@ -1792,8 +1792,8 @@ partial class Binder {
                     )
                     failed = true
                 }
-                let eventSlots = if iface.Definition != nil && !object.ReferenceEquals(iface.Definition, iface) {
-                    iface.Definition.Events
+                let eventSlots = if iface.Definition is {} eventDef && !object.ReferenceEquals(eventDef, iface) {
+                    eventDef.Events
                 } else {
                     iface.Events
                 }
@@ -1923,8 +1923,8 @@ partial class Binder {
                         registry.MethodBodies[body.Key] = body.Value
                     }
                 }
-                let propertySlots = if iface.Definition != nil && !object.ReferenceEquals(iface.Definition, iface) {
-                    iface.Definition.Properties
+                let propertySlots = if iface.Definition is {} propDef && !object.ReferenceEquals(propDef, iface) {
+                    propDef.Properties
                 } else {
                     iface.Properties
                 }

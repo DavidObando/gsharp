@@ -127,14 +127,13 @@ class InterfaceSymbol : TypeSymbol {
     }
 
     private var _declaration InterfaceDeclarationSyntax
-    private var isForkView bool
 
     internal prop RawDeclaration InterfaceDeclarationSyntax -> _declaration
 
     /// Gets the declaring syntax node.
     prop Declaration InterfaceDeclarationSyntax {
-        get -> if !isForkView && Definition != nil && !object.ReferenceEquals(Definition, this) {
-            Definition.Declaration
+        get -> if Definition is {} definition && !object.ReferenceEquals(definition, this) {
+            definition.Declaration
         } else {
             SymbolMemberOverlayContext.ResolveSyntax(_declaration)!!
         }
@@ -317,11 +316,11 @@ class InterfaceSymbol : TypeSymbol {
     /// (cref:SetBaseInterfaces). A base interface contributes its
     /// members to this interface's member-lookup surface and is emitted as an
     /// InterfaceImpl row on this interface's TypeDef.
-    prop BaseInterfaces ImmutableArray[InterfaceSymbol] -> if Definition != nil && !object.ReferenceEquals(
-        Definition,
+    prop BaseInterfaces ImmutableArray[InterfaceSymbol] -> if Definition is {} definition && !object.ReferenceEquals(
+        definition,
         this
     ) {
-        SubstituteBaseInterfaces(Definition.BaseInterfaces)
+        SubstituteBaseInterfaces(definition.BaseInterfaces)
     } else {
         baseInterfaces
     }
@@ -330,11 +329,11 @@ class InterfaceSymbol : TypeSymbol {
     /// (issue #1006), e.g. `System.IDisposable` in
     /// `interface B : System.IDisposable`. These are CLR interface types
     /// surfaced through their (cref:TypeSymbol.ClrType).
-    prop BaseClrInterfaces ImmutableArray[TypeSymbol] -> if Definition != nil && !object.ReferenceEquals(
-        Definition,
+    prop BaseClrInterfaces ImmutableArray[TypeSymbol] -> if Definition is {} definition && !object.ReferenceEquals(
+        definition,
         this
     ) {
-        SubstituteBaseClrInterfaces(Definition.BaseClrInterfaces)
+        SubstituteBaseClrInterfaces(definition.BaseClrInterfaces)
     } else {
         baseClrInterfaces
     }
@@ -397,6 +396,7 @@ class InterfaceSymbol : TypeSymbol {
     /// Gets the original generic definition when this is a constructed instance; otherwise `this`.
     prop Definition InterfaceSymbol? {
         get;
+        private set;
     }
 
     /// Sets (cref:Symbol.ContainingType) (ADR-0110 / issue #910).
@@ -578,14 +578,19 @@ class InterfaceSymbol : TypeSymbol {
     internal func CloneForForkView(overlay SymbolMemberOverlay) InterfaceSymbol {
         let clone = cast[InterfaceSymbol](MemberwiseClone())
         overlay.RegisterMaterialized_Locked(this, clone)
-        clone.isForkView = true
-        let target = Definition ?? this
-        clone._declaration = overlay.ResolveSyntax(target._declaration)!!
         if Definition == nil || object.ReferenceEquals(Definition, this) {
+            clone.Definition = clone
+            clone._declaration = overlay.ResolveSyntax(_declaration)!!
             clone.methods = overlay.MaterializeFunctionArray(methods)
             clone.staticMethods = overlay.MaterializeFunctionArray(staticMethods)
             clone.privateMethods = overlay.MaterializeFunctionArray(privateMethods)
             clone.staticPrivateMethods = overlay.MaterializeFunctionArray(staticPrivateMethods)
+            clone._properties = overlay.MaterializePropertyArray(_properties)
+            clone._events = overlay.MaterializeEventArray(_events)
+            clone._staticFields = overlay.MaterializeFieldArray(_staticFields)
+            clone._constFields = overlay.MaterializeFieldArray(_constFields)
+        } else if Definition is {} def {
+            clone.Definition = overlay.MaterializeSymbol_Locked(def) as InterfaceSymbol ?? def
         }
         let staticInits = overlay.TryGetInterfaceStaticFieldInitializers(this)
         if staticInits.HasValue {

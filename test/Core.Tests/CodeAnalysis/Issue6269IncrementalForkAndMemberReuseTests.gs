@@ -1067,6 +1067,170 @@ data struct Point {
         Assert.Contains(forkDiags, (d Diagnostic) -> d.Id == "GS0487")
     }
 
+    @Fact
+    func Fork_MemberLevelReuse_UntouchedTopLevelStatementCallsChangedFunction_FallsBackAndDiagnoses() {
+        let libTree = Parse("Lib.gs", `package P
+func F(x int32) int32 {
+    return x + 1
+}
+`)
+        let mainTree = Parse("Main.gs", `package P
+let topResult = F(1)
+`)
+        let baseComp = Compilation(libTree, mainTree)
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedLib = Parse("Lib.gs", `package P
+func F(x string) int32 {
+    return x.Length
+}
+`)
+        let fork = baseComp.Fork(libTree, editedLib)
+        let fresh = Compilation(editedLib, mainTree)
+        Assert.Equal(IncrementalReuseKind.FullRebind, fork.IncrementalReuse!!.Kind)
+        Assert.Equal(IncrementalReuseMissReason.MemberChangeRequiresFullRebind, fork.IncrementalReuse!!.MissReason)
+        Assert.Equal(FormatDiagnostics(fresh.GetDiagnostics()), FormatDiagnostics(fork.GetDiagnostics()))
+        Assert.Contains(fork.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0154")
+    }
+
+    @Fact
+    func Fork_MemberLevelReuse_UntouchedInterfaceStaticFieldInitializerCallsChangedFunction_FallsBackAndDiagnoses() {
+        let providerTree = Parse("Provider.gs", `package P
+func GetValue() int32 {
+    return 42
+}
+`)
+        let ifaceTree = Parse("Iface.gs", `package P
+interface IConfig {
+    shared {
+        var DefaultValue int32 = GetValue()
+    }
+    func Read() int32;
+}
+`)
+        let baseComp = Compilation(providerTree, ifaceTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedProvider = Parse("Provider.gs", `package P
+func GetValue() string {
+    return "wrong"
+}
+`)
+        let fork = baseComp.Fork(providerTree, editedProvider)
+        let fresh = Compilation(editedProvider, ifaceTree){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.FullRebind, fork.IncrementalReuse!!.Kind)
+        Assert.Equal(IncrementalReuseMissReason.MemberChangeRequiresFullRebind, fork.IncrementalReuse!!.MissReason)
+        Assert.Equal(FormatDiagnostics(fresh.GetDiagnostics()), FormatDiagnostics(fork.GetDiagnostics()))
+        Assert.Contains(fork.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0155")
+    }
+
+    @Fact
+    func Fork_InterfaceBodyOnlyEdit_ReturnedInterfaceMethodsKeepForkTreeOutsideQuery() {
+        let baseTree = Parse("Greeter.gs", `package P
+interface IGreeter {
+    func Hello() string {
+        return "hi"
+    }
+}
+`)
+        let otherTree = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 1\n}\n")
+        let baseComp = Compilation(baseTree, otherTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedTree = Parse("Greeter.gs", `package P
+interface IGreeter {
+    func Hello() string {
+        let greeting = "hello"
+        return greeting
+    }
+}
+`)
+        let fork = baseComp.Fork(baseTree, editedTree)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+        Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        // Inspect returned interface and its Methods AFTER the queries return (overlay disposed).
+        let forkIface = Assert.IsType[InterfaceSymbol](fork.GetTypeByMetadataName("P.IGreeter"))
+        Assert.Same(forkIface, forkIface.Definition)
+        Assert.Same(editedTree, forkIface.Declaration.SyntaxTree)
+        let forkHello = Assert.Single(forkIface.Methods)
+        Assert.Same(editedTree, forkHello.Declaration!!.SyntaxTree)
+        Assert.Same(editedTree, forkHello.DeclaringSyntaxNodes.Single().SyntaxTree)
+
+        let ifaceDecl = editedTree.Root.DescendantNodes().OfType[InterfaceDeclarationSyntax]().Single()
+        let declaredIface = Assert.IsType[InterfaceSymbol](
+            fork.GetSemanticModel(editedTree).GetDeclaredSymbol(ifaceDecl)
+        )
+        Assert.Same(forkIface, declaredIface)
+        Assert.Same(editedTree, Assert.Single(declaredIface.Methods).Declaration!!.SyntaxTree)
+
+        // Base interface remains unmutated.
+        let baseIface = Assert.IsType[InterfaceSymbol](baseComp.GetTypeByMetadataName("P.IGreeter"))
+        Assert.Same(baseTree, baseIface.Declaration.SyntaxTree)
+        Assert.Same(baseTree, Assert.Single(baseIface.Methods).Declaration!!.SyntaxTree)
+    }
+
+    @Fact
+    func Fork_ConcurrentSymbolMaterialization_AlwaysObservesFullyInitializedForkViews() {
+        let baseTree = Parse("Service.gs", `package P
+class Service {
+    func Existing(x int32) int32 {
+        return x + 1
+    }
+    private func ToRemove() int32 {
+        return 0
+    }
+}
+`)
+        let otherTree = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 1\n}\n")
+        let baseComp = Compilation(baseTree, otherTree){IsLibrary = true}
+        let _ = baseComp.GetDiagnostics()
+
+        let editedTree = Parse("Service.gs", `package P
+class Service {
+    func Existing(x int32) int32 {
+        return Added(x) + 1
+    }
+    private func Added(v int32) int32 {
+        return v * 2
+    }
+}
+`)
+        for var iter = 0; iter < 8; iter++ {
+            let fork = baseComp.Fork(baseTree, editedTree)
+            let _ = fork.GetDiagnostics()
+            let forkModel = fork.GetSemanticModel(editedTree)
+            let existingDecl = editedTree
+                .Root
+                .DescendantNodes()
+                .OfType[FunctionDeclarationSyntax]()
+                .Single((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Existing")
+            using let gate = System.Threading.ManualResetEventSlim(false)
+            let tasks = Enumerable
+                .Range(0, 12)
+                .Select(
+                (i int32) -> Task.Run(
+                    () -> {
+                        gate.Wait()
+                        let structView = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Service"))
+                        Assert.Same(editedTree, structView.Declaration!!.SyntaxTree)
+                        Assert.Contains(structView.Methods, (m FunctionSymbol) -> m.Name == "Added")
+                        Assert.DoesNotContain(structView.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+                        let fnView = Assert.IsType[FunctionSymbol](forkModel.GetDeclaredSymbol(existingDecl))
+                        Assert.Same(editedTree, fnView.Declaration!!.SyntaxTree)
+                        Assert.Same(editedTree, fnView.Parameters[0].DeclaringSyntax!!.SyntaxTree)
+                        return structView
+                    }
+                )
+            )
+                .ToArray()
+            gate.Set()
+            Task.WaitAll(tasks.Cast[Task]().ToArray())
+            let first = tasks[0].Result
+            Assert.All(tasks, (t Task[StructSymbol]) -> Assert.Same(first, t.Result))
+        }
+    }
+
     private func Parse(name string, text string) SyntaxTree -> SyntaxTree.Parse(SourceText.From(text, name))
 
     private func FormatDiagnostics(diagnostics ImmutableArray[Diagnostic])[]string -> diagnostics

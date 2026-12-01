@@ -7229,11 +7229,11 @@ internal partial class ExpressionBinder {
             }
             // Build the type-parameter substitution for a constructed generic
             // receiver (e.g. `IBox[int32]` over `interface IBox[T]`).
-            if !target.TypeArguments.IsDefaultOrEmpty && target.Definition != nil && !object.ReferenceEquals(
-                target.Definition,
+            if !target.TypeArguments.IsDefaultOrEmpty && target.Definition is {} targetDef && !object.ReferenceEquals(
+                targetDef,
                 target
             ) {
-                let defTps = target.Definition.TypeParameters
+                let defTps = targetDef.TypeParameters
                 if !defTps.IsDefaultOrEmpty && defTps.Length == target.TypeArguments.Length {
                     substitution = Dictionary[TypeParameterSymbol, TypeSymbol](defTps.Length)
                     for var i = 0; i < defTps.Length; i++ {
@@ -7701,11 +7701,11 @@ internal partial class ExpressionBinder {
             constructedIface InterfaceSymbol
         ) TypeSymbol {
             if type is TypeParameterSymbol tp &&
-                constructedIface?.Definition != nil &&
-                !constructedIface.Definition.TypeParameters.IsDefaultOrEmpty &&
+                constructedIface?.Definition is {} ifaceDef &&
+                !ifaceDef.TypeParameters.IsDefaultOrEmpty &&
                 !constructedIface.TypeArguments.IsDefaultOrEmpty {
-                for var i = 0; i < constructedIface.Definition!!.TypeParameters.Length; i++ {
-                    if object.ReferenceEquals(constructedIface.Definition!!.TypeParameters[i], tp) {
+                for var i = 0; i < ifaceDef.TypeParameters.Length; i++ {
+                    if object.ReferenceEquals(ifaceDef.TypeParameters[i], tp) {
                         return constructedIface.TypeArguments[i]
                     }
                 }

@@ -46,7 +46,7 @@ internal class IdentifierBodyIndex {
 
     shared {
         /// Builds an immutable identifier index across all body-bearing members and declaration expressions.
-        internal func Build(globalScope BoundGlobalScope) IdentifierBodyIndex {
+        internal func Build(syntaxTrees ImmutableArray[SyntaxTree], globalScope BoundGlobalScope) IdentifierBodyIndex {
             let bodyLists = Dictionary[string, List[FunctionSymbol]](StringComparer.Ordinal)
             let declTrees = Dictionary[string, HashSet[SyntaxTree]](StringComparer.Ordinal)
             let seenMembers = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
@@ -80,6 +80,35 @@ internal class IdentifierBodyIndex {
                         declTrees.Add(name, trees)
                     }
                     trees.Add(tree)
+                }
+            }
+
+            // #6270: top-level statements, enum values, attribute arguments, and base-ctor args bind in
+            // the declaration pass (BindGlobalScope), so edits to referenced members require a full rebind.
+            for tree in syntaxTrees {
+                for attribute in tree.Root.FileAttributes {
+                    indexDeclExpr(attribute)
+                }
+                for node in tree.Root.DescendantNodes() {
+                    switch node {
+                        case globalStmt is GlobalStatementSyntax {
+                            indexDeclExpr(globalStmt)
+                        }
+                        case annotation is AnnotationSyntax {
+                            indexDeclExpr(annotation)
+                        }
+                        case enumMember is EnumMemberSyntax when enumMember.Value != nil {
+                            indexDeclExpr(enumMember.Value)
+                        }
+                        case delegateDecl is DelegateDeclarationSyntax {
+                            IndexParameterDefaults(delegateDecl.Parameters, indexDeclExpr)
+                        }
+                        case structDecl is StructDeclarationSyntax when structDecl.BaseConstructorArguments is {} baseArgs {
+                            for arg in baseArgs {
+                                indexDeclExpr(arg)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -171,6 +200,11 @@ internal class IdentifierBodyIndex {
                 }
             }
             for ifaceSym in globalScope.Interfaces {
+                for field in ifaceSym.StaticFields.Concat(ifaceSym.ConstFields) {
+                    if field.Declaration is FieldDeclarationSyntax fieldDecl {
+                        indexDeclExpr(fieldDecl.Initializer)
+                    }
+                }
                 for method in EnumerateInterfaceMethods(ifaceSym) {
                     if method.Declaration is {} decl {
                         indexBody(method, decl.Body)
@@ -181,6 +215,9 @@ internal class IdentifierBodyIndex {
                     for prop in ifaceSym.Properties {
                         indexBody(prop.GetterSymbol, prop.GetterBodySyntax)
                         indexBody(prop.SetterSymbol, prop.SetterBodySyntax)
+                        if prop.Declaration is {} propDecl {
+                            IndexParameterDefaults(propDecl.Parameters, indexDeclExpr)
+                        }
                     }
                 }
             }
