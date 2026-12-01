@@ -127,8 +127,10 @@ class DelegateTypeSymbol : TypeSymbol {
     internal func CloneForForkView(overlay SymbolMemberOverlay) DelegateTypeSymbol {
         let clone = cast[DelegateTypeSymbol](MemberwiseClone())
         overlay.RegisterMaterialized_Locked(this, clone)
-        if Definition == nil || object.ReferenceEquals(Definition, this) {
-            clone.Definition = clone
+        // A delegate declaration keeps `Definition == nil`; setting `Definition = clone` would
+        // cause `Parameters`/`ReturnType` to recurse through `GetProjectedSignature` (#6269).
+        if Definition == nil {
+            clone.Definition = nil
             clone.declarationSyntax = overlay.ResolveSyntax(declarationSyntax)
             clone.parameters = overlay.MaterializeParameterArray(parameters)
             clone.returnType = overlay.MaterializeType_Locked(returnType) ?? returnType
@@ -136,6 +138,8 @@ class DelegateTypeSymbol : TypeSymbol {
             clone.Definition = overlay.MaterializeSymbol_Locked(def) as DelegateTypeSymbol ?? def
             clone.TypeArguments = overlay.MaterializeTypeArray_Locked(TypeArguments)
         }
+        clone.equivalentFunctionType = nil
+        clone.projectedSignature = nil
         clone.RemapContainingTypeForForkView(overlay)
         return clone
     }

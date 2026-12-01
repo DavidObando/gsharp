@@ -1481,6 +1481,200 @@ class Service {
         Assert.DoesNotContain(members, (m Symbol) -> m.Name == "ToRemove")
     }
 
+    @Fact
+    func Fork_BodyOnlyEdit_NamedDelegateSignatureInspectionDoesNotStackOverflow() {
+        let baseTree = Parse("Del.gs", `package P
+delegate Mapper(x int32) string;
+
+func Run() int32 {
+    return 1
+}
+`)
+        let otherTree = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 2\n}\n")
+        let baseComp = Compilation(baseTree, otherTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedTree = Parse("Del.gs", `package P
+delegate Mapper(x int32) string;
+
+func Run() int32 {
+    return 42
+}
+`)
+        let fork = baseComp.Fork(baseTree, editedTree)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+        Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let forkDelegate = Assert.IsType[DelegateTypeSymbol](fork.GetTypeByMetadataName("P.Mapper"))
+        Assert.Null(forkDelegate.Definition)
+        Assert.Same(editedTree, forkDelegate.Declaration!!.SyntaxTree)
+        let param = Assert.Single(forkDelegate.Parameters)
+        Assert.Equal("x", param.Name)
+        Assert.Same(editedTree, param.DeclaringSyntax!!.SyntaxTree)
+        Assert.Equal(TypeSymbol.String, forkDelegate.ReturnType)
+        Assert.NotNull(forkDelegate.EquivalentFunctionType)
+    }
+
+    @Fact
+    func Fork_ConcurrentMethodFirstAndTypeFirstQueries_AlwaysObserveCompleteContainingTypeMembers() {
+        let extraMethods = string.Join(
+            "\n",
+            Enumerable.Range(0, 24).Select(
+                (n int32) -> "    func M${n}(v int32) int32 {\n        return v + ${n}\n    }"
+            )
+        )
+        let baseTree = Parse(
+            "Service.gs",
+            "package P\nclass Service {\n    func Existing(x int32) int32 {\n        return x + 1\n    }\n" +
+                extraMethods +
+                "\n    private func ToRemove() int32 {\n        return 0\n    }\n}\n"
+        )
+        let otherTree = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 1\n}\n")
+        let baseComp = Compilation(baseTree, otherTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedTree = Parse(
+            "Service.gs",
+            "package P\nclass Service {\n    func Existing(x int32) int32 {\n        return Added(x) + 1\n    }\n" +
+                extraMethods +
+                "\n    private func Added(v int32) int32 {\n        return v * 2\n    }\n}\n"
+        )
+        for var iter = 0; iter < 30; iter++ {
+            let fork = baseComp.Fork(baseTree, editedTree)
+            let _ = fork.GetDiagnostics()
+            let forkModel = fork.GetSemanticModel(editedTree)
+            let _ = forkModel.GetBoundNode(editedTree.Root)
+            let existingDecl = editedTree
+                .Root
+                .DescendantNodes()
+                .OfType[FunctionDeclarationSyntax]()
+                .Single((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Existing")
+            using let gate = System.Threading.ManualResetEventSlim(false)
+            let tasks = Enumerable
+                .Range(0, 16)
+                .Select(
+                (i int32) -> Task.Run(
+                    () -> {
+                        gate.Wait()
+                        if i % 2 == 0 {
+                            let fnView = Assert.IsType[FunctionSymbol](forkModel.GetDeclaredSymbol(existingDecl))
+                            let owner = Assert.IsType[StructSymbol](fnView.ContainingType)
+                            Assert.Same(editedTree, owner.Declaration!!.SyntaxTree)
+                            Assert.Contains(owner.Methods, (m FunctionSymbol) -> m.Name == "Added")
+                            Assert.DoesNotContain(owner.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+                            return owner
+                        } else {
+                            let structView = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Service"))
+                            Assert.Same(editedTree, structView.Declaration!!.SyntaxTree)
+                            Assert.Contains(structView.Methods, (m FunctionSymbol) -> m.Name == "Added")
+                            Assert.DoesNotContain(structView.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+                            return structView
+                        }
+                    }
+                )
+            )
+                .ToArray()
+            gate.Set()
+            Task.WaitAll(tasks.Cast[Task]().ToArray())
+            let first = tasks[0].Result
+            Assert.All(tasks, (t Task[StructSymbol]) -> Assert.Same(first, t.Result))
+        }
+    }
+
+    @Fact
+    func Fork_AfterReplaceSyntaxTreeBodyCacheHit_PreservesMemberGroupFailedCalls() {
+        let aTree = Parse("A.gs", "package P\nfunc A() int32 {\n    return 1\n}\n")
+        let bTree = Parse("B.gs", "package P\nfunc F(x int32) {\n}\n")
+        let consumerTree = Parse("Consumer.gs", "package P\nfunc Use() {\n    F(\"x\")\n}\n")
+
+        let base0 = Compilation(aTree, bTree, consumerTree){
+            IsLibrary = true,
+            IncrementalBodyReuse = true,
+            RecordMemberGroups = true
+        }
+        let callNode = consumerTree.Root.DescendantNodes().OfType[CallExpressionSyntax]().Single()
+        Assert.Equal("F", Assert.Single(base0.GetSemanticModel(consumerTree).GetMemberGroup(callNode)).Name)
+
+        // ReplaceSyntaxTree on A.gs: Consumer.gs hits BoundBodyCache.TryReuse on base1.
+        let editedA1 = Parse("A.gs", "package P\nfunc A() int32 {\n    return 2\n}\n")
+        let base1 = base0.ReplaceSyntaxTree(aTree, editedA1)
+        Assert.Equal("F", Assert.Single(base1.GetSemanticModel(consumerTree).GetMemberGroup(callNode)).Name)
+        let useSym = base1.GlobalScope.Functions.Single((f FunctionSymbol) -> f.Name == "Use")
+        Assert.True(base1.BoundProgram.BodyFailedCalls!!.ContainsKey(useSym))
+
+        // Now Fork from base1: Consumer.gs reuses from base1.BoundProgram and must replay F(int32) into FailedCalls.
+        let editedA2 = Parse("A.gs", "package P\nfunc A() int32 {\n    return 3\n}\n")
+        let fork = base1.Fork(editedA1, editedA2)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+        let forkGroup = fork.GetSemanticModel(consumerTree).GetMemberGroup(callNode)
+        Assert.Equal("F", Assert.Single(forkGroup).Name)
+        Assert.True(fork.FailedCalls.ContainsKey(callNode))
+    }
+
+    @Fact
+    func Fork_UntouchedConsumerAndDerivedClass_ExposeMaterializedEditedTypes() {
+        let serviceTree = Parse("Service.gs", `package P
+open class Service {
+    func Ping() int32 {
+        return 1
+    }
+    private func ToRemove() int32 {
+        return 0
+    }
+}
+`)
+        let consumerTree = Parse("Consumer.gs", `package P
+class Consumer {
+    func Make() Service {
+        return Service()
+    }
+}
+
+class Derived : Service {
+    func Extra() int32 {
+        return Ping()
+    }
+}
+`)
+        let baseComp = Compilation(serviceTree, consumerTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedService = Parse("Service.gs", `package P
+open class Service {
+    func Ping() int32 {
+        return Added()
+    }
+    private func Added() int32 {
+        return 2
+    }
+}
+`)
+        let fork = baseComp.Fork(serviceTree, editedService)
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, fork.IncrementalReuse!!.Kind)
+
+        // Query BEFORE GetDiagnostics() so untouched types have no body-pass overlay side-effects.
+        let forkConsumer = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Consumer"))
+        let makeMethod = Assert.Single(forkConsumer.GetMethods("Make"))
+        let returnedService = Assert.IsType[StructSymbol](makeMethod.Type)
+        Assert.Same(editedService, returnedService.Declaration!!.SyntaxTree)
+        Assert.Contains(returnedService.Methods, (m FunctionSymbol) -> m.Name == "Added")
+        Assert.DoesNotContain(returnedService.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+
+        // Untouched Derived's BaseClass exposes the fork's Service view.
+        let forkDerived = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Derived"))
+        let baseService = Assert.IsType[StructSymbol](forkDerived.BaseClass)
+        Assert.Same(editedService, baseService.Declaration!!.SyntaxTree)
+        Assert.Contains(baseService.Methods, (m FunctionSymbol) -> m.Name == "Added")
+        Assert.DoesNotContain(baseService.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+
+        // Base compilation's Consumer and Derived remain untouched.
+        let baseConsumer = Assert.IsType[StructSymbol](baseComp.GetTypeByMetadataName("P.Consumer"))
+        let origService = Assert.IsType[StructSymbol](Assert.Single(baseConsumer.GetMethods("Make")).Type)
+        Assert.Same(serviceTree, origService.Declaration!!.SyntaxTree)
+        Assert.Contains(origService.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+        Assert.DoesNotContain(origService.Methods, (m FunctionSymbol) -> m.Name == "Added")
+    }
+
     private func Parse(name string, text string) SyntaxTree -> SyntaxTree.Parse(SourceText.From(text, name))
 
     private func FormatDiagnostics(diagnostics ImmutableArray[Diagnostic])[]string -> diagnostics

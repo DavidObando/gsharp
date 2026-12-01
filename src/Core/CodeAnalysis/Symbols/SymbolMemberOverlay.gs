@@ -300,24 +300,32 @@ internal class SymbolMemberOverlay {
         if symbol == nil {
             return nil
         }
-        return if originalByMaterialized.TryGetValue(symbol, out var original) {
-            original
-        } else {
-            symbol
+        lock materializeGate {
+            return if originalByMaterialized.TryGetValue(symbol, out var original) {
+                original
+            } else {
+                symbol
+            }
         }
     }
 
     internal func UnwrapType(type TypeSymbol) TypeSymbol {
+        lock materializeGate {
+            return UnwrapType_Locked(type)
+        }
+    }
+
+    private func UnwrapType_Locked(type TypeSymbol) TypeSymbol {
         if originalByMaterialized.TryGetValue(type, out var original) && original is TypeSymbol typed {
             return typed
         }
-        return UnwrapCompositeType(type)
+        return UnwrapCompositeType_Locked(type)
     }
 
-    private func UnwrapCompositeType(type TypeSymbol) TypeSymbol {
+    private func UnwrapCompositeType_Locked(type TypeSymbol) TypeSymbol {
         switch type {
             case n is NullableTypeSymbol {
-                let unwrapped = UnwrapType(n.UnderlyingType)
+                let unwrapped = UnwrapType_Locked(n.UnderlyingType)
                 return if object.ReferenceEquals(unwrapped, n.UnderlyingType) {
                     type
                 } else {
@@ -325,7 +333,7 @@ internal class SymbolMemberOverlay {
                 }
             }
             case p is PlatformTypeSymbol {
-                let unwrapped = UnwrapType(p.UnderlyingType)
+                let unwrapped = UnwrapType_Locked(p.UnderlyingType)
                 return if object.ReferenceEquals(unwrapped, p.UnderlyingType) {
                     type
                 } else {
@@ -333,7 +341,7 @@ internal class SymbolMemberOverlay {
                 }
             }
             case s is SliceTypeSymbol {
-                let unwrapped = UnwrapType(s.ElementType)
+                let unwrapped = UnwrapType_Locked(s.ElementType)
                 return if object.ReferenceEquals(unwrapped, s.ElementType) {
                     type
                 } else {
@@ -341,7 +349,7 @@ internal class SymbolMemberOverlay {
                 }
             }
             case a is ArrayTypeSymbol {
-                let unwrapped = UnwrapType(a.ElementType)
+                let unwrapped = UnwrapType_Locked(a.ElementType)
                 return if object.ReferenceEquals(unwrapped, a.ElementType) {
                     type
                 } else {
@@ -349,7 +357,7 @@ internal class SymbolMemberOverlay {
                 }
             }
             case r is RectangularArrayTypeSymbol {
-                let unwrapped = UnwrapType(r.ElementType)
+                let unwrapped = UnwrapType_Locked(r.ElementType)
                 return if object.ReferenceEquals(unwrapped, r.ElementType) {
                     type
                 } else {
@@ -357,7 +365,7 @@ internal class SymbolMemberOverlay {
                 }
             }
             case ptr is PointerTypeSymbol {
-                let unwrapped = UnwrapType(ptr.PointeeType)
+                let unwrapped = UnwrapType_Locked(ptr.PointeeType)
                 return if object.ReferenceEquals(unwrapped, ptr.PointeeType) {
                     type
                 } else {
@@ -365,7 +373,7 @@ internal class SymbolMemberOverlay {
                 }
             }
             case br is ByRefTypeSymbol {
-                let unwrapped = UnwrapType(br.PointeeType)
+                let unwrapped = UnwrapType_Locked(br.PointeeType)
                 return if object.ReferenceEquals(unwrapped, br.PointeeType) {
                     type
                 } else {
@@ -373,7 +381,7 @@ internal class SymbolMemberOverlay {
                 }
             }
             case seq is SequenceTypeSymbol {
-                let unwrapped = UnwrapType(seq.ElementType)
+                let unwrapped = UnwrapType_Locked(seq.ElementType)
                 return if object.ReferenceEquals(unwrapped, seq.ElementType) {
                     type
                 } else {
@@ -381,7 +389,7 @@ internal class SymbolMemberOverlay {
                 }
             }
             case aseq is AsyncSequenceTypeSymbol {
-                let unwrapped = UnwrapType(aseq.ElementType)
+                let unwrapped = UnwrapType_Locked(aseq.ElementType)
                 return if object.ReferenceEquals(unwrapped, aseq.ElementType) {
                     type
                 } else {
@@ -389,7 +397,7 @@ internal class SymbolMemberOverlay {
                 }
             }
             case ch is ChannelTypeSymbol {
-                let unwrapped = UnwrapType(ch.ElementType)
+                let unwrapped = UnwrapType_Locked(ch.ElementType)
                 return if object.ReferenceEquals(unwrapped, ch.ElementType) {
                     type
                 } else {
@@ -397,8 +405,8 @@ internal class SymbolMemberOverlay {
                 }
             }
             case m is MapTypeSymbol {
-                let unwrappedK = UnwrapType(m.KeyType)
-                let unwrappedV = UnwrapType(m.ValueType)
+                let unwrappedK = UnwrapType_Locked(m.KeyType)
+                let unwrappedV = UnwrapType_Locked(m.ValueType)
                 return if object.ReferenceEquals(unwrappedK, m.KeyType) && object.ReferenceEquals(
                     unwrappedV,
                     m.ValueType
@@ -409,7 +417,7 @@ internal class SymbolMemberOverlay {
                 }
             }
             case t is TupleTypeSymbol {
-                let unwrappedElems = UnwrapTypeArray(t.ElementTypes)
+                let unwrappedElems = UnwrapTypeArray_Locked(t.ElementTypes)
                 return if unwrappedElems.Equals(t.ElementTypes) {
                     type
                 } else {
@@ -417,8 +425,8 @@ internal class SymbolMemberOverlay {
                 }
             }
             case fn is FunctionTypeSymbol {
-                let unwrappedParams = UnwrapTypeArray(fn.ParameterTypes)
-                let unwrappedRet = UnwrapType(fn.ReturnType)
+                let unwrappedParams = UnwrapTypeArray_Locked(fn.ParameterTypes)
+                let unwrappedRet = UnwrapType_Locked(fn.ReturnType)
                 return if unwrappedParams.Equals(fn.ParameterTypes) && object.ReferenceEquals(
                     unwrappedRet,
                     fn.ReturnType
@@ -434,14 +442,14 @@ internal class SymbolMemberOverlay {
         }
     }
 
-    private func UnwrapTypeArray(types ImmutableArray[TypeSymbol]) ImmutableArray[TypeSymbol] {
+    private func UnwrapTypeArray_Locked(types ImmutableArray[TypeSymbol]) ImmutableArray[TypeSymbol] {
         if types.IsDefaultOrEmpty {
             return types
         }
         var builder ImmutableArray[TypeSymbol].Builder? = nil
         for var i = 0; i < types.Length; i++ {
             let item = types[i]
-            let unwrapped = UnwrapType(item)
+            let unwrapped = UnwrapType_Locked(item)
             if !object.ReferenceEquals(unwrapped, item) && builder == nil {
                 builder = ImmutableArray.CreateBuilder[TypeSymbol](types.Length)
                 for var j = 0; j < i; j++ {
@@ -516,17 +524,8 @@ internal class SymbolMemberOverlay {
         if symbol == nil {
             return nil
         }
-        if originalByMaterialized.ContainsKey(symbol) {
-            return symbol
-        }
-        // Only fully initialized clones are published to materializedByOriginal; in-progress clones
-        // stay inside inProgressByOriginal under materializeGate (#6269).
-        if materializedByOriginal.TryGetValue(symbol, out var cached) {
-            return cached
-        }
-        if !NeedsMaterialization(symbol) {
-            return symbol
-        }
+        // Keep all public cache reads and recursive materialization under materializeGate so a
+        // concurrent caller never observes a member whose owning type clone is still initializing (#6269).
         lock materializeGate {
             return MaterializeSymbol_Locked(symbol)
         }
@@ -874,8 +873,12 @@ internal class SymbolMemberOverlay {
         inProgressByOriginal[original] = clone
     }
 
-    private func NeedsTypeMaterialization(type TypeSymbol?, depth int32 = 0) bool {
-        if type == nil || depth > 12 {
+    private func NeedsTypeMaterialization(type TypeSymbol?, visited HashSet[TypeSymbol]? = nil) bool {
+        if type == nil {
+            return false
+        }
+        let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        if !seen.Add(type) {
             return false
         }
         switch type {
@@ -888,20 +891,110 @@ internal class SymbolMemberOverlay {
                 }
                 if !s.TypeArguments.IsDefaultOrEmpty {
                     for arg in s.TypeArguments {
-                        if NeedsTypeMaterialization(arg, depth + 1) {
+                        if NeedsTypeMaterialization(arg, seen) {
                             return true
                         }
                     }
                 }
                 if !s.EnclosingTypeArguments.IsDefaultOrEmpty {
                     for arg in s.EnclosingTypeArguments {
-                        if NeedsTypeMaterialization(arg, depth + 1) {
+                        if NeedsTypeMaterialization(arg, seen) {
                             return true
                         }
                     }
                 }
-                if s.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, depth + 1) {
+                if s.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, seen) {
                     return true
+                }
+                if s.BaseClass is {} baseCls && NeedsTypeMaterialization(baseCls, seen) {
+                    return true
+                }
+                if !s.Interfaces.IsDefaultOrEmpty {
+                    for iface in s.Interfaces {
+                        if NeedsTypeMaterialization(iface, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.Fields.IsDefaultOrEmpty {
+                    for field in target.Fields {
+                        if HasMappedSyntax(field.RawDeclaration) || NeedsTypeMaterialization(field.Type, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.StaticFields.IsDefaultOrEmpty {
+                    for field in target.StaticFields {
+                        if HasMappedSyntax(field.RawDeclaration) || NeedsTypeMaterialization(field.Type, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.ConstFields.IsDefaultOrEmpty {
+                    for field in target.ConstFields {
+                        if HasMappedSyntax(field.RawDeclaration) || NeedsTypeMaterialization(field.Type, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.Properties.IsDefaultOrEmpty {
+                    for prop in target.Properties {
+                        if PropertyNeedsTypeMaterialization(prop, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.StaticProperties.IsDefaultOrEmpty {
+                    for prop in target.StaticProperties {
+                        if PropertyNeedsTypeMaterialization(prop, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.Events.IsDefaultOrEmpty {
+                    for ev in target.Events {
+                        if HasMappedSyntax(ev.RawDeclaration) || eventAccessors.ContainsKey(ev) ||
+                            NeedsTypeMaterialization(ev.Type, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.StaticEvents.IsDefaultOrEmpty {
+                    for ev in target.StaticEvents {
+                        if HasMappedSyntax(ev.RawDeclaration) || eventAccessors.ContainsKey(ev) ||
+                            NeedsTypeMaterialization(ev.Type, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.Methods.IsDefaultOrEmpty {
+                    for method in target.Methods {
+                        if FunctionSignatureNeedsMaterialization(method, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.StaticMethods.IsDefaultOrEmpty {
+                    for method in target.StaticMethods {
+                        if FunctionSignatureNeedsMaterialization(method, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.ExplicitConstructors.IsDefaultOrEmpty {
+                    for ctor in target.ExplicitConstructors {
+                        if HasMappedSyntax(ctor.RawDeclaration) ||
+                            FunctionSignatureNeedsMaterialization(ctor.Function, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.PrimaryConstructorParameters.IsDefaultOrEmpty {
+                    for param in target.PrimaryConstructorParameters {
+                        if HasMappedSyntax(param.RawDeclaringSyntax) || NeedsTypeMaterialization(param.Type, seen) {
+                            return true
+                        }
+                    }
                 }
                 return false
             }
@@ -912,16 +1005,83 @@ internal class SymbolMemberOverlay {
                 }
                 if !iface.TypeArguments.IsDefaultOrEmpty {
                     for arg in iface.TypeArguments {
-                        if NeedsTypeMaterialization(arg, depth + 1) {
+                        if NeedsTypeMaterialization(arg, seen) {
                             return true
                         }
                     }
                 }
-                return iface.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, depth + 1)
+                if iface.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, seen) {
+                    return true
+                }
+                if !target.BaseInterfaces.IsDefaultOrEmpty {
+                    for baseIface in target.BaseInterfaces {
+                        if NeedsTypeMaterialization(baseIface, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.StaticFields.IsDefaultOrEmpty {
+                    for field in target.StaticFields {
+                        if HasMappedSyntax(field.RawDeclaration) || NeedsTypeMaterialization(field.Type, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.ConstFields.IsDefaultOrEmpty {
+                    for field in target.ConstFields {
+                        if HasMappedSyntax(field.RawDeclaration) || NeedsTypeMaterialization(field.Type, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.Properties.IsDefaultOrEmpty {
+                    for prop in target.Properties {
+                        if PropertyNeedsTypeMaterialization(prop, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.Events.IsDefaultOrEmpty {
+                    for ev in target.Events {
+                        if HasMappedSyntax(ev.RawDeclaration) || eventAccessors.ContainsKey(ev) ||
+                            NeedsTypeMaterialization(ev.Type, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.Methods.IsDefaultOrEmpty {
+                    for method in target.Methods {
+                        if FunctionSignatureNeedsMaterialization(method, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.StaticMethods.IsDefaultOrEmpty {
+                    for method in target.StaticMethods {
+                        if FunctionSignatureNeedsMaterialization(method, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.PrivateMethods.IsDefaultOrEmpty {
+                    for method in target.PrivateMethods {
+                        if FunctionSignatureNeedsMaterialization(method, seen) {
+                            return true
+                        }
+                    }
+                }
+                if !target.StaticPrivateMethods.IsDefaultOrEmpty {
+                    for method in target.StaticPrivateMethods {
+                        if FunctionSignatureNeedsMaterialization(method, seen) {
+                            return true
+                        }
+                    }
+                }
+                return false
             }
             case en is EnumSymbol {
                 return HasMappedSyntax((en.Definition ?? en).RawDeclaration) ||
-                    (en.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, depth + 1))
+                    (en.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, seen))
             }
             case del is DelegateTypeSymbol {
                 let target = del.Definition ?? del
@@ -929,70 +1089,69 @@ internal class SymbolMemberOverlay {
                     return true
                 }
                 for param in target.Parameters {
-                    if HasMappedSyntax(param.RawDeclaringSyntax) || NeedsTypeMaterialization(param.Type, depth + 1) {
+                    if HasMappedSyntax(param.RawDeclaringSyntax) || NeedsTypeMaterialization(param.Type, seen) {
                         return true
                     }
                 }
-                if NeedsTypeMaterialization(target.ReturnType, depth + 1) {
+                if NeedsTypeMaterialization(target.ReturnType, seen) {
                     return true
                 }
                 if !del.TypeArguments.IsDefaultOrEmpty {
                     for arg in del.TypeArguments {
-                        if NeedsTypeMaterialization(arg, depth + 1) {
+                        if NeedsTypeMaterialization(arg, seen) {
                             return true
                         }
                     }
                 }
-                return del.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, depth + 1)
+                return del.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, seen)
             }
             case n is NullableTypeSymbol {
-                return NeedsTypeMaterialization(n.UnderlyingType, depth + 1)
+                return NeedsTypeMaterialization(n.UnderlyingType, seen)
             }
             case p is PlatformTypeSymbol {
-                return NeedsTypeMaterialization(p.UnderlyingType, depth + 1)
+                return NeedsTypeMaterialization(p.UnderlyingType, seen)
             }
             case s is SliceTypeSymbol {
-                return NeedsTypeMaterialization(s.ElementType, depth + 1)
+                return NeedsTypeMaterialization(s.ElementType, seen)
             }
             case a is ArrayTypeSymbol {
-                return NeedsTypeMaterialization(a.ElementType, depth + 1)
+                return NeedsTypeMaterialization(a.ElementType, seen)
             }
             case r is RectangularArrayTypeSymbol {
-                return NeedsTypeMaterialization(r.ElementType, depth + 1)
+                return NeedsTypeMaterialization(r.ElementType, seen)
             }
             case ptr is PointerTypeSymbol {
-                return NeedsTypeMaterialization(ptr.PointeeType, depth + 1)
+                return NeedsTypeMaterialization(ptr.PointeeType, seen)
             }
             case br is ByRefTypeSymbol {
-                return NeedsTypeMaterialization(br.PointeeType, depth + 1)
+                return NeedsTypeMaterialization(br.PointeeType, seen)
             }
             case seq is SequenceTypeSymbol {
-                return NeedsTypeMaterialization(seq.ElementType, depth + 1)
+                return NeedsTypeMaterialization(seq.ElementType, seen)
             }
             case aseq is AsyncSequenceTypeSymbol {
-                return NeedsTypeMaterialization(aseq.ElementType, depth + 1)
+                return NeedsTypeMaterialization(aseq.ElementType, seen)
             }
             case ch is ChannelTypeSymbol {
-                return NeedsTypeMaterialization(ch.ElementType, depth + 1)
+                return NeedsTypeMaterialization(ch.ElementType, seen)
             }
             case m is MapTypeSymbol {
-                return NeedsTypeMaterialization(m.KeyType, depth + 1) ||
-                    NeedsTypeMaterialization(m.ValueType, depth + 1)
+                return NeedsTypeMaterialization(m.KeyType, seen) || NeedsTypeMaterialization(m.ValueType, seen)
             }
             case t is TupleTypeSymbol {
                 for elem in t.ElementTypes {
-                    if NeedsTypeMaterialization(elem, depth + 1) {
+                    if NeedsTypeMaterialization(elem, seen) {
                         return true
                     }
                 }
                 return false
             }
             case fn is FunctionTypeSymbol {
-                if NeedsTypeMaterialization(fn.ReturnType, depth + 1) {
+                if NeedsTypeMaterialization(fn.ReturnType, seen) {
                     return true
                 }
                 for param in fn.ParameterTypes {
-                    if NeedsTypeMaterialization(param, depth + 1) {
+                    if NeedsTypeMaterialization(param, seen) {
                         return true
                     }
                 }
@@ -1002,6 +1161,35 @@ internal class SymbolMemberOverlay {
                 return false
             }
         }
+    }
+
+    private func FunctionSignatureNeedsMaterialization(fn FunctionSymbol?, seen HashSet[TypeSymbol]) bool {
+        if fn == nil {
+            return false
+        }
+        if HasMappedSyntax(fn.RawDeclaration) || stateMachineTypes.ContainsKey(fn) ||
+            NeedsTypeMaterialization(fn.Type, seen) {
+            return true
+        }
+        for param in fn.Parameters {
+            if HasMappedSyntax(param.RawDeclaringSyntax) || NeedsTypeMaterialization(param.Type, seen) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func PropertyNeedsTypeMaterialization(prop PropertySymbol, seen HashSet[TypeSymbol]) bool {
+        if HasMappedSyntax(prop.RawDeclaration) || propertyAccessors.ContainsKey(prop) ||
+            NeedsTypeMaterialization(prop.Type, seen) {
+            return true
+        }
+        for param in prop.Parameters {
+            if HasMappedSyntax(param.RawDeclaringSyntax) || NeedsTypeMaterialization(param.Type, seen) {
+                return true
+            }
+        }
+        return false
     }
 
     private func NeedsMaterialization(symbol Symbol) bool {

@@ -9318,9 +9318,11 @@ partial class Binder {
                     member,
                     bodySyntax,
                     out var reusedBody,
-                    out var reusedDiagnostics
+                    out var reusedDiagnostics,
+                    out var reusedFailedCalls
                 ) {
                     RecordBodyDiagnostics(parentScope, member, reusedDiagnostics)
+                    RecordBodyFailedCalls(parentScope, member, reusedFailedCalls)
                     AppendBodyDiagnostics(diagnostics, reusedDiagnostics, member)
                     bodyOptions.ReuseCounter?.IncrementReused()
                     return reusedBody!!
