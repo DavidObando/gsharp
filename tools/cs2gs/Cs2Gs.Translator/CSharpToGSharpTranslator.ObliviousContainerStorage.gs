@@ -5153,8 +5153,9 @@ partial class CSharpToGSharpTranslator {
 
             private func IsNullPreservingElementOperation(operation IOperation?) bool {
                 return switch operation {
-                    case conversion is IConversionOperation: ObliviousNullabilityAnalyzer
-                        .CanForwardCastOperandNullability(conversion) &&
+                    case conversion is IConversionOperation: ObliviousNullabilityAnalyzer.CanForwardCastOperandNullability(
+                        conversion
+                    ) &&
                         IsNullPreservingElementOperation(conversion.Operand)
                     case parenthesized is IParenthesizedOperation: IsNullPreservingElementOperation(
                         parenthesized.Operand

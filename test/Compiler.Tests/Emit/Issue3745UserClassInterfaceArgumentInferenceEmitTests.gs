@@ -161,7 +161,7 @@ func Check(method MethodDefinition) {
             let output = stdoutWriter.ToString() + stderrWriter.ToString()
             Assert.NotEqual(0, compileExit)
             Assert.Contains(
-                "test.gs(31,46,31,49): error GS0155: Cannot convert type 'nil' to 'object'.",
+                "test.gs(30,48,30,51): error GS0155: Cannot convert type 'nil' to 'object'.",
                 output,
                 StringComparison.Ordinal
             )
@@ -217,7 +217,7 @@ func Main() {
     for handle in reader.MethodDefinitions {
         let method = reader.GetMethodDefinition(handle)
         if reader.GetString(method.Name) == "Main" {
-            let sig = method.DecodeSignature(provider, object())
+            let sig = method.DecodeSignature(provider, "ctx")
             Console.WriteLine(sig.ReturnType)
             return
         }
