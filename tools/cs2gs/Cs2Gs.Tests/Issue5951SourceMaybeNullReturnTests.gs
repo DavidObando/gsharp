@@ -5140,6 +5140,832 @@ public sealed class CtorOtherFieldAndStaticWorkBeforeInitClean : ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_AllowsHarmlessInstanceHelperCallsBeforeConstructorInit() {
+        let libraryTree = CSharpSyntaxTree.ParseText(`
+#nullable disable
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface ITaskInt { Task<int> Read(); }
+}
+`, path: "Library.cs")
+        let library = CSharpCompilation.Create(
+            "Library",
+            []SyntaxTree{libraryTree},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        using let image = MemoryStream()
+        let emit = library.Emit(image)
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
+        let libraryRef = MetadataReference.CreateFromImage(image.ToArray())
+        let TranslateIsolated = (consumerSource string) -> {
+            let consumer = CSharpProjectLoader.LoadInMemory(
+                [](string, Source string){("Consumer.cs", consumerSource)},
+                CSharpProjectLoader.RuntimeReferences().Append(libraryRef).ToArray(),
+                assemblyName: "Consumer",
+                outputKind: OutputKind.DynamicallyLinkedLibrary
+            )
+            Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
+            let document = Assert.Single(consumer.Documents)
+            let compilations = []CSharpCompilation{library, consumer.Compilation}
+            let context = TranslationContext(
+                consumer.Compilation,
+                document.SemanticModel,
+                document.FilePath,
+                compilations,
+                compilations
+            )
+            CSharpToGSharpTranslator().TranslateDocument(document, context)
+            return context
+                .Diagnostics
+                .Where(
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+        }
+
+        // Known harmless source helpers (empty, other-field, transitive, custom other-field property) stay clean.
+        Assert.Empty(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorNoOpHelperBeforeInitClean : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorNoOpHelperBeforeInitClean()
+    {
+        NoOp();
+        _current = Task.FromResult(1);
+    }
+    void NoOp() { }
+    public Task<int> Read() => _current;
+}
+`))
+        Assert.Empty(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorOtherFieldHelperBeforeInitClean : ITaskInt
+{
+    int _other;
+    readonly Task<int> _current;
+    public CtorOtherFieldHelperBeforeInitClean()
+    {
+        InitOther();
+        _current = Task.FromResult(_other);
+    }
+    void InitOther() => SetOther(7);
+    void SetOther(int v) { _other = v; }
+    public Task<int> Read() => _current;
+}
+`))
+        Assert.Empty(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorHarmlessCustomPropBeforeInitClean : ITaskInt
+{
+    int _other;
+    int Other { get => _other; set => _other = value; }
+    readonly Task<int> _current;
+    public CtorHarmlessCustomPropBeforeInitClean()
+    {
+        Other = 5;
+        _current = Task.FromResult(Other);
+    }
+    public Task<int> Read() => _current;
+}
+`))
+
+        // Helpers that read the member, publish `this`, or dispatch virtually must still reject.
+        let helperReadsMemberDiag = Assert.Single(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorHelperReadsMemberBeforeInitImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorHelperReadsMemberBeforeInitImpl()
+    {
+        Log();
+        _current = Task.FromResult(1);
+    }
+    void Log() { _ = Read(); }
+    public Task<int> Read() => _current;
+}
+`))
+        Assert.Contains("CtorHelperReadsMemberBeforeInitImpl.Read", helperReadsMemberDiag.Message!!)
+
+        let helperPublishesThisDiag = Assert.Single(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorHelperPublishesThisBeforeInitImpl : ITaskInt
+{
+    static object Sink;
+    readonly Task<int> _current;
+    public CtorHelperPublishesThisBeforeInitImpl()
+    {
+        Publish();
+        _current = Task.FromResult(1);
+    }
+    void Publish() { Sink = this; }
+    public Task<int> Read() => _current;
+}
+`))
+        Assert.Contains("CtorHelperPublishesThisBeforeInitImpl.Read", helperPublishesThisDiag.Message!!)
+
+        let virtualHelperDiag = Assert.Single(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class CtorVirtualHelperBeforeInitImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorVirtualHelperBeforeInitImpl()
+    {
+        Hook();
+        _current = Task.FromResult(1);
+    }
+    public virtual void Hook() { }
+    public Task<int> Read() => _current;
+}
+`))
+        Assert.Contains("CtorVirtualHelperBeforeInitImpl.Read", virtualHelperDiag.Message!!)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_PreservesIncomingStateAcrossFinallyBlocksForExposureChecks() {
+        let libraryTree = CSharpSyntaxTree.ParseText(`
+#nullable disable
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface ITaskInt { Task<int> Read(); }
+}
+`, path: "Library.cs")
+        let library = CSharpCompilation.Create(
+            "Library",
+            []SyntaxTree{libraryTree},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        using let image = MemoryStream()
+        let emit = library.Emit(image)
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
+        let libraryRef = MetadataReference.CreateFromImage(image.ToArray())
+        let TranslateIsolated = (consumerSource string) -> {
+            let consumer = CSharpProjectLoader.LoadInMemory(
+                [](string, Source string){("Consumer.cs", consumerSource)},
+                CSharpProjectLoader.RuntimeReferences().Append(libraryRef).ToArray(),
+                assemblyName: "Consumer",
+                outputKind: OutputKind.DynamicallyLinkedLibrary
+            )
+            Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
+            let document = Assert.Single(consumer.Documents)
+            let compilations = []CSharpCompilation{library, consumer.Compilation}
+            let context = TranslationContext(
+                consumer.Compilation,
+                document.SemanticModel,
+                document.FilePath,
+                compilations,
+                compilations
+            )
+            CSharpToGSharpTranslator().TranslateDocument(document, context)
+            return context
+                .Diagnostics
+                .Where(
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+        }
+
+        // Dominating assignment inside finally (and nested finally) protects subsequent reads in successor blocks.
+        Assert.Empty(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorFinallyAssignedThenCondReadClean : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorFinallyAssignedThenCondReadClean(bool flag)
+    {
+        try { }
+        finally
+        {
+            _current = Task.FromResult(1);
+            if (flag) _ = _current;
+        }
+    }
+    public Task<int> Read() => _current;
+}
+`))
+        Assert.Empty(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorNestedFinallyAssignedThenReadClean : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorNestedFinallyAssignedThenReadClean(bool flag)
+    {
+        try { }
+        finally
+        {
+            try { _current = Task.FromResult(1); }
+            finally { if (flag) _ = Read(); }
+        }
+    }
+    public Task<int> Read() => _current;
+}
+`))
+
+        // Genuinely uninitialized branch or pre-init read inside finally must reject.
+        let condInitReadDiag = Assert.Single(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorFinallyConditionalInitThenReadImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorFinallyConditionalInitThenReadImpl(bool flag)
+    {
+        try { }
+        finally
+        {
+            if (flag) _current = Task.FromResult(1);
+            _ = Read();
+            _current = Task.FromResult(2);
+        }
+    }
+    public Task<int> Read() => _current;
+}
+`))
+        Assert.Contains("CtorFinallyConditionalInitThenReadImpl.Read", condInitReadDiag.Message!!)
+
+        let preInitFinallyDiag = Assert.Single(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorFinallyReadBeforeInitImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorFinallyReadBeforeInitImpl()
+    {
+        try { }
+        finally
+        {
+            _ = Read();
+            _current = Task.FromResult(1);
+        }
+    }
+    public Task<int> Read() => _current;
+}
+`))
+        Assert.Contains("CtorFinallyReadBeforeInitImpl.Read", preInitFinallyDiag.Message!!)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_DistinguishesTrustedFrameworkViewsFromCustomAsSpanAndAsMemory() {
+        let libraryTree = CSharpSyntaxTree.ParseText(`
+#nullable disable
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface ITaskInt { Task<int> Read(); }
+}
+`, path: "Library.cs")
+        let library = CSharpCompilation.Create(
+            "Library",
+            []SyntaxTree{libraryTree},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        using let image = MemoryStream()
+        let emit = library.Emit(image)
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
+        let libraryRef = MetadataReference.CreateFromImage(image.ToArray())
+        let TranslateIsolated = (consumerSource string) -> {
+            let consumer = CSharpProjectLoader.LoadInMemory(
+                [](string, Source string){("Consumer.cs", consumerSource)},
+                CSharpProjectLoader.RuntimeReferences().Append(libraryRef).ToArray(),
+                assemblyName: "Consumer",
+                outputKind: OutputKind.DynamicallyLinkedLibrary
+            )
+            Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
+            let document = Assert.Single(consumer.Documents)
+            let compilations = []CSharpCompilation{library, consumer.Compilation}
+            let context = TranslationContext(
+                consumer.Compilation,
+                document.SemanticModel,
+                document.FilePath,
+                compilations,
+                compilations
+            )
+            CSharpToGSharpTranslator().TranslateDocument(document, context)
+            return context
+                .Diagnostics
+                .Where(
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+        }
+
+        // Custom AsSpan / AsMemory / extension AsSpan returning a default-filled array must reject.
+        let customAsSpanDiag = Assert.Single(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Provider { public Task<int>[] AsSpan() => new Task<int>[1]; }
+public sealed class CustomProviderAsSpanSpreadNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new Provider().AsSpan()];
+        return tasks[0];
+    }
+}
+`))
+        Assert.Contains("CustomProviderAsSpanSpreadNullImpl.Read", customAsSpanDiag.Message!!)
+
+        let customAsMemoryDiag = Assert.Single(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class Provider { public Task<int>[] AsMemory() => new Task<int>[1]; }
+public sealed class CustomProviderAsMemorySpreadNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new Provider().AsMemory()];
+        return tasks[0];
+    }
+}
+`))
+        Assert.Contains("CustomProviderAsMemorySpreadNullImpl.Read", customAsMemoryDiag.Message!!)
+
+        let customExtAsSpanDiag = Assert.Single(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+static class CustomViewExt { public static Task<int>[] AsSpan(this Task<int>[] source) => new Task<int>[1]; }
+public sealed class CustomExtensionAsSpanSpreadNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var nonNull = new Task<int>[] { Task.FromResult(1) };
+        Task<int>[] tasks = [.. CustomViewExt.AsSpan(nonNull)];
+        return tasks[0];
+    }
+}
+`))
+        Assert.Contains("CustomExtensionAsSpanSpreadNullImpl.Read", customExtAsSpanDiag.Message!!)
+
+        let frameworkDefaultSpanDiag = Assert.Single(TranslateIsolated(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class FrameworkAsSpanDefaultArraySpreadNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. MemoryExtensions.AsSpan(new Task<int>[1])];
+        return tasks[0];
+    }
+}
+`))
+        Assert.Contains("FrameworkAsSpanDefaultArraySpreadNullImpl.Read", frameworkDefaultSpanDiag.Message!!)
+
+        // Real framework view over non-null array and custom non-null factory stay clean.
+        Assert.Empty(TranslateIsolated(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class FrameworkAsSpanNonNullArraySpreadClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. MemoryExtensions.AsSpan(new Task<int>[] { Task.FromResult(1) })];
+        return tasks[0];
+    }
+}
+`))
+        Assert.Empty(TranslateIsolated(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class NonNullProvider { public Task<int>[] AsSpan() => new Task<int>[] { Task.FromResult(1) }; }
+public sealed class CustomProviderAsSpanNonNullFactorySpreadClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new NonNullProvider().AsSpan()];
+        return tasks[0];
+    }
+}
+`))
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_ProvesSequenceContentsFromConstructorsInitializersAndSources() {
+        // Constructor sequence contents and initializer additions both fill the spread source.
+        AssertEnvelopeRejected("CtorContentDefaultSlotImpl", `
+#nullable disable
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorContentDefaultSlotImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new List<Task<int>>(new Task<int>[1]) { Task.FromResult(1) }];
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class EmptyCtorInitializerClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new List<Task<int>> { Task.FromResult(1) }];
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class CapacityCtorInitializerClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new List<Task<int>>(4) { Task.FromResult(1) }];
+        return tasks[0];
+    }
+}
+`)
+        // A non-array sequence from source code is proven by its returned contents only.
+        AssertEnvelopeRejected("CustomSpanProviderDefaultImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+class SpanProvider { public Span<Task<int>> AsSpan() => new Task<int>[1]; }
+public sealed class CustomSpanProviderDefaultImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new SpanProvider().AsSpan()];
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+class SpanProvider { public Span<Task<int>> AsSpan() => new Task<int>[] { Task.FromResult(1) }; }
+public sealed class CustomSpanProviderNonNullClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new SpanProvider().AsSpan()];
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("ParameterArrayElementImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ParameterArrayElementImpl : ITaskInt
+{
+    static Task<int> First(Task<int>[] xs) => xs[0];
+    public Task<int> Read() => First(new Task<int>[1]);
+}
+`)
+        AssertEnvelopeRejected("UnknownLocalListSpreadImpl", `
+#nullable disable
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class UnknownLocalListSpreadImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var list = new List<Task<int>>();
+        list.Add(null);
+        Task<int>[] tasks = [.. list];
+        return tasks[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_BindsReturnedFormalAliasesToActualArguments() {
+        AssertEnvelopeRejected("ReturnedFormalClearedImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ReturnedFormalClearedImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    static Task<int>[] Pass(Task<int>[] xs) => xs;
+    public Task<int> Read()
+    {
+        System.Array.Clear(Pass(_items), 0, 1);
+        return _items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("NestedReturnedFormalClearedImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedReturnedFormalClearedImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    static Task<int>[] Pass(Task<int>[] xs) => xs;
+    static Task<int>[] Outer(Task<int>[] xs) => Pass(xs);
+    public Task<int> Read()
+    {
+        System.Array.Clear(Outer(_items), 0, 1);
+        return _items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("ReturnedFormalElementWriteImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ReturnedFormalElementWriteImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    static Task<int>[] Pass(Task<int>[] xs) => xs;
+    public Task<int> Read()
+    {
+        Pass(_items)[0] = null;
+        return _items[0];
+    }
+}
+`)
+        // Each call binds its own actuals: clearing `Pass(other)` leaves `Pass(_items)` intact.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class SeparateCallActualsClean : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    static Task<int>[] Pass(Task<int>[] xs) => xs;
+    public Task<int> Read()
+    {
+        var other = new Task<int>[1];
+        var kept = Pass(_items);
+        System.Array.Clear(Pass(other), 0, 1);
+        _ = kept.Length;
+        return _items[0];
+    }
+}
+`)
+        // Positions stay distinct, and a fresh result does not alias its argument.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class OtherPositionClearedClean : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    static Task<int>[] Second(Task<int>[] first, Task<int>[] second) => second;
+    public Task<int> Read()
+    {
+        var other = new Task<int>[1];
+        System.Array.Clear(Second(_items, other), 0, 1);
+        return _items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class FreshFactoryClearedClean : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    static Task<int>[] Copy(Task<int>[] xs) => new Task<int>[2];
+    public Task<int> Read()
+    {
+        System.Array.Clear(Copy(_items), 0, 1);
+        return _items[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_KeepsInvalidatingCallsAfterNonInvalidatingAliasCalls() {
+        // A non-invalidating call must not hide a later invalidating call on the same alias.
+        AssertEnvelopeRejected("ErasedInitializeThenClearImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ErasedInitializeThenClearImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        System.Array erased = tasks;
+        erased.Initialize();
+        System.Array.Clear(erased, 0, 1);
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ErasedInitializeOnlyClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        System.Array erased = tasks;
+        erased.Initialize();
+        return tasks[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_BindsCallbackEffectsPerCall() {
+        // Callback bindings belong to each call: either order of a clearing callback rejects.
+        AssertEnvelopeRejected("NoOpThenClearingCallbackImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class NoOpThenClearingCallbackImpl : ITaskInt
+{
+    static void Touch(Task<int>[] xs, Action<Task<int>[]> f) => f(xs);
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        Touch(tasks, xs => { });
+        Touch(tasks, xs => Array.Clear(xs, 0, 1));
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("ClearingThenNoOpCallbackImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ClearingThenNoOpCallbackImpl : ITaskInt
+{
+    static void Touch(Task<int>[] xs, Action<Task<int>[]> f) => f(xs);
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        Touch(tasks, xs => Array.Clear(xs, 0, 1));
+        Touch(tasks, xs => { });
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class NoOpCallbacksClean : ITaskInt
+{
+    static void Touch(Task<int>[] xs, Action<Task<int>[]> f) => f(xs);
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        Touch(tasks, xs => { });
+        Touch(tasks, xs => { });
+        return tasks[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_ModelsOwnAccessorAndBaseConstructorEffectsBeforeInit() {
+        // Read-write and deconstruction writes run the own setter, which reads the member.
+        AssertEnvelopeRejected("CtorCompoundSetterReadsMemberImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorCompoundSetterReadsMemberImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    int _count;
+    int Count { get => _count; set { _ = Read(); _count = value; } }
+    public CtorCompoundSetterReadsMemberImpl()
+    {
+        Count += 1;
+        _current = Task.FromResult(1);
+    }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("CtorDeconstructSetterReadsMemberImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorDeconstructSetterReadsMemberImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    int _count;
+    int Count { get => _count; set { _ = Read(); _count = value; } }
+    public CtorDeconstructSetterReadsMemberImpl()
+    {
+        (Count, _count) = (1, 2);
+        _current = Task.FromResult(1);
+    }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorGetterOnlyAndDeconstructOtherClean : ITaskInt
+{
+    readonly Task<int> _current;
+    int _count;
+    int Other { get; }
+    public CtorGetterOnlyAndDeconstructOtherClean()
+    {
+        Other = 5;
+        (_count, _) = (Other, 0);
+        _current = Task.FromResult(_count);
+    }
+    public Task<int> Read() => _current;
+}
+`)
+        // An implicit base constructor over `object` has no effect; a source base hook does.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class PlainBase { }
+public sealed class CtorPlainSourceBaseClean : PlainBase, ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorPlainSourceBaseClean() { _current = Task.FromResult(1); }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("CtorHookingSourceBaseImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public abstract class HookingBase
+{
+    protected HookingBase() { Hook(); }
+    protected abstract void Hook();
+}
+public sealed class CtorHookingSourceBaseImpl : HookingBase, ITaskInt
+{
+    readonly Task<int> _current;
+    public CtorHookingSourceBaseImpl() { _current = Task.FromResult(1); }
+    protected override void Hook() { _ = Read(); }
+    public Task<int> Read() => _current;
+}
+`)
+    }
+
+    @Fact
     async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
         let compiler = LiteralConstructionRuntimeParity.FindCompiler()
         let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))
@@ -6141,6 +6967,55 @@ class CtorReadBeforeInitDriverValue : I
     }
     public Task<int> Read() => _current; // [+-+-+-]
 }
+class CustomSpanProvider { public Task<int>[] AsSpan() => new Task<int>[1]; }
+class CustomAsSpanSpreadDriverValue : I
+{
+    public Task<int> Read() // [+-++--]
+    {
+        Task<int>[] tasks = [.. new CustomSpanProvider().AsSpan()];
+        return tasks[0];
+    }
+}
+class CtorContentDefaultSlotDriverValue : I
+{
+    public Task<int> Read() // [+-++-+]
+    {
+        Task<int>[] tasks = [.. new System.Collections.Generic.List<Task<int>>(new Task<int>[1]) { Task.FromResult(1) }];
+        return tasks[0];
+    }
+}
+class ReturnedFormalClearedDriverValue : I
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    static Task<int>[] Pass(Task<int>[] xs) => xs;
+    public Task<int> Read() // [+-+++-]
+    {
+        Array.Clear(Pass(_items), 0, 1);
+        return _items[0];
+    }
+}
+class ErasedInitializeThenClearDriverValue : I
+{
+    public Task<int> Read() // [+-++++]
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        Array erased = tasks;
+        erased.Initialize();
+        Array.Clear(erased, 0, 1);
+        return tasks[0];
+    }
+}
+class NoOpThenClearingCallbackDriverValue : I
+{
+    static void Touch(Task<int>[] xs, Action<Task<int>[]> f) => f(xs);
+    public Task<int> Read() // [++----]
+    {
+        var tasks = new Task<int>[] { Task.FromResult(1) };
+        Touch(tasks, xs => { });
+        Touch(tasks, xs => Array.Clear(xs, 0, 1));
+        return tasks[0];
+    }
+}
 class P
 {
     static void Main()
@@ -6196,7 +7071,12 @@ class P
                     "DefaultArraySpreadDriverValue.Read",
                     "HelperReturnedArrayClearedDriverValue.Read",
                     "TupleDeconstructArrayAliasClearDriverValue.Read",
-                    "CtorReadBeforeInitDriverValue.Read"
+                    "CtorReadBeforeInitDriverValue.Read",
+                    "CustomAsSpanSpreadDriverValue.Read",
+                    "CtorContentDefaultSlotDriverValue.Read",
+                    "ReturnedFormalClearedDriverValue.Read",
+                    "ErasedInitializeThenClearDriverValue.Read",
+                    "NoOpThenClearingCallbackDriverValue.Read"
                 }, "NullableEnabled.cs", `
 #nullable enable
 using System.Threading.Tasks;
@@ -6555,6 +7435,95 @@ class CtorReadAfterInitDriverClean : I
     }
     public Task<int> Read() => _current;
 }
+class CtorNoOpHelperBeforeInitDriverClean : I
+{
+    readonly Task<int> _current;
+    public CtorNoOpHelperBeforeInitDriverClean()
+    {
+        NoOp();
+        _current = Task.FromResult(49);
+    }
+    void NoOp() { }
+    public Task<int> Read() => _current;
+}
+class CtorFinallyAssignedThenCondReadDriverClean : I
+{
+    readonly Task<int> _current;
+    public CtorFinallyAssignedThenCondReadDriverClean(bool flag)
+    {
+        try { }
+        finally
+        {
+            _current = Task.FromResult(50);
+            if (flag) _ = _current;
+        }
+    }
+    public Task<int> Read() => _current;
+}
+class FrameworkAsSpanNonNullSpreadDriverClean : I
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. MemoryExtensions.AsSpan(new Task<int>[] { Task.FromResult(51) })];
+        return tasks[0];
+    }
+}
+class CustomNonNullSpanProvider { public Task<int>[] AsSpan() => new Task<int>[] { Task.FromResult(52) }; }
+class CustomAsSpanNonNullFactoryDriverClean : I
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new CustomNonNullSpanProvider().AsSpan()];
+        return tasks[0];
+    }
+}
+class EmptyCtorInitializerSpreadDriverClean : I
+{
+    public Task<int> Read()
+    {
+        Task<int>[] tasks = [.. new System.Collections.Generic.List<Task<int>> { Task.FromResult(53) }];
+        return tasks[0];
+    }
+}
+class OtherPositionClearedDriverClean : I
+{
+    readonly Task<int>[] _items = { Task.FromResult(54) };
+    static Task<int>[] Second(Task<int>[] first, Task<int>[] second) => second;
+    public Task<int> Read()
+    {
+        var other = new Task<int>[1];
+        Array.Clear(Second(_items, other), 0, 1);
+        return _items[0];
+    }
+}
+class ErasedInitializeOnlyDriverClean : I
+{
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(55) };
+        Array erased = tasks;
+        erased.Initialize();
+        return tasks[0];
+    }
+}
+class NoOpCallbacksDriverClean : I
+{
+    static void Touch(Task<int>[] xs, Action<Task<int>[]> f) => f(xs);
+    public Task<int> Read()
+    {
+        var tasks = new Task<int>[] { Task.FromResult(56) };
+        Touch(tasks, xs => { });
+        Touch(tasks, xs => { });
+        return tasks[0];
+    }
+}
+class PlainSourceBase { }
+class CtorPlainSourceBaseDriverClean : PlainSourceBase, I
+{
+    readonly Task<int> _current;
+    public CtorPlainSourceBaseDriverClean() { _current = Task.FromResult(57); }
+    public Task<int> Read() => _current;
+}
 class P
 {
     static void Main()
@@ -6625,6 +7594,15 @@ class P
         Console.WriteLine(new FreshArrayFactoryClearedDriverClean().Read().Result);
         Console.WriteLine(new TupleDeconstructOtherSlotClearedDriverClean().Read().Result);
         Console.WriteLine(new CtorReadAfterInitDriverClean().Read().Result);
+        Console.WriteLine(new CtorNoOpHelperBeforeInitDriverClean().Read().Result);
+        Console.WriteLine(new CtorFinallyAssignedThenCondReadDriverClean(true).Read().Result);
+        Console.WriteLine(new FrameworkAsSpanNonNullSpreadDriverClean().Read().Result);
+        Console.WriteLine(new CustomAsSpanNonNullFactoryDriverClean().Read().Result);
+        Console.WriteLine(new EmptyCtorInitializerSpreadDriverClean().Read().Result);
+        Console.WriteLine(new OtherPositionClearedDriverClean().Read().Result);
+        Console.WriteLine(new ErasedInitializeOnlyDriverClean().Read().Result);
+        Console.WriteLine(new NoOpCallbacksDriverClean().Read().Result);
+        Console.WriteLine(new CtorPlainSourceBaseDriverClean().Read().Result);
     }
 }
 `)
@@ -6679,7 +7657,16 @@ class P
                             "45",
                             "46",
                             "47",
-                            "48"
+                            "48",
+                            "49",
+                            "50",
+                            "51",
+                            "52",
+                            "53",
+                            "54",
+                            "55",
+                            "56",
+                            "57"
                         }
                     ) +
                         Environment.NewLine
@@ -7353,6 +8340,66 @@ public static class P
     }
 
     shared {
+        // Translates one consumer against an emitted `ITaskInt` producer and returns #5964 diagnostics.
+        private func TranslateIsolatedEnvelope(consumerSource string) List[TranslationDiagnostic] {
+            let libraryTree = CSharpSyntaxTree.ParseText(`
+#nullable disable
+using System.Threading.Tasks;
+namespace Library
+{
+    public interface ITaskInt { Task<int> Read(); }
+}
+`, path: "Library.cs")
+            let library = CSharpCompilation.Create(
+                "Library",
+                []SyntaxTree{libraryTree},
+                CSharpProjectLoader.RuntimeReferences(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Disable
+                )
+            )
+            using let image = MemoryStream()
+            let emit = library.Emit(image)
+            Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
+            let consumer = CSharpProjectLoader.LoadInMemory(
+                [](string, Source string){("Consumer.cs", consumerSource)},
+                CSharpProjectLoader
+                    .RuntimeReferences()
+                    .Append(MetadataReference.CreateFromImage(image.ToArray()))
+                    .ToArray(),
+                assemblyName: "Consumer",
+                outputKind: OutputKind.DynamicallyLinkedLibrary
+            )
+            Assert.True(consumer.BoundWithoutErrors, string.Join(Environment.NewLine, consumer.ErrorDiagnostics))
+            let document = Assert.Single(consumer.Documents)
+            let compilations = []CSharpCompilation{library, consumer.Compilation}
+            let context = TranslationContext(
+                consumer.Compilation,
+                document.SemanticModel,
+                document.FilePath,
+                compilations,
+                compilations
+            )
+            CSharpToGSharpTranslator().TranslateDocument(document, context)
+            return context
+                .Diagnostics
+                .Where(
+                (
+                    d TranslationDiagnostic
+                ) -> d.DiagnosticId == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
+            )
+                .ToList()
+        }
+
+        private func AssertEnvelopeRejected(member string, consumerSource string) {
+            let diagnostic = Assert.Single(TranslateIsolatedEnvelope(consumerSource))
+            Assert.Contains(member + ".Read", diagnostic.Message!!)
+        }
+
+        private func AssertEnvelopeClean(consumerSource string) {
+            Assert.Empty(TranslateIsolatedEnvelope(consumerSource))
+        }
+
         private func AssertMetadataBoundary(knownSource bool, inheritedContract bool = false) {
             let librarySource = if inheritedContract {
                 `
