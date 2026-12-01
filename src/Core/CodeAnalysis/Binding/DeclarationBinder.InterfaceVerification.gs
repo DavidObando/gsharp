@@ -3730,10 +3730,31 @@ internal partial class DeclarationBinder {
                     ConstraintTypeListsEquivalent(da.TypeArguments, db.TypeArguments)
             }
             if a is ArrayTypeSymbol aa && b is ArrayTypeSymbol ab {
-                return ConstraintTypesEquivalent(aa.ElementType, ab.ElementType)
+                return aa.Length == ab.Length && ConstraintTypesEquivalent(aa.ElementType, ab.ElementType)
+            }
+            if a is RectangularArrayTypeSymbol ra && b is RectangularArrayTypeSymbol rb {
+                return ra.Rank == rb.Rank && ConstraintTypesEquivalent(ra.ElementType, rb.ElementType)
             }
             if a is SliceTypeSymbol sla && b is SliceTypeSymbol slb {
                 return ConstraintTypesEquivalent(sla.ElementType, slb.ElementType)
+            }
+            if a is ChannelTypeSymbol ca && b is ChannelTypeSymbol cb {
+                return ca.Direction == cb.Direction && ConstraintTypesEquivalent(ca.ElementType, cb.ElementType)
+            }
+            if a is MapTypeSymbol ma && b is MapTypeSymbol mb {
+                return ConstraintTypesEquivalent(ma.KeyType, mb.KeyType) &&
+                    ConstraintTypesEquivalent(ma.ValueType, mb.ValueType)
+            }
+            if a is SequenceTypeSymbol sqa && b is SequenceTypeSymbol sqb {
+                return ConstraintTypesEquivalent(sqa.ElementType, sqb.ElementType)
+            }
+            if a is AsyncSequenceTypeSymbol asqa && b is AsyncSequenceTypeSymbol asqb {
+                return ConstraintTypesEquivalent(asqa.ElementType, asqb.ElementType)
+            }
+            if a is FunctionTypeSymbol fa && b is FunctionTypeSymbol fb {
+                return fa.IsVariadic.SequenceEqual(fb.IsVariadic) &&
+                    ConstraintTypesEquivalent(fa.ReturnType, fb.ReturnType) &&
+                    ConstraintTypeListsEquivalent(fa.ParameterTypes, fb.ParameterTypes)
             }
             if a is PointerTypeSymbol pa && b is PointerTypeSymbol pb {
                 return ConstraintTypesEquivalent(pa.PointeeType, pb.PointeeType)
@@ -3788,103 +3809,275 @@ internal partial class DeclarationBinder {
             return false
         }
 
-        private func SlotBoundsSatisfyBound(slotBounds ImmutableArray[TypeSymbol], requiredBound TypeSymbol) bool {
-            let required = UnwrapNullableConstraintType(requiredBound)
-            for slotBound in slotBounds {
-                let candidate = UnwrapNullableConstraintType(slotBound)
-                if ConstraintTypesEquivalent(candidate, required) {
-                    return true
+        private func IsReferenceTypeForConstraintVariance(type TypeSymbol) bool {
+            let unwrapped = UnwrapNullableConstraintType(type)
+            if unwrapped is StructSymbol s {
+                return s.IsClass
+            }
+            if unwrapped is InterfaceSymbol ||
+                unwrapped is DelegateTypeSymbol ||
+                unwrapped is SliceTypeSymbol ||
+                unwrapped is RectangularArrayTypeSymbol ||
+                unwrapped is ChannelTypeSymbol ||
+                unwrapped is MapTypeSymbol ||
+                unwrapped is FunctionTypeSymbol {
+                return true
+            }
+            if unwrapped is ArrayTypeSymbol ||
+                unwrapped is TupleTypeSymbol ||
+                unwrapped is PointerTypeSymbol ||
+                unwrapped is ByRefTypeSymbol ||
+                unwrapped is EnumSymbol {
+                return false
+            }
+            if unwrapped is TypeParameterSymbol tp {
+                return tp.HasReferenceTypeConstraint || tp.DependentBoundProvesReferenceType
+            }
+            if unwrapped.ClrType is {} clr {
+                if clr.IsGenericParameter {
+                    return (clr.GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0
                 }
-                if candidate is TypeParameterSymbol candTp &&
-                    candTp.ConstraintReferenceType is {} innerBound &&
-                    !object.ReferenceEquals(innerBound, candidate) &&
-                    SlotBoundsSatisfyBound(ImmutableArray.Create(innerBound), required) {
-                    return true
+                return !clr.IsValueType && !clr.IsByRef && !clr.IsPointer
+            }
+            return false
+        }
+
+        private func TryGetClrGenericConstraintShape(
+            type TypeSymbol,
+            @NotNullWhen(true) out openDefinition Type?,
+            out typeArguments ImmutableArray[TypeSymbol]
+        ) bool {
+            if type is ImportedTypeSymbol imported &&
+                imported.OpenDefinition != nil &&
+                !imported.TypeArguments.IsDefaultOrEmpty {
+                openDefinition = imported.OpenDefinition
+                typeArguments = imported.TypeArguments
+                return true
+            }
+            if type.ClrType is {IsConstructedGenericType: true} clr {
+                openDefinition = clr.GetGenericTypeDefinition()
+                let clrArgs = clr.GetGenericArguments()
+                let builder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+                for arg in clrArgs {
+                    builder.Add(TypeSymbol.FromClrTypeWithoutNullability(arg, NullabilityFreeReason.TypeStructure))
                 }
-                if candidate is StructSymbol candStruct {
-                    for ancestor in candStruct.GetHierarchy() {
-                        if ConstraintTypesEquivalent(ancestor, required) {
-                            return true
-                        }
-                        if required is InterfaceSymbol reqIface {
-                            for implIface in ancestor.Interfaces {
-                                for baseIface in implIface.SelfAndAllBaseInterfaces() {
-                                    if ConstraintTypesEquivalent(baseIface, reqIface) {
-                                        return true
-                                    }
-                                }
-                            }
-                        } else if required.ClrType is {IsInterface: true} {
-                            for (symbolicIface, concreteIface) in EnumerateClrInterfaceClosure(ancestor) {
-                                let implSym = symbolicIface ??
-                                    (
-                                    if concreteIface == nil {
-                                        default(TypeSymbol?)
-                                    } else {
-                                        TypeSymbol.FromClrTypeWithoutNullability(
-                                            concreteIface,
-                                            NullabilityFreeReason.TypeStructure
-                                        )
-                                    }
-                                )
-                                if implSym != nil &&
-                                    (
-                                    ConstraintTypesEquivalent(implSym, required) ||
-                                        ClrTypeImplementsInterface(implSym, required)
-                                ) {
-                                    return true
-                                }
-                            }
-                        }
+                typeArguments = builder.MoveToImmutable()
+                return true
+            }
+            openDefinition = nil
+            typeArguments = default(ImmutableArray[TypeSymbol])
+            return false
+        }
+
+        private func ConstraintTypeArgCovariantSatisfies(sourceArg TypeSymbol, targetArg TypeSymbol) bool {
+            if ConstraintTypesEquivalent(sourceArg, targetArg) {
+                return true
+            }
+            if !IsReferenceTypeForConstraintVariance(sourceArg) || !IsReferenceTypeForConstraintVariance(targetArg) {
+                return false
+            }
+            let targetUnwrapped = UnwrapNullableConstraintType(targetArg)
+            if targetUnwrapped.ClrType?.FullName == "System.Object" {
+                return true
+            }
+            return ConstraintBoundSatisfies(sourceArg, targetArg)
+        }
+
+        private func ClrVariantGenericConstraintSatisfies(
+            sourceArgs ImmutableArray[TypeSymbol],
+            targetArgs ImmutableArray[TypeSymbol],
+            openDefinition Type
+        ) bool {
+            let defParams = openDefinition.GetGenericArguments()
+            if sourceArgs.Length != targetArgs.Length || sourceArgs.Length != defParams.Length {
+                return false
+            }
+            for var i = 0; i < defParams.Length; i++ {
+                let variance = defParams[i].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                if variance == GenericParameterAttributes.Covariant {
+                    if !ConstraintTypeArgCovariantSatisfies(sourceArgs[i], targetArgs[i]) {
+                        return false
                     }
-                    if TypeMemberModel.GetNearestImportedBase(candStruct) is {} importedBase {
-                        if required.ClrType is {IsInterface: true} &&
-                            ClrTypeImplementsInterface(importedBase, required) {
-                            return true
-                        }
-                        if importedBase.ClrType is {} importedClr && required.ClrType is {IsClass: true} {
-                            var walk Type? = importedClr
-                            while walk != nil {
-                                if ConstraintTypesEquivalent(
-                                    MemberLookup.GetClrAncestorTypeSymbol(importedBase, walk),
-                                    required
-                                ) {
-                                    return true
-                                }
-                                walk = walk.BaseType
-                            }
-                        }
+                } else if variance == GenericParameterAttributes.Contravariant {
+                    if !ConstraintTypeArgCovariantSatisfies(targetArgs[i], sourceArgs[i]) {
+                        return false
                     }
+                } else if !ConstraintTypesEquivalent(sourceArgs[i], targetArgs[i]) {
+                    return false
                 }
-                if required.ClrType is {IsInterface: true} && ClrTypeImplementsInterface(candidate, required) {
-                    return true
+            }
+            return true
+        }
+
+        private func UserVariantGenericConstraintSatisfies(
+            sourceArgs ImmutableArray[TypeSymbol],
+            targetArgs ImmutableArray[TypeSymbol],
+            typeParameters ImmutableArray[TypeParameterSymbol]
+        ) bool {
+            let count = if typeParameters.IsDefault {
+                0
+            } else {
+                typeParameters.Length
+            }
+            let sourceCount = if sourceArgs.IsDefault {
+                0
+            } else {
+                sourceArgs.Length
+            }
+            let targetCount = if targetArgs.IsDefault {
+                0
+            } else {
+                targetArgs.Length
+            }
+            if sourceCount != targetCount || sourceCount != count {
+                return false
+            }
+            for var i = 0; i < count; i++ {
+                let variance = typeParameters[i].Variance
+                if variance == TypeParameterVariance.Out {
+                    if !ConstraintTypeArgCovariantSatisfies(sourceArgs[i], targetArgs[i]) {
+                        return false
+                    }
+                } else if variance == TypeParameterVariance.In {
+                    if !ConstraintTypeArgCovariantSatisfies(targetArgs[i], sourceArgs[i]) {
+                        return false
+                    }
+                } else if !ConstraintTypesEquivalent(sourceArgs[i], targetArgs[i]) {
+                    return false
                 }
-                if candidate is InterfaceSymbol candIface {
+            }
+            return true
+        }
+
+        private func ConstraintBoundSatisfies(candidateRaw TypeSymbol, requiredRaw TypeSymbol) bool {
+            let candidate = UnwrapNullableConstraintType(candidateRaw)
+            let required = UnwrapNullableConstraintType(requiredRaw)
+            if ConstraintTypesEquivalent(candidate, required) {
+                return true
+            }
+            if candidate is TypeParameterSymbol candTp &&
+                candTp.ConstraintReferenceType is {} innerBound &&
+                !object.ReferenceEquals(innerBound, candidate) && ConstraintBoundSatisfies(innerBound, required) {
+                return true
+            }
+            if candidate is DelegateTypeSymbol candDel &&
+                required is DelegateTypeSymbol reqDel &&
+                object.ReferenceEquals(candDel.Definition ?? candDel, reqDel.Definition ?? reqDel) &&
+                UserVariantGenericConstraintSatisfies(
+                candDel.TypeArguments,
+                reqDel.TypeArguments,
+                (reqDel.Definition ?? reqDel).TypeParameters
+            ) {
+                return true
+            }
+            if candidate is StructSymbol candStruct {
+                for ancestor in candStruct.GetHierarchy() {
+                    if ConstraintTypesEquivalent(ancestor, required) {
+                        return true
+                    }
                     if required is InterfaceSymbol reqIface {
-                        for baseIface in candIface.SelfAndAllBaseInterfaces() {
-                            if ConstraintTypesEquivalent(baseIface, reqIface) {
-                                return true
+                        for implIface in ancestor.Interfaces {
+                            for baseIface in implIface.SelfAndAllBaseInterfaces() {
+                                if ConstraintBoundSatisfies(baseIface, reqIface) {
+                                    return true
+                                }
                             }
                         }
                     } else if required.ClrType is {IsInterface: true} {
-                        for baseIface in candIface.SelfAndAllBaseInterfaces() {
-                            for clrBase in baseIface.BaseClrInterfaces {
-                                if ConstraintTypesEquivalent(clrBase, required) ||
-                                    ClrTypeImplementsInterface(clrBase, required) {
-                                    return true
+                        for (symbolicIface, concreteIface) in EnumerateClrInterfaceClosure(ancestor) {
+                            let implSym = symbolicIface ??
+                                (
+                                if concreteIface == nil {
+                                    default(TypeSymbol?)
+                                } else {
+                                    TypeSymbol.FromClrTypeWithoutNullability(
+                                        concreteIface,
+                                        NullabilityFreeReason.TypeStructure
+                                    )
                                 }
+                            )
+                            if implSym != nil && ConstraintBoundSatisfies(implSym, required) {
+                                return true
                             }
                         }
                     }
                 }
-                if candidate.ClrType is {} candClr && required.ClrType is {IsClass: true} {
-                    var walk = candClr.BaseType
-                    while walk != nil {
-                        if ConstraintTypesEquivalent(MemberLookup.GetClrAncestorTypeSymbol(candidate, walk), required) {
+                if TypeMemberModel.GetNearestImportedBase(candStruct) is {} importedBase {
+                    if ConstraintBoundSatisfies(importedBase, required) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if candidate is InterfaceSymbol candIface {
+                if required is InterfaceSymbol reqIface {
+                    let reqDef = reqIface.Definition ?? reqIface
+                    for baseIface in candIface.SelfAndAllBaseInterfaces() {
+                        if object.ReferenceEquals(baseIface.Definition ?? baseIface, reqDef) &&
+                            ConstraintTypeListsEquivalent(
+                            baseIface.EnclosingTypeArguments,
+                            reqIface.EnclosingTypeArguments
+                        ) &&
+                            UserVariantGenericConstraintSatisfies(
+                            baseIface.TypeArguments,
+                            reqIface.TypeArguments,
+                            reqDef.TypeParameters
+                        ) {
                             return true
                         }
-                        walk = walk.BaseType
                     }
+                } else if required.ClrType is {IsInterface: true} {
+                    for baseIface in candIface.SelfAndAllBaseInterfaces() {
+                        for clrBase in baseIface.BaseClrInterfaces {
+                            if ConstraintBoundSatisfies(clrBase, required) {
+                                return true
+                            }
+                        }
+                    }
+                }
+                return false
+            }
+            if TryGetClrGenericConstraintShape(required, out var reqOpenDef, out var reqArgs) &&
+                (
+                reqOpenDef.IsInterface ||
+                    reqOpenDef.BaseType?.FullName is "System.MulticastDelegate" or
+                    "System.Delegate"
+            ) {
+                if TryGetClrGenericConstraintShape(candidate, out var candOpenDef, out var candArgs) &&
+                    ClrTypeUtilities.AreSame(candOpenDef, reqOpenDef) &&
+                    ClrVariantGenericConstraintSatisfies(candArgs, reqArgs, reqOpenDef) {
+                    return true
+                }
+                if reqOpenDef.IsInterface && candidate.ClrType is {} candClrForVariance {
+                    for rel in ClrTypeUtilities.SafeGetInterfaces(candClrForVariance) {
+                        let projectedRel = MemberLookup.GetClrAncestorTypeSymbol(candidate, rel)
+                        if TryGetClrGenericConstraintShape(projectedRel, out var relOpenDef, out var relArgs) &&
+                            ClrTypeUtilities.AreSame(relOpenDef, reqOpenDef) &&
+                            ClrVariantGenericConstraintSatisfies(relArgs, reqArgs, reqOpenDef) {
+                            return true
+                        }
+                    }
+                }
+            }
+            if required.ClrType is {IsInterface: true} && ClrTypeImplementsInterface(candidate, required) {
+                return true
+            }
+            if candidate.ClrType is {} candClr && required.ClrType is {IsClass: true} {
+                var walk = candClr.BaseType
+                while walk != nil {
+                    if ConstraintTypesEquivalent(MemberLookup.GetClrAncestorTypeSymbol(candidate, walk), required) {
+                        return true
+                    }
+                    walk = walk.BaseType
+                }
+            }
+            return false
+        }
+
+        private func SlotBoundsSatisfyBound(slotBounds ImmutableArray[TypeSymbol], requiredBound TypeSymbol) bool {
+            for slotBound in slotBounds {
+                if ConstraintBoundSatisfies(slotBound, requiredBound) {
+                    return true
                 }
             }
             return false
@@ -3917,6 +4110,13 @@ internal partial class DeclarationBinder {
                 let slotAttrs = slotParam.GenericParameterAttributes
                 let candBounds = MemberLookup.GetClrGenericParameterConstraintTypeSymbols(candidateOwner, candParam)
                 let slotBounds = MemberLookup.GetClrGenericParameterConstraintTypeSymbols(slotOwner, slotParam)
+                if (slotAttrs & GenericParameterAttributes.AllowByRefLike) != 0 &&
+                    (candAttrs & GenericParameterAttributes.AllowByRefLike) == 0 {
+                    slotParamName = slotParam.Name
+                    candidateParamName = candParam.Name
+                    missingConstraint = "allows ref struct"
+                    return true
+                }
                 if HasClrUnmanagedConstraint(candParam) && !HasClrUnmanagedConstraint(slotParam) {
                     slotParamName = slotParam.Name
                     candidateParamName = candParam.Name
@@ -3993,6 +4193,12 @@ internal partial class DeclarationBinder {
                 let slotParam = slotArgs[i]
                 let slotAttrs = slotParam.GenericParameterAttributes
                 let slotBounds = MemberLookup.GetClrGenericParameterConstraintTypeSymbols(slotOwner, slotParam)
+                if (slotAttrs & GenericParameterAttributes.AllowByRefLike) != 0 {
+                    slotParamName = slotParam.Name
+                    candidateParamName = candTp.Name
+                    missingConstraint = "allows ref struct"
+                    return true
+                }
                 if candTp.HasUnmanagedConstraint && !HasClrUnmanagedConstraint(slotParam) {
                     slotParamName = slotParam.Name
                     candidateParamName = candTp.Name

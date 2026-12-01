@@ -1002,6 +1002,193 @@ Console.WriteLine("${m.PickClass[Dog](first, second).Id},${m.PickIface[Dog](firs
         Assert.Equal("1,10|2,20", output.Trim())
     }
 
+    @Fact
+    func FixedArrayLengthMismatchInGenericConstraint_ReportsGs0580() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6290_arrlen_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "ArrayLenConstraint.gs")
+            let dllPath = Path.Combine(tempDir, "ArrayLenConstraint.dll")
+            File.WriteAllText(srcPath, `package ArrayLenConstraint6290
+
+interface IBound[A] {
+    func Read() int32;
+}
+
+interface I {
+    func Pick[T IBound[[2]int32]](x T) int32;
+}
+
+open class Base : I {
+    func Pick[T IBound[[2]int32]](x T) int32 -> 10
+}
+
+open class Mid : Base {
+    func Pick[U IBound[[3]int32]](x U) int32 -> 11
+}
+
+class Derived : Mid, I {
+}`)
+            let (exitCode, output) = RunCompilerRaw(
+                []string{"/out:" + dllPath, "/target:library", "/targetframework:net10.0", srcPath}
+            )
+            Assert.NotEqual(0, exitCode)
+            Assert.Contains("GS0580", output, StringComparison.Ordinal)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+    }
+
+    @Fact
+    func CrossAssemblyAllowsRefStructGenericMethod_PreservesFlagAndDispatchesSpan() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`using System;
+namespace ExtAllowRef6290 {
+    public interface IAllowRef {
+        int Measure<T>(T value) where T : allows ref struct;
+    }
+
+    public class ExtBase : IAllowRef {
+        public int Measure<T>(T value) where T : allows ref struct => 10;
+    }
+
+    public class ExtMid : ExtBase {
+        public new int Measure<T>(T value) where T : allows ref struct => 20;
+    }
+
+    public class ExtMidNoAllows : ExtBase {
+        public new int Measure<T>(T value) => 30;
+    }
+
+    public static class SpanCaller {
+        public static int InvokeSpan(IAllowRef target) {
+            Span<int> span = stackalloc int[3];
+            return target.Measure(span);
+        }
+    }
+}`, "ExtAllowRef6290")
+        let exeSource = `package AllowRefExe6290
+import System
+import ExtAllowRef6290
+
+class Unrelisted : ExtMid {
+}
+
+class Derived : ExtMid, IAllowRef {
+}
+
+Console.WriteLine("${SpanCaller.InvokeSpan(Unrelisted())},${SpanCaller.InvokeSpan(Derived())}")`
+        let output = CompileVerifyAndRun(exeSource, "AllowRefExe6290", additionalReferences: []string{extDll})
+        Assert.Equal("10,20", output.Trim())
+
+        let reference = Path.Combine(fixture.Directory, "AllowRefLib6290.ref.dll")
+        let libAssembly = fixture.Compile(`package AllowRefLib6290
+import ExtAllowRef6290
+
+public class Derived : ExtMid, IAllowRef {
+}`, "AllowRefLib6290", executable: false, "/r:" + extDll, "/refout:" + reference)
+        IlVerifier.Verify(libAssembly, additionalReferences: []string{extDll})
+        let fullAttrs = ReadBridgeGenericAttributes(libAssembly)
+        let refAttrs = ReadBridgeGenericAttributes(reference)
+        Assert.NotEmpty(fullAttrs)
+        Assert.Equal(fullAttrs, refAttrs)
+        Assert.True((Assert.Single(fullAttrs) & GenericParameterAttributes.AllowByRefLike) != 0)
+
+        // Hiding target dropping `allows ref struct` must be rejected with GS0580.
+        let tempDir = Directory.CreateTempSubdirectory("gs_6290_noallows_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "BadAllowRef.gs")
+            let dllPath = Path.Combine(tempDir, "BadAllowRef.dll")
+            File.WriteAllText(srcPath, `package BadAllowRef6290
+import ExtAllowRef6290
+
+class BadDerived : ExtMidNoAllows, IAllowRef {
+}`)
+            let (exitCode, diagOutput) = RunCompilerRaw(
+                []string{
+                    "/out:" + dllPath,
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/reference:" + extDll,
+                    srcPath
+                }
+            )
+            Assert.NotEqual(0, exitCode)
+            Assert.Contains("GS0580", diagOutput, StringComparison.Ordinal)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+    }
+
+    @Fact
+    func VariantGenericConstraintImplication_CovarianceAndContravarianceRebindWithoutGs0580() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`using System.Collections.Generic;
+namespace ExtVariant6290 {
+    public interface IVariant {
+        T PickCov<T>(T a, T b) where T : IEnumerable<string>;
+        T PickContra<T>(T a, T b) where T : IComparer<object>;
+    }
+
+    public class ExtBase : IVariant {
+        public T PickCov<T>(T a, T b) where T : IEnumerable<string> => a;
+        public T PickContra<T>(T a, T b) where T : IComparer<object> => a;
+    }
+
+    public class ExtMid : ExtBase {
+        public new T PickCov<T>(T a, T b) where T : IEnumerable<object> => b;
+        public new T PickContra<T>(T a, T b) where T : IComparer<string> => b;
+    }
+}`, "ExtVariant6290")
+        let source = `package VariantBound6290
+import System
+import System.Collections.Generic
+import ExtVariant6290
+
+class ObjComparer : IComparer[object] {
+    let tag int32
+    init(tag int32) { this.tag = tag }
+    prop Tag int32 -> tag
+    func Compare(x object?, y object?) int32 -> 0
+}
+
+class DerivedExt : ExtMid, IVariant {
+}
+
+interface ISrcVariant {
+    func PickCov[T IEnumerable[string]](a T, b T) T;
+    func PickContra[T IComparer[object]](a T, b T) T;
+}
+
+open class SrcBase : ISrcVariant {
+    func PickCov[T IEnumerable[string]](a T, b T) T -> a
+    func PickContra[T IComparer[object]](a T, b T) T -> a
+}
+
+open class SrcMid : SrcBase {
+    func PickCov[U IEnumerable[object]](a U, b U) U -> b
+    func PickContra[U IComparer[string]](a U, b U) U -> b
+}
+
+class SrcDerived : SrcMid, ISrcVariant {
+}
+
+let listA = List[string]{"a"}
+let listB = List[string]{"b"}
+let cmpA = ObjComparer(1)
+let cmpB = ObjComparer(2)
+let extMid IVariant = ExtMid()
+let extDer IVariant = DerivedExt()
+let srcMid ISrcVariant = SrcMid()
+let srcDer ISrcVariant = SrcDerived()
+Console.WriteLine("${extMid.PickCov[List[string]](listA, listB)[0]},${extDer.PickCov[List[string]](listA, listB)[0]},${extMid.PickContra[ObjComparer](cmpA, cmpB).Tag},${extDer.PickContra[ObjComparer](cmpA, cmpB).Tag}|${srcMid.PickCov[List[string]](listA, listB)[0]},${srcDer.PickCov[List[string]](listA, listB)[0]},${srcMid.PickContra[ObjComparer](cmpA, cmpB).Tag},${srcDer.PickContra[ObjComparer](cmpA, cmpB).Tag}")`
+        let output = CompileVerifyAndRun(source, "VariantBound6290", additionalReferences: []string{extDll})
+        Assert.Equal("a,b,1,2|a,b,1,2", output.Trim())
+    }
+
     shared {
         private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName
@@ -1117,6 +1304,27 @@ Console.WriteLine("${m.PickClass[Dog](first, second).Id},${m.PickIface[Dog](firs
                     for gpHandle in methodDef.GetGenericParameters() {
                         let gp = reader.GetGenericParameter(gpHandle)
                         rows.Add((methodName, reader.GetString(gp.Name), gp.GetConstraints().Count))
+                    }
+                }
+            }
+            return rows.ToArray()
+        }
+
+        private func ReadBridgeGenericAttributes(assemblyPath string)[]GenericParameterAttributes {
+            using let stream = File.OpenRead(assemblyPath)
+            using let pe = PEReader(stream)
+            let reader = pe.GetMetadataReader()
+            let rows = System.Collections.Generic.List[GenericParameterAttributes]()
+            for typeHandle in reader.TypeDefinitions {
+                let typeDef = reader.GetTypeDefinition(typeHandle)
+                for implHandle in typeDef.GetMethodImplementations() {
+                    let impl = reader.GetMethodImplementation(implHandle)
+                    if impl.MethodBody.Kind != HandleKind.MethodDefinition {
+                        continue
+                    }
+                    let methodDef = reader.GetMethodDefinition(MethodDefinitionHandle(impl.MethodBody))
+                    for gpHandle in methodDef.GetGenericParameters() {
+                        rows.Add(reader.GetGenericParameter(gpHandle).Attributes)
                     }
                 }
             }

@@ -3193,7 +3193,9 @@ internal class InterfaceImplEmitter {
     ) {
         for var i = 0; i < slotGenericArgs.Length; i++ {
             let ga = slotGenericArgs[i]
-            let constraintMask = GenericParameterAttributes.SpecialConstraintMask | GenericParameterAttributes.VarianceMask
+            let constraintMask = GenericParameterAttributes.SpecialConstraintMask |
+            GenericParameterAttributes.VarianceMask |
+            GenericParameterAttributes.AllowByRefLike
             var hasUnmanaged = false
             for attr in ga.GetCustomAttributesData() {
                 if attr.AttributeType.FullName == "System.Runtime.CompilerServices.IsUnmanagedAttribute" {
