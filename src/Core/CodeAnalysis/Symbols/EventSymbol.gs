@@ -53,6 +53,7 @@ class EventSymbol : Symbol {
     /// Gets the event handler type.
     prop Type TypeSymbol {
         get;
+        private set;
     }
 
     /// Gets the event accessibility.
@@ -94,6 +95,20 @@ class EventSymbol : Symbol {
         let clone = cast[EventSymbol](MemberwiseClone())
         overlay.RegisterMaterialized_Locked(this, clone)
         clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
+        if AddMethodSymbol is {} addMethod {
+            clone.AddMethodSymbol = overlay.MaterializeSymbol_Locked(addMethod) as FunctionSymbol ?? addMethod
+        }
+        if RemoveMethodSymbol is {} removeMethod {
+            clone.RemoveMethodSymbol = overlay.MaterializeSymbol_Locked(removeMethod) as FunctionSymbol ?? removeMethod
+        }
+        if RaiseMethodSymbol is {} raiseMethod {
+            clone.RaiseMethodSymbol = overlay.MaterializeSymbol_Locked(raiseMethod) as FunctionSymbol ?? raiseMethod
+        }
+        if BackingField is {} backing {
+            clone.BackingField = overlay.MaterializeSymbol_Locked(backing) as FieldSymbol ?? backing
+        }
+        clone.RemapContainingTypeForForkView(overlay)
         let accessors = overlay.TryGetEventAccessors(this)
         if accessors.HasValue {
             clone._addBodySyntax = accessors.Add

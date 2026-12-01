@@ -131,9 +131,12 @@ class DelegateTypeSymbol : TypeSymbol {
             clone.Definition = clone
             clone.declarationSyntax = overlay.ResolveSyntax(declarationSyntax)
             clone.parameters = overlay.MaterializeParameterArray(parameters)
+            clone.returnType = overlay.MaterializeType_Locked(returnType) ?? returnType
         } else if Definition is {} def {
             clone.Definition = overlay.MaterializeSymbol_Locked(def) as DelegateTypeSymbol ?? def
+            clone.TypeArguments = overlay.MaterializeTypeArray_Locked(TypeArguments)
         }
+        clone.RemapContainingTypeForForkView(overlay)
         return clone
     }
 

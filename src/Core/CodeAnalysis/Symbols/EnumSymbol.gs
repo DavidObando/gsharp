@@ -71,6 +71,7 @@ class EnumSymbol : TypeSymbol {
         } else if Definition is {} def {
             clone.Definition = overlay.MaterializeSymbol_Locked(def) as EnumSymbol ?? def
         }
+        clone.RemapContainingTypeForForkView(overlay)
         return clone
     }
 

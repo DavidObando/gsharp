@@ -1143,10 +1143,11 @@ internal class StateMachineEmitter {
             // so the MoveNext body can access instance members of the enclosing
             // class across yield/await suspension points.
             var thisProxyField FieldSymbol? = nil
-            if plan.Function.ThisParameter != nil && plan.Function.ReceiverType != nil {
-                thisProxyField = FieldSymbol("<>4__this", plan.Function.ReceiverType, Accessibility.Public)
-                fields.Add(thisProxyField)
-                fieldMap[plan.Function.ThisParameter!!] = thisProxyField
+            if plan.Function.ThisParameter is {} thisParam && plan.Function.ReceiverType is {} receiverType {
+                let proxy = FieldSymbol("<>4__this", receiverType, Accessibility.Public)
+                thisProxyField = proxy
+                fields.Add(proxy)
+                fieldMap[thisParam] = proxy
             }
             var hoistedOrdinal = 1
             for local in plan.HoistedLocals {

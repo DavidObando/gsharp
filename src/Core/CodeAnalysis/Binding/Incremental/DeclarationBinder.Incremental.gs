@@ -49,7 +49,8 @@ partial class Binder {
             methodSyntax FunctionDeclarationSyntax,
             isStatic bool,
             existingMethods IReadOnlyList[FunctionSymbol],
-            overlay SymbolMemberOverlay?
+            overlay SymbolMemberOverlay?,
+            forkRefDelegateCache SynthesizedRefDelegateCache
         ) IncrementalMemberBindResult {
             using let overlayScope = SymbolMemberOverlayContext.Enter(overlay)
             let parentScope = CreateBodyPassScope(
@@ -57,8 +58,10 @@ partial class Binder {
                 references,
                 default(BodyBindingOptions),
                 recordedBodyDiagnostics: nil,
+                recordedBodyFailedCalls: nil,
                 speculative: true
             )
+            parentScope.InstallSynthesizedRefDelegateCache(forkRefDelegateCache)
             let binder = Binder(parentScope, function: nil)
             binder.binderCtx.SourceNullableConstraintDepth++
             binder.$scope.SetDeferUserGenericConstraintChecks(true)
@@ -96,21 +99,25 @@ partial class Binder {
             $package PackageSymbol,
             functionSyntax FunctionDeclarationSyntax,
             existingFunctions ImmutableArray[FunctionSymbol],
-            overlay SymbolMemberOverlay?
+            overlay SymbolMemberOverlay?,
+            forkRefDelegateCache SynthesizedRefDelegateCache
         ) IncrementalMemberBindResult {
             using let overlayScope = SymbolMemberOverlayContext.Enter(overlay)
             let scopedBase = baseScope.CreateForkCopy(
                 ImmutableArray[Diagnostic].Empty,
                 existingFunctions,
-                ImmutableArray[BoundErrorExpression].Empty
+                ImmutableArray[BoundErrorExpression].Empty,
+                refDelegateCache: forkRefDelegateCache
             )
             let parentScope = CreateBodyPassScope(
                 scopedBase,
                 references,
                 default(BodyBindingOptions),
                 recordedBodyDiagnostics: nil,
+                recordedBodyFailedCalls: nil,
                 speculative: true
             )
+            parentScope.InstallSynthesizedRefDelegateCache(forkRefDelegateCache)
             let binder = Binder(parentScope, function: nil)
             binder.binderCtx.SourceNullableConstraintDepth++
             binder.$scope.SetDeferUserGenericConstraintChecks(true)

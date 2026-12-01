@@ -1744,9 +1744,16 @@ class StructSymbol : TypeSymbol {
                 updatedCtors[0]
             }
             clone.Deinitializer = overlay.MaterializeDeinit_Locked(Deinitializer)
+            if baseClassStore is {} baseCls {
+                clone.baseClassStore = overlay.MaterializeSymbol_Locked(baseCls) as StructSymbol ?? baseCls
+            }
+            clone.interfacesStore = overlay.MaterializeInterfaceArray_Locked(interfacesStore)
         } else if Definition is {} def {
             clone.Definition = overlay.MaterializeSymbol_Locked(def) as StructSymbol ?? def
+            clone._typeArguments = overlay.MaterializeTypeArray_Locked(_typeArguments)
+            clone._enclosingTypeArguments = overlay.MaterializeTypeArray_Locked(_enclosingTypeArguments)
         }
+        clone.RemapContainingTypeForForkView(overlay)
         let staticInits = overlay.TryGetStaticInitializerStatements(this)
         if staticInits.HasValue {
             clone._staticInitializerStatements = staticInits.Statements

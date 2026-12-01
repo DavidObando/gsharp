@@ -27,6 +27,7 @@ class TypeAliasSymbol : Symbol {
     /// Gets the aliased type symbol.
     prop Target TypeSymbol {
         get;
+        private set;
     }
 
     private var _declaration TypeAliasDeclarationSyntax?
@@ -41,7 +42,10 @@ class TypeAliasSymbol : Symbol {
 
     internal func CloneForForkView(overlay SymbolMemberOverlay) TypeAliasSymbol {
         let clone = cast[TypeAliasSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
         clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Target = overlay.MaterializeType_Locked(Target) ?? Target
+        clone.RemapContainingTypeForForkView(overlay)
         return clone
     }
 

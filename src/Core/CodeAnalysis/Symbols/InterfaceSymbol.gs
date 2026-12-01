@@ -589,9 +589,13 @@ class InterfaceSymbol : TypeSymbol {
             clone._events = overlay.MaterializeEventArray(_events)
             clone._staticFields = overlay.MaterializeFieldArray(_staticFields)
             clone._constFields = overlay.MaterializeFieldArray(_constFields)
+            clone.baseInterfaces = overlay.MaterializeInterfaceArray_Locked(baseInterfaces)
         } else if Definition is {} def {
             clone.Definition = overlay.MaterializeSymbol_Locked(def) as InterfaceSymbol ?? def
+            clone.TypeArguments = overlay.MaterializeTypeArray_Locked(TypeArguments)
+            clone.EnclosingTypeArguments = overlay.MaterializeTypeArray_Locked(EnclosingTypeArguments)
         }
+        clone.RemapContainingTypeForForkView(overlay)
         let staticInits = overlay.TryGetInterfaceStaticFieldInitializers(this)
         if staticInits.HasValue {
             clone._staticFieldInitializers = staticInits.Initializers

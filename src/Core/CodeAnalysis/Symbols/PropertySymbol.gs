@@ -88,6 +88,7 @@ class PropertySymbol : Symbol {
     /// Gets the property type.
     prop Type TypeSymbol {
         get;
+        private set;
     }
 
     /// Gets the property accessibility.
@@ -189,7 +190,22 @@ class PropertySymbol : Symbol {
         let clone = cast[PropertySymbol](MemberwiseClone())
         overlay.RegisterMaterialized_Locked(this, clone)
         clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
         clone._parameters = overlay.MaterializeParameterArray(_parameters)
+        if GetterSymbol is {} getter {
+            clone.GetterSymbol = overlay.MaterializeSymbol_Locked(getter) as FunctionSymbol ?? getter
+        }
+        if SetterSymbol is {} setter {
+            clone.SetterSymbol = overlay.MaterializeSymbol_Locked(setter) as FunctionSymbol ?? setter
+        }
+        if BackingField is {} backing {
+            clone.BackingField = overlay.MaterializeSymbol_Locked(backing) as FieldSymbol ?? backing
+        }
+        if BackingFieldDeclaringType is {} backingDeclaring {
+            clone.BackingFieldDeclaringType = overlay.MaterializeSymbol_Locked(backingDeclaring) as StructSymbol ??
+                backingDeclaring
+        }
+        clone.RemapContainingTypeForForkView(overlay)
         let accessors = overlay.TryGetPropertyAccessors(this)
         if accessors.HasValue {
             clone._getterBodySyntax = accessors.Getter

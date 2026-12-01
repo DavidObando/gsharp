@@ -505,6 +505,9 @@ internal shared class IncrementalForkPlanner {
         let addedDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
         let addedFailedCalls = ImmutableArray.CreateBuilder[BoundErrorExpression]()
         let removedFunctionSymbols = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+        // Carry synthesized signature delegates (e.g. `(ref int32) -> void`) into the fork's own
+        // cache and declaration table so emitted PE metadata includes their TypeDefs (#6270).
+        let forkRefDelegateCache = baseScope.RefDelegateCache?.CreateSpeculativeCopy() ?? SynthesizedRefDelegateCache()
 
         // Bind newly added/changed struct methods and build per-struct overlays.
         for kv in pendingStructEdits {
@@ -534,6 +537,7 @@ internal shared class IncrementalForkPlanner {
                 edit.AddedInstanceByTree,
                 oldTreeSet,
                 bindingOverlay,
+                forkRefDelegateCache,
                 addedDiagnostics,
                 addedFailedCalls
             )
@@ -548,6 +552,7 @@ internal shared class IncrementalForkPlanner {
                 edit.AddedStaticByTree,
                 oldTreeSet,
                 bindingOverlay,
+                forkRefDelegateCache,
                 addedDiagnostics,
                 addedFailedCalls
             )
@@ -581,7 +586,8 @@ internal shared class IncrementalForkPlanner {
                         edit.Package,
                         addedDecl,
                         currentFunctions,
-                        bindingOverlay
+                        bindingOverlay,
+                        forkRefDelegateCache
                     )
                     addedDiagnostics.AddRange(result.Diagnostics)
                     addedFailedCalls.AddRange(result.FailedCalls)
@@ -598,6 +604,31 @@ internal shared class IncrementalForkPlanner {
                 pendingTopLevelEdits,
                 addedByTree
             )
+        }
+
+        // If any removed method/function signature depended on a declaration-synthesized ref delegate,
+        // fall back so obsolete synthesized delegates are not left in metadata.
+        if HasRemovedSynthesizedDelegateDependency(removedFunctionSymbols, baseScope) {
+            return Miss(
+                IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+                "A removed member signature referenced a synthesized ref-kind delegate.",
+                treePairs.Count
+            )
+        }
+
+        var updatedDelegates = baseScope.Delegates
+        if forkRefDelegateCache.Symbols.Count > 0 {
+            let existingDelegates = HashSet[DelegateTypeSymbol](baseScope.Delegates, ReferenceEqualityComparer.Instance)
+            var delBuilder ImmutableArray[DelegateTypeSymbol].Builder? = nil
+            for synthesized in forkRefDelegateCache.Symbols {
+                if existingDelegates.Add(synthesized) {
+                    delBuilder ??= updatedDelegates.ToBuilder()
+                    delBuilder.Add(synthesized)
+                }
+            }
+            if delBuilder != nil {
+                updatedDelegates = delBuilder.ToImmutable()
+            }
         }
 
         // Relocate surviving declaration-level warnings from edited trees and append new declaration diagnostics.
@@ -661,7 +692,13 @@ internal shared class IncrementalForkPlanner {
         } else {
             baseScope.FailedCalls.AddRange(addedFailedCalls.ToImmutable())
         }
-        let forkScope = baseScope.CreateForkCopy(finalDeclDiagnostics, updatedTopLevelFunctions, combinedFailedCalls)
+        let forkScope = baseScope.CreateForkCopy(
+            finalDeclDiagnostics,
+            updatedTopLevelFunctions,
+            combinedFailedCalls,
+            updatedDelegates,
+            forkRefDelegateCache
+        )
         let dirtyMembers = dirtyMembersBuilder.ToImmutableHashSet(ReferenceEqualityComparer.Instance)
         let reportKind = if totalChangedMembers == 0 {
             IncrementalReuseKind.BodyOnlyReuse
@@ -1475,6 +1512,109 @@ internal shared class IncrementalForkPlanner {
         return false
     }
 
+    private func HasRemovedSynthesizedDelegateDependency(
+        removedFunctions HashSet[FunctionSymbol],
+        baseScope BoundGlobalScope
+    ) bool {
+        if removedFunctions.Count == 0 || baseScope.RefDelegateCache is not{} refCache || refCache.Symbols.Count == 0 {
+            return false
+        }
+        let synth = HashSet[DelegateTypeSymbol](refCache.Symbols, ReferenceEqualityComparer.Instance)
+        for fn in removedFunctions {
+            if ContainsSynthesizedDelegate(fn.Type, synth) {
+                return true
+            }
+            for param in fn.Parameters {
+                if ContainsSynthesizedDelegate(param.Type, synth) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func ContainsSynthesizedDelegate(type TypeSymbol?, synth HashSet[DelegateTypeSymbol]) bool {
+        if type == nil {
+            return false
+        }
+        if type is DelegateTypeSymbol del && synth.Contains(del.Definition ?? del) {
+            return true
+        }
+        switch type {
+            case n is NullableTypeSymbol {
+                return ContainsSynthesizedDelegate(n.UnderlyingType, synth)
+            }
+            case p is PlatformTypeSymbol {
+                return ContainsSynthesizedDelegate(p.UnderlyingType, synth)
+            }
+            case s is SliceTypeSymbol {
+                return ContainsSynthesizedDelegate(s.ElementType, synth)
+            }
+            case a is ArrayTypeSymbol {
+                return ContainsSynthesizedDelegate(a.ElementType, synth)
+            }
+            case r is RectangularArrayTypeSymbol {
+                return ContainsSynthesizedDelegate(r.ElementType, synth)
+            }
+            case ptr is PointerTypeSymbol {
+                return ContainsSynthesizedDelegate(ptr.PointeeType, synth)
+            }
+            case br is ByRefTypeSymbol {
+                return ContainsSynthesizedDelegate(br.PointeeType, synth)
+            }
+            case seq is SequenceTypeSymbol {
+                return ContainsSynthesizedDelegate(seq.ElementType, synth)
+            }
+            case aseq is AsyncSequenceTypeSymbol {
+                return ContainsSynthesizedDelegate(aseq.ElementType, synth)
+            }
+            case ch is ChannelTypeSymbol {
+                return ContainsSynthesizedDelegate(ch.ElementType, synth)
+            }
+            case m is MapTypeSymbol {
+                return ContainsSynthesizedDelegate(m.KeyType, synth) || ContainsSynthesizedDelegate(m.ValueType, synth)
+            }
+            case t is TupleTypeSymbol {
+                for elem in t.ElementTypes {
+                    if ContainsSynthesizedDelegate(elem, synth) {
+                        return true
+                    }
+                }
+                return false
+            }
+            case fn is FunctionTypeSymbol {
+                if ContainsSynthesizedDelegate(fn.ReturnType, synth) {
+                    return true
+                }
+                for param in fn.ParameterTypes {
+                    if ContainsSynthesizedDelegate(param, synth) {
+                        return true
+                    }
+                }
+                return false
+            }
+            case st is StructSymbol when !st.TypeArguments.IsDefaultOrEmpty {
+                for arg in st.TypeArguments {
+                    if ContainsSynthesizedDelegate(arg, synth) {
+                        return true
+                    }
+                }
+                return false
+            }
+            case iface is InterfaceSymbol when !iface.TypeArguments.IsDefaultOrEmpty {
+                for arg in iface.TypeArguments {
+                    if ContainsSynthesizedDelegate(arg, synth) {
+                        return true
+                    }
+                }
+                return false
+            }
+            default {
+                return false
+            }
+        }
+    }
+
     private func BuildUpdatedStructMethodList(
         baseScope BoundGlobalScope,
         references ReferenceResolver?,
@@ -1486,6 +1626,7 @@ internal shared class IncrementalForkPlanner {
         addedByOldTree Dictionary[SyntaxTree, TreeMethodOrder],
         oldTreeSet HashSet[SyntaxTree],
         overlay SymbolMemberOverlay,
+        forkRefDelegateCache SynthesizedRefDelegateCache,
         addedDiagnostics ImmutableArray[Diagnostic].Builder,
         addedFailedCalls ImmutableArray[BoundErrorExpression].Builder
     ) ImmutableArray[FunctionSymbol] {
@@ -1513,7 +1654,8 @@ internal shared class IncrementalForkPlanner {
                     addedDecl,
                     isStatic,
                     workingExisting,
-                    overlay
+                    overlay,
+                    forkRefDelegateCache
                 )
                 addedDiagnostics.AddRange(result.Diagnostics)
                 addedFailedCalls.AddRange(result.FailedCalls)

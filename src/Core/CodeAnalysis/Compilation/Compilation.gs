@@ -606,25 +606,6 @@ open class Compilation : IDisposable {
         }
     }
 
-    private func CopyUntouchedFailedCallsFromBase(baseComp Compilation) {
-        if !RecordMemberGroups || baseComp.FailedCalls.IsEmpty {
-            return
-        }
-        let editedOldTrees = HashSet[SyntaxTree](ReferenceEqualityComparer.Instance)
-        let currentTrees = HashSet[SyntaxTree](SyntaxTrees, ReferenceEqualityComparer.Instance)
-        for baseTree in baseComp.SyntaxTrees {
-            if !currentTrees.Contains(baseTree) {
-                editedOldTrees.Add(baseTree)
-            }
-        }
-        for pair in baseComp.FailedCalls {
-            let tree = pair.Key.SyntaxTree
-            if tree == nil || !editedOldTrees.Contains(tree) {
-                FailedCalls.TryAdd(pair.Key, pair.Value)
-            }
-        }
-    }
-
     /// Returns the bound program, binding it first when no caller has.
     /// @param cancellationToken Cancels this caller's wait for a build in flight, never the build itself.
     internal func GetBoundProgram(cancellationToken CancellationToken) BoundProgram {
@@ -661,9 +642,6 @@ open class Compilation : IDisposable {
                 using let recordingScope = CallCandidateRecorder.Enter(RecordMemberGroups, FailedCalls)
                 using let prefixScope = PrefixBindingContext.Enter(FindPrefixCut())
                 ThrowIfCannotBuild_Locked()
-                if isForkCompilation && Volatile.Read[Compilation?](&this.forkBaseCompilation) is {} baseCompForCalls {
-                    CopyUntouchedFailedCallsFromBase(baseCompForCalls)
-                }
                 BodyBindProbe?.Invoke()
                 let reuseCounter = if Volatile.Read[IncrementalReuseReport?](&this.incrementalReuse) != nil {
                     ForkBodyReuseCounter()

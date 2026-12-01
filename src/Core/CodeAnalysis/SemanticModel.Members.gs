@@ -88,7 +88,7 @@ partial class SemanticModel {
         using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         let result = ImmutableArray.CreateBuilder[Symbol]()
-        let receiver = compilation.UnwrapTypeForLookup(UnwrapNullability(type))
+        let receiver = UnwrapNullability(compilation.UnwrapTypeForLookup(type))
         let access = MemberAccessContext(GetEnclosingSymbolCore(position, cancellationToken))
         switch receiver {
             case tuple is TupleTypeSymbol {

@@ -333,6 +333,7 @@ class FunctionSymbol : Symbol {
     /// and static methods.
     prop ReceiverType TypeSymbol? {
         get;
+        private set;
     }
 
     /// Gets a value indicating whether this function is an instance method on a user-defined class.
@@ -557,6 +558,20 @@ class FunctionSymbol : Symbol {
         overlay.RegisterMaterialized_Locked(this, clone)
         clone._declaration = overlay.ResolveSyntax(_declaration)
         clone.Parameters = overlay.MaterializeParameterArray(Parameters)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
+        if ReceiverType != nil {
+            clone.ReceiverType = overlay.MaterializeType_Locked(ReceiverType)
+        }
+        if StaticOwnerType != nil {
+            clone.StaticOwnerType = overlay.MaterializeType_Locked(StaticOwnerType)
+        }
+        if ExtensionReceiverType != nil {
+            clone.ExtensionReceiverType = overlay.MaterializeType_Locked(ExtensionReceiverType)
+        }
+        if AssociatedSymbol is {} associated {
+            clone.AssociatedSymbol = overlay.MaterializeSymbol_Locked(associated)
+        }
+        clone.RemapContainingTypeForForkView(overlay)
         let sm = overlay.TryGetStateMachineType(this)
         if sm.HasValue {
             clone._stateMachineType = sm.Value

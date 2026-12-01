@@ -412,6 +412,16 @@ class BoundProgram {
 
     internal prop HasExplicitConsumerAssemblyName bool
 
+    /// Gets the failed-call records collected while binding each member body when
+    /// (cref:Compilation.Compilation.RecordMemberGroups) is enabled, keyed by member (#6269).
+    internal prop BodyFailedCalls System
+        .Collections
+        .Concurrent
+        .ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]? {
+        get;
+        init;
+    }
+
     internal prop Initializers ImmutableDictionary[(Owner Symbol, Static bool), BoundInitializationPlan] {
         get {
             return _initializers
@@ -419,15 +429,5 @@ class BoundProgram {
         set {
             _initializers = value
         }
-    }
-
-    internal prop PostBodyAnonymousTypeCache AnonymousTypeCache? {
-        get;
-        init;
-    }
-
-    internal prop PostBodyRefDelegateCache SynthesizedRefDelegateCache? {
-        get;
-        init;
     }
 }

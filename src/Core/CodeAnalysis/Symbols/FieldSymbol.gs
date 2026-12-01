@@ -76,7 +76,10 @@ class FieldSymbol : Symbol {
 
     internal func CloneForForkView(overlay SymbolMemberOverlay) FieldSymbol {
         let clone = cast[FieldSymbol](MemberwiseClone())
+        overlay.RegisterMaterialized_Locked(this, clone)
         clone._declaration = overlay.ResolveSyntax(_declaration)
+        clone.Type = overlay.MaterializeType_Locked(Type) ?? Type
+        clone.RemapContainingTypeForForkView(overlay)
         return clone
     }
 

@@ -68,6 +68,10 @@ internal class BindingServices {
     /// workers share the instance of the coordinator.
     var RecordedBodyDiagnostics ConcurrentDictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?
 
+    /// Gets or sets per-member failed-call records collected while binding bodies when
+    /// `RecordMemberGroups` is enabled, so fork body reuse replays only reused bodies' failed calls (#6269).
+    var RecordedBodyFailedCalls ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]?
+
     /// Gets or sets the member bodies that a speculative pass binds in place of the declared ones
     /// (ADR-0227 D4, issue #6128). The call-effect analysis reads a callee's body through
     /// (cref:BodyOf), so a recursive call in an edited body sees the edited body. `null` outside a

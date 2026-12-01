@@ -553,11 +553,13 @@ class BoundGlobalScope {
     internal prop AnonymousTypeCache AnonymousTypeCache?
 
     /// Creates a shallow fork copy that shares immutable declaration tables with this scope
-    /// while isolating mutable caches and replacing functions and diagnostics (#6269, #6270).
+    /// while isolating mutable caches and replacing functions, delegates, and diagnostics (#6269, #6270).
     internal func CreateForkCopy(
         diagnostics ImmutableArray[Diagnostic],
         functions ImmutableArray[FunctionSymbol],
-        failedCalls ImmutableArray[BoundErrorExpression]
+        failedCalls ImmutableArray[BoundErrorExpression],
+        delegates ImmutableArray[DelegateTypeSymbol] = default(ImmutableArray[DelegateTypeSymbol]),
+        refDelegateCache SynthesizedRefDelegateCache? = nil
     ) BoundGlobalScope {
         let copy = BoundGlobalScope(
             previous: nil,
@@ -571,7 +573,11 @@ class BoundGlobalScope {
             Structs,
             Interfaces,
             Enums,
-            Delegates,
+            if delegates.IsDefault {
+                Delegates
+            } else {
+                delegates
+            },
             EntryPoint,
             Statements
         )
@@ -604,7 +610,7 @@ class BoundGlobalScope {
                 copy.LatestRichAnonymousObjectPlans[kv.Key] = kv.Value
             }
         }
-        copy.RefDelegateCache = RefDelegateCache?.CreateSpeculativeCopy()
+        copy.RefDelegateCache = refDelegateCache ?? RefDelegateCache?.CreateSpeculativeCopy()
         copy.AnonymousTypeCache = AnonymousTypeCache?.CreateBodyPassCopy()
         return copy
     }
