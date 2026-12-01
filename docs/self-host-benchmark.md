@@ -69,4 +69,41 @@ python3 build/compiler-bench.py \
 
 `/sourcelink` is an input file, so the script leaves it alone. The script does not collect `dotnet-counters` or `dotnet-trace` data; run those by hand as in the study's reproduction section.
 
-`build/test-compiler-bench.py` uses stand-in compilers. It checks that identical outputs pass, that a difference in the PDB, reference assembly, XML documentation, diagnostics or an implementation DLL method body fails, that a difference only in the checksum and debug payload passes and is reported, and that a nondeterministic baseline fails through the control.
+`build/test-compiler-bench.py` uses stand-in compilers. It checks that identical outputs pass, that a difference in the PDB, reference assembly, XML documentation, diagnostics or an implementation DLL method body fails, that a difference only in the checksum and debug payload passes and is reported, that a nondeterministic baseline fails through the control, and that `--inprocess-bind` rows aggregate wall time and peak managed memory and fail on count or error parity drift.
+
+## In-process full bind benchmark row (`src/Core`, #6274)
+
+Issue [#6274](https://github.com/DavidObando/gsharp/issues/6274). Library hosts such as Oats load `GSharp.Core` in process and bind projects without emitting PE outputs. `build/compiler-bench.py` tracks this workload over releases via `--inprocess-bind`, which invokes `gsc.dll --bench-inprocess-bind --report <json> @<rsp>` against the project's real response file (`out/obj/Core/Release/GSharp.Core.rsp`, 833 `.gs` files, 176 references, 13,781 methods):
+
+```sh
+python3 build/compiler-bench.py \
+  --baseline ~/.nuget/packages/gsharp.net.sdk/<prev>/tools/compiler/gsc.dll \
+  --candidate out/bin/Release/Compiler/gsc.dll \
+  --inprocess-bind core-inprocess-bind out/obj/Core/Release/GSharp.Core.rsp src/Core \
+  --runs 3 --warmup 1
+```
+
+For a single-release per-structure retained-memory profile (forcing full GC at each phase boundary to attribute `ReferenceResolver`, `SyntaxTree`, `BoundGlobalScope`, and `BoundProgram` live bytes), run `gsc.dll --bench-inprocess-bind --memory-profile` directly from `src/Core`:
+
+```sh
+cd src/Core
+GSHARP_MEASURE_PHASES=~/.cache/core-bind/phases.json \
+  dotnet ../out/bin/Release/Compiler/gsc.dll \
+  --bench-inprocess-bind --memory-profile \
+  --report ~/.cache/core-bind/report.json \
+  @../out/obj/Core/Release/GSharp.Core.rsp
+```
+
+- **Metrics tracked per release.** Process wall time (`wallSeconds`), in-process bind wall time (`bindWallSeconds`, excluding startup and post-bind GC probes), CPU time (`cpuSeconds`), peak RSS (`maxRssMb`), peak managed heap (`peakManagedMb` and `peakGcHeapMb`), live retained managed heap after bind (`liveManagedMb`), total allocated managed memory (`allocatedMb`), live managed heap after `Compilation.Dispose()` (`afterDisposeManagedMb`), per-phase wall/allocation breakdown (`references`, `parse`, `declarations`, `bodies`, `dispose`), and `GSHARP_MEASURE_PHASES` internal phases and counters.
+- **Parity.** Every run must produce zero compiler errors (`errorCount == 0`), and `sourceCount`, `referenceCount`, `methodCount`, `errorCount`, and `warningCount` must match across baseline, candidate, and control runs.
+
+### Release tracking table (`core-inprocess-bind`, `src/Core`)
+
+| Release / commit | Host / runtime | Workers / JIT | Sources / refs / methods | Bind wall s | Peak managed MiB | Live retained MiB | Allocated GiB | After dispose MiB |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `0.6.11+90f9f5ff7a` (2026-12-01) | macOS arm64 18-core, .NET 10.0.15 | 1w, `TieredPGO=0` (`gsc` default) | 833 / 176 / 13,781 | 22.59 | 1,295.6 | 1,164.6 | 19.23 | 257.1 |
+| `0.6.11+90f9f5ff7a` (2026-12-01) | macOS arm64 18-core, .NET 10.0.15 | 1w, `TieredPGO=1` (host default) | 833 / 176 / 13,781 | 29.37 | 1,289.7 | 1,162.1 | 18.83 | 256.0 |
+| `0.6.11+90f9f5ff7a` (2026-12-01) | macOS arm64 18-core, .NET 10.0.15 | 4w, `TieredPGO=0` | 833 / 176 / 13,781 | 21.28 | 1,260.9 | 1,160.5 | 19.19 | 256.8 |
+| `0.6.11+90f9f5ff7a` (2026-12-01) | macOS arm64 18-core, .NET 10.0.15 | 1w warm JIT + reused resolver | 833 / 176 / 13,781 | 17.17 | 1,206.3 | 1,149.9 | 18.39 | 306.5 (resolver open) |
+
+See [section 12 of the compiler architecture and performance study](compiler-architecture-and-performance-study.md#12-in-process-full-bind-of-srccore-6274) for the full phase/memory attribution, roadmap overlap (`#5131`, `#5141`, `#5167`, `#5134`, `#5144`), reduction targets, and host reuse guidance.

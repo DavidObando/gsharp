@@ -28,12 +28,12 @@ import GSharp.Workers
 
 /// Entry point to gsc, the GSharp command-line compiler.
 open class Program {
-    private enum OutputTarget {
+    internal enum OutputTarget {
         Exe,
         Library
     }
 
-    private class CommandLineArgs {
+    internal class CommandLineArgs {
         init() {
             SourceFiles = List[string]()
             References = List[string]()
@@ -294,7 +294,7 @@ open class Program {
         }
     }
 
-    private class CommandLineException : Exception {
+    internal class CommandLineException : Exception {
         init(message string) : base(message) { }
     }
 
@@ -314,6 +314,9 @@ open class Program {
                     () -> workerCanReuse,
                     args[1]
                 )
+            }
+            if args.Length >= 1 && args[0] == "--bench-inprocess-bind" {
+                return InProcessBindBench.Run(args)
             }
             return Compile(args, requireOutput: false)
         }
@@ -753,7 +756,7 @@ open class Program {
         /// keeps no directory from an earlier request.
         /// @param parsed The parsed command line.
         /// @returns The folder, or `null` when neither input gives one.
-        private func ResolveRuntimeDirectory(parsed CommandLineArgs) string? ->
+        internal func ResolveRuntimeDirectory(parsed CommandLineArgs) string? ->
         parsed.SdkToolsDir ?? Environment.GetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR")
 
         private func IsReferenceAssembly(reader MetadataReader) bool {
@@ -1276,7 +1279,7 @@ Options:
   /?, /help                     Show this help message.`)
         }
 
-        private func ParseCommandLine(args[]string) CommandLineArgs {
+        internal func ParseCommandLine(args[]string) CommandLineArgs {
             let result = CommandLineArgs()
             let expanded = ExpandResponseFiles(args)
             for raw in expanded {
