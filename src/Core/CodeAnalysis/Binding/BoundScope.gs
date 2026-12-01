@@ -1869,13 +1869,14 @@ partial class BoundScope {
         preferredArity int32,
         @NotNullWhen(true) out type TypeSymbol?,
         @NotNullWhen(true) out declaringContainer TypeSymbol?
-    ) bool -> TryLookupNestedTypeAliasInHierarchy(
+    ) bool -> TryLookupNestedTypeAliasInHierarchyCore(
         container,
         simpleName,
         preferredArity,
         out type,
         out declaringContainer,
-        out _
+        out _,
+        trackHiding: false
     )
 
     internal func TryLookupNestedTypeAliasInHierarchy(
@@ -1885,27 +1886,49 @@ partial class BoundScope {
         @NotNullWhen(true) out type TypeSymbol?,
         @NotNullWhen(true) out declaringContainer TypeSymbol?,
         out blockedByHiding bool
+    ) bool -> TryLookupNestedTypeAliasInHierarchyCore(
+        container,
+        simpleName,
+        preferredArity,
+        out type,
+        out declaringContainer,
+        out blockedByHiding,
+        trackHiding: true
+    )
+
+    private func TryLookupNestedTypeAliasInHierarchyCore(
+        container TypeSymbol,
+        simpleName string,
+        preferredArity int32,
+        @NotNullWhen(true) out type TypeSymbol?,
+        @NotNullWhen(true) out declaringContainer TypeSymbol?,
+        out blockedByHiding bool,
+        trackHiding bool
     ) bool {
         blockedByHiding = false
-        if preferredArity < 0 {
-            if TryLookupNestedTypeAliasInHierarchy(
-                container,
-                simpleName,
-                0,
-                out type,
-                out declaringContainer,
-                out var zeroBlocked
-            ) {
-                return true
+        let hasCandidates = HasNestedTypeAliasCandidates(simpleName)
+        if !hasCandidates {
+            if trackHiding && container is StructSymbol cs && (cs.BaseClass != nil || cs.ImportedBaseType != nil) {
+                let baseChain = cs.GetHierarchy()
+                if baseChain[baseChain.Count - 1].ImportedBaseType?.ClrType != nil {
+                    for var level = 0; level < baseChain.Count; level++ {
+                        if TypeMemberModel.DeclaresAnyStaticMember(baseChain[level], simpleName) {
+                            blockedByHiding = true
+                            break
+                        }
+                    }
+                }
             }
-            let containerDefinition = TypeDefinition(container)
-            if TryLookupNestedTypeAlias(containerDefinition, simpleName, -1, out type) {
+            type = nil
+            declaringContainer = nil
+            return false
+        }
+        let containerDefinition = TypeDefinition(container)
+        if preferredArity < 0 {
+            if TryLookupNestedTypeAlias(containerDefinition, simpleName, 0, out type) {
                 declaringContainer = container
                 return true
             }
-            // Walk nearest owner first for generic inference after the arity-0 probe, breaking
-            // ties within the same owner deterministically by lowest arity while preserving
-            // per-arity accessibility hiding and all-arity static-member hiding (#6289).
             if container is StructSymbol containerStruct {
                 if TypeMemberModel.DeclaresAnyStaticMember(containerStruct, simpleName) {
                     type = nil
@@ -1913,49 +1936,106 @@ partial class BoundScope {
                     blockedByHiding = true
                     return false
                 }
-                let baseChain = containerStruct.GetHierarchy()
+                let hasDirectGeneric = TryLookupNestedTypeAlias(
+                    containerDefinition,
+                    simpleName,
+                    -1,
+                    out var directGeneric
+                )
+                var zeroBlocked = false
+                var staticMemberBlocked = false
+                var firstGeneric TypeSymbol? = nil
+                var firstGenericOwner StructSymbol? = nil
                 var blockedArities HashSet[int32]? = nil
-                for var level = 1; level < baseChain.Count; level++ {
-                    let c = baseChain[level]
-                    let definition = c.Definition ?? c
-                    if HasNestedTypeAliasCandidates(simpleName) {
-                        let levelArities = SortedSet[int32]()
-                        CollectDirectNestedGenericArities(definition, simpleName, excludedArity: 0, levelArities)
-                        for arity in levelArities {
-                            if blockedArities != nil && blockedArities.Contains(arity) {
-                                continue
+                var levelArities SortedSet[int32]? = nil
+                if containerStruct.BaseClass != nil {
+                    CompilationMeasurements.Count("alias.inherited-hierarchy-walks")
+                    let baseChain = containerStruct.GetHierarchy()
+                    for var level = 1; level < baseChain.Count; level++ {
+                        let c = baseChain[level]
+                        let definition = c.Definition ?? c
+                        if !zeroBlocked && TryLookupNestedTypeAlias(definition, simpleName, 0, out var inheritedZero) {
+                            if AccessibilityChecker.IsAccessibleFromType(
+                                NestedTypeAccessibility(inheritedZero),
+                                definition,
+                                containerStruct
+                            ) {
+                                type = inheritedZero
+                                declaringContainer = TypeMemberModel.ResolveStaticMemberOwner(containerStruct, c)
+                                return true
                             }
-                            if TryLookupNestedTypeAlias(definition, simpleName, arity, out var candidate) {
-                                if AccessibilityChecker.IsAccessibleFromType(
-                                    NestedTypeAccessibility(candidate),
-                                    definition,
-                                    containerStruct
-                                ) {
-                                    type = candidate
-                                    declaringContainer = TypeMemberModel.ResolveStaticMemberOwner(containerStruct, c)
-                                    return true
+                            zeroBlocked = true
+                        }
+                        // Walk nearest owner first for generic inference after the arity-0 probe,
+                        // breaking ties within the same owner deterministically by lowest arity
+                        // while preserving per-arity accessibility hiding and all-arity static-member
+                        // hiding (#6289).
+                        if !hasDirectGeneric && firstGeneric == nil {
+                            levelArities?.Clear()
+                            for pair in EnumerateNestedTypeAliasCandidates(definition, simpleName) {
+                                let candidateDef = TypeDefinition(pair.Value)
+                                let candidateArity = GetTypeAliasArity(candidateDef)
+                                if candidateArity > 0 &&
+                                    IsNestedTypeMatch(pair.Key, pair.Value, simpleName, definition) {
+                                    levelArities ??= SortedSet[int32]()
+                                    levelArities.Add(candidateArity)
                                 }
-                                blockedArities ??= HashSet[int32]()
-                                blockedArities.Add(arity)
+                            }
+                            if levelArities != nil && levelArities.Count > 0 {
+                                for arity in levelArities {
+                                    if blockedArities != nil && blockedArities.Contains(arity) {
+                                        continue
+                                    }
+                                    if TryLookupNestedTypeAlias(definition, simpleName, arity, out var candidate) {
+                                        if AccessibilityChecker.IsAccessibleFromType(
+                                            NestedTypeAccessibility(candidate),
+                                            definition,
+                                            containerStruct
+                                        ) {
+                                            firstGeneric = candidate
+                                            firstGenericOwner = TypeMemberModel.ResolveStaticMemberOwner(
+                                                containerStruct,
+                                                c
+                                            )
+                                            break
+                                        }
+                                        blockedArities ??= HashSet[int32]()
+                                        blockedArities.Add(arity)
+                                    }
+                                }
                             }
                         }
-                    }
-                    if TypeMemberModel.DeclaresAnyStaticMember(c, simpleName) {
-                        blockedByHiding = true
-                        break
+                        if TypeMemberModel.DeclaresAnyStaticMember(c, simpleName) {
+                            staticMemberBlocked = true
+                            break
+                        }
                     }
                 }
-                if zeroBlocked || blockedArities != nil {
+                if hasDirectGeneric && directGeneric != nil {
+                    type = directGeneric
+                    declaringContainer = container
+                    return true
+                }
+                if firstGeneric != nil && firstGenericOwner != nil {
+                    type = firstGeneric
+                    declaringContainer = firstGenericOwner
+                    return true
+                }
+                if zeroBlocked || staticMemberBlocked || blockedArities != nil {
                     blockedByHiding = true
                 }
-            } else if zeroBlocked {
-                blockedByHiding = true
+                type = nil
+                declaringContainer = nil
+                return false
+            }
+            if TryLookupNestedTypeAlias(containerDefinition, simpleName, -1, out type) {
+                declaringContainer = container
+                return true
             }
             type = nil
             declaringContainer = nil
             return false
         }
-        let containerDefinition = TypeDefinition(container)
         if TryLookupNestedTypeAlias(containerDefinition, simpleName, preferredArity, out type) {
             declaringContainer = container
             return true
@@ -1967,13 +2047,15 @@ partial class BoundScope {
                 blockedByHiding = true
                 return false
             }
-            if TryLookupNestedTypeAliasIncludingInherited(
+            if containerStruct.BaseClass != nil &&
+                TryLookupNestedTypeAliasIncludingInheritedCore(
                 containerStruct,
                 simpleName,
                 preferredArity,
                 out type,
                 out var inheritedOwner,
-                out blockedByHiding
+                out blockedByHiding,
+                trackHiding
             ) {
                 declaringContainer = inheritedOwner
                 return true
@@ -2155,13 +2237,14 @@ partial class BoundScope {
         preferredArity int32,
         @NotNullWhen(true) out type TypeSymbol?,
         @NotNullWhen(true) out declaringContainer StructSymbol?
-    ) bool -> TryLookupNestedTypeAliasIncludingInherited(
+    ) bool -> TryLookupNestedTypeAliasIncludingInheritedCore(
         container,
         simpleName,
         preferredArity,
         out type,
         out declaringContainer,
-        out _
+        out _,
+        trackHiding: false
     )
 
     internal func TryLookupNestedTypeAliasIncludingInherited(
@@ -2171,16 +2254,36 @@ partial class BoundScope {
         @NotNullWhen(true) out type TypeSymbol?,
         @NotNullWhen(true) out declaringContainer StructSymbol?,
         out blockedByHiding bool
+    ) bool -> TryLookupNestedTypeAliasIncludingInheritedCore(
+        container,
+        simpleName,
+        preferredArity,
+        out type,
+        out declaringContainer,
+        out blockedByHiding,
+        trackHiding: true
+    )
+
+    private func TryLookupNestedTypeAliasIncludingInheritedCore(
+        container StructSymbol,
+        simpleName string,
+        preferredArity int32,
+        @NotNullWhen(true) out type TypeSymbol?,
+        @NotNullWhen(true) out declaringContainer StructSymbol?,
+        out blockedByHiding bool,
+        trackHiding bool
     ) bool {
         blockedByHiding = false
-        let baseChain = container.GetHierarchy()
         if !HasNestedTypeAliasCandidates(simpleName) {
-            // Even when no source nested type with this name exists, a nearer source static member
-            // still hides inherited CLR nested types (#6289).
-            for var level = 1; level < baseChain.Count; level++ {
-                if TypeMemberModel.DeclaresAnyStaticMember(baseChain[level], simpleName) {
-                    blockedByHiding = true
-                    break
+            if trackHiding && (container.BaseClass != nil || container.ImportedBaseType != nil) {
+                let baseChain = container.GetHierarchy()
+                if baseChain[baseChain.Count - 1].ImportedBaseType?.ClrType != nil {
+                    for var level = 1; level < baseChain.Count; level++ {
+                        if TypeMemberModel.DeclaresAnyStaticMember(baseChain[level], simpleName) {
+                            blockedByHiding = true
+                            break
+                        }
+                    }
                 }
             }
             type = nil
@@ -2188,6 +2291,7 @@ partial class BoundScope {
             return false
         }
         CompilationMeasurements.Count("alias.inherited-hierarchy-walks")
+        let baseChain = container.GetHierarchy()
         for var level = 1; level < baseChain.Count; level++ {
             let c = baseChain[level]
             let definition = c.Definition ?? c
