@@ -224,6 +224,10 @@ func BuildSummary(box Box[RecordItem]) string {
 
         // Borrowed resolver (default): disposing Compilation leaves resolver open and usable.
         using let sharedResolver = ReferenceResolver.WithReferences(references)
+        let sharedContext = cast[MetadataLoadContext](
+            typeof(ReferenceResolver).GetField("metadataContext", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.GetValue(sharedResolver)!!
+        )
         let tree1 = SyntaxTree.Parse(SourceText.From(RichModelSource, "Borrowed1.gs"))
         let first = Compilation(sharedResolver, tree1)
         Assert.Empty(first.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
@@ -231,6 +235,7 @@ func BuildSummary(box Box[RecordItem]) string {
         first.Dispose()
         Assert.Throws[ObjectDisposedException](() -> first.GetDiagnostics())
         Assert.Throws[ObjectDisposedException](() -> first.GetSemanticModel(tree1))
+        Assert.NotNull(sharedContext.LoadFromAssemblyName("System.Runtime"))
 
         let tree2 = SyntaxTree.Parse(SourceText.From(RichModelSource, "Borrowed2.gs"))
         using let second = Compilation(sharedResolver, tree2)
@@ -242,7 +247,8 @@ func BuildSummary(box Box[RecordItem]) string {
         successor.Dispose()
         Assert.Empty(second.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
 
-        // Owned resolver (ownsReferences: true): disposing Compilation disposes the resolver and releases its MLC.
+        // Owned resolver (ownsReferences: true): disposing Compilation disposes the resolver immediately
+        // while strongly reachable, and releases its MetadataLoadContext for GC after drop.
         let ownedContextRef = CreateBindAndDisposeOwnedCompilation(references)
         ForceFullGc()
         Assert.False(ownedContextRef.IsAlive, "Owned MetadataLoadContext was retained after Compilation.Dispose().")
@@ -759,16 +765,20 @@ delegate Mapper[T](input T) T;
     @MethodImpl(MethodImplOptions.NoInlining)
     private func CreateBindAndDisposeOwnedCompilation(references IReadOnlyList[string]) WeakReference {
         let resolver = ReferenceResolver.WithReferences(references)
-        let context object? = typeof(ReferenceResolver).GetField(
-            "metadataContext",
-            BindingFlags.Instance | BindingFlags.NonPublic
+        let context = cast[MetadataLoadContext](
+            typeof(ReferenceResolver).GetField("metadataContext", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.GetValue(resolver)!!
         )
-            ?.GetValue(resolver)
-        Assert.NotNull(context)
+        Assert.NotNull(context.LoadFromAssemblyName("System.Runtime"))
         let contextRef = WeakReference(context)
         let tree = SyntaxTree.Parse(SourceText.From(RichModelSource, "Owned.gs"))
-        using let compilation = Compilation(resolver, ownsReferences: true, tree)
+        let compilation = Compilation(resolver, ownsReferences: true, tree)
         Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        compilation.Dispose()
+        // Verify disposal while both resolver and MetadataLoadContext remain strongly reachable.
+        Assert.Throws[ObjectDisposedException](() -> context.LoadFromAssemblyName("System.Runtime"))
+        GC.KeepAlive(resolver)
+        GC.KeepAlive(context)
         return contextRef
     }
 
