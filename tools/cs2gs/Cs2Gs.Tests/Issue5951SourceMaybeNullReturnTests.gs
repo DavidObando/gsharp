@@ -7358,6 +7358,38 @@ public sealed class NestedReturnedFormalDefaultImpl : ITaskInt
     public Task<int> Read() => Outer((new Task<int>[1])[0]);
 }
 `)
+        // Recursive and mutually recursive callees reach the least fixed point of returned formals.
+        AssertEnvelopeRejected("RecursiveSwapImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RecursiveSwapImpl : ITaskInt
+{
+    static Task<int> Pick(Task<int> a, Task<int> b, int n) => n > 0 ? Pick(b, a, n - 1) : b;
+    public Task<int> Read() => Pick((new Task<int>[1])[0], Task.FromResult(1), 1);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RecursiveKeepClean : ITaskInt
+{
+    static Task<int> Pick(Task<int> a, Task<int> b, int n) => n > 0 ? Pick(a, b, n - 1) : b;
+    public Task<int> Read() => Pick((new Task<int>[1])[0], Task.FromResult(1), 1);
+}
+`)
+        AssertEnvelopeRejected("MutualSwapImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class MutualSwapImpl : ITaskInt
+{
+    static Task<int> Even(Task<int> a, Task<int> b, int n) => n > 0 ? Odd(b, a, n - 1) : b;
+    static Task<int> Odd(Task<int> a, Task<int> b, int n) => n > 0 ? Even(b, a, n - 1) : b;
+    public Task<int> Read() => Even((new Task<int>[1])[0], Task.FromResult(1), 1);
+}
+`)
         AssertEnvelopeClean(`
 #nullable disable
 using System.Threading.Tasks;
@@ -7477,6 +7509,121 @@ public sealed class CompoundOperatorPresentClean : ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_KeepsStorageIdentityAcrossGenericsNestingAndHarmlessRefs() {
+        // Each closed generic type has its own static storage.
+        AssertEnvelopeRejected("GenericStaticImpl<T>", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class GenericStaticImpl<T> : ITaskInt
+{
+    static Task<int> current;
+    static GenericStaticImpl() { GenericStaticImpl<int>.current = Task.FromResult(1); }
+    public Task<int> Read() => current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class GenericStaticOwnClean<T> : ITaskInt
+{
+    static readonly Task<int> current;
+    static GenericStaticOwnClean() { current = Task.FromResult(1); }
+    public Task<int> Read() => current;
+}
+`)
+        // An array of arrays holds its element arrays.
+        AssertEnvelopeRejected("NestedArrayClearImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedArrayClearImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        var nested = new[] { _items };
+        System.Array.Clear(nested[0], 0, 1);
+        return _items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedOtherArrayClean : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        var other = new[] { Task.FromResult(2) };
+        var nested = new[] { other };
+        System.Array.Clear(nested[0], 0, 1);
+        return _items[0];
+    }
+}
+`)
+        // A by-reference call that cannot write keeps the constructor state.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class HarmlessRefAfterInitClean : ITaskInt
+{
+    readonly Task<int> _current;
+    static void Touch(ref Task<int> t) { }
+    public HarmlessRefAfterInitClean() { _current = Task.FromResult(1); Touch(ref _current); }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("WritingRefAfterInitImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class WritingRefAfterInitImpl : ITaskInt
+{
+    readonly Task<int> _current;
+    static void Reset(ref Task<int> t) { t = null; }
+    public WritingRefAfterInitImpl() { _current = Task.FromResult(1); Reset(ref _current); }
+    public Task<int> Read() => _current;
+}
+`)
+        // A constant does not run the initializer of its declaring type.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public static class SeedHost
+{
+    public const int Seed = 1;
+    static SeedHost() { System.Console.WriteLine(new ConstantReadClean().Read() == null); }
+}
+public sealed class ConstantReadClean : ITaskInt
+{
+    static readonly Task<int> current = Task.FromResult(SeedHost.Seed);
+    public Task<int> Read() => current;
+}
+`)
+        AssertEnvelopeRejected("StaticReadonlySeedImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public static class ReadonlySeedHost
+{
+    public static readonly int Seed = 1;
+    static ReadonlySeedHost() { System.Console.WriteLine(new StaticReadonlySeedImpl().Read() == null); }
+}
+public sealed class StaticReadonlySeedImpl : ITaskInt
+{
+    static readonly Task<int> current = Task.FromResult(ReadonlySeedHost.Seed);
+    public Task<int> Read() => current;
+}
+`)
+    }
+
+    @Fact
     func CrossProjectEnvelopeDiagnostic_ChecksConstructionLifetimeCallbacks() {
         // An object initializer setter before the required member store can read its default.
         AssertEnvelopeRejected("RequiredInitializerCallbackImpl", `
@@ -7522,6 +7669,43 @@ public sealed class BaseChainSetsRequiredClean : AssigningBase, ITaskInt
     public Task<int> Read() => Value;
 }
 `)
+        // A chained constructor summary keeps the base constructor's own read order.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public class AssignThenReadBase
+{
+    public required Task<int> Value { get; init; }
+    [SetsRequiredMembers]
+    public AssignThenReadBase() { Value = Task.FromResult(1); System.Console.WriteLine(Value.Id); }
+}
+public sealed class BaseChainAssignThenReadClean : AssignThenReadBase, ITaskInt
+{
+    [SetsRequiredMembers]
+    public BaseChainAssignThenReadClean() : base() { }
+    public Task<int> Read() => Value;
+}
+`)
+        AssertEnvelopeRejected("ReadThenAssignBase", `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public class ReadThenAssignBase : ITaskInt
+{
+    public required Task<int> Value { get; init; }
+    [SetsRequiredMembers]
+    public ReadThenAssignBase() { System.Console.WriteLine(Read() == null); Value = Task.FromResult(1); }
+    public Task<int> Read() => Value;
+}
+public sealed class BaseChainReadBeforeAssignImpl : ReadThenAssignBase, ITaskInt
+{
+    [SetsRequiredMembers]
+    public BaseChainReadBeforeAssignImpl() : base() { }
+}
+`)
         AssertEnvelopeRejected("BaseChainNoOpSetsRequiredImpl", `
 #nullable disable
 using System.Diagnostics.CodeAnalysis;
@@ -7550,6 +7734,67 @@ public sealed class MetadataVirtualCallbackImpl : ITaskInt
 {
     static readonly Task<int> T;
     static MetadataVirtualCallbackImpl() { System.Console.WriteLine(new PrintProbe()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        // A framework static type can hold a source subclass that overrides the called member.
+        AssertEnvelopeRejected("FrameworkStaticTypeCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class WriterProbe : System.IO.StringWriter
+{
+    public override void Write(int value) { System.Console.WriteLine(new FrameworkStaticTypeCallbackImpl().Read() == null); }
+}
+public static class WriterHooks
+{
+    public static System.IO.TextWriter Writer = System.IO.TextWriter.Null;
+    public static void Install() { Writer = new WriterProbe(); }
+}
+public sealed class FrameworkStaticTypeCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static FrameworkStaticTypeCallbackImpl()
+    {
+        WriterHooks.Writer.Write(1);
+        T = Task.FromResult(1);
+    }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class FrameworkCreatedValueClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static FrameworkCreatedValueClean()
+    {
+        System.IO.TextWriter writer = System.IO.TextWriter.Null;
+        System.Console.WriteLine(new System.IO.StringWriter());
+        T = Task.FromResult(1);
+    }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class LateWriterProbe : System.IO.StringWriter
+{
+    public override void Write(int value) { System.Console.WriteLine(new FrameworkCallbackAfterInitClean().Read() == null); }
+}
+public sealed class FrameworkCallbackAfterInitClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static FrameworkCallbackAfterInitClean()
+    {
+        T = Task.FromResult(1);
+        System.IO.TextWriter writer = new LateWriterProbe();
+        writer.Write(1);
+    }
     public Task<int> Read() => T;
 }
 `)

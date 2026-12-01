@@ -6688,74 +6688,116 @@ partial class CSharpToGSharpTranslator {
 
         // Issue #5964: the formals that a fixed source body of this compilation returns, also through
         // nested calls that return their own formals. Open dispatch keeps the declared contract.
+        // The summaries are the least fixed point over the reachable source calls. Sets only grow,
+        // so the visit order does not change the result. Only converged summaries enter the memo.
         private func ReturnedValueFormalOrdinals(
             callee IMethodSymbol,
             memo Dictionary[ISymbol, HashSet[int32]]
         ) HashSet[int32] {
-            let canonical = (callee.PartialImplementationPart ?? callee).OriginalDefinition
-            if memo.TryGetValue(canonical, out var cached) {
+            let Canonical = (method IMethodSymbol) -> (method.PartialImplementationPart ?? method).OriginalDefinition
+            let root = Canonical(callee)
+            if memo.TryGetValue(root, out var cached) {
                 return cached
             }
-            let ordinals = HashSet[int32]()
-            memo.Add(canonical, ordinals)
-            if HasOpenDispatch(canonical) || canonical.Parameters.IsEmpty {
-                return ordinals
+            let summaries = Dictionary[ISymbol, HashSet[int32]](SymbolEqualityComparer.Default)
+            let pendingMethods = List[IMethodSymbol]()
+            var discovered = false
+            let Lookup = (method IMethodSymbol) -> {
+                let key = Canonical(method)
+                if memo.TryGetValue(key, out var converged) {
+                    return converged
+                }
+                if !summaries.TryGetValue(key, out var partial) {
+                    partial = HashSet[int32]()
+                    summaries.Add(key, partial)
+                    pendingMethods.Add(key)
+                    discovered = true
+                }
+                return partial
             }
-            let AddReturnedFormals = (returned IOperation?) -> {
-                let pending = Queue[IOperation?]()
-                pending.Enqueue(returned)
-                while pending.Count != 0 {
-                    for src in EnumerateEnvelopeOperandSymbols(
-                        pending.Dequeue(),
-                        onInvocation: (nested IInvocationOperation) -> {
-                            for nestedOrdinal in this.ReturnedValueFormalOrdinals(nested.TargetMethod, memo) {
-                                for argument in nested.Arguments {
-                                    if argument.Parameter?.Ordinal == nestedOrdinal {
-                                        pending.Enqueue(argument.Value)
+            let Summarize = (canonical IMethodSymbol, ordinals HashSet[int32]) -> {
+                var grew = false
+                if HasOpenDispatch(canonical) || canonical.Parameters.IsEmpty {
+                    return false
+                }
+                let AddReturnedFormals = (returned IOperation?) -> {
+                    let pending = Queue[IOperation?]()
+                    pending.Enqueue(returned)
+                    while pending.Count != 0 {
+                        for src in EnumerateEnvelopeOperandSymbols(
+                            pending.Dequeue(),
+                            onInvocation: (nested IInvocationOperation) -> {
+                                for nestedOrdinal in Lookup(nested.TargetMethod).ToList() {
+                                    for argument in nested.Arguments {
+                                        if argument.Parameter?.Ordinal == nestedOrdinal {
+                                            pending.Enqueue(argument.Value)
+                                        }
                                     }
                                 }
                             }
-                        }
-                    ) {
-                        if src is IParameterSymbol formal && SymbolEqualityComparer.Default.Equals(
-                            formal.ContainingSymbol.OriginalDefinition,
-                            canonical
                         ) {
-                            ordinals.Add(formal.Ordinal)
+                            if src is IParameterSymbol formal && SymbolEqualityComparer.Default.Equals(
+                                formal.ContainingSymbol.OriginalDefinition,
+                                canonical
+                            ) {
+                                if ordinals.Add(formal.Ordinal) {
+                                    grew = true
+                                }
+                            }
                         }
                     }
                 }
-            }
-            for reference in canonical.DeclaringSyntaxReferences {
-                let syntax = reference.GetSyntax()
-                let owner = this.context.SourceCompilation(canonical)
-                if owner == nil || !object.ReferenceEquals(owner, this.context.Compilation) {
-                    continue
-                }
-                using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, canonical)
-                if modelScope == nil {
-                    continue
-                }
-                let bodyModel = this.context.SemanticModel
-                let body SyntaxNode? = switch syntax {
-                    case method is BaseMethodDeclarationSyntax: cast[SyntaxNode?](method.Body) ?? method.ExpressionBody
-                    case localFunc is LocalFunctionStatementSyntax: cast[SyntaxNode?](localFunc.Body) ??
-                        localFunc.ExpressionBody
-                    default: default(SyntaxNode?)
-                }
-                if body is ArrowExpressionClauseSyntax arrow {
-                    AddReturnedFormals(GetEnvelopeExpressionOperation(arrow.Expression, bodyModel))
-                } else if body != nil {
-                    for node in body.DescendantNodes(
-                        (n SyntaxNode) -> n is not(AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
-                    ) {
-                        if node is ReturnStatementSyntax{Expression: {} returnedExpr} {
-                            AddReturnedFormals(GetEnvelopeExpressionOperation(returnedExpr, bodyModel))
+                for reference in canonical.DeclaringSyntaxReferences {
+                    let syntax = reference.GetSyntax()
+                    let owner = this.context.SourceCompilation(canonical)
+                    if owner == nil || !object.ReferenceEquals(owner, this.context.Compilation) {
+                        continue
+                    }
+                    using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, canonical)
+                    if modelScope == nil {
+                        continue
+                    }
+                    let bodyModel = this.context.SemanticModel
+                    let body SyntaxNode? = switch syntax {
+                        case method is BaseMethodDeclarationSyntax: cast[SyntaxNode?](method.Body) ??
+                            method.ExpressionBody
+                        case localFunc is LocalFunctionStatementSyntax: cast[SyntaxNode?](localFunc.Body) ??
+                            localFunc.ExpressionBody
+                        default: default(SyntaxNode?)
+                    }
+                    if body is ArrowExpressionClauseSyntax arrow {
+                        AddReturnedFormals(GetEnvelopeExpressionOperation(arrow.Expression, bodyModel))
+                    } else if body != nil {
+                        for node in body.DescendantNodes(
+                            (n SyntaxNode) -> n is not(
+                                AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax
+                            )
+                        ) {
+                            if node is ReturnStatementSyntax{Expression: {} returnedExpr} {
+                                AddReturnedFormals(GetEnvelopeExpressionOperation(returnedExpr, bodyModel))
+                            }
                         }
                     }
                 }
+                return grew
             }
-            return ordinals
+            Lookup(root)
+            var changed = true
+            while changed {
+                changed = false
+                discovered = false
+                for var i = 0; i < pendingMethods.Count; i++ {
+                    let method = pendingMethods[i]
+                    if Summarize(method, summaries[method]) {
+                        changed = true
+                    }
+                }
+                changed = changed || discovered
+            }
+            for entry in summaries {
+                memo[entry.Key] = entry.Value
+            }
+            return memo[root]
         }
 
         private func MethodSymbolReturnsNullableEnvelope(method IMethodSymbol, state EnvelopeQueryState?) bool {
@@ -7193,8 +7235,14 @@ partial class CSharpToGSharpTranslator {
             if !matched || !ownReceiverOnly {
                 return matched
             }
+            // Each closed generic type has its own static storage.
             if symbol.IsStatic {
-                return true
+                let usedType = switch current {
+                    case fieldRef is IFieldReferenceOperation: fieldRef.Field.ContainingType
+                    case propRef is IPropertyReferenceOperation: propRef.Property.ContainingType
+                    default: symbol.ContainingType
+                }
+                return SymbolEqualityComparer.Default.Equals(usedType, symbol.ContainingType)
             }
             return switch current {
                 case fieldRef is IFieldReferenceOperation: fieldRef.Instance is IInstanceReferenceOperation
@@ -7936,6 +7984,26 @@ partial class CSharpToGSharpTranslator {
                 }
                 case tuple is ITupleOperation when includeTupleElements {
                     for elem in tuple.Elements {
+                        for s in EnumerateEnvelopeOperandSymbols(elem, includeTupleElements, onInvocation) {
+                            yield s
+                        }
+                    }
+                }
+                // An array of arrays holds its element arrays, so the container stands for them (#5964).
+                case element is IArrayElementReferenceOperation when element.Type is IArrayTypeSymbol {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        element.ArrayReference,
+                        includeTupleElements,
+                        onInvocation
+                    ) {
+                        yield s
+                    }
+                }
+                case IArrayCreationOperation{
+                    Type: IArrayTypeSymbol{ElementType: IArrayTypeSymbol},
+                    Initializer: {} nestedArrays
+                } {
+                    for elem in nestedArrays.ElementValues {
                         for s in EnumerateEnvelopeOperandSymbols(elem, includeTupleElements, onInvocation) {
                             yield s
                         }
@@ -8796,10 +8864,12 @@ partial class CSharpToGSharpTranslator {
                 }
                 using let escapeModelScope = this.context.UseSemanticModelFor(escape.Tree, compilation)
                 let escapeModel = this.context.SemanticModel
-                let seedElementType = (
-                    ObliviousNullabilityAnalyzer.SymbolDeclaredType(escape.Symbol) as IArrayTypeSymbol
-                )?.ElementType ??
-                    defaultObjectType
+                // A container of arrays stands for its contained arrays, so the effect uses the innermost element type.
+                var seedArrayType = ObliviousNullabilityAnalyzer.SymbolDeclaredType(escape.Symbol) as IArrayTypeSymbol
+                while seedArrayType?.ElementType is IArrayTypeSymbol innerArrayType {
+                    seedArrayType = innerArrayType
+                }
+                let seedElementType = seedArrayType?.ElementType ?? defaultObjectType
                 if !this.InvocationMayMutateOrAliasArray(escape.Call, seedElementType, escapeModel) {
                     continue
                 }
@@ -9202,6 +9272,7 @@ partial class CSharpToGSharpTranslator {
                     HashSet[ISymbol](SymbolEqualityComparer.Default),
                     true,
                     nil,
+                    nil,
                     out var exposed
                 )
                 if exposed {
@@ -9426,17 +9497,6 @@ partial class CSharpToGSharpTranslator {
 
             // A member store transfers the state at its storage point in evaluation order (#5964).
             let StoreMember = (store IOperation, current bool) -> {
-                // A chained `this(...)` or `base(...)` call stores the member when that constructor
-                // definitely assigns it. The same member-specific postcondition decides both (#5964).
-                if store is IInvocationOperation chained {
-                    return current || this.ConstructorDefinitelyAssignsMember(
-                        chained.TargetMethod,
-                        member,
-                        state,
-                        HashSet[IMethodSymbol](SymbolEqualityComparer.Default),
-                        setterBackedProperty
-                    )
-                }
                 if store is IDeconstructionAssignmentOperation deconstruct {
                     let cls = this.ClassifyOwnMemberDeconstruction(
                         deconstruct.Target,
@@ -9459,7 +9519,9 @@ partial class CSharpToGSharpTranslator {
                     default: default(IOperation?)
                 }
                 if value == nil {
-                    return false
+                    // A by-reference argument keeps the state when the callee cannot write it.
+                    return store is IArgumentOperation{Syntax: ArgumentSyntax refArgument} &&
+                        !this.ByRefArgumentMayWrite(refArgument, model) && current
                 }
                 let savedCutoff = state.CutoffDepth
                 state.CutoffDepth = int32.MaxValue
@@ -9470,6 +9532,42 @@ partial class CSharpToGSharpTranslator {
                 return proves || (store is ICoalesceAssignmentOperation && current)
             }
 
+            // A chained `this(...)` or `base(...)` call runs a whole constructor graph. Its summary is
+            // 1 when it assigns the member without an earlier read, 0 when it only has no earlier
+            // read, and -1 otherwise. A non-source constructor other than `object()` is -1 (#5964).
+            let chainedSummaries = Dictionary[IMethodSymbol, int32](SymbolEqualityComparer.Default)
+            let ChainedConstructor = (ctor IMethodSymbol) -> {
+                let canonicalChained = ctor.OriginalDefinition
+                if chainedSummaries.TryGetValue(canonicalChained, out var known) {
+                    return known
+                }
+                let summary = if canonicalChained.ContainingType.SpecialType == SpecialType.System_Object {
+                    0
+                } else if canonicalChained.ContainingType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                    -1
+                } else if this.ConstructorDefinitelyAssignsMember(
+                    canonicalChained,
+                    member,
+                    state,
+                    HashSet[IMethodSymbol](SymbolEqualityComparer.Default),
+                    setterBackedProperty
+                ) {
+                    1
+                } else if this.ConstructorDefinitelyAssignsMember(
+                    canonicalChained,
+                    member,
+                    state,
+                    HashSet[IMethodSymbol](SymbolEqualityComparer.Default),
+                    setterBackedProperty,
+                    requireExit: false
+                ) {
+                    0
+                } else {
+                    -1
+                }
+                chainedSummaries[canonicalChained] = summary
+                return summary
+            }
             var exposedBeforeInit = false
             let visiting = HashSet[ISymbol](SymbolEqualityComparer.Default)
             // Every pass uses this one ordered transfer. The exposure pass also checks each
@@ -9494,6 +9592,7 @@ partial class CSharpToGSharpTranslator {
                         visiting,
                         checkExposure,
                         StoreMember,
+                        ChainedConstructor,
                         out var exposed
                     )
                     if exposed {
@@ -9773,6 +9872,7 @@ partial class CSharpToGSharpTranslator {
                     visiting,
                     true,
                     nil,
+                    nil,
                     out var exposed
                 )
                 if exposed {
@@ -9796,6 +9896,7 @@ partial class CSharpToGSharpTranslator {
             visiting HashSet[ISymbol],
             checkExposure bool,
             store Func[IOperation, bool, bool]?,
+            chainedConstructor Func[IMethodSymbol, int32]?,
             out exposed bool
         ) bool {
             var assigned = start
@@ -9856,7 +9957,9 @@ partial class CSharpToGSharpTranslator {
                     ) &&
                         this.MethodMayExposeMemberBeforeInit(ownMethod, member, setterBackedProperty, visiting)
                 }
+                // A constant does not run the initializer of its declaring type.
                 if (used.IsStatic || used is IMethodSymbol{MethodKind: MethodKind.Constructor}) &&
+                    used is not IFieldSymbol{IsConst: true} &&
                     used.ContainingType is {} usedType &&
                     this.TypeInitializerMayExposeMember(usedType, member, setterBackedProperty, visiting) {
                     return true
@@ -9876,7 +9979,6 @@ partial class CSharpToGSharpTranslator {
             // source value. An `object`, interface, or type-parameter value from source storage can
             // hold any source type. A value that metadata code creates or returns is a metadata object.
             // Only a static member is reachable that way; another instance cannot reach `this`.
-            // ponytail: a metadata-class value is treated as metadata; a source subclass of it is missed.
             let ValueCallbacksMayExpose = (value IOperation?) -> {
                 var cur = value
                 while cur is IConversionOperation conv && conv.OperatorMethod == nil {
@@ -9903,12 +10005,16 @@ partial class CSharpToGSharpTranslator {
                 if valueType.SpecialType == SpecialType.System_Object || valueType.TypeKind == TypeKind.Interface {
                     return !metadataProduced
                 }
-                if valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                // The runtime type is the static type or a source type derived from it. A value that
+                // metadata code creates or returns has no source runtime type.
+                let staticTypeIsSource = !valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty
+                if !staticTypeIsSource && (metadataProduced || valueType.IsSealed) {
                     return false
                 }
-                // The runtime type is the static type or a source type derived from it.
                 let runtimeTypes = List[INamedTypeSymbol]()
-                runtimeTypes.Add(valueType.OriginalDefinition)
+                if staticTypeIsSource {
+                    runtimeTypes.Add(valueType.OriginalDefinition)
+                }
                 if this
                     .GetEnvelopeCompilationIndex(nil)
                     .DerivedSourceTypes
@@ -10114,16 +10220,21 @@ partial class CSharpToGSharpTranslator {
                             )
                         }
                         case inv is IInvocationOperation {
-                            exposes = Weak() &&
-                                (
-                                UseMayExpose(inv.TargetMethod, inv.Instance) ||
-                                    MetadataCallbacksMayExpose(inv.TargetMethod, inv.Instance, inv.Arguments)
-                            )
-                            if !exposes &&
-                                store != nil &&
+                            if chainedConstructor != nil &&
                                 inv.TargetMethod.MethodKind == MethodKind.Constructor &&
                                 IsContainingTypeInstance(inv.Instance) {
-                                assigned = store(inv, assigned)
+                                let chained = chainedConstructor(inv.TargetMethod)
+                                if chained > 0 {
+                                    assigned = true
+                                } else if chained < 0 {
+                                    exposes = Weak()
+                                }
+                            } else {
+                                exposes = Weak() &&
+                                    (
+                                    UseMayExpose(inv.TargetMethod, inv.Instance) ||
+                                        MetadataCallbacksMayExpose(inv.TargetMethod, inv.Instance, inv.Arguments)
+                                )
                             }
                         }
                         case creation is IObjectCreationOperation {
@@ -10431,6 +10542,7 @@ partial class CSharpToGSharpTranslator {
                     nil,
                     visiting,
                     true,
+                    nil,
                     nil,
                     out var exposed
                 )
