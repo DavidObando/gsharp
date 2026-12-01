@@ -19,6 +19,12 @@ import System.Linq
 import System.Reflection
 import System.Threading.Tasks
 
+internal enum UserCandidateMatchStatus {
+    Matched,
+    Ambiguous,
+    NoApplicableCandidate
+}
+
 internal partial class OverloadResolver {
     func SelectInstanceOverloadOrReport(
         overloads ImmutableArray[FunctionSymbol],
@@ -27,7 +33,8 @@ internal partial class OverloadResolver {
         methodName string,
         argumentNames ImmutableArray[string],
         receiverType TypeSymbol? = nil,
-        typeArgumentsAlreadyBound bool = false
+        typeArgumentsAlreadyBound bool = false,
+        receiverPrepended bool = false
     ) FunctionSymbol? {
         var overloads = overloads
         CallCandidateRecorder.RecordFunctions(overloads, receiverType)
@@ -82,14 +89,20 @@ internal partial class OverloadResolver {
             explicitTypeArgCount,
             boundTypeArguments,
             ce,
-            receiverType
+            receiverType,
+            receiverPrepended: receiverPrepended
         )
         if selected != nil {
             return selected
         }
         if nullSafetyFailure != nil {
-            let argLoc = if nullSafetyFailure.Index < ce.Arguments.Count {
-                ce.Arguments[nullSafetyFailure.Index].Location
+            let syntaxIndex = if receiverPrepended {
+                nullSafetyFailure.Index - 1
+            } else {
+                nullSafetyFailure.Index
+            }
+            let argLoc = if syntaxIndex >= 0 && syntaxIndex < ce.Arguments.Count {
+                ce.Arguments[syntaxIndex].Location
             } else {
                 ce.Identifier.Location
             }
@@ -106,7 +119,7 @@ internal partial class OverloadResolver {
                     functionCandidates: overloads,
                     receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
                     receiverType: receiverType,
-                    sourceTypeSubstitution: if receiverType != nil {
+                    sourceTypeSubstitution: if receiverType != nil && !receiverPrepended {
                         TryBuildReceiverSubstitution(receiverType)
                     } else {
                         default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
@@ -326,7 +339,8 @@ internal partial class OverloadResolver {
         explicitTypeArgCount int32 = 0,
         explicitTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         callSyntax CallExpressionSyntax? = nil,
-        receiverType TypeSymbol? = nil
+        receiverType TypeSymbol? = nil,
+        receiverPrepended bool = false
     ) FunctionSymbol? {
         ambiguous = false
         nullSafetyFailure = nil
@@ -349,8 +363,497 @@ internal partial class OverloadResolver {
             out nullSafetyFailure,
             explicitTypeArgCount,
             explicitTypeArguments,
-            receiverType
+            receiverType,
+            receiverPrepended: receiverPrepended
         )
+    }
+
+    /// Selects the unique applicable overload without reporting diagnostics (#6283).
+    /// Returns (cref:UserCandidateMatchStatus.NoApplicableCandidate) when no candidate
+    /// satisfies arity, ref-kind, type arguments, constraints, accessibility, and conversions.
+    /// @param overloads The candidate methods to probe.
+    /// @param arguments The bound call arguments.
+    /// @param ce The call expression syntax.
+    /// @param argumentNames The named-argument layout, or default.
+    /// @param receiverType The receiver type for generic member substitution.
+    /// @param explicitTypeArguments Already-bound explicit type arguments, or default.
+    /// @param hasUnresolvedTypeArguments Whether an explicit type argument failed to resolve.
+    /// @param selected The selected candidate on match, or `null`.
+    /// @param receiverPrepended Whether `arguments[0]` holds a prepended extension receiver.
+    /// @returns Whether a unique candidate matched, candidates were ambiguous, or none applied.
+    internal func TrySelectApplicableInstanceOverload(
+        overloads ImmutableArray[FunctionSymbol],
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        argumentNames ImmutableArray[string],
+        receiverType TypeSymbol?,
+        explicitTypeArguments ImmutableArray[TypeSymbol],
+        hasUnresolvedTypeArguments bool,
+        out selected FunctionSymbol?,
+        receiverPrepended bool = false
+    ) UserCandidateMatchStatus {
+        selected = nil
+        if overloads.IsDefaultOrEmpty {
+            return UserCandidateMatchStatus.NoApplicableCandidate
+        }
+        let explicitTypeArgCount = ce.TypeArgumentList?.Arguments.Count ?? 0
+        let argumentCount = arguments.Length
+        let builder = ImmutableArray.CreateBuilder[BoundExpression](argumentCount)
+        builder.AddRange(arguments)
+        let receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = if receiverType != nil &&
+            !receiverPrepended {
+            TryBuildReceiverSubstitution(receiverType)
+        } else {
+            default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
+        }
+        let currentFunction = getCurrentFunction()
+        let applicable = ImmutableArray.CreateBuilder[FunctionSymbol]()
+        for cand in overloads {
+            // Inaccessible instance methods do not block visible extensions (#6283).
+            if !receiverPrepended &&
+                cand.ReceiverType is StructSymbol declaringType &&
+                !AccessibilityChecker.IsAccessible(cand.Accessibility, declaringType, currentFunction) {
+                continue
+            }
+            if !IsApplicableUserCallable(cand, argumentCount, argumentNames) {
+                continue
+            }
+            if !IsRefKindApplicable(cand, argumentCount, argumentNames, builder, ce, receiverPrepended) {
+                continue
+            }
+            var methodSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+            if explicitTypeArgCount > 0 {
+                if !cand.IsGeneric || cand.TypeParameters.Length != explicitTypeArgCount {
+                    continue
+                }
+                if hasUnresolvedTypeArguments {
+                    applicable.Add(cand)
+                    continue
+                }
+                if explicitTypeArguments.IsDefault || explicitTypeArguments.Length != explicitTypeArgCount {
+                    continue
+                }
+                let explicitVector = BuildTypeArgumentVector(
+                    cand.TypeParameters,
+                    explicitTypeArguments,
+                    (cand.ContainingType as InterfaceSymbol) ??
+                        receiverType ??
+                        cand.StaticOwnerType ??
+                        cand.ReceiverType
+                )
+                var constraintsSatisfied = true
+                for var i = 0; i < cand.TypeParameters.Length; i++ {
+                    if TypeSymbol.IsByRefLike(explicitTypeArguments[i]) ||
+                        !satisfiesConstraint(explicitTypeArguments[i], cand.TypeParameters[i], explicitVector) {
+                        constraintsSatisfied = false
+                        break
+                    }
+                }
+                if !constraintsSatisfied {
+                    continue
+                }
+                let map_ = Dictionary[TypeParameterSymbol, TypeSymbol](explicitTypeArgCount)
+                for var i = 0; i < cand.TypeParameters.Length; i++ {
+                    map_[cand.TypeParameters[i]] = explicitTypeArguments[i]
+                }
+                methodSubstitution = map_
+            } else if cand.IsGeneric {
+                if !TryInferCandidateSubstitution(cand, builder, argumentCount, argumentNames, out var inferred) {
+                    continue
+                }
+                methodSubstitution = inferred
+            }
+            var combinedSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = methodSubstitution
+            if receiverSubstitution != nil {
+                let merged = if methodSubstitution != nil {
+                    Dictionary[TypeParameterSymbol, TypeSymbol](methodSubstitution)
+                } else {
+                    Dictionary[TypeParameterSymbol, TypeSymbol]()
+                }
+                for pair in receiverSubstitution {
+                    merged[pair.Key] = pair.Value
+                }
+                combinedSubstitution = merged
+            }
+            if cand.IsGeneric && explicitTypeArgCount == 0 {
+                var constraintsSatisfied = combinedSubstitution != nil
+                if constraintsSatisfied {
+                    for tp in cand.TypeParameters {
+                        if !combinedSubstitution!!.TryGetValue(tp, out var typeArg) ||
+                            MemberLookup.IsSymbolicInferenceConflict(typeArg) || TypeSymbol.IsByRefLike(typeArg) ||
+                            !satisfiesConstraint(typeArg, tp, combinedSubstitution) {
+                            constraintsSatisfied = false
+                            break
+                        }
+                    }
+                }
+                if !constraintsSatisfied {
+                    continue
+                }
+            }
+            if !IsConvertibilityApplicable(
+                cand,
+                argumentCount,
+                argumentNames,
+                builder,
+                combinedSubstitution,
+                ce,
+                receiverPrepended
+            ) {
+                continue
+            }
+            applicable.Add(cand)
+        }
+        if applicable.Count == 0 {
+            return UserCandidateMatchStatus.NoApplicableCandidate
+        }
+        if applicable.Count == 1 || hasUnresolvedTypeArguments {
+            selected = applicable[0]
+            return UserCandidateMatchStatus.Matched
+        }
+        let best FunctionSymbol? = SelectBestUserOverloadCore(
+            applicable.ToImmutable(),
+            argumentCount,
+            argumentNames,
+            builder,
+            ce,
+            out var ambiguous,
+            out _,
+            explicitTypeArgCount,
+            explicitTypeArguments,
+            receiverType,
+            receiverPrepended: receiverPrepended
+        )
+        if best != nil {
+            selected = best
+            return UserCandidateMatchStatus.Matched
+        }
+        return if ambiguous {
+            UserCandidateMatchStatus.Ambiguous
+        } else {
+            UserCandidateMatchStatus.NoApplicableCandidate
+        }
+    }
+
+    /// Reports GS0154 when a nullable-reference argument rejects every arity-compatible candidate (#6283).
+    /// @param overloads The candidate methods to inspect.
+    /// @param arguments The bound call arguments.
+    /// @param ce The call expression syntax.
+    /// @param methodName The invoked method name.
+    /// @param receiverType The call receiver type, if any.
+    /// @param receiverPrepended Whether `arguments[0]` holds a prepended extension receiver.
+    /// @returns `true` when a null-safety diagnostic was reported.
+    internal func TryReportNullSafetyMismatch(
+        overloads ImmutableArray[FunctionSymbol],
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        methodName string,
+        receiverType TypeSymbol?,
+        receiverPrepended bool = false
+    ) bool {
+        if overloads.IsDefaultOrEmpty {
+            return false
+        }
+        let candidates = List[FunctionSymbol](overloads.Length)
+        for cand in overloads {
+            candidates.Add(cand)
+        }
+        let builder = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
+        builder.AddRange(arguments)
+        let mismatch = TryFindNullSafetyArgumentMismatch(candidates, arguments.Length, builder)
+        if mismatch == nil {
+            return false
+        }
+        let syntaxIndex = if receiverPrepended {
+            mismatch.Index - 1
+        } else {
+            mismatch.Index
+        }
+        let argLoc = if syntaxIndex >= 0 && syntaxIndex < ce.Arguments.Count {
+            ce.Arguments[syntaxIndex].Location
+        } else {
+            ce.Identifier.Location
+        }
+        Diagnostics.ReportWrongArgumentType(
+            argLoc,
+            mismatch.ParamName,
+            mismatch.ParamType,
+            mismatch.ArgType,
+            DiagnosticBag.CallDiagnosticContext(
+                callText: ce.Location.Text,
+                callSpan: ce.Location.Span,
+                calleeName: methodName,
+                calleeFunction: mismatch.Candidate,
+                functionCandidates: overloads,
+                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                receiverType: receiverType,
+                sourceTypeSubstitution: if receiverType != nil && !receiverPrepended {
+                    TryBuildReceiverSubstitution(receiverType)
+                } else {
+                    default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
+                }
+            )
+        )
+        return true
+    }
+
+    /// Checks whether a source callable member signature accepts the call arguments without emitting
+    /// diagnostics (#6283).
+    /// @param callableType The unwrapped callable member type.
+    /// @param functionType The equivalent function signature.
+    /// @param ce The call expression syntax.
+    /// @param arguments The bound call arguments.
+    /// @param argumentNames The named-argument layout, or default.
+    /// @param callableParameterNames Optional parameter names from the callable declaration.
+    /// @returns `true` when the callable member can accept the supplied arguments.
+    internal func IsUserCallableValueApplicable(
+        callableType TypeSymbol,
+        functionType FunctionTypeSymbol,
+        ce CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string],
+        callableParameterNames ImmutableArray[string]
+    ) bool {
+        if ce.TypeArgumentList != nil {
+            return false
+        }
+        var parameters ImmutableArray[ParameterSymbol] = default(ImmutableArray[ParameterSymbol])
+        var isVariadic = false
+        var arity = 0
+        var parameterNames = callableParameterNames
+        if callableType is DelegateTypeSymbol namedDelegate {
+            parameters = namedDelegate.Parameters
+            arity = parameters.Length
+            isVariadic = arity > 0 && parameters[arity - 1].IsVariadic
+            if namedDelegate.Declaration != nil {
+                parameterNames = default(ImmutableArray[string])
+            }
+        } else if callableType is FunctionPointerTypeSymbol functionPointer {
+            arity = functionPointer.Arity
+            isVariadic = false
+        } else {
+            parameters = functionType.Parameters
+            arity = functionType.Arity
+            isVariadic = functionType.HasVariadic
+        }
+        let fixedCount = if isVariadic {
+            arity - 1
+        } else {
+            arity
+        }
+        var requiredCount = fixedCount
+        if !parameters.IsDefaultOrEmpty {
+            for var i = fixedCount - 1; i >= 0; i-- {
+                if parameters[i].HasExplicitDefaultValue {
+                    requiredCount = i
+                } else {
+                    break
+                }
+            }
+        }
+        if isVariadic {
+            if arguments.Length < requiredCount {
+                return false
+            }
+        } else if arguments.Length < requiredCount || arguments.Length > arity {
+            return false
+        }
+        let hasNamed = HasNamedArguments(argumentNames)
+        let supplied = [fixedCount]bool
+        let mappedSlots = [arguments.Length]int32
+        for var i = 0; i < arguments.Length; i++ {
+            let name string? = if !hasNamed || i >= argumentNames.Length {
+                default(string?)
+            } else {
+                argumentNames[i]
+            }
+            var slot = -1
+            if name == nil {
+                slot = i
+            } else {
+                for var p = 0; p < arity; p++ {
+                    let paramName string? = if !parameters.IsDefaultOrEmpty {
+                        parameters[p].Name
+                    } else if !parameterNames.IsDefaultOrEmpty && p < parameterNames.Length {
+                        parameterNames[p]
+                    } else {
+                        default(string?)
+                    }
+                    if paramName == name {
+                        slot = p
+                        break
+                    }
+                }
+            }
+            if slot < 0 || (!isVariadic && slot >= arity) {
+                return false
+            }
+            if slot < fixedCount {
+                if supplied[slot] {
+                    return false
+                }
+                supplied[slot] = true
+            }
+            mappedSlots[i] = slot
+        }
+        for var i = 0; i < fixedCount; i++ {
+            if !supplied[i] && (parameters.IsDefaultOrEmpty || !parameters[i].HasExplicitDefaultValue) {
+                return false
+            }
+        }
+        let variadicCarrierType TypeSymbol? = if isVariadic {
+            if !parameters.IsDefaultOrEmpty {
+                parameters[arity - 1].Type
+            } else {
+                functionType.ParameterTypes[arity - 1]
+            }
+        } else {
+            default(TypeSymbol?)
+        }
+        let variadicElementType TypeSymbol? = if isVariadic &&
+            variadicCarrierType != nil &&
+            VariadicCarriers.GetElementType(variadicCarrierType) is {} elem && elem != TypeSymbol.Error {
+            elem
+        } else {
+            default(TypeSymbol?)
+        }
+        var tailCount = 0
+        var singleTailIndex = -1
+        if isVariadic {
+            for var i = 0; i < arguments.Length; i++ {
+                if mappedSlots[i] >= fixedCount {
+                    tailCount++
+                    singleTailIndex = i
+                }
+            }
+        }
+        let isCarrierPassThrough = isVariadic &&
+            tailCount == 1 &&
+            singleTailIndex >= 0 &&
+            variadicCarrierType != nil &&
+            IsVariadicCarrierPassThrough(conversions, arguments[singleTailIndex], variadicCarrierType)
+        for var i = 0; i < arguments.Length; i++ {
+            let slot = mappedSlots[i]
+            let argument = arguments[i]
+            let argumentSyntax = if i < ce.Arguments.Count {
+                UnwrapNamedArgumentValue(ce.Arguments[i])
+            } else {
+                argument?.Syntax as ExpressionSyntax
+            }
+            let explicitRefKind = if argumentSyntax is RefArgumentExpressionSyntax refArgument {
+                getRefKindFromModifier(refArgument.RefKindModifier)
+            } else {
+                RefKind.None
+            }
+            let isByRefArgument = explicitRefKind != RefKind.None || argument?.Type is ByRefTypeSymbol
+            if isVariadic && slot >= fixedCount {
+                if isByRefArgument {
+                    return false
+                }
+                if isCarrierPassThrough {
+                    continue
+                }
+                if variadicElementType != nil && !IsCallableArgumentConvertible(argument, variadicElementType, ce, i) {
+                    return false
+                }
+                continue
+            }
+            let paramRefKind = if !parameters.IsDefaultOrEmpty {
+                parameters[slot].RefKind
+            } else {
+                RefKind.None
+            }
+            let paramType = if !parameters.IsDefaultOrEmpty {
+                parameters[slot].Type
+            } else {
+                functionType.ParameterTypes[slot]
+            }
+            if paramRefKind != RefKind.None {
+                if explicitRefKind != RefKind.None && explicitRefKind != paramRefKind {
+                    return false
+                }
+                let hasAddress = isByRefArgument ||
+                    argument is BoundAddressOfExpression ||
+                    argument is BoundConditionalAddressExpression
+                if hasAddress && paramRefKind != RefKind.In && argument != nil && RefCapabilities.IsReadOnlyStorage(
+                    argument
+                ) {
+                    return false
+                }
+                if (paramRefKind != RefKind.In || hasAddress) && ByRefStorageMatching.TryGetStorageType(
+                    argument,
+                    paramRefKind
+                ) is {} storageType {
+                    if !TypeSymbol.ContainsTypeParameter(paramType) && ByRefStorageMatching.IsExactStorageMatch(
+                        storageType,
+                        paramType
+                    ) == nil {
+                        return false
+                    }
+                    continue
+                }
+                if !hasAddress && paramRefKind != RefKind.In {
+                    return false
+                }
+                if hasAddress {
+                    continue
+                }
+            } else if isByRefArgument {
+                return false
+            }
+            if !IsCallableArgumentConvertible(argument, paramType, ce, i) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func IsCallableArgumentConvertible(
+        argument BoundExpression?,
+        paramType TypeSymbol,
+        ce CallExpressionSyntax,
+        argumentIndex int32
+    ) bool {
+        if argument == nil {
+            return true
+        }
+        let argType = argument.Type
+        if argType == nil {
+            return true
+        }
+        if argType == TypeSymbol.Error && !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) {
+            return true
+        }
+        if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
+            return ExpressionBinder.CanTargetDependentBlockArgument(deferredSyntax, paramType)
+        }
+        let lambdaSyntax LambdaExpressionSyntax? = if argumentIndex < ce.Arguments.Count {
+            GetLambdaArgumentSyntax(ce.Arguments[argumentIndex])
+        } else {
+            default(LambdaExpressionSyntax?)
+        }
+        if !IsLambdaReturnShapeCompatible(argument, paramType, lambdaSyntax) {
+            return false
+        }
+        if lambdaSyntax != nil && argType == TypeSymbol.Error {
+            return true
+        }
+        if argument is BoundDefaultExpression &&
+            argType == TypeSymbol.Error &&
+            argument.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
+            return true
+        }
+        if argument.Syntax is InterpolatedStringExpressionSyntax && isFormattableStringTargetType(paramType) {
+            return true
+        }
+        let conversion = conversions.ClassifyArgumentConversion(argument, paramType)
+        if conversion.Exists && (conversion.IsImplicit || conversion.IsIdentity) {
+            return true
+        }
+        if ExpressionBinder.IsImplicitConstantNarrowingArgument(argument, paramType) {
+            return true
+        }
+        return conversions.CanApplyUserDefinedImplicitArgumentConversion(argument, paramType)
     }
 
     internal func IsUserCallableApplicable(
@@ -573,7 +1076,8 @@ internal partial class OverloadResolver {
         out nullSafetyFailure NullSafetyArgumentMismatch?,
         explicitTypeArgCount int32 = 0,
         explicitTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
-        receiverType TypeSymbol? = nil
+        receiverType TypeSymbol? = nil,
+        receiverPrepended bool = false
     ) FunctionSymbol? {
         ambiguous = false
         nullSafetyFailure = nil
@@ -589,7 +1093,8 @@ internal partial class OverloadResolver {
         // Issue #3874: constructed receivers expose their definition's open
         // methods. Apply the receiver map during selection, not only after a
         // winner is chosen, and compose it with any method-level type arguments.
-        let receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = if receiverType != nil {
+        let receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = if receiverType != nil &&
+            !receiverPrepended {
             TryBuildReceiverSubstitution(receiverType)
         } else {
             default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
@@ -647,7 +1152,14 @@ internal partial class OverloadResolver {
         if applicable.Count > 1 {
             let refApplicable = List[FunctionSymbol](applicable.Count)
             for cand in applicable {
-                if IsRefKindApplicable(cand, argumentCount, argumentNames, boundArguments, callSyntax) {
+                if IsRefKindApplicable(
+                    cand,
+                    argumentCount,
+                    argumentNames,
+                    boundArguments,
+                    callSyntax,
+                    receiverPrepended
+                ) {
                     refApplicable.Add(cand)
                 }
             }
@@ -726,7 +1238,8 @@ internal partial class OverloadResolver {
                     argumentNames,
                     boundArguments,
                     GetCandidateSubstitution(cand),
-                    callSyntax
+                    callSyntax,
+                    receiverPrepended
                 ) {
                     convertible.Add(cand)
                 }
@@ -1011,8 +1524,8 @@ internal partial class OverloadResolver {
                 // of tying and reporting a spurious GS0266.
                 // An async lambda's Task/ValueTask wrapper is supplied by its
                 // candidate target, so equal awaited result shapes rank equally.
-                let lambdaSyntax = if callSyntax != nil && i < callSyntax.Arguments.Count {
-                    GetLambdaArgumentSyntax(callSyntax.Arguments[i])
+                let lambdaSyntax = if GetCallArgumentSyntax(callSyntax, i, receiverPrepended) is {} callArgSyntax {
+                    GetLambdaArgumentSyntax(callArgSyntax)
                 } else {
                     default(LambdaExpressionSyntax?)
                 }
@@ -1302,7 +1815,8 @@ internal partial class OverloadResolver {
         argumentNames ImmutableArray[string],
         boundArguments ImmutableArray[BoundExpression].Builder,
         substitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
-        callSyntax CallExpressionSyntax? = nil
+        callSyntax CallExpressionSyntax? = nil,
+        receiverPrepended bool = false
     ) bool {
         // Generic candidates may carry unsubstituted method type parameters in
         // their signature; rely on the existing #1124 inference filter instead.
@@ -1339,9 +1853,10 @@ internal partial class OverloadResolver {
             // Issue #4421: when an `in` parameter is given a plain value (omitted
             // `in`), it converts by value first, so fall through to the ordinary
             // convertibility check below.
+            let rawCallArgSyntax = GetCallArgumentSyntax(callSyntax, i, receiverPrepended)
             if parameter.RefKind != RefKind.None {
-                let argumentSyntax = if callSyntax != nil && i < callSyntax.Arguments.Count {
-                    UnwrapNamedArgumentValue(callSyntax.Arguments[i])
+                let argumentSyntax = if rawCallArgSyntax != nil {
+                    UnwrapNamedArgumentValue(rawCallArgSyntax)
                 } else {
                     boundArguments[i]?.Syntax as ExpressionSyntax
                 }
@@ -1386,11 +1901,7 @@ internal partial class OverloadResolver {
                 }
             } else if boundArguments[i]?.Type is ByRefTypeSymbol ||
                 boundArguments[i]?.Syntax is RefArgumentExpressionSyntax ||
-                (
-                callSyntax != nil &&
-                    i < callSyntax.Arguments.Count &&
-                    UnwrapNamedArgumentValue(callSyntax.Arguments[i]) is RefArgumentExpressionSyntax
-            ) {
+                (rawCallArgSyntax != nil && UnwrapNamedArgumentValue(rawCallArgSyntax) is RefArgumentExpressionSyntax) {
                 return false
             }
             let argType TypeSymbol? = boundArguments[i]?.Type
@@ -1404,8 +1915,8 @@ internal partial class OverloadResolver {
                 }
                 continue
             }
-            let lambdaSyntax LambdaExpressionSyntax? = if callSyntax != nil && i < callSyntax.Arguments.Count {
-                GetLambdaArgumentSyntax(callSyntax.Arguments[i])
+            let lambdaSyntax LambdaExpressionSyntax? = if rawCallArgSyntax != nil {
+                GetLambdaArgumentSyntax(rawCallArgSyntax)
             } else {
                 default(LambdaExpressionSyntax?)
             }
@@ -1926,7 +2437,8 @@ internal partial class OverloadResolver {
         argumentCount int32,
         argumentNames ImmutableArray[string],
         boundArguments ImmutableArray[BoundExpression].Builder,
-        callSyntax CallExpressionSyntax?
+        callSyntax CallExpressionSyntax?,
+        receiverPrepended bool = false
     ) bool {
         let parameterOffset = if candidate.ExplicitReceiverParameter == nil {
             0
@@ -1947,8 +2459,9 @@ internal partial class OverloadResolver {
                 return false
             }
             let argument = boundArguments[i]
-            let argumentSyntax = if callSyntax != nil && i < callSyntax.Arguments.Count {
-                UnwrapNamedArgumentValue(callSyntax.Arguments[i])
+            let rawCallArgSyntax = GetCallArgumentSyntax(callSyntax, i, receiverPrepended)
+            let argumentSyntax = if rawCallArgSyntax != nil {
+                UnwrapNamedArgumentValue(rawCallArgSyntax)
             } else {
                 argument?.Syntax as ExpressionSyntax
             }
@@ -2855,6 +3368,25 @@ internal partial class OverloadResolver {
                 result = i
             }
             return result
+        }
+
+        private func GetCallArgumentSyntax(
+            callSyntax CallExpressionSyntax?,
+            argumentIndex int32,
+            receiverPrepended bool
+        ) ExpressionSyntax? {
+            if callSyntax == nil {
+                return nil
+            }
+            let syntaxIndex = if receiverPrepended {
+                argumentIndex - 1
+            } else {
+                argumentIndex
+            }
+            if syntaxIndex < 0 || syntaxIndex >= callSyntax.Arguments.Count {
+                return nil
+            }
+            return callSyntax.Arguments[syntaxIndex]
         }
 
         private func IsApplicableUserCallable(

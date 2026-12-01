@@ -390,7 +390,8 @@ internal partial class ExpressionBinder {
             return
         }
         let candidates = MemberLookup.CollectSourceInstanceMethods(receiver.Type, methodName)
-        if candidates.IsDefaultOrEmpty {
+        let extensionCandidates = $scope.TryLookupExtensionFunctions(receiver.Type, methodName)
+        if candidates.IsDefaultOrEmpty && extensionCandidates.IsDefaultOrEmpty {
             let receiverStruct = receiver.Type as StructSymbol
             if (receiverStruct != nil || receiver.Type is InterfaceSymbol) &&
                 (
@@ -409,18 +410,23 @@ internal partial class ExpressionBinder {
             }
             return
         }
-        for idx in deferredIndices.ToArray() {
-            if !(boundArgs[idx] is BoundErrorExpression{Syntax: LambdaExpressionSyntax lambdaSyntax}) {
-                continue
-            }
-            var target FunctionTypeSymbol? = nil
-            var isExpressionTreeTarget = false
-            var disagree = false
-            for candidate in candidates {
-                let offset = if candidate.ExplicitReceiverParameter == nil {
-                    0
-                } else {
+        let ProbeDelegateTarget = func (
+            probeCandidates ImmutableArray[FunctionSymbol],
+            idx int32,
+            lambdaArity int32,
+            isExtensionSet bool,
+            out foundTarget FunctionTypeSymbol?,
+            out foundExprTree bool,
+            out disagreed bool
+        ) {
+            foundTarget = nil
+            foundExprTree = false
+            disagreed = false
+            for candidate in probeCandidates {
+                let offset = if isExtensionSet || candidate.ExplicitReceiverParameter != nil {
                     1
+                } else {
+                    0
                 }
                 let paramPos = idx + offset
                 if paramPos < 0 || paramPos >= candidate.Parameters.Length {
@@ -430,13 +436,42 @@ internal partial class ExpressionBinder {
                 if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var fn) || fn == nil {
                     continue
                 }
-                isExpressionTreeTarget |= MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _)
-                if target == nil {
-                    target = fn
-                } else if !object.ReferenceEquals(target, fn) && !target.Equals(fn) {
-                    disagree = true
+                if fn.Arity != lambdaArity || TypeSymbol.ContainsTypeParameter(fn) {
+                    continue
+                }
+                foundExprTree |= MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _)
+                if foundTarget == nil {
+                    foundTarget = fn
+                } else if !object.ReferenceEquals(foundTarget, fn) && !foundTarget.Equals(fn) {
+                    disagreed = true
                     break
                 }
+            }
+        }
+        for idx in deferredIndices.ToArray() {
+            if !(boundArgs[idx] is BoundErrorExpression{Syntax: LambdaExpressionSyntax lambdaSyntax}) {
+                continue
+            }
+            let lambdaArity = lambdaSyntax.Parameters.Count
+            ProbeDelegateTarget(
+                candidates,
+                idx,
+                lambdaArity,
+                isExtensionSet: false,
+                out var target,
+                out var isExpressionTreeTarget,
+                out var disagree
+            )
+            if target == nil && !disagree && !extensionCandidates.IsDefaultOrEmpty {
+                ProbeDelegateTarget(
+                    extensionCandidates,
+                    idx,
+                    lambdaArity,
+                    isExtensionSet: true,
+                    out target,
+                    out isExpressionTreeTarget,
+                    out disagree
+                )
             }
             if target != nil && !disagree {
                 boundArgs[idx] = lambdas.BindLambdaExpression(
@@ -2049,15 +2084,13 @@ internal partial class ExpressionBinder {
                     instanceMethods = instanceMethods.AddRange(privateOverloads)
                 }
             }
-            if instanceMethods.Length == 1 && !instanceMethods[0].IsGeneric && $scope.TryLookupExtensionFunctions(
-                recvType,
-                methodName
-            )
-                .IsDefaultOrEmpty {
+            if instanceMethods.Length == 1 &&
+                !instanceMethods[0].IsGeneric &&
+                !HasAnyExtensionCandidateForName(recvType, methodName) {
                 PrefixBindingContext.AddFixedSignatureCall(ce)
             } else if instanceMethods.Length == 0 &&
                 recvType is StructSymbol structRecv &&
-                $scope.TryLookupExtensionFunctions(recvType, methodName).IsDefaultOrEmpty {
+                !HasAnyExtensionCandidateForName(recvType, methodName) {
                 var defaultCount = 0
                 var singleDefault FunctionSymbol? = nil
                 for current in structRecv.GetHierarchy() {
@@ -2591,6 +2624,7 @@ internal partial class ExpressionBinder {
             ) {
                 return BindNamedDelegateInvokeCall(receiver, delRecv, arguments, ce)
             }
+            let deferredSource = DeferredSourceCallCandidates()
             // Phase 3.B.4: dispatch to a user-defined interface method when
             // the static receiver type is an interface.
             if receiver != nil && receiver.Type is InterfaceSymbol ifaceRecv {
@@ -2629,27 +2663,22 @@ internal partial class ExpressionBinder {
                         return BoundErrorExpression(nil)
                     }
                 }
-                if ifaceOverloads.Length > 0 {
-                    let ifaceMethod FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
-                        ifaceOverloads,
-                        arguments,
-                        ce,
-                        methodName,
-                        argumentNames,
-                        ifaceRecv,
-                        typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                    )
-                    if ifaceMethod == nil {
-                        return BoundErrorExpression(nil)
-                    }
-                    return overloads.BindUserInstanceCall(
-                        receiver,
-                        ifaceMethod,
-                        arguments,
-                        ce,
-                        argumentNames,
-                        typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                    )
+                if ifaceOverloads.Length > 0 &&
+                    TryBindSourceInstanceOverloads(
+                    receiver,
+                    ifaceOverloads,
+                    ifaceRecv,
+                    methodName,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    typeArgSymbols,
+                    hasUnresolvedTypeArguments,
+                    constrainedTp: nil,
+                    deferredSource,
+                    out var ifaceCallResult
+                ) {
+                    return ifaceCallResult
                 }
             }
             // Issue #1052 (was Phase 4.2b / ADR-0020 sealed-only): dispatch
@@ -2663,28 +2692,22 @@ internal partial class ExpressionBinder {
                 tpRecv.InterfaceConstraint != nil &&
                 HasProvenNonNullTypeParameterReceiver(receiver, tpRecv) {
                 let tpOverloads = MemberLookup.CollectSourceInstanceMethods(tpRecv, methodName)
-                if tpOverloads.Length > 0 {
-                    let tpIfaceMethod FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
-                        tpOverloads,
-                        arguments,
-                        ce,
-                        methodName,
-                        argumentNames,
-                        receiver.Type,
-                        typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                    )
-                    if tpIfaceMethod == nil {
-                        return BoundErrorExpression(nil)
-                    }
-                    return overloads.BindUserInstanceCall(
-                        receiver,
-                        tpIfaceMethod,
-                        arguments,
-                        ce,
-                        argumentNames,
-                        constrainedReceiverTypeParameter: tpRecv,
-                        typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                    )
+                if tpOverloads.Length > 0 &&
+                    TryBindSourceInstanceOverloads(
+                    receiver,
+                    tpOverloads,
+                    receiver.Type,
+                    methodName,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    typeArgSymbols,
+                    hasUnresolvedTypeArguments,
+                    constrainedTp: tpRecv,
+                    deferredSource,
+                    out var tpIfaceCallResult
+                ) {
+                    return tpIfaceCallResult
                 }
             }
             // Issue #1056: dispatch through a type parameter's base-class
@@ -2705,28 +2728,22 @@ internal partial class ExpressionBinder {
                 let tpClassConstraint StructSymbol? = tpClassRecv.ClassConstraint as StructSymbol
                 if tpClassConstraint != nil {
                     let tpClassOverloads = MemberLookup.CollectSourceInstanceMethods(tpClassRecv, methodName)
-                    if tpClassOverloads.Length > 0 {
-                        let tpClassMethod FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
-                            tpClassOverloads,
-                            arguments,
-                            ce,
-                            methodName,
-                            argumentNames,
-                            receiver.Type,
-                            typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                        )
-                        if tpClassMethod == nil {
-                            return BoundErrorExpression(nil)
-                        }
-                        return overloads.BindUserInstanceCall(
-                            receiver,
-                            tpClassMethod,
-                            arguments,
-                            ce,
-                            argumentNames,
-                            constrainedReceiverTypeParameter: tpClassRecv,
-                            typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                        )
+                    if tpClassOverloads.Length > 0 &&
+                        TryBindSourceInstanceOverloads(
+                        receiver,
+                        tpClassOverloads,
+                        receiver.Type,
+                        methodName,
+                        arguments,
+                        ce,
+                        argumentNames,
+                        typeArgSymbols,
+                        hasUnresolvedTypeArguments,
+                        constrainedTp: tpClassRecv,
+                        deferredSource,
+                        out var tpClassCallResult
+                    ) {
+                        return tpClassCallResult
                     }
                 }
             }
@@ -2755,27 +2772,22 @@ internal partial class ExpressionBinder {
             // if receiver is a user struct symbol.
             if receiver != nil && receiver.Type is StructSymbol userClass {
                 let userOverloads = MemberLookup.CollectSourceInstanceMethods(userClass, methodName)
-                if userOverloads.Length > 0 {
-                    let userMethod FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
-                        userOverloads,
-                        arguments,
-                        ce,
-                        methodName,
-                        argumentNames,
-                        receiver.Type,
-                        typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                    )
-                    if userMethod == nil {
-                        return BoundErrorExpression(nil)
-                    }
-                    return overloads.BindUserInstanceCall(
-                        receiver,
-                        userMethod,
-                        arguments,
-                        ce,
-                        argumentNames,
-                        typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                    )
+                if userOverloads.Length > 0 &&
+                    TryBindSourceInstanceOverloads(
+                    receiver,
+                    userOverloads,
+                    receiver.Type,
+                    methodName,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    typeArgSymbols,
+                    hasUnresolvedTypeArguments,
+                    constrainedTp: nil,
+                    deferredSource,
+                    out var userCallResult
+                ) {
+                    return userCallResult
                 }
                 // ADR-0085 / issue #726: a class that does not override an
                 // inherited default interface method can still be called by
@@ -2784,27 +2796,23 @@ internal partial class ExpressionBinder {
                 // the evaluator and emitter both rely on virtual dispatch
                 // through the interface slot to land on any subsequent
                 // override.
-                let defaultIfaceMethod FunctionSymbol? = TryFindDefaultInterfaceMethod(
+                let defaultIfaceOverloads = CollectDefaultInterfaceMethods(userClass, methodName)
+                if !defaultIfaceOverloads.IsDefaultOrEmpty &&
+                    TryBindSourceInstanceOverloads(
+                    receiver,
+                    defaultIfaceOverloads,
                     userClass,
                     methodName,
                     arguments,
                     ce,
                     argumentNames,
-                    out var hasDefaultIfaceCandidates,
-                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                )
-                if hasDefaultIfaceCandidates {
-                    if defaultIfaceMethod == nil {
-                        return BoundErrorExpression(nil)
-                    }
-                    return overloads.BindUserInstanceCall(
-                        receiver,
-                        defaultIfaceMethod,
-                        arguments,
-                        ce,
-                        argumentNames,
-                        typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                    )
+                    typeArgSymbols,
+                    hasUnresolvedTypeArguments,
+                    constrainedTp: nil,
+                    deferredSource,
+                    out var defaultIfaceCallResult
+                ) {
+                    return defaultIfaceCallResult
                 }
             }
             // Issues #527, #2925, and #3523: source struct/class and interface
@@ -2819,7 +2827,10 @@ internal partial class ExpressionBinder {
                 ce,
                 isStatic: false,
                 out var userDelegateFieldCall,
-                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+                argumentNames: argumentNames,
+                explicitTypeArgs: explicitTypeArgs,
+                typeArgSymbols: typeArgSymbols
             ) {
                 return userDelegateFieldCall
             }
@@ -2841,6 +2852,8 @@ internal partial class ExpressionBinder {
             ) {
                 return symbolicNullableCall
             }
+            let deferUserExtensions = deferredSource.HasInstanceOverloads ||
+                this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0
             if TryBindExtensionFunctionOverload(
                 receiver,
                 methodName,
@@ -2848,7 +2861,10 @@ internal partial class ExpressionBinder {
                 ce,
                 argumentNames,
                 out var userExtResult,
-                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+                typeArgSymbols: typeArgSymbols,
+                deferFailureIfInapplicable: deferUserExtensions,
+                deferredFailure: deferredSource
             ) {
                 return userExtResult
             }
@@ -2904,7 +2920,9 @@ internal partial class ExpressionBinder {
                     ce,
                     argumentNames,
                     out var inheritedDelegateCall,
-                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+                    explicitTypeArgs: explicitTypeArgs,
+                    typeArgSymbols: typeArgSymbols
                 ) {
                     return inheritedDelegateCall
                 }
@@ -3018,6 +3036,21 @@ internal partial class ExpressionBinder {
             ) {
                 return ifaceObjectCall
             }
+            if receiver != nil &&
+                deferredSource.HasAny &&
+                TryReportDeferredSourceMemberFailure(
+                receiver,
+                deferredSource,
+                methodName,
+                arguments,
+                ce,
+                argumentNames,
+                explicitTypeArgs,
+                hasUnresolvedTypeArguments,
+                out var deferredErrorResult
+            ) {
+                return deferredErrorResult
+            }
             if ce.TypeArgumentList is {} userTypeArgumentList &&
                 receiver != nil &&
                 CollectSymbolicPathClrCandidates(receiver.Type, methodName) is {} symbolicClrCandidates &&
@@ -3103,56 +3136,48 @@ internal partial class ExpressionBinder {
             "the preceding `receiver == null` branch returns unconditionally",
             expression: "receiver"
         )
+        let deferredClrPathSource = DeferredSourceCallCandidates()
         // Prefer a user-defined class method when the receiver is a user
         // class symbol that has one with this name. (BCL lookup is the
         // fallback for imported CLR types.)
         if receiver.Type is StructSymbol userClassPriority {
             let priorityOverloads = MemberLookup.CollectSourceInstanceMethods(userClassPriority, methodName)
-            if priorityOverloads.Length > 0 {
-                let userMethodPriority FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
-                    priorityOverloads,
-                    arguments,
-                    ce,
-                    methodName,
-                    argumentNames,
-                    receiver.Type,
-                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                )
-                if userMethodPriority == nil {
-                    return BoundErrorExpression(nil)
-                }
-                return overloads.BindUserInstanceCall(
-                    receiver,
-                    userMethodPriority,
-                    arguments,
-                    ce,
-                    argumentNames,
-                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                )
+            if priorityOverloads.Length > 0 &&
+                TryBindSourceInstanceOverloads(
+                receiver,
+                priorityOverloads,
+                receiver.Type,
+                methodName,
+                arguments,
+                ce,
+                argumentNames,
+                typeArgSymbols,
+                hasUnresolvedTypeArguments,
+                constrainedTp: nil,
+                deferredClrPathSource,
+                out var priorityCallResult
+            ) {
+                return priorityCallResult
             }
             // ADR-0085 / issue #726: default-interface-method fallback —
             // same as the primary branch above.
-            let defaultIfaceMethodPriority FunctionSymbol? = TryFindDefaultInterfaceMethod(
+            let defaultIfacePriorityOverloads = CollectDefaultInterfaceMethods(userClassPriority, methodName)
+            if !defaultIfacePriorityOverloads.IsDefaultOrEmpty &&
+                TryBindSourceInstanceOverloads(
+                receiver,
+                defaultIfacePriorityOverloads,
                 userClassPriority,
                 methodName,
                 arguments,
                 ce,
                 argumentNames,
-                out var hasDefaultIfacePriorityCandidates,
-                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-            )
-            if hasDefaultIfacePriorityCandidates {
-                if defaultIfaceMethodPriority == nil {
-                    return BoundErrorExpression(nil)
-                }
-                return overloads.BindUserInstanceCall(
-                    receiver,
-                    defaultIfaceMethodPriority,
-                    arguments,
-                    ce,
-                    argumentNames,
-                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
-                )
+                typeArgSymbols,
+                hasUnresolvedTypeArguments,
+                constrainedTp: nil,
+                deferredClrPathSource,
+                out var defaultIfacePriorityCallResult
+            ) {
+                return defaultIfacePriorityCallResult
             }
         }
         // Issues #527, #2925, and #3523: a G#-defined struct/class or interface
@@ -3166,7 +3191,10 @@ internal partial class ExpressionBinder {
             ce,
             isStatic: false,
             out var userDelegateCall,
-            typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+            typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+            argumentNames: argumentNames,
+            explicitTypeArgs: explicitTypeArgs,
+            typeArgSymbols: typeArgSymbols
         ) {
             return userDelegateCall
         }
@@ -3814,7 +3842,9 @@ internal partial class ExpressionBinder {
             ce,
             argumentNames,
             out var delegateMemberCall,
-            typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+            typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+            explicitTypeArgs: explicitTypeArgs,
+            typeArgSymbols: typeArgSymbols
         ) {
             // Issue #4287: loading the delegate member dereferences the
             // receiver, and this fallback runs after the instance-method gate,
@@ -3838,6 +3868,8 @@ internal partial class ExpressionBinder {
         // instance/static lookups fail, try matching by (receiverType, name).
         // Issue #1188: extension functions overload, so select the best
         // matching overload across all (receiver, name) candidates.
+        let deferClrPathUserExtensions = deferredClrPathSource.HasInstanceOverloads ||
+            this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0
         if TryBindExtensionFunctionOverload(
             receiver,
             methodName,
@@ -3845,7 +3877,10 @@ internal partial class ExpressionBinder {
             ce,
             argumentNames,
             out var extResult,
-            typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+            typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+            typeArgSymbols: typeArgSymbols,
+            deferFailureIfInapplicable: deferClrPathUserExtensions,
+            deferredFailure: deferredClrPathSource
         ) {
             return extResult
         }
@@ -3888,6 +3923,22 @@ internal partial class ExpressionBinder {
             } else {
                 importedIfaceObjectCall
             }
+        }
+        if receiver != nil &&
+            deferredClrPathSource.HasAny &&
+            TryReportDeferredSourceMemberFailure(
+            receiver,
+            deferredClrPathSource,
+            methodName,
+            arguments,
+            ce,
+            argumentNames,
+            explicitTypeArgs,
+            hasUnresolvedTypeArguments,
+            out var deferredClrPathResult,
+            additionalClrCandidates: WithInterfaceObjectFallbackCandidates(clrType, candidates, methodName)
+        ) {
+            return deferredClrPathResult
         }
         if ce.TypeArgumentList is {} instanceTypeArgumentList &&
             WithInterfaceObjectFallbackCandidates(clrType, candidates, methodName) is {} instanceTypeArgCandidates &&
@@ -4467,10 +4518,13 @@ internal partial class ExpressionBinder {
                         methodName,
                         argumentNames
                     )
-                    return method != nil &&
+                    if method != nil &&
                         Succeeded(
                         overloads.BindUserInstanceCall(narrowedReceiver, method, arguments, ce, argumentNames)
-                    )
+                    ) {
+                        return true
+                    }
+                    Diagnostics.TruncateTo(diagnosticMark)
                 }
             }
             if underlyingType is TypeParameterSymbol tpRecv {
@@ -4483,7 +4537,7 @@ internal partial class ExpressionBinder {
                         methodName,
                         argumentNames
                     )
-                    return method != nil &&
+                    if method != nil &&
                         Succeeded(
                         overloads.BindUserInstanceCall(
                             narrowedReceiver,
@@ -4493,7 +4547,10 @@ internal partial class ExpressionBinder {
                             argumentNames,
                             constrainedReceiverTypeParameter: tpRecv
                         )
-                    )
+                    ) {
+                        return true
+                    }
+                    Diagnostics.TruncateTo(diagnosticMark)
                 }
                 if (tpRecv.ClrInterfaceConstraint != nil || tpRecv.ClassConstraint?.ClrType != nil) &&
                     TryBindConstrainedClrCall(
@@ -4507,7 +4564,10 @@ internal partial class ExpressionBinder {
                     explicitTypeArgs: explicitTypeArgs,
                     typeArgSymbols: typeArgSymbols
                 ) {
-                    return Succeeded(constrainedCall)
+                    if Succeeded(constrainedCall) {
+                        return true
+                    }
+                    Diagnostics.TruncateTo(diagnosticMark)
                 }
             }
             if underlyingType is StructSymbol structRecv {
@@ -4520,10 +4580,13 @@ internal partial class ExpressionBinder {
                         methodName,
                         argumentNames
                     )
-                    return method != nil &&
+                    if method != nil &&
                         Succeeded(
                         overloads.BindUserInstanceCall(narrowedReceiver, method, arguments, ce, argumentNames)
-                    )
+                    ) {
+                        return true
+                    }
+                    Diagnostics.TruncateTo(diagnosticMark)
                 }
                 let defaultInterfaceMethod FunctionSymbol? = TryFindDefaultInterfaceMethod(
                     structRecv,
@@ -4534,7 +4597,7 @@ internal partial class ExpressionBinder {
                     out _
                 )
                 if defaultInterfaceMethod != nil {
-                    return Succeeded(
+                    if Succeeded(
                         overloads.BindUserInstanceCall(
                             narrowedReceiver,
                             defaultInterfaceMethod,
@@ -4542,7 +4605,10 @@ internal partial class ExpressionBinder {
                             ce,
                             argumentNames
                         )
-                    )
+                    ) {
+                        return true
+                    }
+                    Diagnostics.TruncateTo(diagnosticMark)
                 }
             }
             if (underlyingType is StructSymbol || underlyingType is InterfaceSymbol) &&
@@ -4553,9 +4619,15 @@ internal partial class ExpressionBinder {
                 arguments,
                 ce,
                 isStatic: false,
-                out var delegateCall
+                out var delegateCall,
+                argumentNames: argumentNames,
+                explicitTypeArgs: explicitTypeArgs,
+                typeArgSymbols: typeArgSymbols
             ) {
-                return Succeeded(delegateCall)
+                if Succeeded(delegateCall) {
+                    return true
+                }
+                Diagnostics.TruncateTo(diagnosticMark)
             }
             if TryBindExtensionFunctionOverload(
                 narrowedReceiver,
@@ -4563,9 +4635,13 @@ internal partial class ExpressionBinder {
                 arguments,
                 ce,
                 argumentNames,
-                out var extensionCall
+                out var extensionCall,
+                typeArgSymbols: typeArgSymbols
             ) {
-                return Succeeded(extensionCall)
+                if Succeeded(extensionCall) {
+                    return true
+                }
+                Diagnostics.TruncateTo(diagnosticMark)
             }
             if underlyingType is StructSymbol inheritedDerived &&
                 (GetInheritedClrBaseType(inheritedDerived) ?? typeof(object)) is Type inheritedBaseClr &&
@@ -4650,6 +4726,430 @@ internal partial class ExpressionBinder {
         } finally {
             Diagnostics.TruncateTo(diagnosticMark)
         }
+    }
+
+    private class DeferredSourceCallCandidates {
+        private var instanceOverloads ImmutableArray[FunctionSymbol] = ImmutableArray[FunctionSymbol].Empty
+        private var userExtensions ImmutableArray[FunctionSymbol] = ImmutableArray[FunctionSymbol].Empty
+
+        prop InstanceOverloads ImmutableArray[FunctionSymbol] -> instanceOverloads
+        prop UserExtensions ImmutableArray[FunctionSymbol] -> userExtensions
+        prop InstanceReceiverType TypeSymbol?
+        prop ConstrainedTypeParameter TypeParameterSymbol?
+        prop HasInstanceOverloads bool -> !instanceOverloads.IsDefaultOrEmpty
+        prop HasUserExtensions bool -> !userExtensions.IsDefaultOrEmpty
+        prop HasAny bool -> HasInstanceOverloads || HasUserExtensions
+
+        func AddInstanceOverloads(
+            candidates ImmutableArray[FunctionSymbol],
+            receiverType TypeSymbol?,
+            constrainedTp TypeParameterSymbol?
+        ) {
+            if candidates.IsDefaultOrEmpty {
+                return
+            }
+            if instanceOverloads.IsDefaultOrEmpty {
+                instanceOverloads = candidates
+                InstanceReceiverType = receiverType
+                ConstrainedTypeParameter = constrainedTp
+            } else {
+                instanceOverloads = instanceOverloads.AddRange(candidates)
+            }
+        }
+
+        func AddUserExtensions(candidates ImmutableArray[FunctionSymbol]) {
+            if candidates.IsDefaultOrEmpty {
+                return
+            }
+            userExtensions = if userExtensions.IsDefaultOrEmpty {
+                candidates
+            } else {
+                userExtensions.AddRange(candidates)
+            }
+        }
+    }
+
+    private func TryBindSourceInstanceOverloads(
+        receiver BoundExpression,
+        instanceOverloads ImmutableArray[FunctionSymbol],
+        receiverType TypeSymbol,
+        methodName string,
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        argumentNames ImmutableArray[string],
+        typeArgSymbols ImmutableArray[TypeSymbol],
+        hasUnresolvedTypeArguments bool,
+        constrainedTp TypeParameterSymbol?,
+        deferred DeferredSourceCallCandidates,
+        @NotNullWhen(true) out result BoundExpression?
+    ) bool {
+        result = nil
+        if instanceOverloads.IsDefaultOrEmpty {
+            return false
+        }
+        if !HasAnyExtensionCandidateForName(receiver.Type, methodName) {
+            let selected FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
+                instanceOverloads,
+                arguments,
+                ce,
+                methodName,
+                argumentNames,
+                receiverType,
+                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+            )
+            if selected == nil {
+                result = BoundErrorExpression(nil)
+                return true
+            }
+            result = overloads.BindUserInstanceCall(
+                receiver,
+                selected,
+                arguments,
+                ce,
+                argumentNames,
+                constrainedReceiverTypeParameter: constrainedTp,
+                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+            )
+            return true
+        }
+        let status = overloads.TrySelectApplicableInstanceOverload(
+            instanceOverloads,
+            arguments,
+            ce,
+            argumentNames,
+            receiverType,
+            typeArgSymbols,
+            hasUnresolvedTypeArguments,
+            out var applicableSelected,
+            receiverPrepended: false
+        )
+        switch status {
+            case UserCandidateMatchStatus.Matched {
+                CallCandidateRecorder.RecordFunctions(instanceOverloads, receiverType)
+                result = overloads.BindUserInstanceCall(
+                    receiver,
+                    Invariant.Required(
+                        applicableSelected,
+                        "a matched instance overload selection returns a function",
+                        expression: "applicableSelected"
+                    ),
+                    arguments,
+                    ce,
+                    argumentNames,
+                    constrainedReceiverTypeParameter: constrainedTp,
+                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+                )
+                return true
+            }
+            case UserCandidateMatchStatus.Ambiguous {
+                let _ = overloads.SelectInstanceOverloadOrReport(
+                    instanceOverloads,
+                    arguments,
+                    ce,
+                    methodName,
+                    argumentNames,
+                    receiverType,
+                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+                )
+                result = BoundErrorExpression(nil)
+                return true
+            }
+            default {
+                deferred.AddInstanceOverloads(instanceOverloads, receiverType, constrainedTp)
+                return false
+            }
+        }
+    }
+
+    private func TryReportDeferredSourceMemberFailure(
+        receiver BoundExpression,
+        deferred DeferredSourceCallCandidates,
+        methodName string,
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        argumentNames ImmutableArray[string],
+        explicitTypeArgs[]?Type,
+        hasUnresolvedTypeArguments bool,
+        @NotNullWhen(true) out result BoundExpression?,
+        additionalClrCandidates IReadOnlyList[MethodInfo]? = nil
+    ) bool {
+        result = nil
+        if !deferred.HasAny {
+            return false
+        }
+        if ce.TypeArgumentList is {} typeArgList {
+            let explicitArity = typeArgList.Arguments.Count
+            let applicableImportedExts = CollectApplicableExtensionTypeArgumentCandidates(
+                receiver.Type,
+                methodName,
+                explicitTypeArgs,
+                hasDirectInstanceCandidates: deferred.HasInstanceOverloads ||
+                    (additionalClrCandidates != nil && additionalClrCandidates.Count > 0)
+            )
+            var hasAnyGeneric = false
+            var firstGenericArity = 0
+            var matchingValueArityGenericArity = 0
+            let matchingInstance = ImmutableArray.CreateBuilder[FunctionSymbol]()
+            let matchingExtensions = ImmutableArray.CreateBuilder[FunctionSymbol]()
+            var hasMatchingClr = false
+            let InspectUserSet = func (
+                candidates ImmutableArray[FunctionSymbol],
+                isExtension bool,
+                matches ImmutableArray[FunctionSymbol].Builder
+            ) {
+                if candidates.IsDefaultOrEmpty {
+                    return
+                }
+                for cand in candidates {
+                    if !cand.IsGeneric {
+                        continue
+                    }
+                    let genericArity = cand.TypeParameters.Length
+                    if !hasAnyGeneric {
+                        hasAnyGeneric = true
+                        firstGenericArity = genericArity
+                    }
+                    if genericArity == explicitArity {
+                        matches.Add(cand)
+                        continue
+                    }
+                    if matchingValueArityGenericArity == 0 {
+                        let paramOffset = if isExtension || cand.ExplicitReceiverParameter != nil {
+                            1
+                        } else {
+                            0
+                        }
+                        let callableCount = cand.Parameters.Length - paramOffset
+                        let isVariadic = callableCount > 0 && cand.Parameters[cand.Parameters.Length - 1].IsVariadic
+                        let fixedCount = if isVariadic {
+                            callableCount - 1
+                        } else {
+                            callableCount
+                        }
+                        var requiredCount = fixedCount
+                        for var i = fixedCount - 1; i >= 0; i-- {
+                            if cand.Parameters[i + paramOffset].HasExplicitDefaultValue {
+                                requiredCount = i
+                            } else {
+                                break
+                            }
+                        }
+                        if arguments.Length >= requiredCount && (isVariadic || arguments.Length <= callableCount) {
+                            matchingValueArityGenericArity = genericArity
+                        }
+                    }
+                }
+            }
+            let InspectClrSet = func (candidates IReadOnlyList[MethodInfo]?, offset int32) {
+                if candidates == nil {
+                    return
+                }
+                for candidate in candidates {
+                    if candidate == nil || !candidate.IsGenericMethodDefinition {
+                        continue
+                    }
+                    let genericArity = candidate.GetGenericArguments().Length
+                    if !hasAnyGeneric {
+                        hasAnyGeneric = true
+                        firstGenericArity = genericArity
+                    }
+                    if genericArity == explicitArity {
+                        hasMatchingClr = true
+                        continue
+                    }
+                    if matchingValueArityGenericArity == 0 {
+                        let parameters = candidate.GetParameters()
+                        let expectedParamCount = arguments.Length + offset
+                        let paramsIndex = ClrOverloadResolution.GetParamsParameterIndex(candidate)
+                        if parameters.Length == expectedParamCount ||
+                            (
+                            expectedParamCount < parameters.Length && ClrOverloadResolution.IsOptionalParameter(
+                                parameters[expectedParamCount]
+                            )
+                        ) ||
+                            (paramsIndex >= 0 && paramsIndex <= expectedParamCount) {
+                            matchingValueArityGenericArity = genericArity
+                        }
+                    }
+                }
+            }
+            InspectUserSet(deferred.InstanceOverloads, isExtension: false, matchingInstance)
+            InspectUserSet(deferred.UserExtensions, isExtension: true, matchingExtensions)
+            InspectClrSet(additionalClrCandidates, offset: 0)
+            InspectClrSet(applicableImportedExts, offset: 1)
+            if matchingInstance.Count == 0 && matchingExtensions.Count == 0 && !hasMatchingClr {
+                if !hasAnyGeneric {
+                    overloads.ReportTypeArgumentsOnNonGenericFunction(typeArgList, methodName, typeArgumentsBound: true)
+                } else {
+                    let expectedArity = if matchingValueArityGenericArity > 0 {
+                        matchingValueArityGenericArity
+                    } else {
+                        firstGenericArity
+                    }
+                    Diagnostics.ReportWrongTypeArgumentCount(
+                        typeArgList.Location,
+                        methodName,
+                        expectedArity,
+                        explicitArity
+                    )
+                }
+                result = BoundErrorExpression(nil)
+                return true
+            }
+            if hasUnresolvedTypeArguments {
+                result = BoundErrorExpression(nil)
+                return true
+            }
+            if matchingInstance.Count > 0 {
+                let matching = matchingInstance.ToImmutable()
+                let selected FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
+                    matching,
+                    arguments,
+                    ce,
+                    methodName,
+                    argumentNames,
+                    deferred.InstanceReceiverType,
+                    typeArgumentsAlreadyBound: false
+                )
+                result = if selected == nil {
+                    cast[BoundExpression](BoundErrorExpression(nil))
+                } else {
+                    overloads.BindUserInstanceCall(
+                        receiver,
+                        selected,
+                        arguments,
+                        ce,
+                        argumentNames,
+                        constrainedReceiverTypeParameter: deferred.ConstrainedTypeParameter,
+                        typeArgumentsAlreadyBound: false
+                    )
+                }
+                return true
+            }
+            if matchingExtensions.Count > 0 {
+                let matching = matchingExtensions.ToImmutable()
+                PrependExtensionReceiverArguments(receiver, arguments, argumentNames, out var allArgs, out var allNames)
+                let selected FunctionSymbol? = if matching.Length == 1 {
+                    matching[0]
+                } else {
+                    overloads.SelectInstanceOverloadOrReport(
+                        matching,
+                        allArgs,
+                        ce,
+                        methodName,
+                        allNames,
+                        receiver.Type,
+                        typeArgumentsAlreadyBound: false,
+                        receiverPrepended: true
+                    )
+                }
+                result = if selected == nil {
+                    cast[BoundExpression](BoundErrorExpression(nil))
+                } else {
+                    overloads.BindExtensionFunctionCall(
+                        receiver,
+                        selected,
+                        arguments,
+                        ce,
+                        argumentNames,
+                        typeArgumentsAlreadyBound: false
+                    )
+                }
+                return true
+            }
+            return false
+        }
+        if deferred.HasInstanceOverloads && !deferred.HasUserExtensions {
+            let selected FunctionSymbol? = overloads.SelectInstanceOverloadOrReport(
+                deferred.InstanceOverloads,
+                arguments,
+                ce,
+                methodName,
+                argumentNames,
+                deferred.InstanceReceiverType,
+                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+            )
+            result = if selected == nil {
+                cast[BoundExpression](BoundErrorExpression(nil))
+            } else {
+                overloads.BindUserInstanceCall(
+                    receiver,
+                    selected,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    constrainedReceiverTypeParameter: deferred.ConstrainedTypeParameter,
+                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+                )
+            }
+            return true
+        }
+        if !deferred.HasInstanceOverloads && deferred.HasUserExtensions {
+            PrependExtensionReceiverArguments(receiver, arguments, argumentNames, out var allArgs, out var allNames)
+            let selected FunctionSymbol? = if deferred.UserExtensions.Length == 1 {
+                deferred.UserExtensions[0]
+            } else {
+                overloads.SelectInstanceOverloadOrReport(
+                    deferred.UserExtensions,
+                    allArgs,
+                    ce,
+                    methodName,
+                    allNames,
+                    receiver.Type,
+                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+                    receiverPrepended: true
+                )
+            }
+            result = if selected == nil {
+                cast[BoundExpression](BoundErrorExpression(nil))
+            } else {
+                overloads.BindExtensionFunctionCall(
+                    receiver,
+                    selected,
+                    arguments,
+                    ce,
+                    argumentNames,
+                    typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+                )
+            }
+            CallCandidateRecorder.RecordExtensionFunctions(deferred.UserExtensions)
+            return true
+        }
+        CallCandidateRecorder.RecordFunctions(deferred.InstanceOverloads, deferred.InstanceReceiverType)
+        CallCandidateRecorder.RecordExtensionFunctions(deferred.UserExtensions)
+        if arguments.Any(
+            (argument BoundExpression) -> argument.Type == TypeSymbol.Error &&
+                !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
+        ) {
+            result = BoundErrorExpression(ce)
+            return true
+        }
+        if overloads.TryReportNullSafetyMismatch(
+            deferred.InstanceOverloads,
+            arguments,
+            ce,
+            methodName,
+            deferred.InstanceReceiverType,
+            receiverPrepended: false
+        ) {
+            result = BoundErrorExpression(nil)
+            return true
+        }
+        PrependExtensionReceiverArguments(receiver, arguments, argumentNames, out var extArgs, out _)
+        if overloads.TryReportNullSafetyMismatch(
+            deferred.UserExtensions,
+            extArgs,
+            ce,
+            methodName,
+            receiver.Type,
+            receiverPrepended: true
+        ) {
+            result = BoundErrorExpression(nil)
+            return true
+        }
+        Diagnostics.ReportNoApplicableOverload(ce.Identifier.Location, methodName)
+        result = BoundErrorExpression(nil)
+        return true
     }
 
     /// Reports GS0148 when explicit type arguments match no CLR candidate, or GS0643 when no candidate is
