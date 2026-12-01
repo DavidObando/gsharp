@@ -510,49 +510,45 @@ internal partial class ExpressionBinder {
                     continue
                 }
             }
-            unblockedForImportedExtensions.Add(idx)
+            if IsUntypedArrowLambda(lambdaSyntax) {
+                unblockedForImportedExtensions.Add(idx)
+            }
         }
         // Source receivers have no ClrType during binding, so the preceding CLR pass skipped
-        // imported extension probes. Probe projected imported extensions for remaining slots (#6283).
+        // imported extension probes. Probe projected imported extensions for remaining untyped
+        // lambda slots while preserving symbolic interface/base type arguments (#6283).
         if unblockedForImportedExtensions.Count > 0 &&
             receiver.Type.ClrType == nil &&
-            this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0 {
-            if MemberLookup.TryProjectErasedClrType(receiver.Type, out var projectedClr) && projectedClr != nil {
-                if receiver.Type is StructSymbol{IsClass: true} userReceiverClass && projectedClr.IsSameAs(
-                    typeof(object)
-                ) &&
-                    TryProjectUserClassReceiverInterface(userReceiverClass, out var receiverIface) {
-                    projectedClr = receiverIface
+            this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0 &&
+            TryProjectSourceReceiverForImportedExtensionLambda(
+            receiver.Type,
+            out var projectedReceiverType,
+            out var projectedClr
+        ) {
+            let extensionProbes = List[MemberLookup.ImportedMethodProbe]()
+            for probe in this.memberLookup.CollectImportedMethodProbes(
+                nil,
+                projectedClr,
+                methodName,
+                includeExtensions: true
+            ) {
+                if probe.ReceiverParameterOffset == 1 {
+                    extensionProbes.Add(probe)
                 }
-                let extensionProbes = List[MemberLookup.ImportedMethodProbe]()
-                for probe in this.memberLookup.CollectImportedMethodProbes(
-                    nil,
-                    projectedClr,
-                    methodName,
-                    includeExtensions: true
-                ) {
-                    if probe.ReceiverParameterOffset == 1 {
-                        extensionProbes.Add(probe)
-                    }
-                }
-                if extensionProbes.Count > 0 {
-                    let projectedReceiverType = TypeSymbol.FromClrTypeWithoutNullability(
-                        projectedClr,
-                        NullabilityFreeReason.TypeStructure
-                    )
-                    ResolveDeferredArrowLambdaArgumentsWithProbes(
-                        extensionProbes,
-                        projectedReceiverType,
-                        ce,
-                        explicitTypeArgs,
-                        explicitTypeArgSymbols,
-                        unblockedForImportedExtensions,
-                        boundArgs
-                    )
-                    for idx in unblockedForImportedExtensions {
-                        if !(boundArgs[idx] is BoundErrorExpression{Syntax: LambdaExpressionSyntax}) {
-                            deferredIndices.Remove(idx)
-                        }
+            }
+            if extensionProbes.Count > 0 {
+                ResolveDeferredArrowLambdaArgumentsWithProbes(
+                    extensionProbes,
+                    projectedReceiverType,
+                    ce,
+                    explicitTypeArgs,
+                    explicitTypeArgSymbols,
+                    unblockedForImportedExtensions,
+                    boundArgs
+                )
+                for idx in unblockedForImportedExtensions {
+                    if !(boundArgs[idx] is BoundErrorExpression{Syntax: LambdaExpressionSyntax}) {
+                        deferredIndices.Remove(idx)
                     }
                 }
             }
@@ -575,6 +571,60 @@ internal partial class ExpressionBinder {
                 deferredIndices.Clear()
             }
         }
+    }
+
+    private func TryProjectSourceReceiverForImportedExtensionLambda(
+        receiverType TypeSymbol,
+        @NotNullWhen(true) out projectedType TypeSymbol?,
+        @NotNullWhen(true) out projectedClr Type?
+    ) bool {
+        projectedType = nil
+        projectedClr = nil
+        if receiverType is StructSymbol{IsClass: true} userClass {
+            if TypeMemberModel.GetNearestImportedBase(userClass) is {} importedBase &&
+                importedBase.ClrType is {} baseClr {
+                projectedType = importedBase
+                projectedClr = baseClr
+                return true
+            }
+            if !userClass.ImplementedClrInterfaces.IsDefaultOrEmpty {
+                var firstInterface TypeSymbol? = nil
+                var bestEnumerable TypeSymbol? = nil
+                var bestEnumerableCount = -1
+                for implemented in userClass.ImplementedClrInterfaces {
+                    let clr Type? = implemented?.ClrType
+                    if clr == nil || !clr.IsInterface {
+                        continue
+                    }
+                    firstInterface ??= implemented
+                    if clr.IsGenericType &&
+                        (
+                        clr.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IEnumerable`1" ||
+                            clr.GetInterfaces().Any(
+                            (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition()
+                                .FullName == "System.Collections.Generic.IEnumerable`1"
+                        )
+                    ) {
+                        let count = clr.GetInterfaces().Length
+                        if bestEnumerable == nil || count > bestEnumerableCount {
+                            bestEnumerable = implemented
+                            bestEnumerableCount = count
+                        }
+                    }
+                }
+                if (bestEnumerable ?? firstInterface) is {} chosen && chosen.ClrType is {} chosenClr {
+                    projectedType = chosen
+                    projectedClr = chosenClr
+                    return true
+                }
+            }
+        }
+        if !MemberLookup.TryProjectErasedClrType(receiverType, out var erasedClr) || erasedClr == nil {
+            return false
+        }
+        projectedClr = erasedClr
+        projectedType = TypeSymbol.FromClrTypeWithoutNullability(erasedClr, NullabilityFreeReason.TypeStructure)
+        return true
     }
 
     /// Issue #1330: binds a static method call on a generic type constructed

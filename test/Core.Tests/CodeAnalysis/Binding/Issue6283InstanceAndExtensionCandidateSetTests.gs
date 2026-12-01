@@ -744,6 +744,47 @@ func Use() {
         Assert.Equal(TypeSymbol.Int32, model.GetTypeInfo(call).Type)
     }
 
+    @Fact
+    func SourceGenericEnumerableReceiver_SelectWithExplicitBlockAndUntypedLambda_PreservesElementType() {
+        // Reproduces PartialMethodMerger.gs:102: a source generic class implementing IEnumerable[T]
+        // calling Enumerable.Select with an explicitly-typed block lambda (and an untyped lambda)
+        // must preserve the source element type rather than erasing it to object.
+        const source = `package P
+import System
+import System.Collections
+import System.Collections.Generic
+import System.Linq
+
+class ParamItem {
+    let Name string
+    init(name string) { Name = name }
+}
+
+class SourceList[T] : IEnumerable[T] {
+    private let items List[T]
+    init(items List[T]) { this.items = items }
+    func GetEnumerator() IEnumerator[T] -> items.GetEnumerator()
+    func (IEnumerable) GetEnumerator() IEnumerator -> items.GetEnumerator()
+}
+
+func Use(list SourceList[ParamItem]) string {
+    let explicitJoined = string.Join(
+        ",",
+        list.Select(
+            (parameter ParamItem) -> {
+                let text = parameter.Name
+                return text
+            }
+        )
+    )
+    let untypedJoined = string.Join(",", list.Select(parameter -> parameter.Name))
+    return explicitJoined + ":" + untypedJoined
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "source_enumerable_select.gs"))
+        Assert.Empty(ErrorsOf(Compilation(tree)))
+    }
+
     shared {
         private func ErrorsOf(compilation Compilation)[]Diagnostic -> compilation
             .GetDiagnostics()
