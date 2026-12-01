@@ -7244,6 +7244,34 @@ public sealed class SetsRequiredWithoutAssignImpl : ITaskInt
     public Task<int> Read() => Current;
 }
 `)
+        // An implicit constructor runs its base constructor, which can call a hook.
+        AssertEnvelopeRejected("RequiredBaseHookImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public abstract class HookBase
+{
+    protected HookBase() { Hook(); }
+    protected abstract void Hook();
+}
+public sealed class RequiredBaseHookImpl : HookBase, ITaskInt
+{
+    public required Task<int> Current { get; init; }
+    protected override void Hook() { System.Console.WriteLine(Read() == null); }
+    public Task<int> Read() => Current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class PlainRequiredBase { public PlainRequiredBase() { System.Console.WriteLine(1); } }
+public sealed class RequiredPlainBaseClean : PlainRequiredBase, ITaskInt
+{
+    public required Task<int> Current { get; init; }
+    public Task<int> Read() => Current;
+}
+`)
         // A derived constructor runs before the object initializer of an inherited required member.
         AssertEnvelopeRejected("DerivedSetsRequiredWithoutAssignImpl", `
 #nullable disable
@@ -7435,6 +7463,87 @@ public sealed class DeconstructedOtherSlotClean : ITaskInt
 {
     static Task<int> Second(Task<int> t, Task<int> u) { var (a, b) = (t, u); return b; }
     public Task<int> Read() => Second((new Task<int>[1])[0], Task.FromResult(1));
+}
+`)
+        // A type pattern binds a non-null value; a `var` pattern binds its input; later writes still apply.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class TypePatternOrDefaultClean : ITaskInt
+{
+    static Task<int> OrDefault(Task<int> t) => t is Task<int> c ? c : Task.FromResult(0);
+    public Task<int> Read() => OrDefault((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class SwitchTypePatternClean : ITaskInt
+{
+    static Task<int> OrDefault(Task<int> t)
+    {
+        switch (t)
+        {
+            case Task<int> c: return c;
+            default: return Task.FromResult(0);
+        }
+    }
+    public Task<int> Read() => OrDefault((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Box { public Task<int> Value = Task.FromResult(1); }
+public sealed class PatternUnrelatedFormalClean : ITaskInt
+{
+    static Task<int> Pick(Box box, string label)
+    {
+        if (box is { Value: Task<int> c }) return c;
+        return Task.FromResult(0);
+    }
+    public Task<int> Read() => Pick(new Box(), null);
+}
+`)
+        AssertEnvelopeRejected("VarPatternFormalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class VarPatternFormalImpl : ITaskInt
+{
+    static Task<int> Same(Task<int> t) => t is var c ? c : Task.FromResult(0);
+    public Task<int> Read() => Same((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeRejected("PatternReassignedFormalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternReassignedFormalImpl : ITaskInt
+{
+    static Task<int> Swap(Task<int> t, Task<int> u)
+    {
+        if (t is Task<int> c) { c = u; return c; }
+        return Task.FromResult(0);
+    }
+    public Task<int> Read() => Swap(Task.FromResult(1), (new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeRejected("PatternReassignedNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternReassignedNullImpl : ITaskInt
+{
+    static Task<int> Clear(Task<int> t)
+    {
+        if (t is Task<int> c) { c = null; return c; }
+        return Task.FromResult(0);
+    }
+    public Task<int> Read() => Clear(Task.FromResult(1));
 }
 `)
         // Recursive and mutually recursive callees reach the least fixed point of returned formals.
@@ -8207,6 +8316,36 @@ public sealed class NestedIndexerFormalImpl : ITaskInt
 {
     Task<int> this[Task<int> t] => t;
     public Task<int> Read() => this[this[(new Task<int>[1])[0]]];
+}
+`)
+        AssertEnvelopeRejected("IndexerThroughMethodImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class IndexerThroughMethodImpl : ITaskInt
+{
+    Task<int> this[Task<int> t] => t;
+    Task<int> Pass(Task<int> t) => this[t];
+    public Task<int> Read() => Pass((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeRejected("IncrementLocalOperatorNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StepTask : Task<int>
+{
+    public StepTask() : base(() => 1) { }
+    public static StepTask operator ++(StepTask t) => null;
+}
+public sealed class IncrementLocalOperatorNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var current = new StepTask();
+        current++;
+        return current;
+    }
 }
 `)
         AssertEnvelopeRejected("IncrementOperatorNullImpl", `

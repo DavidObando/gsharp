@@ -6748,36 +6748,80 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
                 // A returned local returns each value that the scope write index records for it. A
-                // write that the index cannot pair can hold any formal. A foreach variable holds an
-                // element, not a formal value.
-                let AddAllFormals = () -> {
+                // write that the index cannot pair can hold any formal whose type converts to the
+                // local's type. A foreach variable holds an element, not a formal value. A pattern
+                // variable starts with its input when the pattern matches null, and otherwise starts
+                // non-null; later writes still apply.
+                let AddAllFormals = (local ILocalSymbol) -> {
+                    let conversionOwner = this.context.Compilation
                     for formalParameter in canonical.Parameters {
-                        if ordinals.Add(formalParameter.Ordinal) {
+                        if conversionOwner.ClassifyConversion(formalParameter.Type, local.Type).Exists && ordinals.Add(
+                            formalParameter.Ordinal
+                        ) {
                             grew = true
                         }
                     }
                 }
-                let AddLocalWrites = (local ILocalSymbol, pending Queue[IOperation?]) -> {
+                let AddLocalWrites = (local ILocalSymbol, pending Queue[IOperation?], localModel SemanticModel) -> {
                     if local.DeclaringSyntaxReferences.Any(
                         (r SyntaxReference) -> r.GetSyntax() is ForEachStatementSyntax
                     ) {
                         return
                     }
-                    let scope_ = this.GetNullabilityScope(local)
+                    var patternBound = false
+                    for declaration in local.DeclaringSyntaxReferences {
+                        if declaration.GetSyntax().Parent is not{} patternSyntax || localModel.GetOperation(
+                            patternSyntax
+                        ) is not IPatternOperation declaringPattern {
+                            continue
+                        }
+                        patternBound = true
+                        let matchesNull = declaringPattern is IDeclarationPatternOperation{MatchesNull: true}
+                        if !matchesNull {
+                            continue
+                        }
+                        let patternInput = switch declaringPattern.Parent {
+                            case isPattern is IIsPatternOperation: isPattern.Value
+                            case caseClause is IPatternCaseClauseOperation: (
+                                caseClause.Parent?.Parent as ISwitchOperation
+                            )?.Value
+                            case arm is ISwitchExpressionArmOperation: (arm.Parent as ISwitchExpressionOperation)?.Value
+                            default: default(IOperation?)
+                        }
+                        if patternInput != nil {
+                            pending.Enqueue(patternInput)
+                        } else {
+                            AddAllFormals(local)
+                        }
+                    }
+                    // A pattern variable has no declarator scope; its enclosing body holds its writes.
+                    let scope_ = this.GetNullabilityScope(local) ??
+                        local
+                        .DeclaringSyntaxReferences
+                        .FirstOrDefault()
+                        ?.GetSyntax()
+                        .Ancestors()
+                        .FirstOrDefault(
+                        (n SyntaxNode) -> n is BaseMethodDeclarationSyntax or
+                            AccessorDeclarationSyntax or
+                            LocalFunctionStatementSyntax or
+                            AnonymousFunctionExpressionSyntax or
+                            ArrowExpressionClauseSyntax
+                    )
                     if scope_ == nil {
-                        AddAllFormals()
+                        AddAllFormals(local)
                         return
                     }
                     let index = this.GetOrBuildScopeWriteIndex(scope_, this.context.Compilation, nil)
                     using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, this.context.Compilation)
                     let writeModel = this.context.SemanticModel
                     let localKey = local.OriginalDefinition
-                    var known = false
+                    var known = patternBound
                     if index.ByRefWrites.Contains(localKey) || EnumerateScopeRefAliases(
                         index.RefAliases,
                         localKey
                     ).Any() {
-                        AddAllFormals()
+                        AddAllFormals(local)
                         return
                     }
                     if index.Initializers.TryGetValue(localKey, out var inits) {
@@ -6803,7 +6847,7 @@ partial class CSharpToGSharpTranslator {
                                                 if elemValue != nil {
                                                     pending.Enqueue(elemValue)
                                                 } else {
-                                                    AddAllFormals()
+                                                    AddAllFormals(local)
                                                 }
                                             }
                                         }
@@ -6816,13 +6860,13 @@ partial class CSharpToGSharpTranslator {
                                     pending.Enqueue(coalesce.Value)
                                 }
                                 default {
-                                    AddAllFormals()
+                                    AddAllFormals(local)
                                 }
                             }
                         }
                     }
                     if !known {
-                        AddAllFormals()
+                        AddAllFormals(local)
                     }
                 }
                 let AddReturnedFormals = (returned IOperation?, body SyntaxNode, bodyModel SemanticModel) -> {
@@ -6837,6 +6881,17 @@ partial class CSharpToGSharpTranslator {
                                     for argument in nested.Arguments {
                                         if argument.Parameter?.Ordinal == nestedOrdinal {
                                             pending.Enqueue(argument.Value)
+                                        }
+                                    }
+                                }
+                            },
+                            onIndexer: (access IPropertyReferenceOperation) -> {
+                                if access.Property.GetMethod is {} accessGetter {
+                                    for nestedOrdinal in Lookup(accessGetter).ToList() {
+                                        for argument in access.Arguments {
+                                            if argument.Parameter?.Ordinal == nestedOrdinal {
+                                                pending.Enqueue(argument.Value)
+                                            }
                                         }
                                     }
                                 }
@@ -6857,7 +6912,7 @@ partial class CSharpToGSharpTranslator {
                                     grew = true
                                 }
                             } else if src is ILocalSymbol returnedLocal && visitedLocals.Add(returnedLocal) {
-                                AddLocalWrites(returnedLocal, pending)
+                                AddLocalWrites(returnedLocal, pending, bodyModel)
                             }
                         }
                     }
@@ -8121,7 +8176,8 @@ partial class CSharpToGSharpTranslator {
         private func EnumerateEnvelopeOperandSymbols(
             operation IOperation?,
             includeTupleElements bool = false,
-            onInvocation Action[IInvocationOperation]? = nil
+            onInvocation Action[IInvocationOperation]? = nil,
+            onIndexer Action[IPropertyReferenceOperation]? = nil
         ) sequence[ISymbol] {
             if operation == nil {
                 yield break
@@ -8138,6 +8194,9 @@ partial class CSharpToGSharpTranslator {
                     yield field.Field.OriginalDefinition
                 }
                 case property is IPropertyReferenceOperation {
+                    if !property.Arguments.IsEmpty {
+                        onIndexer?.Invoke(property)
+                    }
                     yield property.Property.OriginalDefinition
                 }
                 case parameter is IParameterReferenceOperation {
@@ -8148,47 +8207,92 @@ partial class CSharpToGSharpTranslator {
                     yield invocation.TargetMethod.OriginalDefinition
                 }
                 case cond is IConditionalOperation {
-                    for s in EnumerateEnvelopeOperandSymbols(cond.WhenTrue, includeTupleElements, onInvocation) {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        cond.WhenTrue,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer
+                    ) {
                         yield s
                     }
-                    for s in EnumerateEnvelopeOperandSymbols(cond.WhenFalse, includeTupleElements, onInvocation) {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        cond.WhenFalse,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer
+                    ) {
                         yield s
                     }
                 }
                 case coal is ICoalesceOperation {
-                    for s in EnumerateEnvelopeOperandSymbols(coal.Value, includeTupleElements, onInvocation) {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        coal.Value,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer
+                    ) {
                         yield s
                     }
-                    for s in EnumerateEnvelopeOperandSymbols(coal.WhenNull, includeTupleElements, onInvocation) {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        coal.WhenNull,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer
+                    ) {
                         yield s
                     }
                 }
                 case sw is ISwitchExpressionOperation {
                     for arm in sw.Arms {
-                        for s in EnumerateEnvelopeOperandSymbols(arm.Value, includeTupleElements, onInvocation) {
+                        for s in EnumerateEnvelopeOperandSymbols(
+                            arm.Value,
+                            includeTupleElements,
+                            onInvocation,
+                            onIndexer
+                        ) {
                             yield s
                         }
                     }
                 }
                 case assign is ISimpleAssignmentOperation {
-                    for s in EnumerateEnvelopeOperandSymbols(assign.Target, includeTupleElements, onInvocation) {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        assign.Target,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer
+                    ) {
                         yield s
                     }
-                    for s in EnumerateEnvelopeOperandSymbols(assign.Value, includeTupleElements, onInvocation) {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        assign.Value,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer
+                    ) {
                         yield s
                     }
                 }
                 case coalAssign is ICoalesceAssignmentOperation {
-                    for s in EnumerateEnvelopeOperandSymbols(coalAssign.Target, includeTupleElements, onInvocation) {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        coalAssign.Target,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer
+                    ) {
                         yield s
                     }
-                    for s in EnumerateEnvelopeOperandSymbols(coalAssign.Value, includeTupleElements, onInvocation) {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        coalAssign.Value,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer
+                    ) {
                         yield s
                     }
                 }
                 case tuple is ITupleOperation when includeTupleElements {
                     for elem in tuple.Elements {
-                        for s in EnumerateEnvelopeOperandSymbols(elem, includeTupleElements, onInvocation) {
+                        for s in EnumerateEnvelopeOperandSymbols(elem, includeTupleElements, onInvocation, onIndexer) {
                             yield s
                         }
                     }
@@ -8198,7 +8302,8 @@ partial class CSharpToGSharpTranslator {
                     for s in EnumerateEnvelopeOperandSymbols(
                         element.ArrayReference,
                         includeTupleElements,
-                        onInvocation
+                        onInvocation,
+                        onIndexer
                     ) {
                         yield s
                     }
@@ -8208,7 +8313,7 @@ partial class CSharpToGSharpTranslator {
                     Initializer: {} nestedArrays
                 } {
                     for elem in nestedArrays.ElementValues {
-                        for s in EnumerateEnvelopeOperandSymbols(elem, includeTupleElements, onInvocation) {
+                        for s in EnumerateEnvelopeOperandSymbols(elem, includeTupleElements, onInvocation, onIndexer) {
                             yield s
                         }
                     }
@@ -8223,7 +8328,7 @@ partial class CSharpToGSharpTranslator {
                         } else {
                             elem
                         }
-                        for s in EnumerateEnvelopeOperandSymbols(held, includeTupleElements, onInvocation) {
+                        for s in EnumerateEnvelopeOperandSymbols(held, includeTupleElements, onInvocation, onIndexer) {
                             yield s
                         }
                     }
@@ -9435,8 +9540,21 @@ partial class CSharpToGSharpTranslator {
                 let requireExit = !initializedAfterConstruction || ctor.GetAttributes().Any(
                     (a AttributeData) -> a.AttributeClass?.Name == "SetsRequiredMembersAttribute"
                 )
+                // An implicit constructor runs only its base constructor, which can call a hook.
                 if ctor.IsImplicitlyDeclared {
                     if requireExit {
+                        return true
+                    }
+                    let implicitBase = constructedType
+                        .BaseType
+                        ?.InstanceConstructors
+                        .FirstOrDefault((c IMethodSymbol) -> c.Parameters.IsEmpty)
+                    if implicitBase == nil || this.MemberCallSummary(
+                        implicitBase,
+                        canonical,
+                        setterBackedProperty,
+                        state
+                    ) < 0 {
                         return true
                     }
                     continue
