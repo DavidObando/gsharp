@@ -5051,6 +5051,7 @@ partial class CSharpToGSharpTranslator {
             let ReturnedValueFormals Dictionary[ISymbol, HashSet[int32]] = Dictionary[ISymbol, HashSet[int32]](
                 SymbolEqualityComparer.Default
             )
+            let ActiveCallSummaries HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
             var CompilationIndex EnvelopeCompilationWriteIndex? = nil
             var CutoffDepth int32 = int32.MaxValue
         }
@@ -6743,7 +6744,84 @@ partial class CSharpToGSharpTranslator {
                 if HasOpenDispatch(canonical) || canonical.Parameters.IsEmpty {
                     return false
                 }
-                // A returned local returns each value that its body stores in it.
+                // A returned local returns each value that the scope write index records for it. A
+                // write that the index cannot pair can hold any formal. A foreach variable holds an
+                // element, not a formal value.
+                let AddAllFormals = () -> {
+                    for formalParameter in canonical.Parameters {
+                        if ordinals.Add(formalParameter.Ordinal) {
+                            grew = true
+                        }
+                    }
+                }
+                let AddLocalWrites = (local ILocalSymbol, pending Queue[IOperation?]) -> {
+                    if local.DeclaringSyntaxReferences.Any(
+                        (r SyntaxReference) -> r.GetSyntax() is ForEachStatementSyntax
+                    ) {
+                        return
+                    }
+                    let scope_ = this.GetNullabilityScope(local)
+                    if scope_ == nil {
+                        AddAllFormals()
+                        return
+                    }
+                    let index = this.GetOrBuildScopeWriteIndex(scope_, this.context.Compilation, nil)
+                    using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, this.context.Compilation)
+                    let writeModel = this.context.SemanticModel
+                    let localKey = local.OriginalDefinition
+                    var known = false
+                    if index.ByRefWrites.Contains(localKey) || EnumerateScopeRefAliases(
+                        index.RefAliases,
+                        localKey
+                    ).Any() {
+                        AddAllFormals()
+                        return
+                    }
+                    if index.Initializers.TryGetValue(localKey, out var inits) {
+                        for declarator in inits {
+                            known = true
+                            pending.Enqueue(GetEnvelopeExpressionOperation(declarator.Initializer!!.Value, writeModel))
+                        }
+                    }
+                    if index.Assignments.TryGetValue(localKey, out var writes) {
+                        for write in writes {
+                            known = true
+                            switch writeModel.GetOperation(write) {
+                                case deconstruct is IDeconstructionAssignmentOperation {
+                                    this.ForEachDeconstructionPair(
+                                        deconstruct.Target,
+                                        deconstruct.Value,
+                                        (elemTarget IOperation, elemValue IOperation?, elemType ITypeSymbol?) -> {
+                                            if this.DeconstructionElementMatchesSymbol(
+                                                elemTarget,
+                                                localKey,
+                                                ownReceiverOnly: false
+                                            ) {
+                                                if elemValue != nil {
+                                                    pending.Enqueue(elemValue)
+                                                } else {
+                                                    AddAllFormals()
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                                case simple is ISimpleAssignmentOperation {
+                                    pending.Enqueue(simple.Value)
+                                }
+                                case coalesce is ICoalesceAssignmentOperation {
+                                    pending.Enqueue(coalesce.Value)
+                                }
+                                default {
+                                    AddAllFormals()
+                                }
+                            }
+                        }
+                    }
+                    if !known {
+                        AddAllFormals()
+                    }
+                }
                 let AddReturnedFormals = (returned IOperation?, body SyntaxNode, bodyModel SemanticModel) -> {
                     let pending = Queue[IOperation?]()
                     let visitedLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
@@ -6775,22 +6853,8 @@ partial class CSharpToGSharpTranslator {
                                 if ordinals.Add(formal.Ordinal) {
                                     grew = true
                                 }
-                            } else if src is ILocalSymbol && visitedLocals.Add(src) {
-                                for node in body.DescendantNodes() {
-                                    if node is VariableDeclaratorSyntax{Initializer: {} localInit} declarator &&
-                                        SymbolEqualityComparer.Default.Equals(
-                                        bodyModel.GetDeclaredSymbol(declarator)?.OriginalDefinition,
-                                        src
-                                    ) {
-                                        pending.Enqueue(GetEnvelopeExpressionOperation(localInit.Value, bodyModel))
-                                    } else if node is AssignmentExpressionSyntax localWrite &&
-                                        SymbolEqualityComparer.Default.Equals(
-                                        bodyModel.GetSymbolInfo(localWrite.Left).Symbol?.OriginalDefinition,
-                                        src
-                                    ) {
-                                        pending.Enqueue(bodyModel.GetOperation(localWrite))
-                                    }
-                                }
+                            } else if src is ILocalSymbol returnedLocal && visitedLocals.Add(returnedLocal) {
+                                AddLocalWrites(returnedLocal, pending)
                             }
                         }
                     }
@@ -7231,6 +7295,10 @@ partial class CSharpToGSharpTranslator {
             while current is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
                 current = conv.Operand
             }
+            // `var (a, b)` and `(var a, var b)` declare their targets.
+            if current is IDeclarationExpressionOperation declaration {
+                current = declaration.Expression
+            }
             switch current {
                 case tuple is ITupleOperation {
                     for element in tuple.Elements {
@@ -7339,22 +7407,23 @@ partial class CSharpToGSharpTranslator {
             return this.OperationEnvelopeMayBeNull(valueElem, model, state)
         }
 
-        private func DeconstructionWriteToSymbolMayBeNull(
+        // Issue #5964: pairs each target element of a deconstruction with its value. A literal tuple
+        // pairs by position. Any other value pairs with nil and, when known, its tuple element type.
+        private func ForEachDeconstructionPair(
             targetOp IOperation,
             valueOp IOperation?,
-            symbol ISymbol,
-            model SemanticModel,
-            state EnvelopeQueryState
-        ) bool {
+            sink Action[IOperation, IOperation?, ITypeSymbol?]
+        ) {
             var currentTarget = targetOp
             while currentTarget is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
                 currentTarget = conv.Operand
             }
+            if currentTarget is IDeclarationExpressionOperation declaration {
+                currentTarget = declaration.Expression
+            }
             if currentTarget is not ITupleOperation targetTuple {
-                if !this.DeconstructionElementMatchesSymbol(currentTarget, symbol, ownReceiverOnly: false) {
-                    return false
-                }
-                return this.EvaluateDeconstructionValueForTarget(currentTarget, valueOp, model, state)
+                sink(currentTarget, valueOp, nil)
+                return
             }
             var unwrappedValue = valueOp
             while unwrappedValue is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
@@ -7363,48 +7432,61 @@ partial class CSharpToGSharpTranslator {
             if unwrappedValue is ITupleOperation valueTuple &&
                 valueTuple.Elements.Length == targetTuple.Elements.Length {
                 for var i = 0; i < targetTuple.Elements.Length; i++ {
-                    if this.DeconstructionWriteToSymbolMayBeNull(
-                        targetTuple.Elements[i],
-                        valueTuple.Elements[i],
-                        symbol,
-                        model,
-                        state
-                    ) {
-                        return true
-                    }
+                    this.ForEachDeconstructionPair(targetTuple.Elements[i], valueTuple.Elements[i], sink)
                 }
-                return false
+                return
             }
             // Non-literal tuple value (variable/call) or custom Deconstruct(out ...).
             let valueTupleType = unwrappedValue?.Type as INamedTypeSymbol
             for var i = 0; i < targetTuple.Elements.Length; i++ {
                 let elemTarget = targetTuple.Elements[i]
                 if elemTarget is ITupleOperation {
-                    if this.DeconstructionWriteToSymbolMayBeNull(elemTarget, nil, symbol, model, state) {
-                        return true
-                    }
+                    this.ForEachDeconstructionPair(elemTarget, nil, sink)
                     continue
                 }
-                if !this.DeconstructionElementMatchesSymbol(elemTarget, symbol, ownReceiverOnly: false) {
-                    continue
+                let elemType ITypeSymbol? = if valueTupleType != nil &&
+                    valueTupleType.IsTupleType &&
+                    i < valueTupleType.TupleElements.Length {
+                    valueTupleType.TupleElements[i].Type
+                } else {
+                    nil
                 }
-                if valueTupleType != nil && valueTupleType.IsTupleType && i < valueTupleType.TupleElements.Length {
-                    let elemType = valueTupleType.TupleElements[i].Type
-                    if IsNullableValueType(elemType) ||
-                        elemType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                        (
-                        elemType.IsReferenceType &&
-                            elemType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None
-                    ) {
-                        return true
-                    }
-                    continue
-                }
-                if this.TypeMayBeDefaultNull(elemTarget.Type) {
-                    return true
-                }
+                sink(elemTarget, nil, elemType)
             }
-            return false
+        }
+
+        private func DeconstructionWriteToSymbolMayBeNull(
+            targetOp IOperation,
+            valueOp IOperation?,
+            symbol ISymbol,
+            model SemanticModel,
+            state EnvelopeQueryState
+        ) bool {
+            var mayBeNull = false
+            this.ForEachDeconstructionPair(
+                targetOp,
+                valueOp,
+                (elemTarget IOperation, elemValue IOperation?, elemType ITypeSymbol?) -> {
+                    if mayBeNull || !this.DeconstructionElementMatchesSymbol(
+                        elemTarget,
+                        symbol,
+                        ownReceiverOnly: false
+                    ) {
+                        return
+                    }
+                    mayBeNull = if elemValue == nil && elemType != nil {
+                        IsNullableValueType(elemType) ||
+                            elemType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                            (
+                            elemType.IsReferenceType &&
+                                elemType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None
+                        )
+                    } else {
+                        this.EvaluateDeconstructionValueForTarget(elemTarget, elemValue, model, state)
+                    }
+                }
+            )
+            return mayBeNull
         }
 
         private func ArrayElementWriteToSymbolMayBeNull(
@@ -7501,9 +7583,9 @@ partial class CSharpToGSharpTranslator {
         private func GetOrBuildScopeWriteIndex(
             scope_ SyntaxNode,
             scopeOwner CSharpCompilation,
-            state EnvelopeQueryState
+            state EnvelopeQueryState?
         ) EnvelopeScopeWriteIndex {
-            if state.ScopeIndices.TryGetValue(scope_, out var cached) {
+            if state != nil && state.ScopeIndices.TryGetValue(scope_, out var cached) {
                 return cached
             }
             let scopes = EnvelopeScopeIndices.GetValue(
@@ -7517,7 +7599,9 @@ partial class CSharpToGSharpTranslator {
                 scope_,
                 (root SyntaxNode) -> this.BuildEnvelopeScopeWriteIndex(root, scopeOwner)
             )
-            state.ScopeIndices[scope_] = index
+            if state != nil {
+                state.ScopeIndices[scope_] = index
+            }
             return index
         }
 
@@ -7828,9 +7912,10 @@ partial class CSharpToGSharpTranslator {
                             continue
                         }
                         CompilationMeasurements.Count("translation.cross_project_envelope_scope_node_visits")
-                        if assignment.Left is TupleExpressionSyntax && owningModel.GetOperation(
-                            assignment
-                        ) is IDeconstructionAssignmentOperation deconstruct {
+                        if (
+                            assignment.Left is TupleExpressionSyntax || assignment.Left is DeclarationExpressionSyntax
+                        ) &&
+                            owningModel.GetOperation(assignment) is IDeconstructionAssignmentOperation deconstruct {
                             for entry in this.EnumerateDeconstructionTargetSymbols(deconstruct.Target) {
                                 if entry.IsArrayElement {
                                     if !index.ElementWrites.TryGetValue(entry.Symbol, out var elemList) {
@@ -8184,6 +8269,23 @@ partial class CSharpToGSharpTranslator {
             return ordinals
         }
 
+        // Issue #5964: the containers that a slot of an array of arrays belongs to. Every insertion
+        // form (element writes, deconstruction targets) uses this one rule.
+        private func ArrayContainersOfSlot(target IOperation?) sequence[ISymbol] {
+            var current = target
+            while current is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
+                current = conv.Operand
+            }
+            if current is not IArrayElementReferenceOperation{Type: IArrayTypeSymbol} slot {
+                yield break
+            }
+            for container in EnumerateEnvelopeOperandSymbols(slot.ArrayReference) {
+                if IsArrayOrErasedCarrierSymbol(container) {
+                    yield container
+                }
+            }
+        }
+
         // `addCall` receives each paired call whose result a target holds, for call-site alias binding.
         private func RecordDeconstructionAliasEdges(
             targetOp IOperation?,
@@ -8231,21 +8333,42 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                     default {
+                        // A non-literal value cannot be paired by position, so each holder of the
+                        // tuple may hold each array in the value.
+                        let holders = List[ISymbol]()
+                        for element in targetTuple.Elements {
+                            holders.AddRange(this.ArrayContainersOfSlot(element))
+                        }
                         for entry in this.EnumerateDeconstructionTargetSymbols(currentTarget) {
                             if !entry.IsArrayElement && IsArrayOrErasedCarrierSymbol(entry.Symbol) {
-                                for src in EnumerateEnvelopeOperandSymbols(
-                                    currentValue,
-                                    onInvocation: (call IInvocationOperation) -> addCall(entry.Symbol, call)
-                                ) {
-                                    if IsArrayOrErasedCarrierSymbol(src) {
-                                        addAlias(entry.Symbol, src)
-                                    }
+                                holders.Add(entry.Symbol)
+                            }
+                        }
+                        for holder in holders {
+                            for src in EnumerateEnvelopeOperandSymbols(
+                                currentValue,
+                                includeTupleElements: true,
+                                onInvocation: (call IInvocationOperation) -> addCall(holder, call)
+                            ) {
+                                if IsArrayOrErasedCarrierSymbol(src) {
+                                    addAlias(holder, src)
                                 }
                             }
                         }
                     }
                 }
                 return
+            }
+            // A slot of an array of arrays inserts the value into its container.
+            for container in this.ArrayContainersOfSlot(currentTarget) {
+                for src in EnumerateEnvelopeOperandSymbols(
+                    currentValue,
+                    onInvocation: (call IInvocationOperation) -> addCall(container, call)
+                ) {
+                    if IsArrayOrErasedCarrierSymbol(src) {
+                        addAlias(container, src)
+                    }
+                }
             }
             let targetSym ISymbol? = switch currentTarget {
                 case local is ILocalReferenceOperation: local.Local.OriginalDefinition
@@ -8703,12 +8826,12 @@ partial class CSharpToGSharpTranslator {
                                 if arrRoot is IMethodSymbol || arrRoot is IPropertySymbol || arrRoot is ILocalSymbol {
                                     aliasElementWrites.Add((arrRoot, assignment, tree))
                                 }
-                                // Storing an array into an element makes the container hold that array.
-                                if owningModel.GetTypeInfo(assignment.Left).Type is IArrayTypeSymbol &&
-                                    IsArrayOrErasedCarrierSymbol(arrRoot) {
-                                    let containerRoot = arrRoot
+                            }
+                            // Storing an array into an element makes the container hold that array.
+                            if owningModel.GetOperation(assignment) is IAssignmentOperation elementStore {
+                                for containerRoot in this.ArrayContainersOfSlot(elementStore.Target) {
                                     for inserted in EnumerateEnvelopeOperandSymbols(
-                                        GetEnvelopeExpressionOperation(assignment.Right, owningModel),
+                                        elementStore.Value,
                                         onInvocation: (call IInvocationOperation) -> consumerCalls.Add(
                                             (containerRoot, call)
                                         )
@@ -9299,23 +9422,17 @@ partial class CSharpToGSharpTranslator {
                     let visiting = HashSet[ISymbol](SymbolEqualityComparer.Default)
                     for init in initializer.Initializers {
                         // The member store runs its own setter first, as a constructor write does.
+                        // Each setter uses the same accessor graph summary as a constructor write.
+                        if init is ISimpleAssignmentOperation{Target: IPropertyReferenceOperation writtenProperty} &&
+                            writtenProperty.Property.SetMethod is {} initializerSetter &&
+                            this.MemberCallSummary(initializerSetter, member, setterBackedProperty, state) < 0 {
+                            return true
+                        }
                         if init is ISimpleAssignmentOperation stored && MatchesMember(stored.Target) {
-                            if stored.Target is IPropertyReferenceOperation storedProperty &&
-                                storedProperty.Property.SetMethod is {} storeSetter &&
-                                this.MethodMayExposeMemberBeforeInit(
-                                storeSetter,
-                                member,
-                                setterBackedProperty,
-                                visiting
-                            ) {
-                                return true
-                            }
                             break
                         }
                         let callback IMethodSymbol? = switch init {
-                            case write is ISimpleAssignmentOperation: (write.Target as IPropertyReferenceOperation)
-                                ?.Property
-                                .SetMethod
+                            case ISimpleAssignmentOperation: default(IMethodSymbol?)
                             case nested is IMemberInitializerOperation: (
                                 nested.InitializedMember as IPropertyReferenceOperation
                             )
@@ -9648,41 +9765,17 @@ partial class CSharpToGSharpTranslator {
                 return proves || (store is ICoalesceAssignmentOperation && current)
             }
 
-            // A chained `this(...)` or `base(...)` call runs a whole constructor graph. Its summary is
-            // 1 when it assigns the member without an earlier read, 0 when it only has no earlier
-            // read, and -1 otherwise. A non-source constructor other than `object()` is -1 (#5964).
-            let chainedSummaries = Dictionary[IMethodSymbol, int32](SymbolEqualityComparer.Default)
-            let ChainedConstructor = (ctor IMethodSymbol) -> {
-                let canonicalChained = ctor.OriginalDefinition
-                if chainedSummaries.TryGetValue(canonicalChained, out var known) {
-                    return known
+            // A chained constructor or an own accessor call gets one graph summary (#5964).
+            let callSummaries = Dictionary[IMethodSymbol, int32](SymbolEqualityComparer.Default)
+            let CallSummary = (callee IMethodSymbol) -> {
+                let canonicalCallee = callee.OriginalDefinition
+                if !callSummaries.TryGetValue(canonicalCallee, out var known) {
+                    // A recursive accessor stays conservative while its own summary is open.
+                    callSummaries[canonicalCallee] = -1
+                    known = this.MemberCallSummary(canonicalCallee, member, setterBackedProperty, state)
+                    callSummaries[canonicalCallee] = known
                 }
-                let summary = if canonicalChained.ContainingType.SpecialType == SpecialType.System_Object {
-                    0
-                } else if canonicalChained.ContainingType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
-                    -1
-                } else if this.ConstructorDefinitelyAssignsMember(
-                    canonicalChained,
-                    member,
-                    state,
-                    HashSet[IMethodSymbol](SymbolEqualityComparer.Default),
-                    setterBackedProperty
-                ) {
-                    1
-                } else if this.ConstructorDefinitelyAssignsMember(
-                    canonicalChained,
-                    member,
-                    state,
-                    HashSet[IMethodSymbol](SymbolEqualityComparer.Default),
-                    setterBackedProperty,
-                    requireExit: false
-                ) {
-                    0
-                } else {
-                    -1
-                }
-                chainedSummaries[canonicalChained] = summary
-                return summary
+                return known
             }
             var exposedBeforeInit = false
             let visiting = HashSet[ISymbol](SymbolEqualityComparer.Default)
@@ -9708,7 +9801,7 @@ partial class CSharpToGSharpTranslator {
                         visiting,
                         checkExposure,
                         StoreMember,
-                        ChainedConstructor,
+                        CallSummary,
                         out var exposed
                     )
                     if exposed {
@@ -10012,7 +10105,7 @@ partial class CSharpToGSharpTranslator {
             visiting HashSet[ISymbol],
             checkExposure bool,
             store Func[IOperation, bool, bool]?,
-            chainedConstructor Func[IMethodSymbol, int32]?,
+            callSummary Func[IMethodSymbol, int32]?,
             out exposed bool
         ) bool {
             var assigned = start
@@ -10207,8 +10300,19 @@ partial class CSharpToGSharpTranslator {
             }
             // A property write runs its setter, even when the property is the member. A missing
             // setter means a getter-only auto-property write to its backing field.
+            // An own accessor in a constructor graph uses its graph summary, so a setter that stores
+            // and then reads is not an exposure.
             let SetterMayExpose = (target IOperation?) -> target is IPropertyReferenceOperation writtenProp &&
-                UseMayExpose(writtenProp.Property.SetMethod, writtenProp.Instance)
+                (
+                if callSummary != nil &&
+                    !member.IsStatic &&
+                    IsContainingTypeInstance(writtenProp.Instance) &&
+                    writtenProp.Property.SetMethod is {} ownSetter {
+                    callSummary(ownSetter) < 0
+                } else {
+                    UseMayExpose(writtenProp.Property.SetMethod, writtenProp.Instance)
+                }
+            )
             // Phase 0 visits an operation, phase 1 completes it after its operands, and
             // phase 2 starts the conditional value of a `??=` write.
             let stack = Stack[(Op IOperation, Phase int32, Saved bool)]()
@@ -10333,10 +10437,10 @@ partial class CSharpToGSharpTranslator {
                             )
                         }
                         case inv is IInvocationOperation {
-                            if chainedConstructor != nil &&
+                            if callSummary != nil &&
                                 inv.TargetMethod.MethodKind == MethodKind.Constructor &&
                                 IsContainingTypeInstance(inv.Instance) {
-                                let chained = chainedConstructor(inv.TargetMethod)
+                                let chained = callSummary(inv.TargetMethod)
                                 if chained > 0 {
                                     assigned = true
                                 } else if chained < 0 {
@@ -10551,6 +10655,136 @@ partial class CSharpToGSharpTranslator {
             }
             exposed = exposes
             return assigned
+        }
+
+        // Issue #5964: one graph summary for a constructor or accessor that runs on the instance under
+        // analysis. It is 1 when the graph assigns the member without an earlier read, 0 when it has
+        // no earlier read, and -1 when it can expose the member. An accessor assumes a non-null
+        // `value`; the caller's store checks the actual value. A non-source callee other than
+        // `object()` is -1.
+        private func MemberCallSummary(
+            callee IMethodSymbol,
+            member ISymbol,
+            setterBackedProperty IPropertySymbol?,
+            state EnvelopeQueryState
+        ) int32 {
+            let canonical = callee.OriginalDefinition
+            if canonical.ContainingType.SpecialType == SpecialType.System_Object {
+                return 0
+            }
+            if canonical.ContainingType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                return -1
+            }
+            if canonical.MethodKind == MethodKind.Constructor {
+                if this.ConstructorDefinitelyAssignsMember(
+                    canonical,
+                    member,
+                    state,
+                    HashSet[IMethodSymbol](SymbolEqualityComparer.Default),
+                    setterBackedProperty
+                ) {
+                    return 1
+                }
+                return if this.ConstructorDefinitelyAssignsMember(
+                    canonical,
+                    member,
+                    state,
+                    HashSet[IMethodSymbol](SymbolEqualityComparer.Default),
+                    setterBackedProperty,
+                    requireExit: false
+                ) {
+                    0
+                } else {
+                    -1
+                }
+            }
+            if HasOpenDispatch(canonical) || canonical.AssociatedSymbol is not IPropertySymbol accessedProperty {
+                return -1
+            }
+            // An accessor graph that reaches its own summary again stays conservative.
+            if !state.ActiveCallSummaries.Add(canonical) {
+                return -1
+            }
+            try {
+                return this.AccessorCallSummary(canonical, accessedProperty, member, setterBackedProperty, state)
+            } finally {
+                state.ActiveCallSummaries.Remove(canonical)
+            }
+        }
+
+        private func AccessorCallSummary(
+            canonical IMethodSymbol,
+            accessedProperty IPropertySymbol,
+            member ISymbol,
+            setterBackedProperty IPropertySymbol?,
+            state EnvelopeQueryState
+        ) int32 {
+            for reference in canonical.DeclaringSyntaxReferences {
+                if reference.GetSyntax() is not AccessorDeclarationSyntax accessorDecl {
+                    return -1
+                }
+                if accessorDecl.Body == nil && accessorDecl.ExpressionBody == nil {
+                    let writesMember = SymbolEqualityComparer.Default.Equals(
+                        accessedProperty.OriginalDefinition,
+                        member
+                    ) ||
+                        SymbolEqualityComparer.Default.Equals(
+                        accessedProperty.OriginalDefinition,
+                        setterBackedProperty?.OriginalDefinition
+                    )
+                    return if writesMember && canonical.MethodKind == MethodKind.PropertySet {
+                        1
+                    } else {
+                        0
+                    }
+                }
+                using let modelScope = this.context.UseSemanticModelForSymbol(accessorDecl.SyntaxTree, canonical)
+                if modelScope == nil {
+                    return -1
+                }
+                var graph ControlFlowGraph? = nil
+                try {
+                    graph = this.CreateControlFlowGraph(accessorDecl)
+                } catch (ArgumentException) {
+                    graph = nil
+                }
+                if graph == nil {
+                    return -1
+                }
+                let valueParameter = if canonical.MethodKind == MethodKind.PropertySet &&
+                    !canonical.Parameters.IsEmpty {
+                    canonical.Parameters[canonical.Parameters.Length - 1]
+                } else {
+                    default(IParameterSymbol?)
+                }
+                let accessorModel = this.context.SemanticModel
+                if this.ControlFlowGraphDefinitelyAssignsMemberNonNull(
+                    graph,
+                    member,
+                    state,
+                    accessorModel,
+                    setterBackedProperty: setterBackedProperty,
+                    nonNullParameter: valueParameter,
+                    checkReadsBeforeInit: true
+                ) {
+                    return 1
+                }
+                return if this.ControlFlowGraphDefinitelyAssignsMemberNonNull(
+                    graph,
+                    member,
+                    state,
+                    accessorModel,
+                    setterBackedProperty: setterBackedProperty,
+                    nonNullParameter: valueParameter,
+                    checkReadsBeforeInit: true,
+                    requireExit: false
+                ) {
+                    0
+                } else {
+                    -1
+                }
+            }
+            return -1
         }
 
         // Issue #5964: static initializers run before a later initializer and before the static

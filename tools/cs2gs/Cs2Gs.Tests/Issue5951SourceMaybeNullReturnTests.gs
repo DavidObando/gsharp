@@ -7400,6 +7400,43 @@ public sealed class ReturnedLocalOtherClean : ITaskInt
     public Task<int> Read() => Pass((new Task<int>[1])[0]);
 }
 `)
+        // A deconstructed local returns the paired value, not every formal.
+        AssertEnvelopeRejected("DeconstructedLocalFormalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class DeconstructedLocalFormalImpl : ITaskInt
+{
+    static Task<int> First(Task<int> t, Task<int> u) { var (a, b) = (t, u); return a; }
+    public Task<int> Read() => First((new Task<int>[1])[0], Task.FromResult(1));
+}
+`)
+        AssertEnvelopeRejected("DeconstructAssignedLocalFormalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class DeconstructAssignedLocalFormalImpl : ITaskInt
+{
+    static Task<int> First(Task<int> t, int n)
+    {
+        Task<int> a;
+        int count;
+        (a, count) = (t, n);
+        return a;
+    }
+    public Task<int> Read() => First((new Task<int>[1])[0], 0);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class DeconstructedOtherSlotClean : ITaskInt
+{
+    static Task<int> Second(Task<int> t, Task<int> u) { var (a, b) = (t, u); return b; }
+    public Task<int> Read() => Second((new Task<int>[1])[0], Task.FromResult(1));
+}
+`)
         // Recursive and mutually recursive callees reach the least fixed point of returned formals.
         AssertEnvelopeRejected("RecursiveSwapImpl", `
 #nullable disable
@@ -7673,6 +7710,40 @@ public sealed class NestedElementInsertOtherClean : ITaskInt
     }
 }
 `)
+        AssertEnvelopeRejected("NestedDeconstructInsertImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedDeconstructInsertImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        var nested = new Task<int>[1][];
+        (nested[0], _) = (_items, 0);
+        System.Array.Clear(nested[0], 0, 1);
+        return _items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedDeconstructOtherSlotClean : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        var other = new[] { Task.FromResult(2) };
+        var nested = new Task<int>[1][];
+        Task<int>[] kept;
+        (nested[0], kept) = (other, _items);
+        System.Array.Clear(nested[0], 0, 1);
+        return _items[0];
+    }
+}
+`)
         // A by-reference call that cannot write keeps the constructor state.
         AssertEnvelopeClean(`
 #nullable disable
@@ -7787,6 +7858,52 @@ public sealed class RequiredSetterReadsFirstImpl : ITaskInt
     public required Task<int> Current { get; init { System.Console.WriteLine(Read() == null); field = value; } }
     public Task<int> Read() => Current;
     public static RequiredSetterReadsFirstImpl Make() => new RequiredSetterReadsFirstImpl { Current = Task.FromResult(1) };
+}
+`)
+        // One accessor graph summary decides a setter that stores and then reads.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredSetterStoresThenReadsClean : ITaskInt
+{
+    public required Task<int> Current { get => field; init { field = value; System.Console.WriteLine(Read().Id); } }
+    public Task<int> Read() => Current;
+    public static RequiredSetterStoresThenReadsClean Make() => new RequiredSetterStoresThenReadsClean { Current = Task.FromResult(1) };
+}
+`)
+        AssertEnvelopeRejected("RequiredSetterConditionalStoreImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredSetterConditionalStoreImpl : ITaskInt
+{
+    static bool Store;
+    public required Task<int> Current { get => field; init { if (Store) field = value; System.Console.WriteLine(Read() == null); } }
+    public Task<int> Read() => Current;
+    public static RequiredSetterConditionalStoreImpl Make() => new RequiredSetterConditionalStoreImpl { Current = Task.FromResult(1) };
+}
+`)
+        AssertEnvelopeRejected("RequiredSetterNullValueImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredSetterNullValueImpl : ITaskInt
+{
+    public required Task<int> Current { get => field; init { field = value; System.Console.WriteLine(Read() == null); } }
+    public Task<int> Read() => Current;
+    public static RequiredSetterNullValueImpl Make() => new RequiredSetterNullValueImpl { Current = null };
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorSetterStoresThenReadsClean : ITaskInt
+{
+    Task<int> Current { get => field; set { field = value; System.Console.WriteLine(Read().Id); } }
+    public CtorSetterStoresThenReadsClean() { Current = Task.FromResult(1); }
+    public Task<int> Read() => Current;
 }
 `)
         AssertEnvelopeClean(`
