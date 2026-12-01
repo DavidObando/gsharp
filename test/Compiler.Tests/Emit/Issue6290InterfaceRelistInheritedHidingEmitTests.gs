@@ -1,0 +1,592 @@
+// <copyright file="Issue6290InterfaceRelistInheritedHidingEmitTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Compiler.Tests.Emit
+
+import System
+import System.Diagnostics
+import System.IO
+import System.Linq
+import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.PortableExecutable
+import GSharp.Compiler
+import GSharp.Compiler.Tests
+import GSharp.Tests
+import Xunit
+
+/// Issue #6290: re-listing an inherited interface on a derived class rebinds
+/// slots to inherited hiding members below the interface's origin.
+/// @remarks ADR-0154: on pre-fix origin/main (91f0144fb), these tests fail with
+/// base-class dispatch (`10` instead of `11`) instead of calling the hiding
+/// intermediate member.
+class Issue6290InterfaceRelistInheritedHidingEmitTests {
+    @Fact
+    func ExactRepro_RelistRebindsToInheritedHidingMethod_UnrelistedKeepsBase() {
+        let source = `package Repro6290
+import System
+
+interface I {
+    func Read() int32;
+}
+
+open class Base : I {
+    func Read() int32 -> 10
+}
+
+open class Mid : Base {
+    func Read() int32 -> 11
+}
+
+open class Unrelisted : Mid {
+}
+
+open class Derived : Mid, I {
+}
+
+let b I = Base()
+let m I = Mid()
+let u I = Unrelisted()
+let d I = Derived()
+Console.WriteLine("${b.Read()},${m.Read()},${u.Read()},${d.Read()}")`
+        let output = CompileVerifyAndRun(source, "Repro6290")
+        Assert.Equal("10,10,10,11", output.Trim())
+
+        // Verify Mid.Read stays non-virtual and full/reference metadata match.
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let reference = Path.Combine(fixture.Directory, "Repro6290Lib.ref.dll")
+        let libAssembly = fixture.Compile(`package Repro6290Lib
+public interface I {
+    func Read() int32;
+}
+public open class Base : I {
+    public func Read() int32 -> 10
+}
+public open class Mid : Base {
+    public func Read() int32 -> 11
+}
+public open class Derived : Mid, I {
+}`, "Repro6290Lib", executable: false, "/refout:" + reference)
+        IlVerifier.Verify(libAssembly)
+        Assert.Equal(ReadBridgeMetadata(libAssembly), ReadBridgeMetadata(reference))
+        let loaded = EmittedFixture.Load(libAssembly)
+        let mid = loaded.GetType("Repro6290Lib.Mid") ?? throw InvalidOperationException("Missing Mid.")
+        let midRead = mid.GetMethod("Read", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        Assert.NotNull(midRead)
+        Assert.False(midRead!!.IsVirtual)
+        let derived = loaded.GetType("Repro6290Lib.Derived") ?? throw InvalidOperationException("Missing Derived.")
+        let iface = Assert.Single(derived.GetInterfaces())
+        let target = Assert.Single(derived.GetInterfaceMap(iface).TargetMethods)
+        Assert.Equal(derived, target.DeclaringType)
+        Assert.Equal(
+            MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+            target.Attributes
+        )
+    }
+
+    @Fact
+    func OpenHidingMethodOnMid_DispatchesVirtuallyToGrandDerivedOverride() {
+        let source = `package OpenHide6290
+import System
+
+interface I {
+    func Read() int32;
+}
+
+open class Base : I {
+    func Read() int32 -> 10
+}
+
+open class Mid : Base {
+    open func Read() int32 -> 11
+}
+
+open class Derived : Mid, I {
+}
+
+open class GrandDerived : Derived {
+    override func Read() int32 -> 12
+}
+
+open class DerivedWithOverride : Mid, I {
+    open override func Read() int32 -> 13
+}
+
+class GrandDerivedOverOverride : DerivedWithOverride {
+    override func Read() int32 -> 14
+}
+
+let b I = Base()
+let m I = Mid()
+let d I = Derived()
+let g I = GrandDerived()
+let dwo I = DerivedWithOverride()
+let gwo I = GrandDerivedOverOverride()
+Console.WriteLine("${b.Read()},${m.Read()},${d.Read()},${g.Read()},${dwo.Read()},${gwo.Read()}")`
+        let output = CompileVerifyAndRun(source, "OpenHide6290")
+        Assert.Equal("10,10,11,12,13,14", output.Trim())
+    }
+
+    @Fact
+    func RelistedDerivedInterfaceAndDefaultMethod_RebindBaseInterfaceSlot() {
+        let source = `package SubIface6290
+import System
+
+interface I {
+    func Read() int32;
+}
+
+interface ISub : I {
+    func Sub() int32;
+}
+
+open class Base : I {
+    func Read() int32 -> 10
+}
+
+open class Mid : Base {
+    func Read() int32 -> 11
+}
+
+class Derived : Mid, ISub {
+    func Sub() int32 -> 20
+}
+
+interface IDim {
+    func Value() int32 { return 1 }
+}
+
+open class DimBase : IDim {
+}
+
+open class DimMid : DimBase {
+    func Value() int32 -> 11
+}
+
+class DimDerived : DimMid, IDim {
+}
+
+let d = Derived()
+let di I = d
+let ds ISub = d
+let m I = Mid()
+let db IDim = DimBase()
+let dm IDim = DimMid()
+let dd IDim = DimDerived()
+Console.WriteLine("${di.Read()},${ds.Read()},${ds.Sub()},${m.Read()},${db.Value()},${dm.Value()},${dd.Value()}")`
+        let output = CompileVerifyAndRun(source, "SubIface6290")
+        Assert.Equal("11,11,20,10,1,1,11", output.Trim())
+    }
+
+    @Fact
+    func PropertiesIndexersAndEvents_HiddenOnMid_ReboundOnDerived() {
+        let source = `package Members6290
+import System
+
+interface IAll {
+    prop Value int32 { get; set; }
+    prop Label int32 { get; }
+    prop this[idx int32] int32 { get; set; }
+    event Ping Action?
+}
+
+open class Base : IAll {
+    var baseVal int32 = 10
+    var baseIdx int32 = 100
+    prop Value int32 {
+        get -> baseVal
+        set -> baseVal = value
+    }
+    prop Label int32 -> 1
+    prop this[idx int32] int32 {
+        get -> baseIdx + idx
+        set -> baseIdx = value
+    }
+    event Ping Action?
+    func FireBase() {
+        Ping?.Invoke()
+    }
+}
+
+open class Mid : Base {
+    var midVal int32 = 20
+    var midIdx int32 = 200
+    prop Value int32 {
+        get -> midVal
+        set -> midVal = value
+    }
+    open prop Label int32 -> 2
+    prop this[idx int32] int32 {
+        get -> midIdx + idx
+        set -> midIdx = value
+    }
+    event Ping Action?
+    func FireMid() {
+        Ping?.Invoke()
+    }
+}
+
+open class Unrelisted : Mid {
+}
+
+open class Derived : Mid, IAll {
+}
+
+class GrandDerived : Derived {
+    override prop Label int32 -> 3
+}
+
+let uObj = Unrelisted()
+let u IAll = uObj
+let dObj = Derived()
+let d IAll = dObj
+let g IAll = GrandDerived()
+
+var uHits = 0
+var dHits = 0
+u.Ping += () -> { uHits += 1 }
+uObj.FireBase()
+uObj.FireMid()
+
+d.Ping += () -> { dHits += 10 }
+dObj.FireBase()
+dObj.FireMid()
+
+let uBefore = u.Value
+u.Value = 15
+let uIdxBefore = u[3]
+u[3] = 150
+let dBefore = d.Value
+d.Value = 25
+let dIdxBefore = d[3]
+d[3] = 250
+
+Console.WriteLine("${uBefore},${u.Value},${u.Label},${uIdxBefore},${u[3]},${uHits}|${dBefore},${d.Value},${d.Label},${dIdxBefore},${d[3]},${dHits}|${g.Label}")`
+        let output = CompileVerifyAndRun(source, "Members6290")
+        Assert.Equal("10,15,1,103,153,1|20,25,2,203,253,10|3", output.Trim())
+    }
+
+    @Fact
+    func GenericInterfacesGenericMethodsRefAndAsync_RebindAndVerify() {
+        let source = `package Generics6290
+import System
+import System.Threading.Tasks
+
+interface IBox[T] {
+    func Get() T;
+    prop Item T { get; }
+}
+
+open class BaseBox[T] : IBox[T] {
+    let baseItem T
+    init(baseItem T) { this.baseItem = baseItem }
+    func Get() T -> baseItem
+    prop Item T -> baseItem
+}
+
+open class MidBox[T] : BaseBox[T] {
+    let midItem T
+    init(baseItem T, midItem T) : base(baseItem) { this.midItem = midItem }
+    func Get() T -> midItem
+    prop Item T -> midItem
+}
+
+class ClosedDerived : MidBox[int32], IBox[int32] {
+    init(a int32, b int32) : base(a, b) { }
+}
+
+open class OpenDerived[T] : MidBox[T], IBox[T] {
+    init(a T, b T) : base(a, b) { }
+}
+
+interface IMapper {
+    func Pick[U](a U, b U) U;
+    func Mutate(ref x int32, in delta int32, out result int32);
+    func ReadAsync() Task[int32];
+}
+
+open class BaseMap : IMapper {
+    func Pick[U](a U, b U) U -> a
+    func Mutate(ref x int32, in delta int32, out result int32) {
+        x = x + delta
+        result = x
+    }
+    async func ReadAsync() Task[int32] {
+        await Task.Yield()
+        return 10
+    }
+}
+
+open class MidMap : BaseMap {
+    func Pick[U](a U, b U) U -> b
+    func Mutate(ref x int32, in delta int32, out result int32) {
+        x = x + delta * 10
+        result = x + 1
+    }
+    async func ReadAsync() Task[int32] {
+        await Task.Yield()
+        return 11
+    }
+}
+
+class DerivedMap : MidMap, IMapper {
+}
+
+let closed IBox[int32] = ClosedDerived(1, 2)
+let opened IBox[string] = OpenDerived[string]("base", "mid")
+let mapper IMapper = DerivedMap()
+let picked = mapper.Pick[string]("first", "second")
+var x = 5
+let delta = 2
+var res = 0
+mapper.Mutate(ref x, in delta, out res)
+let asyncVal = mapper.ReadAsync().GetAwaiter().GetResult()
+Console.WriteLine("${closed.Get()},${closed.Item},${opened.Get()},${opened.Item},${picked},${x},${res},${asyncVal}")`
+        let output = CompileVerifyAndRun(source, "Generics6290")
+        Assert.Equal("2,2,mid,mid,second,25,26,11", output.Trim())
+    }
+
+    @Fact
+    func CrossAssemblyImportedBaseAndInterface_RebindsInheritedHidingMembers() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`using System;
+namespace Ext6290 {
+    public interface IExt {
+        int Read();
+        T Pick<T>(T a, T b);
+        int Value { get; set; }
+        int this[int idx] { get; }
+        event Action? Ping;
+    }
+
+    public interface IExtSub : IExt {
+        int Sub();
+    }
+
+    public class ExtBase : IExt {
+        private int _v = 10;
+        public int Read() => 10;
+        public T Pick<T>(T a, T b) => a;
+        public int Value { get => _v; set => _v = value; }
+        public int this[int idx] => 100 + idx;
+        public event Action? Ping;
+        public void FireBase() => Ping?.Invoke();
+    }
+
+    public class ExtMid : ExtBase {
+        private int _mv = 20;
+        public new int Read() => 11;
+        public new T Pick<T>(T a, T b) => b;
+        public new int Value { get => _mv; set => _mv = value; }
+        public new int this[int idx] => 200 + idx;
+        public new event Action? Ping;
+        public void FireMid() => Ping?.Invoke();
+    }
+
+    public class ExtMidOpen : ExtBase {
+        public new virtual int Read() => 41;
+    }
+}`, "Ext6290")
+        let source = `package CrossAsm6290
+import System
+import Ext6290
+
+class UnrelistedImported : ExtMid {
+}
+
+class DerivedFromImportedMid : ExtMid, IExt {
+}
+
+class DerivedSubFromImportedMid : ExtMid, IExtSub {
+    func Sub() int32 -> 99
+}
+
+open class DerivedOpenFromImportedMid : ExtMidOpen, IExt {
+}
+
+class GrandDerivedFromImported : DerivedOpenFromImportedMid {
+    override func Read() int32 -> 42
+}
+
+open class GSharpMidOverImportedBase : ExtBase {
+    func Read() int32 -> 51
+}
+
+class DerivedOverGSharpMid : GSharpMidOverImportedBase, IExt {
+}
+
+let u IExt = UnrelistedImported()
+let dObj = DerivedFromImportedMid()
+let d IExt = dObj
+let ds IExtSub = DerivedSubFromImportedMid()
+let dOpen IExt = DerivedOpenFromImportedMid()
+let gOpen IExt = GrandDerivedFromImported()
+let gm IExt = DerivedOverGSharpMid()
+
+var hits = 0
+d.Ping += () -> { hits += 1 }
+dObj.FireBase()
+dObj.FireMid()
+
+let vBefore = d.Value
+d.Value = 27
+Console.WriteLine("${u.Read()},${d.Read()},${d.Pick[string]("a", "b")},${vBefore},${d.Value},${d[4]},${hits},${ds.Read()},${ds.Sub()},${dOpen.Read()},${gOpen.Read()},${gm.Read()}")`
+        let output = CompileVerifyAndRun(source, "CrossAsm6290", additionalReferences: []string{extDll})
+        Assert.Equal("10,11,b,20,27,204,1,11,99,41,42,51", output.Trim())
+    }
+
+    @Fact
+    func PrecedenceAndAccessibilityGuards_ExplicitWins_NonPublicSkipped_BaseExplicitPreserved() {
+        let source = `package Guards6290
+import System
+
+interface I {
+    func Read() int32;
+}
+
+open class Base : I {
+    func Read() int32 -> 10
+}
+
+open class Mid : Base {
+    func Read() int32 -> 11
+}
+
+class DerivedExplicit : Mid, I {
+    private func (I) Read() int32 -> 12
+}
+
+open class MidPrivate : Base {
+    private func Read() int32 -> 99
+}
+
+class DerivedOverPrivate : MidPrivate, I {
+}
+
+open class MidInternal : Base {
+    internal func Read() int32 -> 88
+}
+
+class DerivedOverInternal : MidInternal, I {
+}
+
+open class BaseExplicit : I {
+    private func (I) Read() int32 -> 10
+}
+
+open class MidOverExplicit : BaseExplicit {
+    func Read() int32 -> 11
+}
+
+class DerivedOverExplicit : MidOverExplicit, I {
+}
+
+open class BaseExplicitAndPublic : I {
+    private func (I) Read() int32 -> 10
+    func Read() int32 -> 20
+}
+
+class DerivedOverBaseExplicitAndPublic : BaseExplicitAndPublic, I {
+}
+
+let e I = DerivedExplicit()
+let p I = DerivedOverPrivate()
+let n I = DerivedOverInternal()
+let oe I = DerivedOverExplicit()
+let bep I = DerivedOverBaseExplicitAndPublic()
+Console.WriteLine("${e.Read()},${p.Read()},${n.Read()},${oe.Read()},${bep.Read()}")`
+        let output = CompileVerifyAndRun(source, "Guards6290")
+        Assert.Equal("12,10,10,11,10", output.Trim())
+    }
+
+    shared {
+        private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
+            let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName
+            try {
+                let srcPath = Path.Combine(tempDir, "$name.gs")
+                let dllPath = Path.Combine(tempDir, "$name.dll")
+                File.WriteAllText(srcPath, source)
+                let args = System
+                    .Collections
+                    .Generic
+                    .List[string]{"/out:" + dllPath, "/target:exe", "/targetframework:net10.0"}
+                if additionalReferences != nil {
+                    for reference in additionalReferences {
+                        let copied = Path.Combine(tempDir, Path.GetFileName(reference))
+                        File.Copy(reference, copied, overwrite: true)
+                        args.Add("/reference:" + copied)
+                    }
+                }
+                args.Add(srcPath)
+                RunCompiler(args.ToArray())
+                IlVerifier.Verify(dllPath, additionalReferences: additionalReferences)
+                let rtConfig = Path.ChangeExtension(dllPath, ".runtimeconfig.json")
+                if !File.Exists(rtConfig) {
+                    File.WriteAllText(rtConfig, `{
+  "runtimeOptions": {
+    "tfm": "net10.0",
+    "framework": { "name": "Microsoft.NETCore.App", "version": "10.0.0" }
+  }
+}`)
+                }
+                let psi = ProcessStartInfo("dotnet"){
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    WorkingDirectory = tempDir
+                }
+                psi.ArgumentList.Add("exec")
+                psi.ArgumentList.Add("--runtimeconfig")
+                psi.ArgumentList.Add(rtConfig)
+                psi.ArgumentList.Add(dllPath)
+                using let proc = Process.Start(psi) ?? throw InvalidOperationException("Failed to start dotnet exec.")
+                let stdout = proc.StandardOutput.ReadToEnd()
+                let stderr = proc.StandardError.ReadToEnd()
+                Assert.True(proc.WaitForExit(30_000), "dotnet exec timed out.")
+                Assert.True(proc.ExitCode == 0, "exited ${proc.ExitCode}\nstdout:\n$stdout\nstderr:\n$stderr")
+                return stdout
+            } finally {
+                try {
+                    Directory.Delete(tempDir, recursive: true)
+                } catch { }
+            }
+        }
+
+        private func RunCompiler(args[]string) {
+            using let stdoutWriter = StringWriter()
+            using let stderrWriter = StringWriter()
+            let prevOut = Console.Out
+            let prevErr = Console.Error
+            Console.SetOut(stdoutWriter)
+            Console.SetError(stderrWriter)
+            var compileExit int32
+            try {
+                compileExit = Program.Main(args)
+            } finally {
+                Console.SetOut(prevOut)
+                Console.SetError(prevErr)
+            }
+            Assert.True(compileExit == 0, "gsc failed:\nstdout:\n$stdoutWriter\nstderr:\n$stderrWriter")
+        }
+
+        private func ReadBridgeMetadata(assemblyPath string)[]string {
+            using let stream = File.OpenRead(assemblyPath)
+            using let pe = PEReader(stream)
+            let reader = pe.GetMetadataReader()
+            let rows = System.Collections.Generic.List[string]()
+            for typeHandle in reader.TypeDefinitions {
+                let typeDef = reader.GetTypeDefinition(typeHandle)
+                let typeName = reader.GetString(typeDef.Name)
+                for implHandle in typeDef.GetMethodImplementations() {
+                    let impl = reader.GetMethodImplementation(implHandle)
+                    if impl.MethodBody.Kind == HandleKind.MethodDefinition {
+                        let methodDef = reader.GetMethodDefinition(MethodDefinitionHandle(impl.MethodBody))
+                        rows.Add("$typeName:${reader.GetString(methodDef.Name)}:${methodDef.Attributes}")
+                    }
+                }
+            }
+            return rows.ToArray()
+        }
+    }
+}

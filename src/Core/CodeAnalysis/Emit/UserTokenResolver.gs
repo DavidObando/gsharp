@@ -1032,6 +1032,8 @@ internal class UserTokenResolver {
                     } else {
                         let effectiveReturnType = if fn.StaticOwnerType is StructSymbol owner {
                             owner.SubstituteMemberType(asyncReturnType) ?? asyncReturnType
+                        } else if fn.ReceiverType is StructSymbol receiverOwner {
+                            receiverOwner.SubstituteMemberType(asyncReturnType) ?? asyncReturnType
                         } else {
                             asyncReturnType
                         }

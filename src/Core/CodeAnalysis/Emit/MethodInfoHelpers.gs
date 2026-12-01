@@ -79,6 +79,9 @@ internal shared class MethodInfoHelpers {
                 continue
             }
             for iface in implementer.Interfaces {
+                if DeclarationBinder.SourceBaseImplementsInterface(implementer.BaseClass, iface) {
+                    continue
+                }
                 for slot in iface.Methods {
                     AddMethod(DeclarationBinder.FindInterfaceMethodImplementation(implementer, iface, slot))
                 }
@@ -94,9 +97,15 @@ internal shared class MethodInfoHelpers {
             }
             for iface in implementer.ImplementedClrInterfaces {
                 for slot in MemberLookup.EnumerateClrInterfaceSlots(iface, includeDefaultMethods: true) {
+                    if DeclarationBinder.BaseImplementsClrInterface(implementer, slot.SlotOwner) {
+                        continue
+                    }
                     AddMethod(DeclarationBinder.FindClrInterfaceMethodImplementation(implementer, slot))
                 }
                 for slot in MemberLookup.EnumerateClrInterfacePropertySlots(iface) {
+                    if DeclarationBinder.BaseImplementsClrInterface(implementer, slot.SlotOwner) {
+                        continue
+                    }
                     AddProperty(
                         DeclarationBinder.FindClrInterfacePropertyImplementation(
                             implementer,

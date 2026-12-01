@@ -944,7 +944,7 @@ internal partial class DeclarationBinder {
                         (
                         !object.ReferenceEquals(type, structSymbol) && candidate.Accessibility != Accessibility.Public
                     ) ||
-                        !InterfaceEventTypesEquivalent(iface, interfaceEvent, candidate) {
+                        !InterfaceEventTypesEquivalent(iface, interfaceEvent, candidate, type) {
                         continue
                     }
                     implementation = candidate
@@ -2326,26 +2326,33 @@ internal partial class DeclarationBinder {
             out firstCandidate FunctionSymbol?
         ) FunctionSymbol? {
             firstCandidate = nil
-            for candidate in structSymbol.GetMethodsIncludingInherited(interfaceMethod.Name) {
-                if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) {
-                    continue
-                }
-                firstCandidate ??= candidate
-                let methodTypeParamMap IReadOnlyDictionary[
-                    TypeParameterSymbol,
-                    TypeSymbol
-                ]? = TryBuildMethodTypeParameterMap(interfaceMethod, candidate)
-                if methodTypeParamMap != nil &&
-                    SignaturesMatch(
-                    interfaceMethod,
-                    GetCallableParameters(candidate),
-                    candidate.Type,
-                    candidate.ReturnRefKind,
-                    methodTypeParamMap,
-                    candidate.IsAsync,
-                    candidate.IsAsyncVoid
-                ) {
-                    return candidate
+            for current in structSymbol.GetHierarchy() {
+                for candidate in current.GetMethods(interfaceMethod.Name) {
+                    if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
+                        (
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            candidate.Accessibility != Accessibility.Public
+                    ) {
+                        continue
+                    }
+                    let effective = SubstituteInstanceMethodForOwner(current, candidate)
+                    firstCandidate ??= effective
+                    let methodTypeParamMap IReadOnlyDictionary[
+                        TypeParameterSymbol,
+                        TypeSymbol
+                    ]? = TryBuildMethodTypeParameterMap(interfaceMethod, effective)
+                    if methodTypeParamMap != nil &&
+                        SignaturesMatch(
+                        interfaceMethod,
+                        GetCallableParameters(effective),
+                        effective.Type,
+                        effective.ReturnRefKind,
+                        methodTypeParamMap,
+                        effective.IsAsync,
+                        effective.IsAsyncVoid
+                    ) {
+                        return candidate
+                    }
                 }
             }
             return nil
@@ -2643,45 +2650,16 @@ internal partial class DeclarationBinder {
             return true
         }
 
-        internal func SourceBaseImplementsInterface(baseClass StructSymbol?, iface InterfaceSymbol) bool {
-            if baseClass == nil {
-                return false
-            }
-            for ancestor in baseClass.GetHierarchy() {
-                for implemented in ancestor.Interfaces {
-                    if ConformanceSignaturesEquivalent(implemented, iface) {
-                        return true
-                    }
-                }
-            }
-            return false
-        }
+        internal func SourceBaseImplementsInterface(
+            baseClass StructSymbol?,
+            iface InterfaceSymbol
+        ) bool -> FindNearestSourceInterfaceOrigin(baseClass, iface) != nil
 
-        private func BaseImplementsClrInterface(structSymbol StructSymbol, slotOwner TypeSymbol) bool {
-            if ImportedBaseImplementsClrInterface(structSymbol, slotOwner) {
-                return true
-            }
-            let baseClass = structSymbol.BaseClass
-            if baseClass == nil {
-                return false
-            }
-            for ancestor in baseClass.GetHierarchy() {
-                for (symbolicIface, concreteIface) in EnumerateClrInterfaceClosure(ancestor) {
-                    let candidateOwner = symbolicIface ??
-                        (
-                        if concreteIface == nil {
-                            default(TypeSymbol?)
-                        } else {
-                            TypeSymbol.FromClrTypeWithoutNullability(concreteIface, NullabilityFreeReason.TypeStructure)
-                        }
-                    )
-                    if candidateOwner != nil && ExactInterfaceTypeMatches(candidateOwner, slotOwner) {
-                        return true
-                    }
-                }
-            }
-            return false
-        }
+        internal func BaseImplementsClrInterface(
+            structSymbol StructSymbol,
+            slotOwner TypeSymbol
+        ) bool -> FindNearestSourceClrInterfaceOrigin(structSymbol.BaseClass, slotOwner) != nil ||
+            ImportedBaseImplementsClrInterface(structSymbol, slotOwner)
 
         internal func IsClrStaticPropertyOrEventAccessor(slotOwner Type, method MethodInfo) bool {
             if !method.IsSpecialName {
@@ -2850,6 +2828,30 @@ internal partial class DeclarationBinder {
             return nil
         }
 
+        internal func FindOpenInstanceSlotForMethod(openIface Type, slot MethodInfo) MethodInfo? {
+            for candidateSlot in ClrTypeUtilities.SafeGetMethods(
+                openIface,
+                BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+            ) {
+                if candidateSlot.MetadataToken == slot.MetadataToken {
+                    return candidateSlot
+                }
+            }
+            return nil
+        }
+
+        internal func FindOpenInstanceSlotForProperty(openIface Type, slot PropertyInfo) PropertyInfo? {
+            for candidateSlot in ClrTypeUtilities.SafeGetProperties(
+                openIface,
+                BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+            ) {
+                if candidateSlot.MetadataToken == slot.MetadataToken {
+                    return candidateSlot
+                }
+            }
+            return nil
+        }
+
         internal func SubstituteStaticMethodForOwner(owner StructSymbol, method FunctionSymbol) FunctionSymbol {
             if owner.Definition == nil || object.ReferenceEquals(owner.Definition, owner) {
                 return method
@@ -2893,6 +2895,813 @@ internal partial class DeclarationBinder {
                 clone.MarkUnscopedRef()
             }
             return clone
+        }
+
+        internal func SubstituteInstanceMethodForOwner(owner StructSymbol, method FunctionSymbol) FunctionSymbol {
+            if owner.Definition == nil || object.ReferenceEquals(owner.Definition, owner) {
+                return method
+            }
+            let returnType = owner.SubstituteMemberType(method.Type) ?? method.Type
+            var paramsChanged = false
+            let paramBuilder = ImmutableArray.CreateBuilder[ParameterSymbol](method.Parameters.Length)
+            for param in method.Parameters {
+                let substitutedParamType = owner.SubstituteMemberType(param.Type) ?? param.Type
+                if !object.ReferenceEquals(substitutedParamType, param.Type) {
+                    paramsChanged = true
+                }
+                paramBuilder.Add(ParameterSymbol(param, substitutedParamType))
+            }
+            if !paramsChanged && object.ReferenceEquals(returnType, method.Type) && !method.IsAsyncOrSuspending {
+                return method
+            }
+            let substitutedParams = paramBuilder.MoveToImmutable()
+            let explicitReceiver ParameterSymbol? = if method.ExplicitReceiverParameter != nil &&
+                substitutedParams.Length > 0 {
+                substitutedParams[0]
+            } else {
+                default(ParameterSymbol?)
+            }
+            let clone = FunctionSymbol(
+                method.Name,
+                substitutedParams,
+                returnType,
+                method.Declaration,
+                method.Package,
+                method.Accessibility,
+                cast[TypeSymbol?](owner),
+                explicitReceiver,
+                method.IsOpen,
+                method.IsOverride
+            ){
+                OverriddenMethod = method.OverriddenMethod,
+                ExternalOverriddenMethod = method.ExternalOverriddenMethod,
+                ExternalOverrideContainingType = method.ExternalOverrideContainingType,
+                IsAsync = method.IsAsync,
+                IsUnsafe = method.IsUnsafe,
+                ReturnRefKind = method.ReturnRefKind,
+                IsAsyncVoid = method.IsAsyncVoid,
+                AsyncReturnsValueTask = method.AsyncReturnsValueTask,
+                SuspendingKind = method.SuspendingKind,
+                IsSpecialName = method.IsSpecialName,
+                IsInitOnlySetter = method.IsInitOnlySetter,
+                StateMachineType = method.StateMachineType,
+                TypeParameters = method.TypeParameters,
+                OriginalDefinition = method.OriginalDefinition ?? method
+            }
+            if method.HasUnscopedRef {
+                clone.MarkUnscopedRef()
+            }
+            return clone
+        }
+
+        internal func FindNearestSourceInterfaceOrigin(baseClass StructSymbol?, iface InterfaceSymbol) StructSymbol? {
+            if baseClass == nil {
+                return nil
+            }
+            for ancestor in baseClass.GetHierarchy() {
+                for implemented in ancestor.Interfaces {
+                    if ConformanceSignaturesEquivalent(implemented, iface) {
+                        return ancestor
+                    }
+                }
+            }
+            return nil
+        }
+
+        internal func FindNearestSourceClrInterfaceOrigin(baseClass StructSymbol?, slotOwner TypeSymbol) StructSymbol? {
+            if baseClass == nil {
+                return nil
+            }
+            for ancestor in baseClass.GetHierarchy() {
+                for (symbolicIface, concreteIface) in EnumerateClrInterfaceClosure(ancestor) {
+                    let candidateOwner = symbolicIface ??
+                        (
+                        if concreteIface == nil {
+                            default(TypeSymbol?)
+                        } else {
+                            TypeSymbol.FromClrTypeWithoutNullability(concreteIface, NullabilityFreeReason.TypeStructure)
+                        }
+                    )
+                    if candidateOwner != nil && ExactInterfaceTypeMatches(candidateOwner, slotOwner) {
+                        return ancestor
+                    }
+                }
+            }
+            return nil
+        }
+
+        internal func HasDirectExplicitInterfaceMethod(
+            structSymbol StructSymbol,
+            iface InterfaceSymbol,
+            interfaceMethod FunctionSymbol
+        ) bool {
+            for candidate in structSymbol.Methods {
+                if object.ReferenceEquals(candidate.ExplicitInterfaceMember, interfaceMethod) &&
+                    ConformanceSignaturesEquivalent(candidate.ExplicitInterfaceClauseTarget, iface) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        internal func HasDirectExplicitInterfaceProperty(
+            structSymbol StructSymbol,
+            iface InterfaceSymbol,
+            interfaceProperty PropertySymbol
+        ) bool {
+            for candidate in structSymbol.Properties {
+                if object.ReferenceEquals(candidate.ExplicitInterfaceMember, interfaceProperty) &&
+                    ConformanceSignaturesEquivalent(candidate.ExplicitInterfaceClauseTarget, iface) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        internal func HasDirectExplicitClrInterfaceMethod(
+            structSymbol StructSymbol,
+            slotOwner TypeSymbol,
+            clrMethod MethodInfo
+        ) bool {
+            for candidate in structSymbol.Methods {
+                if ExplicitClrSlotMatches(
+                    candidate.ExplicitInterfaceSlotContainingType,
+                    slotOwner,
+                    candidate.ExplicitInterfaceSlot,
+                    clrMethod
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        internal func HasDirectExplicitClrInterfaceProperty(
+            structSymbol StructSymbol,
+            slotOwner TypeSymbol,
+            slotGetter MethodInfo?,
+            slotSetter MethodInfo?
+        ) bool {
+            for candidate in structSymbol.Properties {
+                if ExplicitClrPropertySlotMatches(candidate, slotOwner, slotGetter, slotSetter) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        internal func HasDirectExplicitClrInterfaceEvent(
+            structSymbol StructSymbol,
+            slotOwner TypeSymbol,
+            clrEvent EventInfo
+        ) bool {
+            for candidate in structSymbol.Events {
+                if ExplicitClrSlotMatches(
+                    candidate.ExplicitInterfaceSlotContainingType,
+                    slotOwner,
+                    candidate.ExplicitInterfaceAddSlot,
+                    clrEvent.AddMethod
+                ) ||
+                    ExplicitClrSlotMatches(
+                    candidate.ExplicitInterfaceSlotContainingType,
+                    slotOwner,
+                    candidate.ExplicitInterfaceRemoveSlot,
+                    clrEvent.RemoveMethod
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func IsTypeStrictlyBelowSourceOrigin(
+            owner StructSymbol?,
+            structSymbol StructSymbol,
+            sourceOrigin StructSymbol?
+        ) bool {
+            if owner == nil {
+                return false
+            }
+            let ownerDef = owner.Definition ?? owner
+            let originDef = sourceOrigin?.Definition ?? sourceOrigin
+            for current in structSymbol.GetHierarchy() {
+                let currentDef = current.Definition ?? current
+                if originDef != nil && object.ReferenceEquals(currentDef, originDef) {
+                    return false
+                }
+                if object.ReferenceEquals(currentDef, ownerDef) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func FindPropertyDeclaringStruct(structSymbol StructSymbol, property PropertySymbol) StructSymbol? {
+            let targetDef = property.OriginalDefinition ?? property
+            for current in structSymbol.GetHierarchy() {
+                let defCurrent = current.Definition ?? current
+                for candidate in defCurrent.Properties {
+                    if object.ReferenceEquals(candidate, targetDef) ||
+                        (
+                        targetDef.Declaration != nil && object.ReferenceEquals(
+                            candidate.Declaration,
+                            targetDef.Declaration
+                        )
+                    ) {
+                        return current
+                    }
+                }
+            }
+            return nil
+        }
+
+        private func FindEventDeclaringStruct(structSymbol StructSymbol, ev EventSymbol) StructSymbol? {
+            for current in structSymbol.GetHierarchy() {
+                let defCurrent = current.Definition ?? current
+                for candidate in defCurrent.Events {
+                    if object.ReferenceEquals(candidate, ev) {
+                        return current
+                    }
+                }
+            }
+            return nil
+        }
+
+        internal func FindImportedClrInterfaceOriginType(importedBase TypeSymbol, slotOwner TypeSymbol) Type? {
+            var current = importedBase.ClrType
+            if current == nil || !ClrTypeImplementsInterface(importedBase, slotOwner) {
+                return nil
+            }
+            while current != nil {
+                let baseClr = current.BaseType
+                if baseClr == nil ||
+                    !ClrTypeImplementsInterface(
+                    MemberLookup.GetClrAncestorTypeSymbol(importedBase, baseClr),
+                    slotOwner
+                ) {
+                    return current
+                }
+                current = baseClr
+            }
+            return nil
+        }
+
+        internal func IsImportedMethodIntroducedBelowOrigin(
+            candidate MethodInfo,
+            declaringType Type?,
+            originType Type?
+        ) bool {
+            if declaringType == nil || originType == nil || ClrTypeUtilities.AreSame(declaringType, originType) {
+                return false
+            }
+            if !ClrTypeUtilities.SafeIsOverride(candidate) {
+                // Verify declaringType sits strictly below originType.
+                var walk = declaringType.BaseType
+                while walk != nil {
+                    if ClrTypeUtilities.AreSame(walk, originType) {
+                        return true
+                    }
+                    walk = walk.BaseType
+                }
+                return false
+            }
+            // Walk up overridden virtual slots; the slot belongs below originType
+            // only if a NewSlot declaration appears before reaching originType.
+            let signature = []MethodInfo{candidate}
+            var walk = declaringType.BaseType
+            while walk != nil && !ClrTypeUtilities.AreSame(walk, originType) {
+                for ancestorMethod in ClrTypeUtilities.SafeGetMethods(
+                    walk,
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+                ) {
+                    if ancestorMethod.IsVirtual &&
+                        ancestorMethod.Name == candidate.Name &&
+                        MemberLookup.HasSameSignature(signature, ancestorMethod) {
+                        if !ClrTypeUtilities.SafeIsOverride(ancestorMethod) {
+                            return true
+                        }
+                        break
+                    }
+                }
+                walk = walk.BaseType
+            }
+            return false
+        }
+
+        internal func IsOverrideIntroducedBelowOrigin(
+            candidate FunctionSymbol,
+            structSymbol StructSymbol,
+            sourceOrigin StructSymbol?,
+            importedOrigin Type? = nil
+        ) bool {
+            if !candidate.IsOverride {
+                return true
+            }
+            var root = candidate
+            while root.OverriddenMethod is {} nextOverridden {
+                root = nextOverridden
+            }
+            if root.ExternalOverriddenMethod is {} externalBase {
+                return sourceOrigin == nil &&
+                    IsImportedMethodIntroducedBelowOrigin(externalBase, externalBase.DeclaringType, importedOrigin)
+            }
+            return IsTypeStrictlyBelowSourceOrigin(root.ReceiverType as StructSymbol, structSymbol, sourceOrigin)
+        }
+
+        internal func IsOverrideIntroducedBelowOrigin(
+            candidate PropertySymbol,
+            structSymbol StructSymbol,
+            sourceOrigin StructSymbol?,
+            importedOrigin Type? = nil
+        ) bool {
+            if !candidate.IsOverride {
+                return true
+            }
+            var root = candidate
+            while root.OverriddenProperty is {} nextOverridden {
+                root = nextOverridden
+            }
+            if root.ExternalOverriddenGetter is {} externalGetter {
+                return sourceOrigin == nil &&
+                    IsImportedMethodIntroducedBelowOrigin(externalGetter, externalGetter.DeclaringType, importedOrigin)
+            }
+            if root.ExternalOverriddenSetter is {} externalSetter {
+                return sourceOrigin == nil &&
+                    IsImportedMethodIntroducedBelowOrigin(externalSetter, externalSetter.DeclaringType, importedOrigin)
+            }
+            let rootOwner = FindPropertyDeclaringStruct(structSymbol, root)
+            return IsTypeStrictlyBelowSourceOrigin(rootOwner, structSymbol, sourceOrigin)
+        }
+
+        internal func IsOverrideIntroducedBelowOrigin(
+            candidate EventSymbol,
+            structSymbol StructSymbol,
+            sourceOrigin StructSymbol?,
+            importedOrigin Type? = nil
+        ) bool {
+            if !candidate.IsOverride {
+                return true
+            }
+            var root = candidate
+            while root.OverriddenEvent is {} nextOverridden {
+                root = nextOverridden
+            }
+            if root.ExternalOverriddenAddMethod is {} externalAdd {
+                return sourceOrigin == nil &&
+                    IsImportedMethodIntroducedBelowOrigin(externalAdd, externalAdd.DeclaringType, importedOrigin)
+            }
+            if root.ExternalOverriddenRemoveMethod is {} externalRemove {
+                return sourceOrigin == nil &&
+                    IsImportedMethodIntroducedBelowOrigin(externalRemove, externalRemove.DeclaringType, importedOrigin)
+            }
+            let rootOwner = FindEventDeclaringStruct(structSymbol, root)
+            return IsTypeStrictlyBelowSourceOrigin(rootOwner, structSymbol, sourceOrigin)
+        }
+
+        /// Resolves a re-implemented user interface method declared strictly below
+        /// [`sourceOrigin`](paramref), following ECMA-334 §18.6.6.
+        internal func TryFindReimplementedInterfaceMethod(
+            structSymbol StructSymbol,
+            iface InterfaceSymbol,
+            interfaceMethod FunctionSymbol,
+            sourceOrigin StructSymbol,
+            @NotNullWhen(true) out implementation FunctionSymbol?,
+            @NotNullWhen(true) out declaringType StructSymbol?
+        ) bool {
+            implementation = nil
+            declaringType = nil
+            if HasDirectExplicitInterfaceMethod(structSymbol, iface, interfaceMethod) {
+                return false
+            }
+            let originDef = sourceOrigin.Definition ?? sourceOrigin
+            for current in structSymbol.GetHierarchy() {
+                if object.ReferenceEquals(current.Definition ?? current, originDef) {
+                    break
+                }
+                for candidate in current.GetMethods(interfaceMethod.Name) {
+                    if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
+                        (
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            candidate.Accessibility != Accessibility.Public
+                    ) ||
+                        !IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin) {
+                        continue
+                    }
+                    let effective = SubstituteInstanceMethodForOwner(current, candidate)
+                    let methodTypeParamMap IReadOnlyDictionary[
+                        TypeParameterSymbol,
+                        TypeSymbol
+                    ]? = TryBuildMethodTypeParameterMap(interfaceMethod, effective)
+                    if methodTypeParamMap != nil &&
+                        SignaturesMatch(
+                        interfaceMethod,
+                        GetCallableParameters(effective),
+                        effective.Type,
+                        effective.ReturnRefKind,
+                        methodTypeParamMap,
+                        effective.IsAsync,
+                        effective.IsAsyncVoid
+                    ) {
+                        implementation = candidate
+                        declaringType = current
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        /// Resolves a re-implemented user interface property or indexer declared
+        /// strictly below [`sourceOrigin`](paramref), following ECMA-334 §18.6.6.
+        internal func TryFindReimplementedInterfaceProperty(
+            structSymbol StructSymbol,
+            iface InterfaceSymbol,
+            interfaceProperty PropertySymbol,
+            sourceOrigin StructSymbol,
+            @NotNullWhen(true) out implementation PropertySymbol?,
+            @NotNullWhen(true) out declaringType StructSymbol?
+        ) bool {
+            implementation = nil
+            declaringType = nil
+            if HasDirectExplicitInterfaceProperty(structSymbol, iface, interfaceProperty) {
+                return false
+            }
+            let typeParameterMap = BuildInterfaceTypeParameterMap(iface)
+            let originDef = sourceOrigin.Definition ?? sourceOrigin
+            for current in structSymbol.GetHierarchy() {
+                if object.ReferenceEquals(current.Definition ?? current, originDef) {
+                    break
+                }
+                for candidate in current.Properties {
+                    if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
+                        candidate.Name != interfaceProperty.Name ||
+                        (
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            (
+                            candidate.Accessibility != Accessibility.Public ||
+                                (
+                                interfaceProperty.HasGetter &&
+                                    candidate.HasGetter &&
+                                    candidate.GetterAccessibility != Accessibility.Public
+                            ) ||
+                                (
+                                interfaceProperty.HasSetter &&
+                                    candidate.HasSetter &&
+                                    candidate.SetterAccessibility != Accessibility.Public
+                            )
+                        )
+                    ) ||
+                        candidate.IsIndexer != interfaceProperty.IsIndexer ||
+                        candidate.Parameters.Length != interfaceProperty.Parameters.Length ||
+                        (interfaceProperty.HasGetter && !candidate.HasGetter) ||
+                        (interfaceProperty.HasSetter && !candidate.HasSetter) ||
+                        InterfacePropertySetterKindsMismatch(interfaceProperty, candidate) ||
+                        !IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin) {
+                        continue
+                    }
+                    var parametersMatch = true
+                    for var i = 0; i < interfaceProperty.Parameters.Length; i++ {
+                        if !ConformanceSignaturesEquivalent(
+                            interfaceProperty.Parameters[i].Type,
+                            candidate.Parameters[i].Type,
+                            typeParameterMap
+                        ) ||
+                            interfaceProperty.Parameters[i].RefKind != candidate.Parameters[i].RefKind {
+                            parametersMatch = false
+                            break
+                        }
+                    }
+                    if !parametersMatch ||
+                        candidate.ReturnRefKind != interfaceProperty.ReturnRefKind ||
+                        !IsInterfacePropertyTypeCompatible(
+                        candidate.Type,
+                        interfaceProperty.Type,
+                        interfaceProperty.HasSetter,
+                        typeParameterMap
+                    ) {
+                        continue
+                    }
+                    implementation = candidate
+                    declaringType = current
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ImportedMethodsMatchInterfaceSlot(
+            candidate MethodInfo,
+            candidateOwner TypeSymbol,
+            slot MethodInfo,
+            slotOwner TypeSymbol
+        ) bool {
+            if candidate.Name != slot.Name || candidate.IsGenericMethodDefinition != slot.IsGenericMethodDefinition {
+                return false
+            }
+            let candidateParams = candidate.GetParameters()
+            let slotParams = slot.GetParameters()
+            if candidateParams.Length != slotParams.Length {
+                return false
+            }
+            var methodTypeArgs = default(ImmutableArray[TypeSymbol?])
+            if slot.IsGenericMethodDefinition {
+                let candidateGenericArgs = candidate.GetGenericArguments()
+                let slotGenericArgs = slot.GetGenericArguments()
+                if candidateGenericArgs.Length != slotGenericArgs.Length {
+                    return false
+                }
+                let builder = ImmutableArray.CreateBuilder[TypeSymbol?](slotGenericArgs.Length)
+                for var i = 0; i < slotGenericArgs.Length; i++ {
+                    builder.Add(
+                        TypeParameterSymbol(
+                            slotGenericArgs[i].Name,
+                            i,
+                            TypeParameterConstraint.Any,
+                            TypeParameterVariance.None
+                        ){IsMethodTypeParameter = true}
+                    )
+                }
+                methodTypeArgs = builder.MoveToImmutable()
+            }
+            if RefCapabilities.GetReturnRefKind(candidate) != RefCapabilities.GetReturnRefKind(slot) {
+                return false
+            }
+            let candidateReturn = MemberLookup.GetClrMethodReturnTypeSymbol(candidateOwner, candidate, methodTypeArgs)
+            let slotReturn = MemberLookup.GetClrMethodReturnTypeSymbol(slotOwner, slot, methodTypeArgs)
+            if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(candidateReturn, slotReturn) {
+                return false
+            }
+            for var i = 0; i < slotParams.Length; i++ {
+                if RefCapabilities.GetParameterRefKind(candidateParams[i]) != RefCapabilities.GetParameterRefKind(
+                    slotParams[i]
+                ) {
+                    return false
+                }
+                let candidateParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                    candidateOwner,
+                    candidate,
+                    i,
+                    methodTypeArgs
+                )
+                let slotParamType = MemberLookup.GetClrMethodParameterTypeSymbol(slotOwner, slot, i, methodTypeArgs)
+                if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(candidateParamType, slotParamType) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        /// Resolves a re-implemented imported CLR interface method declared
+        /// strictly below the nearest ancestor implementing [`slotOwnerSymbol`](paramref).
+        internal func TryFindReimplementedClrInterfaceMethod(
+            structSymbol StructSymbol,
+            slotOwnerSymbol TypeSymbol,
+            clrMethod MethodInfo,
+            openMethod MethodInfo?,
+            symbolicArgs ImmutableArray[TypeSymbol],
+            sourceOrigin StructSymbol?,
+            out sourceImpl FunctionSymbol?,
+            out sourceDeclaringType StructSymbol?,
+            out importedImpl MethodInfo?,
+            out importedDeclaringType TypeSymbol?
+        ) bool {
+            sourceImpl = nil
+            sourceDeclaringType = nil
+            importedImpl = nil
+            importedDeclaringType = nil
+            if HasDirectExplicitClrInterfaceMethod(structSymbol, slotOwnerSymbol, clrMethod) {
+                return false
+            }
+            let importedBase = TypeMemberModel.GetNearestImportedBase(structSymbol)
+            let importedOrigin Type? = if sourceOrigin == nil && importedBase != nil {
+                FindImportedClrInterfaceOriginType(importedBase, slotOwnerSymbol)
+            } else {
+                default(Type?)
+            }
+            let originDef = sourceOrigin?.Definition ?? sourceOrigin
+            for current in structSymbol.GetHierarchy() {
+                if originDef != nil && object.ReferenceEquals(current.Definition ?? current, originDef) {
+                    break
+                }
+                for candidate in current.GetMethods(clrMethod.Name) {
+                    if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
+                        (
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            candidate.Accessibility != Accessibility.Public
+                    ) ||
+                        !IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin, importedOrigin) {
+                        continue
+                    }
+                    let effective = SubstituteInstanceMethodForOwner(current, candidate)
+                    let matches = if openMethod != nil && !symbolicArgs.IsDefaultOrEmpty {
+                        MemberLookup.MethodMatchesSymbolicClrInterfaceSignature(effective, openMethod, symbolicArgs)
+                    } else {
+                        MemberLookup.MethodMatchesClrSignature(effective, clrMethod)
+                    }
+                    if matches {
+                        sourceImpl = candidate
+                        sourceDeclaringType = current
+                        return true
+                    }
+                }
+            }
+            if sourceOrigin != nil || importedBase == nil || importedOrigin == nil {
+                return false
+            }
+            var walk = importedBase.ClrType
+            while walk != nil && !ClrTypeUtilities.AreSame(walk, importedOrigin) {
+                let walkSymbol = MemberLookup.GetClrAncestorTypeSymbol(importedBase, walk)
+                for candidate in ClrTypeUtilities.SafeGetMethods(
+                    walk,
+                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+                ) {
+                    if candidate.IsSpecialName || candidate.Name != clrMethod.Name {
+                        continue
+                    }
+                    if !IsImportedMethodIntroducedBelowOrigin(candidate, walk, importedOrigin) {
+                        continue
+                    }
+                    if ImportedMethodsMatchInterfaceSlot(candidate, walkSymbol, clrMethod, slotOwnerSymbol) {
+                        importedImpl = candidate
+                        importedDeclaringType = walkSymbol
+                        return true
+                    }
+                }
+                walk = walk.BaseType
+            }
+            return false
+        }
+
+        /// Resolves a re-implemented imported CLR interface property or indexer
+        /// declared strictly below the nearest ancestor implementing [`slotOwnerSymbol`](paramref).
+        internal func TryFindReimplementedClrInterfaceProperty(
+            structSymbol StructSymbol,
+            slotOwnerSymbol TypeSymbol,
+            clrProperty PropertyInfo,
+            openProperty PropertyInfo?,
+            symbolicArgs ImmutableArray[TypeSymbol],
+            sourceOrigin StructSymbol?,
+            out sourceImpl PropertySymbol?,
+            out sourceDeclaringType StructSymbol?,
+            out importedImpl PropertyInfo?,
+            out importedDeclaringType TypeSymbol?
+        ) bool {
+            sourceImpl = nil
+            sourceDeclaringType = nil
+            importedImpl = nil
+            importedDeclaringType = nil
+            let slotGetter = clrProperty.GetMethod
+            let slotSetter = clrProperty.SetMethod
+            if HasDirectExplicitClrInterfaceProperty(structSymbol, slotOwnerSymbol, slotGetter, slotSetter) {
+                return false
+            }
+            let importedBase = TypeMemberModel.GetNearestImportedBase(structSymbol)
+            let importedOrigin Type? = if sourceOrigin == nil && importedBase != nil {
+                FindImportedClrInterfaceOriginType(importedBase, slotOwnerSymbol)
+            } else {
+                default(Type?)
+            }
+            let originDef = sourceOrigin?.Definition ?? sourceOrigin
+            for current in structSymbol.GetHierarchy() {
+                if originDef != nil && object.ReferenceEquals(current.Definition ?? current, originDef) {
+                    break
+                }
+                for candidate in current.Properties {
+                    if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
+                        (
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            (
+                            candidate.Accessibility != Accessibility.Public ||
+                                (
+                                slotGetter != nil &&
+                                    candidate.HasGetter &&
+                                    candidate.GetterAccessibility != Accessibility.Public
+                            ) ||
+                                (
+                                slotSetter != nil &&
+                                    candidate.HasSetter &&
+                                    candidate.SetterAccessibility != Accessibility.Public
+                            )
+                        )
+                    ) ||
+                        (slotGetter != nil && !candidate.HasGetter) ||
+                        (slotSetter != nil && !candidate.HasSetter) ||
+                        !IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin, importedOrigin) {
+                        continue
+                    }
+                    let matches = if openProperty != nil && !symbolicArgs.IsDefaultOrEmpty {
+                        MemberLookup.PropertyMatchesSymbolicClrInterfaceSignature(candidate, openProperty, symbolicArgs)
+                    } else {
+                        MemberLookup.PropertyMatchesClrInterfaceSignature(candidate, slotOwnerSymbol, clrProperty)
+                    }
+                    if matches {
+                        sourceImpl = candidate
+                        sourceDeclaringType = current
+                        return true
+                    }
+                }
+            }
+            if sourceOrigin != nil || importedBase == nil || importedOrigin == nil {
+                return false
+            }
+            var walk = importedBase.ClrType
+            while walk != nil && !ClrTypeUtilities.AreSame(walk, importedOrigin) {
+                let walkSymbol = MemberLookup.GetClrAncestorTypeSymbol(importedBase, walk)
+                for candidate in ClrTypeUtilities.SafeGetProperties(
+                    walk,
+                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+                ) {
+                    if candidate.Name != clrProperty.Name {
+                        continue
+                    }
+                    let candGetter = candidate.GetGetMethod(nonPublic: false)
+                    let candSetter = candidate.GetSetMethod(nonPublic: false)
+                    if (slotGetter != nil && candGetter == nil) || (slotSetter != nil && candSetter == nil) {
+                        continue
+                    }
+                    let getterMatches = slotGetter == nil ||
+                        (
+                        IsImportedMethodIntroducedBelowOrigin(candGetter!!, walk, importedOrigin) &&
+                            ImportedMethodsMatchInterfaceSlot(candGetter!!, walkSymbol, slotGetter, slotOwnerSymbol)
+                    )
+                    let setterMatches = slotSetter == nil ||
+                        (
+                        IsImportedMethodIntroducedBelowOrigin(candSetter!!, walk, importedOrigin) &&
+                            ImportedTypeSymbol.IsInitOnlySetter(candSetter!!) == ImportedTypeSymbol.IsInitOnlySetter(
+                            slotSetter
+                        ) &&
+                            ImportedMethodsMatchInterfaceSlot(candSetter!!, walkSymbol, slotSetter, slotOwnerSymbol)
+                    )
+                    if getterMatches && setterMatches {
+                        importedImpl = candidate
+                        importedDeclaringType = walkSymbol
+                        return true
+                    }
+                }
+                walk = walk.BaseType
+            }
+            return false
+        }
+
+        /// Resolves a re-implemented imported CLR interface event declared on an
+        /// imported intermediate base strictly below the interface's origin.
+        internal func TryFindReimplementedImportedClrInterfaceEvent(
+            structSymbol StructSymbol,
+            slotOwnerSymbol TypeSymbol,
+            clrEvent EventInfo,
+            sourceOrigin StructSymbol?,
+            @NotNullWhen(true) out importedImpl EventInfo?,
+            @NotNullWhen(true) out importedDeclaringType TypeSymbol?
+        ) bool {
+            importedImpl = nil
+            importedDeclaringType = nil
+            if sourceOrigin != nil || HasDirectExplicitClrInterfaceEvent(structSymbol, slotOwnerSymbol, clrEvent) {
+                return false
+            }
+            let importedBase = TypeMemberModel.GetNearestImportedBase(structSymbol)
+            if importedBase == nil {
+                return false
+            }
+            let importedOrigin = FindImportedClrInterfaceOriginType(importedBase, slotOwnerSymbol)
+            if importedOrigin == nil {
+                return false
+            }
+            let slotAdd = clrEvent.AddMethod
+            let slotRemove = clrEvent.RemoveMethod
+            var walk = importedBase.ClrType
+            while walk != nil && !ClrTypeUtilities.AreSame(walk, importedOrigin) {
+                let walkSymbol = MemberLookup.GetClrAncestorTypeSymbol(importedBase, walk)
+                for candidate in ClrTypeUtilities.SafeGetEvents(
+                    walk,
+                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+                ) {
+                    if candidate.Name != clrEvent.Name {
+                        continue
+                    }
+                    let candAdd = candidate.GetAddMethod(nonPublic: false)
+                    let candRemove = candidate.GetRemoveMethod(nonPublic: false)
+                    if (slotAdd != nil && candAdd == nil) || (slotRemove != nil && candRemove == nil) {
+                        continue
+                    }
+                    let addMatches = slotAdd == nil ||
+                        (
+                        IsImportedMethodIntroducedBelowOrigin(candAdd!!, walk, importedOrigin) &&
+                            ImportedMethodsMatchInterfaceSlot(candAdd!!, walkSymbol, slotAdd, slotOwnerSymbol)
+                    )
+                    let removeMatches = slotRemove == nil ||
+                        (
+                        IsImportedMethodIntroducedBelowOrigin(candRemove!!, walk, importedOrigin) &&
+                            ImportedMethodsMatchInterfaceSlot(candRemove!!, walkSymbol, slotRemove, slotOwnerSymbol)
+                    )
+                    if addMatches && removeMatches {
+                        importedImpl = candidate
+                        importedDeclaringType = walkSymbol
+                        return true
+                    }
+                }
+                walk = walk.BaseType
+            }
+            return false
         }
 
         internal func TryFindImplicitStaticVirtualPropertyImplementation(
@@ -3169,19 +3978,20 @@ internal partial class DeclarationBinder {
             structSymbol StructSymbol,
             slot MemberLookup.ClrInterfaceSlot
         ) FunctionSymbol? {
-            // Note: do NOT route through GetMethodsIncludingInherited here — it
-            // dedups same-name overloads by parameter signature (ignoring return
-            // type), which would hide the non-generic covariant bridge method that
-            // shares the generic method's name and (empty) parameter list. Walk the
-            // class and its base chain directly so both overloads are visible.
+            // Walk the hierarchy directly so same-name overloads and non-public
+            // hiding methods do not mask valid base candidates.
             for c in structSymbol.GetHierarchy() {
                 if c.Methods.IsDefaultOrEmpty {
                     continue
                 }
                 for candidate in c.Methods {
-                    if MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) &&
-                        candidate.Name == slot.Method.Name &&
-                        MemberLookup.MethodSatisfiesClrSlot(candidate, slot) {
+                    if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
+                        candidate.Name != slot.Method.Name ||
+                        (!object.ReferenceEquals(c, structSymbol) && candidate.Accessibility != Accessibility.Public) {
+                        continue
+                    }
+                    let effective = SubstituteInstanceMethodForOwner(c, candidate)
+                    if MemberLookup.MethodSatisfiesClrSlot(effective, slot) {
                         return candidate
                     }
                 }
