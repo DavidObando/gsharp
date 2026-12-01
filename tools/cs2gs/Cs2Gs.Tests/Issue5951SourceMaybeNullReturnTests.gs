@@ -7335,6 +7335,284 @@ public sealed class UnconditionalSetterClean : ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_ComposesCallResultsWithTheirActuals() {
+        // A source callee that returns a formal returns the actual of each call.
+        AssertEnvelopeRejected("ReturnedFormalDefaultImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ReturnedFormalDefaultImpl : ITaskInt
+{
+    static Task<int> Pass(Task<int> t) => t;
+    public Task<int> Read() => Pass((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeRejected("NestedReturnedFormalDefaultImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedReturnedFormalDefaultImpl : ITaskInt
+{
+    static Task<int> Pass(Task<int> t) => t;
+    static Task<int> Outer(Task<int> t) { return Pass(t); }
+    public Task<int> Read() => Outer((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ReturnedFormalPresentClean : ITaskInt
+{
+    static Task<int> First(Task<int> a, Task<int> b) => a;
+    public Task<int> Read() => First(Task.FromResult(1), (new Task<int>[1])[0]);
+}
+`)
+        // `Task<T>.Result` projects its receiver payload like `GetAwaiter().GetResult()`.
+        AssertEnvelopeRejected("TaskResultNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class TaskResultNullImpl : ITaskInt
+{
+    static async Task<Task<int>> Missing()
+    {
+        await Task.Yield();
+        return null;
+    }
+    public Task<int> Read() => Missing().Result;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class TaskResultPresentClean : ITaskInt
+{
+    static Task<Task<int>> Present() => Task.FromResult(Task.FromResult(1));
+    public Task<int> Read() => Present().Result;
+}
+`)
+        // User-defined operators return their source result and bind their operands.
+        AssertEnvelopeRejected("BinaryOperatorNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Box { public static Task<int> operator +(Box a, Box b) => null; }
+public sealed class BinaryOperatorNullImpl : ITaskInt
+{
+    public Task<int> Read() => new Box() + new Box();
+}
+`)
+        AssertEnvelopeRejected("UnaryOperatorNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Box { public static Task<int> operator -(Box a) => null; }
+public sealed class UnaryOperatorNullImpl : ITaskInt
+{
+    public Task<int> Read() => -new Box();
+}
+`)
+        AssertEnvelopeRejected("OperatorOperandNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Box { public static Task<int> operator +(Task<int> a, Box b) => a; }
+public sealed class OperatorOperandNullImpl : ITaskInt
+{
+    public Task<int> Read() => (new Task<int>[1])[0] + new Box();
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Box { public static Task<int> operator +(Box a, Box b) => Task.FromResult(1); }
+public sealed class BinaryOperatorPresentClean : ITaskInt
+{
+    public Task<int> Read() => new Box() + new Box();
+}
+`)
+        // A compound write stores its operator result.
+        AssertEnvelopeRejected("CompoundOperatorNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Reset { public static Task<int> operator +(Task<int> a, Reset b) => null; }
+public sealed class CompoundOperatorNullImpl : ITaskInt
+{
+    Task<int> _current = Task.FromResult(1);
+    public void Clear() { _current += new Reset(); }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("CompoundLocalOperatorNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Reset { public static Task<int> operator +(Task<int> a, Reset b) => null; }
+public sealed class CompoundLocalOperatorNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var current = Task.FromResult(1);
+        current += new Reset();
+        return current;
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Keep { public static Task<int> operator +(Task<int> a, Keep b) => Task.FromResult(2); }
+public sealed class CompoundOperatorPresentClean : ITaskInt
+{
+    Task<int> _current = Task.FromResult(1);
+    public void Bump() { _current += new Keep(); }
+    public Task<int> Read() => _current;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_ChecksConstructionLifetimeCallbacks() {
+        // An object initializer setter before the required member store can read its default.
+        AssertEnvelopeRejected("RequiredInitializerCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredInitializerCallbackImpl : ITaskInt
+{
+    public required Task<int> Current { get; init; }
+    public int Trigger { set { System.Console.WriteLine(Read() == null); } }
+    public Task<int> Read() => Current;
+    public static RequiredInitializerCallbackImpl Make() => new RequiredInitializerCallbackImpl { Trigger = 0, Current = Task.FromResult(1) };
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredInitializerOrderClean : ITaskInt
+{
+    public required Task<int> Current { get; init; }
+    public int Trigger { set { System.Console.WriteLine(Read() == null); } }
+    public Task<int> Read() => Current;
+    public static RequiredInitializerOrderClean Make() => new RequiredInitializerOrderClean { Current = Task.FromResult(1), Trigger = 0 };
+}
+`)
+        // A `[SetsRequiredMembers]` chain credits a base constructor that assigns the member.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public class AssigningBase
+{
+    public required Task<int> Value { get; init; }
+    [SetsRequiredMembers]
+    public AssigningBase() { Value = Task.FromResult(1); }
+}
+public sealed class BaseChainSetsRequiredClean : AssigningBase, ITaskInt
+{
+    [SetsRequiredMembers]
+    public BaseChainSetsRequiredClean() : base() { }
+    public Task<int> Read() => Value;
+}
+`)
+        AssertEnvelopeRejected("BaseChainNoOpSetsRequiredImpl", `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public class NoOpBase
+{
+    public required Task<int> Value { get; init; }
+    [SetsRequiredMembers]
+    public NoOpBase() { }
+}
+public sealed class BaseChainNoOpSetsRequiredImpl : NoOpBase, ITaskInt
+{
+    [SetsRequiredMembers]
+    public BaseChainNoOpSetsRequiredImpl() : base() { }
+    public Task<int> Read() => Value;
+}
+`)
+        // Metadata code can call back into a source override, and a callee body disposes its resources.
+        AssertEnvelopeRejected("MetadataVirtualCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PrintProbe { public override string ToString() => (new MetadataVirtualCallbackImpl().Read() == null).ToString(); }
+public sealed class MetadataVirtualCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static MetadataVirtualCallbackImpl() { System.Console.WriteLine(new PrintProbe()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class QuietProbe { public override string ToString() => "probe"; }
+public sealed class MetadataVirtualNoOpClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static MetadataVirtualNoOpClean() { System.Console.WriteLine(new QuietProbe()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("UsingDisposeCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class DisposeProbe : System.IDisposable
+{
+    public void Dispose() { System.Console.WriteLine(new UsingDisposeCallbackImpl().Read() == null); }
+}
+public sealed class UsingDisposeCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static void Work() { using (new DisposeProbe()) { } }
+    static UsingDisposeCallbackImpl() { Work(); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("UsingDeclarationDisposeCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class DisposeProbe : System.IDisposable
+{
+    public void Dispose() { System.Console.WriteLine(new UsingDeclarationDisposeCallbackImpl().Read() == null); }
+}
+public sealed class UsingDeclarationDisposeCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static void Work() { using var probe = new DisposeProbe(); }
+    static UsingDeclarationDisposeCallbackImpl() { Work(); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class QuietDispose : System.IDisposable { public void Dispose() { } }
+public sealed class UsingDisposeNoOpClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static void Work() { using (new QuietDispose()) { } }
+    static UsingDisposeNoOpClean() { Work(); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+    }
+
+    @Fact
     async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
         let compiler = LiteralConstructionRuntimeParity.FindCompiler()
         let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))
