@@ -6196,6 +6196,41 @@ public sealed class FieldHeldFactoryLocalImpl : ITaskInt
     }
 }
 `)
+        // An assignment through a computed property or a `ref` return is storage, not a fresh result.
+        AssertEnvelopeRejected("AssignedComputedPropertyImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class AssignedComputedPropertyImpl : ITaskInt
+{
+    Task<int>[] _a = { Task.FromResult(1) };
+    Task<int>[] Items { get => _a; set => _a = value; }
+    public Task<int> Read()
+    {
+        var arr = new Task<int>[] { Task.FromResult(1) };
+        Items = arr;
+        System.Array.Clear(Items, 0, 1);
+        return arr[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("AssignedRefReturnImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class AssignedRefReturnImpl : ITaskInt
+{
+    Task<int>[] _slot = { Task.FromResult(1) };
+    ref Task<int>[] Slot() => ref _slot;
+    public Task<int> Read()
+    {
+        var arr = new Task<int>[] { Task.FromResult(1) };
+        Slot() = arr;
+        System.Array.Clear(Slot(), 0, 1);
+        return arr[0];
+    }
+}
+`)
         // Returned shared storage still escapes through each call.
         AssertEnvelopeRejected("SharedReturnedStorageImpl", `
 #nullable disable
@@ -6572,6 +6607,7 @@ public sealed class NAME : ITaskInt
     static void Accept(Task<int> a, Task<int> b) { }
     static Task<int> Wrap(Task<int> t) => t;
     void Use(Task<int> t) { System.Console.WriteLine(Read() == null); }
+    int Count { get => 0; set { System.Console.WriteLine(Read() == null); } }
     public NAME(bool flag) { BODY }
     public Task<int> Read() => _current;
 }
@@ -6617,6 +6653,252 @@ public sealed class HolderNAME
             )
         )
         AssertEnvelopeClean(Source("CoalesceAssignThenReadClean", "Accept(_current ??= Task.FromResult(1), Read());"))
+        // A compound write runs its setter after the right-hand side.
+        AssertEnvelopeClean(Source("CompoundAssignThenSetterClean", "Count += (_current = Task.FromResult(1)).Result;"))
+        AssertEnvelopeRejected(
+            "CompoundSetterBeforeAssignImpl",
+            Source("CompoundSetterBeforeAssignImpl", "Count += 1; _current = Task.FromResult(1);")
+        )
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_ReadsOwnStaticsFromInstanceInitializers() {
+        // Instance initializers run after static initialization, except during a construction
+        // inside that static initialization.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CachedInstanceInitializerClean : ITaskInt
+{
+    static readonly Task<int> s_done = Task.FromResult(1);
+    readonly Task<int> _t = s_done;
+    public Task<int> Read() => _t;
+}
+`)
+        AssertEnvelopeRejected("ReentrantInstanceInitializerImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ReentrantInstanceInitializerImpl : ITaskInt
+{
+    static readonly ReentrantInstanceInitializerImpl Instance = new ReentrantInstanceInitializerImpl();
+    static readonly Task<int> s_done = Task.FromResult(1);
+    readonly Task<int> _t = s_done;
+    public Task<int> Read() => _t;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PerInstanceInitializerClean : ITaskInt
+{
+    readonly Task<int> _t = Task.FromResult(1);
+    public Task<int> Read() => _t;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_ChecksEarlierStaticInitializers() {
+        // An earlier static initializer can call code that reads a later static member.
+        AssertEnvelopeRejected("EarlierStaticInitializerImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class EarlierStaticInitializerImpl : ITaskInt
+{
+    static readonly Task<int> Saved = new EarlierStaticInitializerImpl().Read();
+    static readonly Task<int> T = Task.FromResult(1);
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("EarlierStaticPropertyInitializerImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class EarlierStaticPropertyInitializerImpl : ITaskInt
+{
+    static readonly Task<int> Saved = new EarlierStaticPropertyInitializerImpl().Read();
+    static Task<int> T { get; } = Task.FromResult(1);
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("StaticInitializerBeforeCtorImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StaticInitializerBeforeCtorImpl : ITaskInt
+{
+    static readonly Task<int> Saved = new StaticInitializerBeforeCtorImpl().Read();
+    static readonly Task<int> T;
+    static StaticInitializerBeforeCtorImpl() { T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class LaterStaticInitializerClean : ITaskInt
+{
+    static readonly Task<int> T = Task.FromResult(1);
+    static readonly Task<int> Saved = new LaterStaticInitializerClean().Read();
+    public Task<int> Read() => T;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_FollowsDelegatesLocalFunctionsAndOperatorsBeforeInit() {
+        let template = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class HolderNAME { public HolderNAME(Task<int> t) { } public void Noop() { } }
+public sealed class NAME : ITaskInt
+{
+    readonly Task<int> _current;
+    static void Run(System.Action action) => action();
+    public NAME() { BODY }
+    public Task<int> Read() => _current;
+}
+`
+        let Source = (name string, body string) -> template.Replace("NAME", name).Replace("BODY", body)
+        AssertEnvelopeRejected(
+            "LocalFunctionReadImpl",
+            Source(
+                "LocalFunctionReadImpl",
+                "void Probe() { System.Console.WriteLine(Read() == null); } Probe(); _current = Task.FromResult(1);"
+            )
+        )
+        AssertEnvelopeClean(
+            Source(
+                "LocalFunctionNoOpClean",
+                "void Log() { System.Console.WriteLine(1); } Log(); _current = Task.FromResult(1);"
+            )
+        )
+        AssertEnvelopeRejected(
+            "LambdaReadImpl",
+            Source(
+                "LambdaReadImpl",
+                "Run(() => System.Console.WriteLine(Read() == null)); _current = Task.FromResult(1);"
+            )
+        )
+        AssertEnvelopeClean(
+            Source("LambdaNoOpClean", "Run(() => System.Console.WriteLine(1)); _current = Task.FromResult(1);")
+        )
+        AssertEnvelopeRejected(
+            "MethodReferenceReceiverImpl",
+            Source(
+                "MethodReferenceReceiverImpl",
+                "System.Action a = new HolderMethodReferenceReceiverImpl(Read()).Noop; _current = Task.FromResult(1);"
+            )
+        )
+        AssertEnvelopeRejected("ConversionCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ConversionProbe
+{
+    public static explicit operator int(ConversionProbe probe)
+    {
+        System.Console.WriteLine(new ConversionCallbackImpl().Read() == null);
+        return 0;
+    }
+}
+public sealed class ConversionCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static ConversionCallbackImpl() { _ = (int)new ConversionProbe(); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NoOpConversionProbe
+{
+    public static explicit operator int(NoOpConversionProbe probe) => 0;
+}
+public sealed class NoOpConversionClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static NoOpConversionClean() { _ = (int)new NoOpConversionProbe(); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("EventAccessorCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public static class EventHost
+{
+    public static event System.Action Changed
+    {
+        add { System.Console.WriteLine(new EventAccessorCallbackImpl().Read() == null); }
+        remove { }
+    }
+}
+public sealed class EventAccessorCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static void Noop() { }
+    static EventAccessorCallbackImpl() { EventHost.Changed += Noop; T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("ForeachEnumeratorCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ProbeSequence
+{
+    public ProbeEnumerator GetEnumerator()
+    {
+        System.Console.WriteLine(new ForeachEnumeratorCallbackImpl().Read() == null);
+        return new ProbeEnumerator();
+    }
+}
+public sealed class ProbeEnumerator { public int Current => 0; public bool MoveNext() => false; }
+public sealed class ForeachEnumeratorCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static void Walk() { foreach (var item in new ProbeSequence()) { } }
+    static ForeachEnumeratorCallbackImpl() { Walk(); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("StaticDelegateInvokeImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public static class Hooks
+{
+    public static System.Func<Task<int>> Hook = () => Task.FromResult(0);
+    public static void Install() { Hook = () => new StaticDelegateInvokeImpl().Read(); }
+}
+public sealed class StaticDelegateInvokeImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static StaticDelegateInvokeImpl() { _ = Hooks.Hook(); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public static class LateHooks { public static System.Func<Task<int>> Hook = () => Task.FromResult(0); }
+public sealed class StaticDelegateAfterInitClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static StaticDelegateAfterInitClean() { T = Task.FromResult(1); _ = LateHooks.Hook(); }
+    public Task<int> Read() => T;
+}
+`)
     }
 
     @Fact
@@ -6881,6 +7163,55 @@ public sealed class SetsRequiredWithoutAssignImpl : ITaskInt
     [SetsRequiredMembers]
     public SetsRequiredWithoutAssignImpl() { }
     public Task<int> Read() => Current;
+}
+`)
+        // A derived constructor runs before the object initializer of an inherited required member.
+        AssertEnvelopeRejected("DerivedSetsRequiredWithoutAssignImpl", `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public class RequiredBase { public required Task<int> Value { get; init; } }
+public sealed class DerivedSetsRequiredWithoutAssignImpl : RequiredBase, ITaskInt
+{
+    [SetsRequiredMembers]
+    public DerivedSetsRequiredWithoutAssignImpl() { }
+    public Task<int> Read() => Value;
+}
+`)
+        AssertEnvelopeRejected("DerivedReadsRequiredImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class RequiredBase { public required Task<int> Value { get; init; } }
+public sealed class DerivedReadsRequiredImpl : RequiredBase, ITaskInt
+{
+    public DerivedReadsRequiredImpl() { System.Console.WriteLine(Read() == null); }
+    public Task<int> Read() => Value;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public class RequiredBase { public required Task<int> Value { get; init; } }
+public sealed class DerivedSetsRequiredClean : RequiredBase, ITaskInt
+{
+    [SetsRequiredMembers]
+    public DerivedSetsRequiredClean() { Value = Task.FromResult(1); }
+    public Task<int> Read() => Value;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class RequiredBase { public required Task<int> Value { get; init; } }
+public sealed class DerivedRequiredClean : RequiredBase, ITaskInt
+{
+    public DerivedRequiredClean() { System.Console.WriteLine(1); }
+    public Task<int> Read() => Value;
 }
 `)
         AssertEnvelopeClean(`

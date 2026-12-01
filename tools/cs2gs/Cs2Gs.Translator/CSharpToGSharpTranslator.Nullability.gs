@@ -5016,6 +5016,11 @@ partial class CSharpToGSharpTranslator {
             let ArrayContentEscapes HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let CapturedOrByRefArrayVariables HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let ByRefFieldWrites HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            // Source types of the compilation by each base type that they derive from.
+            let DerivedSourceTypes Dictionary[ISymbol, List[INamedTypeSymbol]] = Dictionary[
+                ISymbol,
+                List[INamedTypeSymbol]
+            ](SymbolEqualityComparer.Default)
         }
 
         private class EnvelopeQueryState {
@@ -8126,6 +8131,17 @@ partial class CSharpToGSharpTranslator {
                 }
                 list.Add(value)
             }
+            // Edge provenance: a returned edge holds an array only for one call result. Every other
+            // edge, such as an assignment to a property or a `ref` return, is storage (#5964).
+            let returnedSources = Dictionary[ISymbol, HashSet[ISymbol]](SymbolEqualityComparer.Default)
+            let AddReturnedEdge = (key ISymbol, src ISymbol) -> {
+                AddSymbolEdge(aliasSources, key, src)
+                if !returnedSources.TryGetValue(key, out var returned) {
+                    returned = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                    returnedSources.Add(key, returned)
+                }
+                returned.Add(src)
+            }
             let RecordReturnedArrayAliases = (member ISymbol?, returnExpr ExpressionSyntax, model SemanticModel) -> {
                 if member == nil || !IsArrayOrErasedCarrierSymbol(member) {
                     return
@@ -8145,14 +8161,14 @@ partial class CSharpToGSharpTranslator {
                         continue
                     }
                     // A call through any dispatch slot can return this body's storage.
-                    AddSymbolEdge(aliasSources, canonical, src)
+                    AddReturnedEdge(canonical, src)
                     for slot in EnvelopeDispatchSlots(canonical) {
-                        AddSymbolEdge(aliasSources, slot, src)
+                        AddReturnedEdge(slot, src)
                     }
                     if canonical is IMethodSymbol{AssociatedSymbol: IPropertySymbol assocProp} {
-                        AddSymbolEdge(aliasSources, assocProp.OriginalDefinition, src)
+                        AddReturnedEdge(assocProp.OriginalDefinition, src)
                         for slot in EnvelopeDispatchSlots(assocProp.OriginalDefinition) {
-                            AddSymbolEdge(aliasSources, slot, src)
+                            AddReturnedEdge(slot, src)
                         }
                     }
                 }
@@ -8182,6 +8198,20 @@ partial class CSharpToGSharpTranslator {
                 let owningModel = this.context.SemanticModel
                 for candidate in TranslationContext.GetEffectiveNodes(root, compilation) {
                     CompilationMeasurements.Count("translation.cross_project_envelope_compilation_index_node_visits")
+                    if candidate is TypeDeclarationSyntax typeDecl && owningModel.GetDeclaredSymbol(typeDecl)
+                        ?.OriginalDefinition is INamedTypeSymbol declaredType {
+                        var baseType = declaredType.BaseType
+                        while baseType != nil {
+                            if !index.DerivedSourceTypes.TryGetValue(baseType.OriginalDefinition, out var derived) {
+                                derived = List[INamedTypeSymbol]()
+                                index.DerivedSourceTypes.Add(baseType.OriginalDefinition, derived)
+                            }
+                            if !derived.Contains(declaredType, SymbolEqualityComparer.Default) {
+                                derived.Add(declaredType)
+                            }
+                            baseType = baseType.BaseType
+                        }
+                    }
                     if candidate is ReturnStatementSyntax{Expression: {} retExpr} retStmt {
                         RecordReturnedArrayAliases(
                             owningModel.GetEnclosingSymbol(retStmt.SpanStart),
@@ -8534,11 +8564,14 @@ partial class CSharpToGSharpTranslator {
             }
             let sharedLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
             for entry in aliasSources {
-                if !IsCallableResult(entry.Key) {
-                    for src in entry.Value {
-                        if src is ILocalSymbol {
-                            sharedLocals.Add(src)
-                        }
+                let returned = if returnedSources.TryGetValue(entry.Key, out var returnedSet) {
+                    returnedSet
+                } else {
+                    default(HashSet[ISymbol]?)
+                }
+                for src in entry.Value {
+                    if src is ILocalSymbol && (returned == nil || !returned.Contains(src)) {
+                        sharedLocals.Add(src)
                     }
                 }
             }
@@ -8758,7 +8791,11 @@ partial class CSharpToGSharpTranslator {
             let canonical = member.OriginalDefinition
             if member.IsStatic {
                 let staticCtors = containingType.StaticConstructors
-                if staticCtors.IsDefaultOrEmpty {
+                if staticCtors.IsDefaultOrEmpty || this.EarlierStaticInitializersMayExposeMember(
+                    canonical,
+                    setterBackedProperty,
+                    nil
+                ) {
                     return true
                 }
                 for ctor in staticCtors {
@@ -8782,13 +8819,26 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             var checkedNonCopyCtor = false
-            for ctor in ctors {
+            // The object initializer of a required member runs after the whole constructor chain,
+            // so every source-derived constructor can read the member or must set it (#5964).
+            let constructions = List[IMethodSymbol](ctors)
+            if initializedAfterConstruction &&
+                this
+                .GetEnvelopeCompilationIndex(state)
+                .DerivedSourceTypes
+                .TryGetValue(containingType.OriginalDefinition, out var derivedTypes) {
+                for derived in derivedTypes {
+                    constructions.AddRange(derived.InstanceConstructors)
+                }
+            }
+            for ctor in constructions {
                 // Record classes synthesize an implicit copy constructor that copies
                 // an already-initialized instance rather than leaving fields default-null.
-                if containingType.IsRecord &&
+                let constructedType = ctor.ContainingType
+                if constructedType.IsRecord &&
                     ctor.IsImplicitlyDeclared &&
                     ctor.Parameters.Length == 1 &&
-                    SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, containingType) {
+                    SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, constructedType) {
                     continue
                 }
                 checkedNonCopyCtor = true
@@ -8816,13 +8866,18 @@ partial class CSharpToGSharpTranslator {
             return !checkedNonCopyCtor
         }
 
-        // Issue #5964: an initializer proves its member only when it can read no own static
+        // Issue #5964: a static initializer proves its member only when it can read no own static
         // state that may still be default. The shared reachability walk decides each state.
         // A static member that an earlier declaration in the same file initializes is set.
         private func InitializerProvesMember(member ISymbol, declaration SyntaxNode, value ExpressionSyntax) bool {
+            // Instance initializers run after the static initialization of their type. A
+            // construction during that static initialization is checked for the static member.
             let ownType = member.ContainingType?.OriginalDefinition
-            if ownType == nil {
+            if ownType == nil || !member.IsStatic {
                 return true
+            }
+            if this.EarlierStaticInitializersMayExposeMember(member, nil, declaration) {
+                return false
             }
             using let modelScope = this.context.UseSemanticModelForSymbol(value.SyntaxTree, member)
             if modelScope == nil || this.context.SemanticModel.GetOperation(value) is not{} valueOp {
@@ -8841,7 +8896,7 @@ partial class CSharpToGSharpTranslator {
                 if ownState == nil {
                     continue
                 }
-                if member.IsStatic && ownState.DeclaringSyntaxReferences.Any(
+                if ownState.DeclaringSyntaxReferences.Any(
                     (r SyntaxReference) -> r.SyntaxTree == declaration.SyntaxTree &&
                         r.Span.End <= declaration.SpanStart &&
                         r.GetSyntax() is VariableDeclaratorSyntax{Initializer: not nil} or
@@ -9389,6 +9444,9 @@ partial class CSharpToGSharpTranslator {
                     case localFunc is LocalFunctionStatementSyntax {
                         body = cast[SyntaxNode?](localFunc.Body) ?? localFunc.ExpressionBody
                     }
+                    case lambda is AnonymousFunctionExpressionSyntax {
+                        body = lambda.Body
+                    }
                     default {
                         return true
                     }
@@ -9486,9 +9544,14 @@ partial class CSharpToGSharpTranslator {
                 if used == nil {
                     return false
                 }
+                // A local function or lambda has no receiver, but it can capture `this`.
                 if !member.IsStatic {
                     return used is IMethodSymbol ownMethod &&
-                        IsContainingTypeInstance(instance) &&
+                        (
+                        IsContainingTypeInstance(instance) ||
+                            ownMethod.MethodKind is MethodKind.LocalFunction or
+                            MethodKind.AnonymousFunction
+                    ) &&
                         this.MethodMayExposeMemberBeforeInit(ownMethod, member, setterBackedProperty, visiting)
                 }
                 if (used.IsStatic || used is IMethodSymbol{MethodKind: MethodKind.Constructor}) &&
@@ -9496,17 +9559,16 @@ partial class CSharpToGSharpTranslator {
                     this.TypeInitializerMayExposeMember(usedType, member, setterBackedProperty, visiting) {
                     return true
                 }
+                // A delegate can hold any source callback, so its invocation stays conservative.
                 return used is IMethodSymbol sourceMethod &&
-                    sourceMethod.ContainingType is {} sourceType &&
-                    !sourceType.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                    (
+                    sourceMethod.MethodKind == MethodKind.DelegateInvoke ||
+                        (
+                        sourceMethod.ContainingType is {} sourceType &&
+                            !sourceType.DeclaringSyntaxReferences.IsDefaultOrEmpty
+                    )
+                ) &&
                     this.MethodMayExposeMemberBeforeInit(sourceMethod, member, setterBackedProperty, visiting)
-            }
-            // A compound, `??=`, or increment write runs both accessors of a property.
-            let IsReadWriteTarget = (propRef IPropertyReferenceOperation) -> switch propRef.Parent {
-                case compound is ICompoundAssignmentOperation: object.ReferenceEquals(compound.Target, propRef)
-                case coalesce is ICoalesceAssignmentOperation: object.ReferenceEquals(coalesce.Target, propRef)
-                case increment is IIncrementOrDecrementOperation: object.ReferenceEquals(increment.Target, propRef)
-                default: false
             }
             // A property write runs its setter, even when the property is the member. A missing
             // setter means a getter-only auto-property write to its backing field.
@@ -9604,16 +9666,28 @@ partial class CSharpToGSharpTranslator {
                                 assigned = store(deconstruct, assigned)
                             }
                         }
-                        case arg is IArgumentOperation {
+                        case arg is IArgumentOperation when arg.Parameter?.RefKind is RefKind.Ref or RefKind.Out {
                             if store != nil {
                                 assigned = store(arg, assigned)
                             }
                         }
                         case propRef is IPropertyReferenceOperation {
+                            exposes = Weak() && UseMayExpose(propRef.Property.GetMethod, propRef.Instance)
+                        }
+                        // A compound or increment write reads its target, runs its operator, and then writes.
+                        case compound is ICompoundAssignmentOperation {
+                            exposes = Weak() &&
+                                (UseMayExpose(compound.OperatorMethod, nil) || SetterMayExpose(compound.Target))
+                        }
+                        case increment is IIncrementOrDecrementOperation {
+                            exposes = Weak() &&
+                                (UseMayExpose(increment.OperatorMethod, nil) || SetterMayExpose(increment.Target))
+                        }
+                        case methodRef is IMethodReferenceOperation {
                             exposes = Weak() &&
                                 (
-                                UseMayExpose(propRef.Property.GetMethod, propRef.Instance) ||
-                                    (IsReadWriteTarget(propRef) && SetterMayExpose(propRef))
+                                IsContainingTypeInstance(methodRef.Instance) ||
+                                    UseMayExpose(methodRef.Method, methodRef.Instance)
                             )
                         }
                         case inv is IInvocationOperation {
@@ -9622,7 +9696,37 @@ partial class CSharpToGSharpTranslator {
                         case creation is IObjectCreationOperation {
                             exposes = Weak() && UseMayExpose(creation.Constructor, nil)
                         }
-                        default { }
+                        case eventAssign is IEventAssignmentOperation {
+                            let eventRef = eventAssign.EventReference as IEventReferenceOperation
+                            exposes = Weak() &&
+                                eventRef != nil &&
+                                (
+                                IsContainingTypeInstance(eventRef.Instance) ||
+                                    UseMayExpose(
+                                    if eventAssign.Adds {
+                                        eventRef.Event.AddMethod
+                                    } else {
+                                        eventRef.Event.RemoveMethod
+                                    },
+                                    eventRef.Instance
+                                )
+                            )
+                        }
+                        // A control-flow graph lowers foreach to these calls; a callee body keeps the loop.
+                        case loop is IForEachLoopOperation {
+                            if Weak() &&
+                                loop.Syntax is CommonForEachStatementSyntax loopSyntax &&
+                                loop.SemanticModel != nil {
+                                let info = loop.SemanticModel.GetForEachStatementInfo(loopSyntax)
+                                exposes = UseMayExpose(info.GetEnumeratorMethod, loop.Collection) ||
+                                    UseMayExpose(info.MoveNextMethod, nil) ||
+                                    UseMayExpose(info.CurrentProperty?.GetMethod, nil) ||
+                                    UseMayExpose(info.DisposeMethod, nil)
+                            }
+                        }
+                        default {
+                            exposes = Weak() && UseMayExpose(this.OperationCallbackMethod(cur), nil)
+                        }
                     }
                     continue
                 }
@@ -9640,34 +9744,21 @@ partial class CSharpToGSharpTranslator {
                     Visit(coal.Value)
                     continue
                 }
-                if cur is IAnonymousFunctionOperation || cur is ILocalFunctionOperation {
-                    // A delegate can run before initialization. Its body keeps the weak state.
-                    if Weak() {
-                        for desc in cur.Descendants() {
-                            if desc is IInstanceReferenceOperation{
-                                ReferenceKind: InstanceReferenceKind.ContainingTypeInstance
-                            } {
-                                exposes = true
-                                break
-                            }
-                        }
-                        for child in cur.ChildOperations {
-                            if !exposes {
-                                this.OperationTransfersMemberState(
-                                    child,
-                                    false,
-                                    member,
-                                    setterBackedProperty,
-                                    nil,
-                                    visiting,
-                                    true,
-                                    nil,
-                                    out var bodyExposes
-                                )
-                                exposes = bodyExposes
-                            }
-                        }
-                    }
+                // A delegate or local function can run before initialization, so its body is a
+                // reaching callee. A control-flow graph keeps a lambda as a flow operation.
+                let delegateBody IMethodSymbol? = switch cur {
+                    case lambda is IAnonymousFunctionOperation: lambda.Symbol
+                    case flowLambda is IFlowAnonymousFunctionOperation: flowLambda.Symbol
+                    case localFunction is ILocalFunctionOperation: localFunction.Symbol
+                    default: default(IMethodSymbol?)
+                }
+                if delegateBody != nil {
+                    exposes = Weak() && this.MethodMayExposeMemberBeforeInit(
+                        delegateBody,
+                        member,
+                        setterBackedProperty,
+                        visiting
+                    )
                     continue
                 }
                 if IsNullCheckOfOwnMember(cur) {
@@ -9740,26 +9831,78 @@ partial class CSharpToGSharpTranslator {
                         VisitChildren(cur, nil)
                     }
                     case methodRef is IMethodReferenceOperation {
-                        exposes = Weak() &&
-                            (
-                            IsContainingTypeInstance(methodRef.Instance) ||
-                                UseMayExpose(methodRef.Method, methodRef.Instance)
-                        )
+                        stack.Push((cur, 1, false))
+                        if methodRef.Instance is {} receiver && !IsContainingTypeInstance(receiver) {
+                            Visit(receiver)
+                        }
+                    }
+                    case compound is ICompoundAssignmentOperation {
+                        stack.Push((cur, 1, false))
+                        Visit(compound.Value)
+                        Visit(compound.Target)
+                    }
+                    case increment is IIncrementOrDecrementOperation {
+                        stack.Push((cur, 1, false))
+                        Visit(increment.Target)
+                    }
+                    case eventAssign is IEventAssignmentOperation {
+                        stack.Push((cur, 1, false))
+                        Visit(eventAssign.HandlerValue)
+                        if eventAssign.EventReference is IEventReferenceOperation{Instance: {} eventReceiver} &&
+                            !IsContainingTypeInstance(eventReceiver) {
+                            Visit(eventReceiver)
+                        }
                     }
                     case eventRef is IEventReferenceOperation {
                         exposes = Weak() && IsContainingTypeInstance(eventRef.Instance)
+                    }
+                    case loop is IForEachLoopOperation {
+                        stack.Push((cur, 1, false))
+                        VisitChildren(cur, nil)
                     }
                     case instRef is IInstanceReferenceOperation when
                     instRef.ReferenceKind == InstanceReferenceKind.ContainingTypeInstance {
                         exposes = Weak()
                     }
                     default {
+                        // A user-defined operator or conversion runs after its operands.
+                        if cur is not IArgumentOperation && this.OperationCallbackMethod(cur) != nil {
+                            stack.Push((cur, 1, false))
+                        }
                         VisitChildren(cur, nil)
                     }
                 }
             }
             exposed = exposes
             return assigned
+        }
+
+        // Issue #5964: static initializers run before a later initializer and before the static
+        // constructor body. One that can read a static member before it is set observes its default.
+        // The order between partial declarations in different files is not known.
+        private func EarlierStaticInitializersMayExposeMember(
+            member ISymbol,
+            setterBackedProperty IPropertySymbol?,
+            declaration SyntaxNode?
+        ) bool {
+            let ownType = member.ContainingType?.OriginalDefinition
+            if ownType == nil {
+                return false
+            }
+            let visiting = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            for typeMember in ownType.GetMembers() {
+                if typeMember.IsStatic && !SymbolEqualityComparer.Default.Equals(typeMember, member) &&
+                    this.MemberInitializerMayExposeMember(
+                    typeMember,
+                    member,
+                    setterBackedProperty,
+                    visiting,
+                    declaration
+                ) {
+                    return true
+                }
+            }
+            return false
         }
 
         // Issue #5964: the first use of another source type can run its static initializers and
@@ -9799,16 +9942,23 @@ partial class CSharpToGSharpTranslator {
         }
 
         // Issue #5964: reports whether the field or property initializer of `owner` can read `member`.
+        // With `before`, only initializers that run before that declaration count.
         private func MemberInitializerMayExposeMember(
             owner ISymbol,
             member ISymbol,
             setterBackedProperty IPropertySymbol?,
-            visiting HashSet[ISymbol]
+            visiting HashSet[ISymbol],
+            before SyntaxNode? = nil
         ) bool {
             if owner is not(IFieldSymbol or IPropertySymbol) {
                 return false
             }
             for reference in owner.DeclaringSyntaxReferences {
+                if before != nil &&
+                    reference.SyntaxTree == before.SyntaxTree &&
+                    reference.Span.Start >= before.SpanStart {
+                    continue
+                }
                 let value = switch reference.GetSyntax() {
                     case declarator is VariableDeclaratorSyntax: declarator.Initializer?.Value
                     case property is PropertyDeclarationSyntax: property.Initializer?.Value
