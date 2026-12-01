@@ -1854,6 +1854,82 @@ partial class BoundScope {
         )
     }
 
+    /// Gets the positive generic arities of accessible CLR types with metadata name
+    /// [`fullName`](paramref), sorted in ascending order (#6282).
+    internal func GetClrGenericArities(fullName string) ImmutableArray[int32] {
+        if References == nil {
+            return ImmutableArray[int32].Empty
+        }
+        return References.GetGenericArities(fullName, ConsumerAssemblyName, HasExplicitConsumerAssemblyName)
+    }
+
+    /// Gets the positive generic arities of accessible imported CLR classes named [`name`](paramref)
+    /// across submissions, aliases, visible imports, and the declaring package, sorted ascending (#6282).
+    internal func GetImportedGenericClassArities(name string) ImmutableArray[int32] {
+        if string.IsNullOrEmpty(name) {
+            return ImmutableArray[int32].Empty
+        }
+        var arities SortedSet[int32]? = nil
+        if SubmissionImports is {} submissions {
+            submissions.CollectGenericTypeArities(name, &arities)
+        }
+        if References != nil {
+            if TryLookupImport(name, out var aliasImport) && aliasImport.IsAlias {
+                for arity in GetClrGenericArities(aliasImport.Target) {
+                    arities ??= SortedSet[int32]()
+                    arities.Add(arity)
+                }
+            }
+            for import_ in EnumerateImports() {
+                if string.IsNullOrEmpty(import_.Target) {
+                    continue
+                }
+                for arity in GetClrGenericArities(import_.Target + "." + name) {
+                    arities ??= SortedSet[int32]()
+                    arities.Add(arity)
+                }
+            }
+            if GetCurrentDeclaringPackage() is {Length: > 0} declaringPackage {
+                for arity in GetClrGenericArities(declaringPackage + "." + name) {
+                    arities ??= SortedSet[int32]()
+                    arities.Add(arity)
+                }
+            }
+        }
+        if arities == nil || arities.Count == 0 {
+            return ImmutableArray[int32].Empty
+        }
+        return arities.ToImmutableArray()
+    }
+
+    /// Gets the positive metadata generic arities of nested CLR types named [`simpleName`](paramref)
+    /// declared on [`containingType`](paramref) or its base types, sorted ascending (#6282).
+    internal func GetNestedClrGenericArities(containingType Type?, simpleName string) ImmutableArray[int32] {
+        if References == nil {
+            return ImmutableArray[int32].Empty
+        }
+        return References.GetNestedGenericArities(containingType, simpleName)
+    }
+
+    /// Reports whether [`name`](paramref) at exact generic [`arity`](paramref) collides across
+    /// two or more imported source packages (#6291).
+    internal func IsImportedSourceTypeAmbiguousAtArity(name string, arity int32) bool {
+        if string.IsNullOrEmpty(name) || arity < 0 {
+            return false
+        }
+        let qualifiedConstructionHint string? = GetQualifiedConstructionPackageHint()
+        if qualifiedConstructionHint != nil &&
+            TryResolveTypeAliasByExplicitPackageHint(name, arity, qualifiedConstructionHint, out _) {
+            return false
+        }
+        let currentPackage string? = GetCurrentDeclaringPackage()
+        if currentPackage != nil && TryResolveTypeAliasByExplicitPackageHint(name, arity, currentPackage, out _) {
+            return false
+        }
+        let _ = TryResolveCollidingTypeAliasByImport(name, arity, out _, out var ambiguous)
+        return ambiguous
+    }
+
     /// Resolves a nested type in [`container`](paramref) or its base-class chain, filtering by
     /// generic arity before hiding (#6289). When [`preferredArity`](paramref) is negative, arity 0
     /// across the hierarchy takes precedence over generic variants.

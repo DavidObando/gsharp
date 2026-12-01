@@ -1686,6 +1686,15 @@ internal partial class ExpressionBinder {
         let layoutOk = overloads.TryAnalyzeCallArgumentLayout(ce.Arguments, out _, out var argumentNames)
         let layoutDiagMark = Diagnostics.Count
         let layoutLiteralDiagCount = literalTargetDiagnostics.Count
+        // Resolve an exact-arity nested CLR delegate or conversion target before binding arguments
+        // so untyped lambdas get the nested target type without a stale GS0304 (#6288).
+        if receiver == nil &&
+            classSymbol != nil &&
+            layoutOk &&
+            ShouldBindNestedClrNonConstructorCallBeforeArguments(classSymbol, ce) &&
+            TryBindNestedTypeConstructorCall(classSymbol, ce, out var earlyNestedCall, argumentsAlreadyBound: false) {
+            return earlyNestedCall
+        }
         // Issue #311: resolve an explicit `[T1, T2]` type-argument list (e.g.
         // `Array.Empty[string]()`) into mapped CLR types up front so every
         // generic-method dispatch path below can close the candidate.
@@ -2445,7 +2454,8 @@ internal partial class ExpressionBinder {
                 classSymbol,
                 ce,
                 out var nestedCtorResult,
-                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments
+                typeArgumentsAlreadyBound: hasUnresolvedTypeArguments,
+                argumentsAlreadyBound: true
             ) {
                 return nestedCtorResult
             }
