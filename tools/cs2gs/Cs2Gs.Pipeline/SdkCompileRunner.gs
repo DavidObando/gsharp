@@ -1055,7 +1055,11 @@ class SdkCompileRunner {
                     ReadOptionalStringProperty(properties, "TargetFrameworks"),
                     ReadOptionalStringProperty(properties, "TargetFramework"),
                     ReadOptionalStringProperty(properties, "RunSettingsFilePath"),
-                    ReadOptionalStringProperty(properties, "_GsharpShouldGenerateRunSettings")
+                    ReadOptionalStringProperty(properties, "_GsharpShouldGenerateRunSettings"),
+                    ReadOptionalStringProperty(properties, "VSTestTestAdapterPath"),
+                    ReadOptionalStringProperty(properties, "VSTestTestCaseFilter"),
+                    ReadOptionalStringProperty(properties, "VSTestSetting"),
+                    ReadOptionalStringProperty(properties, "VSTestCLIRunSettings")
                 )
             } catch (JsonException) {
                 return nil
@@ -1077,6 +1081,10 @@ class SdkCompileRunner {
                     "-getProperty:TargetFramework",
                     "-getProperty:RunSettingsFilePath",
                     "-getProperty:_GsharpShouldGenerateRunSettings",
+                    "-getProperty:VSTestTestAdapterPath",
+                    "-getProperty:VSTestTestCaseFilter",
+                    "-getProperty:VSTestSetting",
+                    "-getProperty:VSTestCLIRunSettings",
                     "-p:Configuration=" + (config ?? "Release"),
                     "-p:Cs2GsArtifactRoot=" + artifactDirectory
                 },
@@ -1168,6 +1176,14 @@ class SdkCompileRunner {
                 if !isSdkGenerated || !IsFrameworkOnlyRunSettingsFile(runSettingsPath) {
                     return false
                 }
+            }
+            if !string.IsNullOrWhiteSpace(metadata.VsTestTestAdapterPath) || !string.IsNullOrWhiteSpace(
+                metadata.VsTestTestCaseFilter
+            ) ||
+                !string.IsNullOrWhiteSpace(metadata.VsTestSetting) || !string.IsNullOrWhiteSpace(
+                metadata.VsTestCliRunSettings
+            ) {
+                return false
             }
             targetFramework = tfm
             return true
@@ -2108,12 +2124,20 @@ internal class MirroredTestProjectMetadata {
         targetFrameworks string?,
         targetFramework string?,
         runSettingsFilePath string?,
-        gsharpShouldGenerateRunSettings string?
+        gsharpShouldGenerateRunSettings string?,
+        vsTestTestAdapterPath string? = nil,
+        vsTestTestCaseFilter string? = nil,
+        vsTestSetting string? = nil,
+        vsTestCliRunSettings string? = nil
     ) {
         this.TargetFrameworks = targetFrameworks ?? string.Empty
         this.TargetFramework = targetFramework ?? string.Empty
         this.RunSettingsFilePath = runSettingsFilePath ?? string.Empty
         this.GsharpShouldGenerateRunSettings = gsharpShouldGenerateRunSettings ?? string.Empty
+        this.VsTestTestAdapterPath = vsTestTestAdapterPath ?? string.Empty
+        this.VsTestTestCaseFilter = vsTestTestCaseFilter ?? string.Empty
+        this.VsTestSetting = vsTestSetting ?? string.Empty
+        this.VsTestCliRunSettings = vsTestCliRunSettings ?? string.Empty
     }
 
     prop TargetFrameworks string {
@@ -2129,6 +2153,22 @@ internal class MirroredTestProjectMetadata {
     }
 
     prop GsharpShouldGenerateRunSettings string {
+        get;
+    }
+
+    prop VsTestTestAdapterPath string {
+        get;
+    }
+
+    prop VsTestTestCaseFilter string {
+        get;
+    }
+
+    prop VsTestSetting string {
+        get;
+    }
+
+    prop VsTestCliRunSettings string {
         get;
     }
 }

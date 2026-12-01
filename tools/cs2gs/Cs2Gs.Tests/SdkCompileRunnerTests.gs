@@ -135,8 +135,177 @@ open class SdkCompileRunnerTests {
             Assert.False(SdkCompileRunner.CanRunMirroredAssemblyDirectly(dll, multiTarget, out var multiTfm))
             Assert.Null(multiTfm)
 
+            let withAdapterPath = MirroredTestProjectMetadata(
+                string.Empty,
+                "net10.0",
+                string.Empty,
+                string.Empty,
+                vsTestTestAdapterPath: "/custom/adapters"
+            )
+            Assert.False(SdkCompileRunner.CanRunMirroredAssemblyDirectly(dll, withAdapterPath, out var adapterTfm))
+            Assert.Null(adapterTfm)
+
+            let withCaseFilter = MirroredTestProjectMetadata(
+                string.Empty,
+                "net10.0",
+                string.Empty,
+                string.Empty,
+                vsTestTestCaseFilter: "Category=Unit"
+            )
+            Assert.False(SdkCompileRunner.CanRunMirroredAssemblyDirectly(dll, withCaseFilter, out var filterTfm))
+            Assert.Null(filterTfm)
+
+            let withVsTestSetting = MirroredTestProjectMetadata(
+                string.Empty,
+                "net10.0",
+                string.Empty,
+                string.Empty,
+                vsTestSetting: "/custom/test.runsettings"
+            )
+            Assert.False(SdkCompileRunner.CanRunMirroredAssemblyDirectly(dll, withVsTestSetting, out var settingTfm))
+            Assert.Null(settingTfm)
+
+            let withCliRunSettings = MirroredTestProjectMetadata(
+                string.Empty,
+                "net10.0",
+                string.Empty,
+                string.Empty,
+                vsTestCliRunSettings: "RunConfiguration.MaxCpuCount=1"
+            )
+            Assert.False(SdkCompileRunner.CanRunMirroredAssemblyDirectly(dll, withCliRunSettings, out var cliTfm))
+            Assert.Null(cliTfm)
+
             Assert.False(SdkCompileRunner.CanRunMirroredAssemblyDirectly(nil, singleNoSettings, out var nilTfm))
             Assert.Null(nilTfm)
+        } finally {
+            if Directory.Exists(root) {
+                Directory.Delete(root, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func TestMirroredProject_VsTestCaseFilter_FallsBackToProjectRun() {
+        let root = Path.Combine(AppContext.BaseDirectory, "issue-6299-filter-" + Guid.NewGuid().ToString("N"))
+        let projectDir = Path.Combine(root, "probe")
+        let sourceDir = Path.Combine(root, "source")
+        let artifactDir = Path.Combine(root, "artifacts")
+        Directory.CreateDirectory(projectDir)
+        Directory.CreateDirectory(sourceDir)
+        Directory.CreateDirectory(artifactDir)
+        try {
+            File.WriteAllText(Path.Combine(root, "Directory.Build.props"), `<Project>
+  <PropertyGroup>
+    <VSTestTestCaseFilter>FullyQualifiedName~IncludedTest</VSTestTestCaseFilter>
+  </PropertyGroup>
+</Project>`)
+            File.WriteAllText(Path.Combine(root, "Directory.Build.targets"), "<Project />\n")
+            let csproj = Path.Combine(projectDir, "Probe.Tests.csproj")
+            File.WriteAllText(csproj, `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+</Project>`)
+            File.WriteAllText(Path.Combine(projectDir, "ProbeTests.cs"), `using Xunit;
+
+public sealed class ProbeTests
+{
+    [Fact]
+    public void IncludedTest()
+    {
+        Assert.True(true);
+    }
+
+    [Fact]
+    public void ExcludedTest()
+    {
+        Assert.Fail("VSTestTestCaseFilter should have excluded this test.");
+    }
+}`)
+            let projectMap = Dictionary[string, string]{[csproj] = csproj}
+            let temporaryBuildProps = SdkCompileRunner.PrepareTemporaryBuildProps(projectMap.Values)
+            var assemblyPath string
+            try {
+                let build = ProcessRunner.Run(
+                    "dotnet",
+                    []string{"build", csproj, "-c", "Release", "-p:Cs2GsArtifactRoot=" + artifactDir},
+                    GsharpTestProjectRunner.TryFindRepoRoot() ?? projectDir,
+                    TimeSpan.FromMinutes(3)
+                )
+                Assert.True(build.ExitCode == 0, build.Output)
+                assemblyPath = Path.Combine(artifactDir, "bin", "probe", "bin", "Release", "net10.0", "Probe.Tests.dll")
+            } finally {
+                SdkCompileRunner.RestoreTemporaryBuildProps(temporaryBuildProps)
+            }
+            Assert.True(File.Exists(assemblyPath), "Expected built test assembly at " + assemblyPath)
+            let result = SdkCompileRunner.TestMirroredProject(
+                csproj,
+                artifactDir,
+                "Release",
+                projectMap,
+                sourceDir,
+                TimeSpan.FromMinutes(2),
+                assemblyPath
+            )
+            Assert.True(result.ExitCode == 0, result.Output)
+            let resultsDir = SdkCompileRunner.MirroredTestResultsDirectory(artifactDir)
+            let trxFiles = Directory.GetFiles(resultsDir, "*.trx")
+            Assert.NotEmpty(trxFiles)
+            let outcome = Assert.Single(TrxParser.ParseFile(trxFiles[0], requireNames: true))
+            Assert.Equal("ProbeTests.IncludedTest", outcome.Name)
+            Assert.Equal("Passed", outcome.Outcome)
+        } finally {
+            if Directory.Exists(root) {
+                Directory.Delete(root, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func ResolveMirroredTestMetadata_DetectsInheritedVsTestAdapterPathAndFilter() {
+        let root = Path.Combine(AppContext.BaseDirectory, "issue-6299-adapter-" + Guid.NewGuid().ToString("N"))
+        let projectDir = Path.Combine(root, "adapter")
+        let artifactDir = Path.Combine(root, "artifacts")
+        Directory.CreateDirectory(projectDir)
+        Directory.CreateDirectory(artifactDir)
+        try {
+            File.WriteAllText(Path.Combine(root, "Directory.Build.props"), `<Project>
+  <PropertyGroup>
+    <VSTestTestAdapterPath>$(MSBuildThisFileDirectory)custom-adapters</VSTestTestAdapterPath>
+    <VSTestTestCaseFilter>Category=Unit</VSTestTestCaseFilter>
+  </PropertyGroup>
+</Project>`)
+            File.WriteAllText(Path.Combine(root, "Directory.Build.targets"), "<Project />\n")
+            let csproj = Path.Combine(projectDir, "Adapter.Tests.csproj")
+            File.WriteAllText(csproj, `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>`)
+            let dll = Path.Combine(root, "Adapter.Tests.dll")
+            File.WriteAllText(dll, string.Empty)
+            File.WriteAllText(
+                Path.Combine(root, "Adapter.Tests.runtimeconfig.json"),
+                `{"runtimeOptions":{"tfm":"net10.0"}}`
+            )
+            let metadata = SdkCompileRunner.ResolveMirroredTestMetadata(
+                csproj,
+                GsharpTestProjectRunner.TryFindRepoRoot() ?? projectDir,
+                "Release",
+                artifactDir
+            )
+            Assert.NotNull(metadata)
+            Assert.Contains("custom-adapters", metadata!!.VsTestTestAdapterPath, StringComparison.Ordinal)
+            Assert.Equal("Category=Unit", metadata!!.VsTestTestCaseFilter)
+            Assert.False(SdkCompileRunner.CanRunMirroredAssemblyDirectly(dll, metadata, out var tfm))
+            Assert.Null(tfm)
         } finally {
             if Directory.Exists(root) {
                 Directory.Delete(root, recursive: true)
