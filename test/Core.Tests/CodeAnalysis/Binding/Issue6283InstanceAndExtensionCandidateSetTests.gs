@@ -785,6 +785,37 @@ func Use(list SourceList[ParamItem]) string {
         Assert.Empty(ErrorsOf(Compilation(tree)))
     }
 
+    @Fact
+    func SourceClassWithImportedBaseAndInterface_ProbesImplementedInterfaceForImportedExtensionLambda() {
+        const source = `package P
+import System
+import System.Collections
+import System.Collections.Generic
+import System.Linq
+
+class ParamItem {
+    let Name string
+    init(name string) { Name = name }
+}
+
+class BaseAndEnumerable : Exception, IEnumerable[ParamItem] {
+    private let items List[ParamItem]
+    init(items List[ParamItem]) { this.items = items }
+    func Select(label string) string -> label
+    func GetEnumerator() IEnumerator[ParamItem] -> items.GetEnumerator()
+    func (IEnumerable) GetEnumerator() IEnumerator -> items.GetEnumerator()
+}
+
+func Use(c BaseAndEnumerable) string {
+    let inst string = c.Select("ok")
+    let projected = string.Join(",", c.Select(p -> p.Name))
+    return inst + ":" + projected
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "base_and_iface_lambda.gs"))
+        Assert.Empty(ErrorsOf(Compilation(tree)))
+    }
+
     shared {
         private func ErrorsOf(compilation Compilation)[]Diagnostic -> compilation
             .GetDiagnostics()

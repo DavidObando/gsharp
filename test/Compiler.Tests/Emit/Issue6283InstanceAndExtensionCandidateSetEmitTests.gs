@@ -326,6 +326,34 @@ func Main() {
         Assert.Equal(expected, output)
     }
 
+    @Fact
+    func SourceClassWithImportedBaseAndIDisposable_DispatchesImportedDisposableExtensionLambda() {
+        const libSource = `package RefExtLib
+import System
+
+public func (d IDisposable) M(f Func[int32, int32]) int32 -> f(41)
+`
+        const appSource = `package AppPkg
+import System
+import RefExtLib
+
+class DerivedDisposable : Exception, IDisposable {
+    init() {}
+    func M(s string) string -> "inst:" + s
+    func Dispose() {}
+}
+
+func Main() {
+    let c = DerivedDisposable()
+    Console.WriteLine(c.M("hi"))
+    Console.WriteLine(c.M(x -> x + 1))
+}
+`
+        let output = CompileWithLibraryAndRun(libSource, appSource)
+        let expected = string.Join(Environment.NewLine, []string{"inst:hi", "42"}) + Environment.NewLine
+        Assert.Equal(expected, output)
+    }
+
     shared {
         private func CompileAndRun(sources[]string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6283_").FullName
