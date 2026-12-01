@@ -561,6 +561,72 @@ func Main() {
         }
     }
 
+    /// PR #6265 (PRRT_kwDOCzQNb86-N3Ts): a user-defined implicit operator to the
+    /// nullability-aware parameter type keeps an imported argument applicable, as
+    /// for a source parameter, and the operator executes. Without the operator the
+    /// imported call still reports GS0154 for the inner nullability.
+    @Fact
+    func UserImplicitOperatorToNullableContainer_SatisfiesImportedParameter_CompileVerifyAndRejectWithout() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        const sinkContract = `#nullable enable
+using System.Collections.Generic;
+
+namespace OpSink4321
+{
+    public static class Sink
+    {
+        public static int Take(List<string?> xs) => xs.Count;
+    }
+}
+`
+        let contract = fixture.CompileCSharp(sinkContract, "OpSink4321")
+        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray()
+        const validSource = `import System
+import System.Collections.Generic
+import OpSink4321
+
+class Rows : List[string] {
+}
+
+func operator implicit(value Rows) List[string?] {
+    Console.Write("op|")
+    let copy = List[string?]()
+    for var i = 0; i < value.Count; i++ {
+        copy.Add(value[i])
+    }
+    copy.Add(nil)
+    return copy
+}
+
+func TakeLocal(xs List[string?]) int32 -> xs.Count
+
+func Main() {
+    let r = Rows()
+    r.Add("a")
+    Console.Write("${TakeLocal(r)}|${Sink.Take(r)}|${r.Count}")
+}
+`
+        let dll = fixture.Compile(validSource, "OpValid4321", executable: true, refArgs)
+        IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
+        Assert.Equal(Encoding.UTF8.GetBytes("op|op|2|2|1"), fixture.RunBytes(dll))
+
+        const rejectedSource = `import System.Collections.Generic
+import OpSink4321
+
+class Rows : List[string] {
+}
+
+func Check(r Rows) int32 -> Sink.Take(r)
+`
+        let (code, output) = fixture.TryCompile(rejectedSource, "OpRejected4321", executable: false, refArgs)
+        Assert.True(code != 0, "expected GS0154, got exit 0:\n" + output)
+        Assert.Contains("OpRejected4321.gs(7,39,7,40): error GS0154:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "OpRejected4321.dll")))
+    }
+
     /// PR #6265 (PRRT_kwDOCzQNb86-MdzB): the hierarchy projection walks a complete
     /// finite metadata hierarchy. `D0<T> : … : D256<T> : List<T>` reaches
     /// `IEnumerable<T>` past 256 levels, and `Grow0<T> : Grow1<T[]> : Grow2<T[][]>`

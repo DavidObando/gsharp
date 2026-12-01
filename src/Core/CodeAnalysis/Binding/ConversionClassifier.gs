@@ -4327,16 +4327,7 @@ internal class ConversionClassifier {
     ) bool {
         rebound = argument
         let sourceType TypeSymbol? = argument.Type
-        if sourceType == nil ||
-            (classifiedConversion ?? Conversion.Classify(sourceType, targetType)).Exists ||
-            !Conversion.TryRelatePlatformContainer(
-            sourceType,
-            targetType,
-            out var isImplicit,
-            out var rejectsImportedParameter
-        ) ||
-            isImplicit ||
-            !rejectsImportedParameter {
+        if sourceType == nil || !IsContainerNullabilityRejection(sourceType, targetType, classifiedConversion) {
             return false
         }
         let activeContext = Diagnostics.TryGetActiveCallDiagnosticContext(location)
@@ -6023,6 +6014,32 @@ internal class ConversionClassifier {
                 return Conversion.Classify(sourceNullable.UnderlyingType, targetReturn).IsImplicit
             }
             return false
+        }
+
+        /// Issue #4321: whether only inner container nullability rejects a CLR argument.
+        /// No built-in conversion exists, and no implicit operator converts to the
+        /// nullability-aware parameter type. Overload ranking and argument lowering share it.
+        /// @param sourceType The argument type.
+        /// @param targetType The nullability-aware parameter type.
+        /// @param classifiedConversion The built-in conversion, when the caller has it.
+        /// @returns `true` when the argument is rejected for its inner nullability.
+        func IsContainerNullabilityRejection(
+            sourceType TypeSymbol,
+            targetType TypeSymbol,
+            classifiedConversion Conversion? = nil
+        ) bool {
+            if (classifiedConversion ?? Conversion.Classify(sourceType, targetType)).Exists ||
+                !Conversion.TryRelatePlatformContainer(
+                sourceType,
+                targetType,
+                out var isImplicit,
+                out var rejectsImportedParameter
+            ) ||
+                isImplicit ||
+                !rejectsImportedParameter {
+                return false
+            }
+            return !HasUserDefinedImplicitConversionForTypes(sourceType, targetType)
         }
 
         /// Checks the symbolic and CLR implicit conversion operators for a type pair.
