@@ -325,6 +325,37 @@ func F() {
         Assert.Contains("System.Collections.Generic.Comparer", rejectedNilComparer.Message, StringComparison.Ordinal)
     }
 
+    @Fact
+    func ClrBackedTypeAliasesWithSourceTypeArguments_PreserveConstructedGenericIdentity() {
+        let source = `package App
+import System
+import System.Collections
+import System.Collections.Generic
+
+class Item {
+    let Value int32
+    init(v int32) { Value = v }
+}
+
+type ItemComparer = Comparer[Item]
+type ItemAction = Action[Item]
+type ItemList = List[Item]
+
+func HandleItem(item Item) {}
+
+func F(raw object) {
+    let cmp ItemComparer = ItemComparer(raw)
+    let act ItemAction = ItemAction(HandleItem)
+    let list ItemList = ItemList()
+    list.Add(Item(1))
+    let first Item = list[0]
+    act(first)
+    let _ = cmp.Compare(first, first)
+}
+`
+        Assert.Empty(ErrorsOf(source))
+    }
+
     // ── Issue #6286: Comparer[int32](nil) selects generic Comparer<T> ──────
 
     @Theory

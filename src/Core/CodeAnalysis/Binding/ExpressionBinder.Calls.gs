@@ -1269,6 +1269,10 @@ internal partial class ExpressionBinder {
             if $scope.TryLookupTypeAlias(name, preferredArity: 0, out var typeAlias) &&
                 typeAlias is ImportedTypeSymbol{ClrType: not nil} importedAlias {
                 clrType = importedAlias.ClrType
+                if importedAlias.OpenDefinition != nil && !importedAlias.TypeArguments.IsDefaultOrEmpty {
+                    openGenericDefinition = importedAlias.OpenDefinition
+                    symbolicTypeArgs = importedAlias.TypeArguments
+                }
             } else if $scope.TryLookupImport(name, out var aliasImport) && aliasImport.IsAlias && $scope.TryResolveType(
                 aliasImport.Target,
                 out var aliasedType
@@ -1289,6 +1293,10 @@ internal partial class ExpressionBinder {
                 }
                 if resolved is ImportedTypeSymbol{ClrType: not nil} importedType {
                     clrType = importedType.ClrType
+                    if importedType.OpenDefinition != nil && !importedType.TypeArguments.IsDefaultOrEmpty {
+                        openGenericDefinition = importedType.OpenDefinition
+                        symbolicTypeArgs = importedType.TypeArguments
+                    }
                 } else {
                     return false
                 }

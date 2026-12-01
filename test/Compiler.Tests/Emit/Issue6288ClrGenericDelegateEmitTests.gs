@@ -72,6 +72,83 @@ func Main() {
         Assert.Equal("A:7;E:True:9;L:11;A:13;I:42;F:42;C:-1${Environment.NewLine}", output)
     }
 
+    @Fact
+    func ClrTypeAliasesWithSourceTypeArguments_CastConstructAndExecuteWithoutErasure() {
+        let output = CompileAndRun(`package P
+import System
+import System.Collections
+import System.Collections.Generic
+
+class Item : IComparable[Item] {
+    let Value int32
+    init(v int32) { Value = v }
+    func CompareTo(other Item?) int32 {
+        if other == nil {
+            return 1
+        }
+        return Value.CompareTo(other.Value)
+    }
+}
+
+type ItemComparer = Comparer[Item]
+type ItemAction = Action[Item]
+type ItemList = List[Item]
+
+class Log {
+    shared {
+        var Text string = ""
+    }
+}
+
+func HandleItem(item Item) {
+    Log.Text = Log.Text + "I:" + item.Value.ToString() + ";"
+}
+
+func Main() {
+    let raw object = Comparer[Item].Default
+    let cmp ItemComparer = ItemComparer(raw)
+    let order = cmp.Compare(Item(1), Item(2))
+
+    let act ItemAction = ItemAction(HandleItem)
+    let list ItemList = ItemList()
+    list.Add(Item(99))
+    act(list[0])
+
+    Console.WriteLine(Log.Text + "O:" + order.ToString() + ";N:" + list.Count.ToString())
+}
+`)
+        Assert.Equal("I:99;O:-1;N:1${Environment.NewLine}", output)
+    }
+
+    @Fact
+    func ClrComparerAliasWithSourceTypeArgument_CastsAtRuntimeWithoutInvalidCastException() {
+        let output = CompileAndRun(`package P
+import System
+import System.Collections
+import System.Collections.Generic
+
+class Item : IComparable[Item] {
+    let Value int32
+    init(v int32) { Value = v }
+    func CompareTo(other Item?) int32 {
+        if other == nil {
+            return 1
+        }
+        return Value.CompareTo(other.Value)
+    }
+}
+
+type ItemComparer = Comparer[Item]
+
+func Main() {
+    let raw object = Comparer[Item].Default
+    let cmp = ItemComparer(raw)
+    Console.WriteLine(cmp.Compare(Item(1), Item(2)))
+}
+`)
+        Assert.Equal("-1${Environment.NewLine}", output)
+    }
+
     shared {
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6288_").FullName
