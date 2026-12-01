@@ -9,6 +9,7 @@ import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Analyzers
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Immutable
 import System.IO
@@ -120,6 +121,61 @@ func Read(value int32) {
         let (exit, output, _) = RunGsc(Source, "/gsanalyzer:$corePath")
         Assert.NotEqual(0, exit)
         Assert.Contains("GS9301", output)
+    }
+
+    @Fact
+    func CompilationWithAnalyzers_MatchesGscDiagnosticsAndSeverities() {
+        let args = []string{"/gsanalyzer:$ProbeAssemblyPath", "/warnaserror", "/gsdiag:TESTGSA02=none"}
+        let (exit, output, _) = RunGsc(Source, args)
+        Assert.NotEqual(0, exit)
+        Assert.Contains("error TESTGSA01:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("TESTGSA02", output, StringComparison.Ordinal)
+        let config = ProjectAnalyzerConfiguration.FromCommandLineArguments(args)
+        let tree = SyntaxTree.Parse(SourceText.From(Source, "app.gs"))
+        using let compilation = GSharp.Core.CodeAnalysis.Compilation.Compilation(tree){IsLibrary = true}
+        using let loader = AnalyzerAssemblyLoader()
+        let withAnalyzers = CompilationWithAnalyzers.FromProjectConfiguration(
+            compilation,
+            config,
+            out _,
+            loader: loader
+        )
+        let diagnostics = withAnalyzers.GetAnalyzerDiagnostics()
+        let reported = Assert.Single(diagnostics)
+        Assert.Equal("TESTGSA01", reported.Id)
+        Assert.Equal(DiagnosticSeverity.Error, reported.Severity)
+        Assert.Contains(reported.Message, output, StringComparison.Ordinal)
+        let expectedStart = Source.IndexOf("Pong()", StringComparison.Ordinal)
+        Assert.Equal(expectedStart, reported.Location.Span.Start)
+        Assert.Equal("Pong()".Length, reported.Location.Span.Length)
+    }
+
+    @Fact
+    func GsDiag_SuggestionAndSilentAliases_MatchCompilationWithAnalyzers() {
+        let args = []string{
+            "/gsanalyzer:$ProbeAssemblyPath",
+            "/warnaserror",
+            "/gsdiag:TESTGSA01=suggestion;TESTGSA02=silent"
+        }
+        let (exit, output, err) = RunGsc(Source, args)
+        Assert.True(exit == 0, output + err)
+        Assert.Contains("info TESTGSA01:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("TESTGSA02", output, StringComparison.Ordinal)
+        let config = ProjectAnalyzerConfiguration.FromCommandLineArguments(args)
+        let tree = SyntaxTree.Parse(SourceText.From(Source, "app.gs"))
+        using let compilation = GSharp.Core.CodeAnalysis.Compilation.Compilation(tree){IsLibrary = true}
+        using let loader = AnalyzerAssemblyLoader()
+        let withAnalyzers = CompilationWithAnalyzers.FromProjectConfiguration(
+            compilation,
+            config,
+            out _,
+            loader: loader
+        )
+        let diagnostics = withAnalyzers.GetAnalyzerDiagnostics()
+        let reported = Assert.Single(diagnostics)
+        Assert.Equal("TESTGSA01", reported.Id)
+        Assert.Equal(DiagnosticSeverity.Info, reported.Severity)
+        Assert.Contains(reported.Message, output, StringComparison.Ordinal)
     }
 
     shared {
