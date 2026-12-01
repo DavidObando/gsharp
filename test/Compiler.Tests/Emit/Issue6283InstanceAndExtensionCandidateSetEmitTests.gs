@@ -159,6 +159,92 @@ func Main() {
         Assert.Equal(expected, output)
     }
 
+    @Fact
+    func ContextualLambdasMethodGroupsNamedClrDelegatesAndDeferredBlocks_DispatchCorrectlyAtRuntime() {
+        const appSource = `package ReviewCases
+import System
+
+class LambdaFieldBox {
+    var M ((int32) -> int32) -> int32
+    init() {
+        M = (f (int32) -> int32) -> f(10)
+    }
+}
+
+class LambdaFieldWithIntExt {
+    var M ((int32) -> int32) -> int32
+    init() {
+        M = (f (int32) -> int32) -> f(20)
+    }
+}
+
+class Mapper {
+    init() {}
+    func Map[T](value int32, f Func[int32, T]) T -> f(value)
+}
+
+class ClrDelegateField {
+    var M Func[int32, int32]
+    init() {
+        M = (x int32) -> x + 1
+    }
+}
+
+interface IGen[T] {
+    func M(f (T) -> T) T;
+}
+
+class GenImpl[T] : IGen[T] {
+    let Val T
+    init(v T) { Val = v }
+    func M(f (T) -> T) T -> f(Val)
+}
+
+class MixedLambdaBox {
+    init() {}
+    func M(x int32, f (int32) -> int32) int32 -> f(x)
+}
+
+class BlockFallbackBox {
+    var M (int32) -> int32
+    init() {
+        M = (x int32) -> x + 1
+    }
+}
+
+func (c LambdaFieldBox) M(f (string) -> string) string -> f("wrong")
+func (c LambdaFieldWithIntExt) M(x int32) int32 -> 999
+func (m Mapper) Map(value int32, f Func[int32, string]) string -> "wrong-ext"
+func (h ClrDelegateField) M(arg int32) int32 -> 99
+func (c MixedLambdaBox) M(x string, f (string) -> int32) int32 -> f(x)
+func (c BlockFallbackBox) M(f (int32) -> int32) int32 -> f(41)
+
+func Forward[T](i IGen[T]) T -> i.M((x) -> x)
+
+func Main() {
+    let lf = LambdaFieldBox()
+    let lfi = LambdaFieldWithIntExt()
+    let m = Mapper()
+    let cdf = ClrDelegateField()
+    let g IGen[string] = GenImpl[string]("ok")
+    let ml = MixedLambdaBox()
+    let bf = BlockFallbackBox()
+
+    Console.WriteLine(lf.M(x -> x + 1))
+    Console.WriteLine(lfi.M(x -> x + 2))
+    Console.WriteLine(m.Map(9, Convert.ToString))
+    Console.WriteLine(cdf.M(arg: 1))
+    Console.WriteLine(Forward[string](g))
+    Console.WriteLine(ml.M("hello", s -> s.Length))
+    Console.WriteLine(bf.M({ (x) -> x + 1 }))
+}
+`
+        let output = CompileAndRun([]string{appSource})
+        let expected = string.Join(Environment.NewLine, []string{"11", "22", "9", "2", "ok", "5", "42"}) +
+            Environment.NewLine
+        Assert.Equal(expected, output)
+    }
+
     shared {
         private func CompileAndRun(sources[]string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6283_").FullName

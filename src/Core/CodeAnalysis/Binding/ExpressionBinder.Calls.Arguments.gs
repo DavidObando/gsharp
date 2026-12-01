@@ -631,6 +631,325 @@ internal partial class ExpressionBinder {
         return false
     }
 
+    private func IsCallableMemberApplicable(
+        unwrappedCallable TypeSymbol,
+        functionType FunctionTypeSymbol,
+        ce CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string],
+        callableParameterNames ImmutableArray[string]
+    ) bool {
+        if !(unwrappedCallable is FunctionTypeSymbol) &&
+            !(unwrappedCallable is DelegateTypeSymbol) &&
+            !(unwrappedCallable is FunctionPointerTypeSymbol) &&
+            unwrappedCallable.ClrType is {} importedDelegateClr &&
+            ClrTypeUtilities.IsDelegateType(importedDelegateClr) {
+            return IsImportedClrDelegateApplicable(unwrappedCallable, importedDelegateClr, ce, arguments, argumentNames)
+        }
+        return overloads.IsUserCallableValueApplicable(
+            unwrappedCallable,
+            functionType,
+            ce,
+            arguments,
+            argumentNames,
+            callableParameterNames
+        )
+    }
+
+    private func IsImportedClrDelegateApplicable(
+        delegateType TypeSymbol,
+        delegateClr Type,
+        ce CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string]
+    ) bool {
+        if ce.TypeArgumentList != nil {
+            return false
+        }
+        let candidates = List[MethodInfo](MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(delegateClr, "Invoke"))
+        if candidates.Count == 0 {
+            return false
+        }
+        let invokeMethod = candidates[0]
+        let invokeParameters = invokeMethod.GetParameters()
+        let argTypes = [arguments.Length]Type?
+        let CheckUserClassInterface = func (source Type, target Type) bool {
+            return IsUserClassAssignableToInterfaceFromArgs(arguments, argTypes, source, target)
+        }
+        var hasUserClassArg = false
+        for var i = 0; i < arguments.Length; i++ {
+            if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(arguments[i], out var deferredSyntax) {
+                let slot = MapSourceArgumentToParameter(invokeParameters, ce, i, 0)
+                if slot < 0 || slot >= invokeParameters.Length {
+                    return false
+                }
+                let paramType = MemberLookup.GetClrMethodParameterTypeSymbol(delegateType, invokeMethod, slot)
+                if !ExpressionBinder.CanTargetDependentBlockArgument(deferredSyntax, paramType) {
+                    return false
+                }
+                argTypes[i] = ConversionClassifier.GetPlainValueClrParameterType(invokeParameters[slot])
+                continue
+            }
+            let argType = arguments[i].Type
+            let lambdaSyntax LambdaExpressionSyntax? = if i < ce.Arguments.Count {
+                OverloadResolver.GetLambdaArgumentSyntax(ce.Arguments[i])
+            } else {
+                default(LambdaExpressionSyntax?)
+            }
+            if lambdaSyntax != nil && argType == TypeSymbol.Error {
+                let slot = MapSourceArgumentToParameter(invokeParameters, ce, i, 0)
+                if slot < 0 || slot >= invokeParameters.Length {
+                    return false
+                }
+                let paramType = MemberLookup.GetClrMethodParameterTypeSymbol(delegateType, invokeMethod, slot)
+                if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var targetFn) ||
+                    targetFn == nil ||
+                    targetFn.Arity != lambdaSyntax.Parameters.Count ||
+                    !overloads.IsLambdaReturnShapeCompatible(lambdaSyntax, targetFn, arguments[i]) {
+                    return false
+                }
+                argTypes[i] = ConversionClassifier.GetPlainValueClrParameterType(invokeParameters[slot])
+                continue
+            }
+            if argType == TypeSymbol.Error && !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(arguments[i]) {
+                let slot = MapSourceArgumentToParameter(invokeParameters, ce, i, 0)
+                if slot < 0 || slot >= invokeParameters.Length {
+                    return false
+                }
+                argTypes[i] = ConversionClassifier.GetPlainValueClrParameterType(invokeParameters[slot])
+                continue
+            }
+            let t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(argType)
+            if t == nil && argType != TypeSymbol.Null {
+                if !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(arguments[i]) {
+                    return false
+                }
+            }
+            if argType is StructSymbol and {IsClass: true} {
+                hasUserClassArg = true
+            }
+            argTypes[i] = t
+        }
+        var supplementaryInterfaceCheck((Type, Type) -> bool)? = nil
+        if hasUserClassArg {
+            supplementaryInterfaceCheck = CheckUserClassInterface
+        }
+        let symbolicArgs = MemberLookup.BuildSymbolicArgTypeVector(
+            nil,
+            ImmutableArray.CreateRange(arguments.Select((a BoundExpression) -> a.Type))
+        )
+        let resolution = ClrOverloadResolution.Resolve(
+            candidates,
+            argTypes,
+            nil,
+            $scope.References!!.MapClrTypeToReferences,
+            ComputeInterpolatedStringArgFlags(ce.Arguments, arguments.Length),
+            argumentNames: if argumentNames.IsDefault {
+                default(IReadOnlyList[string]?)
+            } else {
+                cast[IReadOnlyList[string]](argumentNames)
+            },
+            supplementaryInterfaceCheck: supplementaryInterfaceCheck,
+            constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(arguments),
+            structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(
+                arguments,
+                nativeConversions: conversions
+            ),
+            erasedArgumentMismatchCheck: MakeErasedArgumentMismatchCheck(arguments),
+            delegateArgumentCheck: MakeDelegateArgumentCheck(arguments),
+            methodGroupInference: MakeMethodGroupInference(arguments, GetEffectiveArgumentClrTypeForOverloadResolution),
+            methodGroupArgumentCheck: MakeMethodGroupArgumentCheck(arguments),
+            deferredInferenceArgs: BuildOpenLiteralInferenceFlags(arguments),
+            openLiteralArgumentCheck: MakeOpenLiteralArgumentCheck(arguments),
+            symbolicArgTypes: symbolicArgs,
+            symbolicArgumentConversionClassifier: MakeSymbolicArgumentConversionClassifier(
+                arguments,
+                nativeConversions: conversions,
+                receiverType: delegateType
+            )
+        )
+        return resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved
+    }
+
+    private func TryResolveDeferredLambdaTargetFromCallableMember(
+        receiver BoundExpression,
+        receiverType TypeSymbol,
+        methodName string,
+        ce CallExpressionSyntax,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string],
+        deferredIndex int32,
+        lambdaArity int32,
+        filterInaccessible bool,
+        out target FunctionTypeSymbol?,
+        out isExpressionTreeTarget bool,
+        out hasApplicableMember bool
+    ) bool {
+        target = nil
+        isExpressionTreeTarget = false
+        hasApplicableMember = false
+        if ce.TypeArgumentList != nil {
+            return false
+        }
+        let receiverStruct StructSymbol? = receiverType as StructSymbol
+        var matchedField FieldSymbol? = nil
+        var matchedProperty PropertySymbol? = nil
+        var declaringOwner TypeSymbol? = nil
+        var effectiveInterfaceOwner InterfaceSymbol? = nil
+        if receiverStruct != nil {
+            for current in receiverStruct.GetHierarchy() {
+                if current.TryGetField(methodName, out var f) {
+                    matchedField = f
+                    declaringOwner = current
+                    break
+                }
+            }
+        }
+        if matchedField == nil && TypeMemberModel.TryGetPropertyWithOwner(
+            receiverType,
+            methodName,
+            out var prop,
+            out var propOwner
+        ) &&
+            prop != nil &&
+            prop.HasGetter {
+            matchedProperty = prop
+            declaringOwner = propOwner
+            effectiveInterfaceOwner = propOwner as InterfaceSymbol
+        }
+        let declaredMemberType TypeSymbol? = matchedField?.Type ?? matchedProperty?.Type
+        if declaredMemberType == nil {
+            return false
+        }
+        let memberAccessibility = if matchedField != nil {
+            matchedField.Accessibility
+        } else {
+            matchedProperty?.GetterAccessibility
+        }
+        if filterInaccessible &&
+            declaringOwner != nil &&
+            memberAccessibility is {} accessibility &&
+            !AccessibilityChecker.IsAccessible(accessibility, declaringOwner, function) {
+            return false
+        }
+        let memberType = if effectiveInterfaceOwner != nil {
+            effectiveInterfaceOwner.SubstituteMemberType(declaredMemberType)
+        } else if declaringOwner is StructSymbol declaringStruct {
+            declaringStruct.SubstituteMemberType(declaredMemberType) ?? declaredMemberType
+        } else {
+            declaredMemberType
+        }
+        let probeLoad BoundExpression = if matchedField != nil {
+            BoundFieldAccessExpression(nil, receiver, declaringOwner as StructSymbol, matchedField, nil, nil)
+        } else {
+            BoundPropertyAccessExpression(
+                nil,
+                receiver,
+                declaringOwner as StructSymbol,
+                matchedProperty!!,
+                nil,
+                nil,
+                effectiveInterfaceOwner
+            )
+        }
+        var callableType = if memberType is NullableTypeSymbol nullableMember {
+            nullableMember.UnderlyingType
+        } else {
+            memberType
+        }
+        callableType = PlatformTypeSymbol.StripTopLevel(callableType)
+        if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(callableType, out var functionType) ||
+            functionType == nil {
+            return false
+        }
+        let parameterNames = StatementBinder.GetCallableParameterNames(probeLoad)
+        if !IsCallableMemberApplicable(callableType, functionType, ce, arguments, argumentNames, parameterNames) {
+            return false
+        }
+        hasApplicableMember = true
+        var paramType TypeSymbol? = nil
+        if !(callableType is FunctionTypeSymbol) &&
+            !(callableType is DelegateTypeSymbol) &&
+            !(callableType is FunctionPointerTypeSymbol) &&
+            callableType.ClrType is {} importedDelegateClr &&
+            ClrTypeUtilities.IsDelegateType(importedDelegateClr) {
+            let invokeMethod = importedDelegateClr.GetMethodSafe("Invoke")
+            if invokeMethod != nil {
+                let invokeParameters = invokeMethod.GetParameters()
+                let slot = MapSourceArgumentToParameter(invokeParameters, ce, deferredIndex, 0)
+                if slot >= 0 && slot < invokeParameters.Length {
+                    paramType = MemberLookup.GetClrMethodParameterTypeSymbol(callableType, invokeMethod, slot)
+                }
+            }
+        } else {
+            let parameters = if callableType is DelegateTypeSymbol namedDelegate {
+                namedDelegate.Parameters
+            } else {
+                functionType.Parameters
+            }
+            let arity = if !parameters.IsDefaultOrEmpty {
+                parameters.Length
+            } else {
+                functionType.Arity
+            }
+            let isVariadic = if callableType is DelegateTypeSymbol namedDel {
+                arity > 0 && namedDel.Parameters[arity - 1].IsVariadic
+            } else {
+                functionType.HasVariadic
+            }
+            let fixedCount = if isVariadic {
+                arity - 1
+            } else {
+                arity
+            }
+            let argName string? = if !argumentNames.IsDefault && deferredIndex < argumentNames.Length {
+                argumentNames[deferredIndex]
+            } else {
+                default(string?)
+            }
+            var slot = if argName == nil {
+                deferredIndex
+            } else {
+                -1
+            }
+            if argName != nil {
+                for var p = 0; p < arity; p++ {
+                    let candidateName string? = if !parameters.IsDefaultOrEmpty {
+                        parameters[p].Name
+                    } else if !parameterNames.IsDefaultOrEmpty && p < parameterNames.Length {
+                        parameterNames[p]
+                    } else {
+                        default(string?)
+                    }
+                    if candidateName == argName {
+                        slot = p
+                        break
+                    }
+                }
+            }
+            if slot >= 0 && slot < arity {
+                paramType = if !parameters.IsDefaultOrEmpty {
+                    parameters[slot].Type
+                } else {
+                    functionType.ParameterTypes[slot]
+                }
+                if isVariadic && slot >= fixedCount && paramType != nil {
+                    if VariadicCarriers.GetElementType(paramType) is {} elem && elem != TypeSymbol.Error {
+                        paramType = elem
+                    }
+                }
+            }
+        }
+        if paramType == nil || !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var fn) ||
+            fn == nil ||
+            fn.Arity != lambdaArity {
+            return false
+        }
+        target = fn
+        isExpressionTreeTarget = MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _)
+        return true
+    }
+
     private func TryBindUserCallableMemberInvocation(
         receiver BoundExpression?,
         receiverType TypeSymbol,
@@ -939,7 +1258,8 @@ internal partial class ExpressionBinder {
             }
             if ce.TypeArgumentList == nil &&
                 (
-                !isMemberAccessible || !overloads.IsUserCallableValueApplicable(
+                !isMemberAccessible ||
+                    !IsCallableMemberApplicable(
                     underlyingCallableForFallback,
                     underlyingDelegateFn,
                     ce,
@@ -1030,7 +1350,8 @@ internal partial class ExpressionBinder {
         // routes to the function-type path instead of CLR delegate Invoke (#6198).
         let unwrappedCallable = PlatformTypeSymbol.StripTopLevel(callableType)
         if allowExtensionFallback && !bracketIsIndex {
-            let memberIsApplicable = isMemberAccessible && overloads.IsUserCallableValueApplicable(
+            let memberIsApplicable = isMemberAccessible &&
+                IsCallableMemberApplicable(
                 unwrappedCallable,
                 functionType,
                 ce,

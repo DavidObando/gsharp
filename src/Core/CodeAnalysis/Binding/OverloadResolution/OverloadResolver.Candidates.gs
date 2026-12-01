@@ -458,7 +458,14 @@ internal partial class OverloadResolver {
                 }
                 methodSubstitution = map_
             } else if cand.IsGeneric {
-                if !TryInferCandidateSubstitution(cand, builder, argumentCount, argumentNames, out var inferred) {
+                if !TryInferCandidateSubstitution(
+                    cand,
+                    builder,
+                    argumentCount,
+                    argumentNames,
+                    out var inferred,
+                    receiverSubstitution
+                ) {
                     continue
                 }
                 methodSubstitution = inferred
@@ -808,6 +815,304 @@ internal partial class OverloadResolver {
         return true
     }
 
+    /// Resolves a contextual delegate target for a deferred untyped arrow lambda from applicable
+    /// source candidates, filtering by arity, type arguments, accessibility, and non-deferred
+    /// arguments (#6283). Keeps in-scope enclosing type parameters and rejects only unresolved
+    /// callee type parameters.
+    internal func TryResolveDeferredLambdaTargetFromUserCandidates(
+        candidates ImmutableArray[FunctionSymbol],
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        argumentNames ImmutableArray[string],
+        receiverType TypeSymbol?,
+        explicitTypeArguments ImmutableArray[TypeSymbol],
+        deferredArgumentIndex int32,
+        lambdaArity int32,
+        receiverPrepended bool,
+        filterInaccessible bool,
+        out target FunctionTypeSymbol?,
+        out isExpressionTreeTarget bool,
+        out hasApplicableCandidate bool
+    ) bool {
+        target = nil
+        isExpressionTreeTarget = false
+        hasApplicableCandidate = false
+        if candidates.IsDefaultOrEmpty {
+            return false
+        }
+        let explicitTypeArgCount = ce.TypeArgumentList?.Arguments.Count ?? 0
+        let argumentCount = arguments.Length
+        let builder = ImmutableArray.CreateBuilder[BoundExpression](argumentCount)
+        builder.AddRange(arguments)
+        let receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = if receiverType != nil &&
+            !receiverPrepended {
+            TryBuildReceiverSubstitution(receiverType)
+        } else {
+            default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
+        }
+        let currentFunction = getCurrentFunction()
+        let effectiveArgIndex = if receiverPrepended {
+            deferredArgumentIndex + 1
+        } else {
+            deferredArgumentIndex
+        }
+        var disagreed = false
+        for cand in candidates {
+            if filterInaccessible &&
+                !receiverPrepended &&
+                cand.ReceiverType is StructSymbol declaringType &&
+                !AccessibilityChecker.IsAccessible(cand.Accessibility, declaringType, currentFunction) {
+                continue
+            }
+            if !IsApplicableUserCallable(cand, argumentCount, argumentNames) {
+                continue
+            }
+            if !IsRefKindApplicable(cand, argumentCount, argumentNames, builder, ce, receiverPrepended) {
+                continue
+            }
+            var methodSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+            if explicitTypeArgCount > 0 {
+                if !cand.IsGeneric || cand.TypeParameters.Length != explicitTypeArgCount {
+                    continue
+                }
+                if explicitTypeArguments.IsDefault || explicitTypeArguments.Length != explicitTypeArgCount {
+                    continue
+                }
+                let explicitVector = BuildTypeArgumentVector(
+                    cand.TypeParameters,
+                    explicitTypeArguments,
+                    (cand.ContainingType as InterfaceSymbol) ??
+                        receiverType ??
+                        cand.StaticOwnerType ??
+                        cand.ReceiverType
+                )
+                var constraintsSatisfied = true
+                for var i = 0; i < cand.TypeParameters.Length; i++ {
+                    if TypeSymbol.IsByRefLike(explicitTypeArguments[i]) ||
+                        !satisfiesConstraint(explicitTypeArguments[i], cand.TypeParameters[i], explicitVector) {
+                        constraintsSatisfied = false
+                        break
+                    }
+                }
+                if !constraintsSatisfied {
+                    continue
+                }
+                let map_ = Dictionary[TypeParameterSymbol, TypeSymbol](explicitTypeArgCount)
+                for var i = 0; i < cand.TypeParameters.Length; i++ {
+                    map_[cand.TypeParameters[i]] = explicitTypeArguments[i]
+                }
+                methodSubstitution = map_
+            } else if cand.IsGeneric {
+                if !TryInferCandidateSubstitutionCore(
+                    cand,
+                    builder,
+                    argumentCount,
+                    argumentNames,
+                    receiverSubstitution,
+                    requireAllBound: false,
+                    out var partialInferred
+                ) {
+                    continue
+                }
+                methodSubstitution = partialInferred
+            }
+            var combinedSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = methodSubstitution
+            if receiverSubstitution != nil {
+                let merged = if methodSubstitution != nil {
+                    Dictionary[TypeParameterSymbol, TypeSymbol](methodSubstitution)
+                } else {
+                    Dictionary[TypeParameterSymbol, TypeSymbol]()
+                }
+                for pair in receiverSubstitution {
+                    if !merged.ContainsKey(pair.Key) {
+                        merged[pair.Key] = pair.Value
+                    }
+                }
+                combinedSubstitution = merged
+            }
+            if cand.IsGeneric &&
+                explicitTypeArgCount == 0 &&
+                combinedSubstitution != nil &&
+                !HasUnboundTypeParameter(cand.TypeParameters, combinedSubstitution) {
+                var constraintsSatisfied = true
+                for tp in cand.TypeParameters {
+                    if !combinedSubstitution.TryGetValue(tp, out var typeArg) ||
+                        MemberLookup.IsSymbolicInferenceConflict(typeArg) || TypeSymbol.IsByRefLike(typeArg) ||
+                        !satisfiesConstraint(typeArg, tp, combinedSubstitution) {
+                        constraintsSatisfied = false
+                        break
+                    }
+                }
+                if !constraintsSatisfied {
+                    continue
+                }
+            }
+            if !IsConvertibilityApplicable(
+                cand,
+                argumentCount,
+                argumentNames,
+                builder,
+                combinedSubstitution,
+                ce,
+                receiverPrepended
+            ) {
+                continue
+            }
+            hasApplicableCandidate = true
+            let parameterOffset = if cand.ExplicitReceiverParameter == nil {
+                0
+            } else {
+                1
+            }
+            let paramLen = cand.Parameters.Length - parameterOffset
+            let slot = MapArgumentIndexToParameterSlot(
+                cand,
+                argumentNames,
+                effectiveArgIndex,
+                parameterOffset,
+                paramLen
+            )
+            if slot < 0 || slot >= paramLen {
+                continue
+            }
+            let isVariadic = paramLen > 0 && cand.Parameters[cand.Parameters.Length - 1].IsVariadic
+            let fixedParamCount = if isVariadic {
+                paramLen - 1
+            } else {
+                paramLen
+            }
+            var rawParamType = cand.Parameters[slot + parameterOffset].Type
+            if isVariadic && slot >= fixedParamCount {
+                if VariadicCarriers.GetElementType(rawParamType) is {} elem && elem != TypeSymbol.Error {
+                    rawParamType = elem
+                } else {
+                    continue
+                }
+            }
+            let paramType = if combinedSubstitution != nil {
+                GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(rawParamType, combinedSubstitution)
+            } else {
+                rawParamType
+            }
+            if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var fn) || fn == nil {
+                continue
+            }
+            if fn.Arity != lambdaArity || ContainsAnyTypeParameter(fn, cand.TypeParameters) {
+                continue
+            }
+            isExpressionTreeTarget |= MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _)
+            if target == nil {
+                target = fn
+            } else if !object.ReferenceEquals(target, fn) && !target.Equals(fn) {
+                disagreed = true
+                break
+            }
+        }
+        if disagreed {
+            target = nil
+            return false
+        }
+        return target != nil
+    }
+
+    private func IsMethodGroupConvertibleToDelegate(argument BoundExpression, paramType TypeSymbol) bool {
+        if !(argument is BoundMethodGroupExpression) && !(argument is BoundClrMethodGroupExpression) {
+            return false
+        }
+        if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var target) || target == nil {
+            return false
+        }
+        let closedInputs = [target.ParameterTypes.Length]TypeSymbol
+        for var i = 0; i < closedInputs.Length; i++ {
+            if TypeSymbol.ContainsTypeParameter(target.ParameterTypes[i]) {
+                return true
+            }
+            closedInputs[i] = target.ParameterTypes[i]
+        }
+        if argument is BoundClrMethodGroupExpression clrGroup {
+            if ResolveClrMethodGroupReturn(clrGroup, closedInputs) is {} selectedReturn {
+                return target.ReturnType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(target.ReturnType) ||
+                    Conversion.Classify(selectedReturn, target.ReturnType).IsImplicit
+            }
+            if target.ReturnType == TypeSymbol.Void && !clrGroup.Candidates.IsDefaultOrEmpty {
+                var closesExtensionReceiver = clrGroup.Receiver != nil
+                for candidate in clrGroup.Candidates {
+                    closesExtensionReceiver &= candidate.IsStatic
+                }
+                let offset = if closesExtensionReceiver {
+                    1
+                } else {
+                    0
+                }
+                let fullArgs = [closedInputs.Length + offset]Type
+                if closesExtensionReceiver {
+                    if clrGroup.Receiver?.Type?.ClrType is not{} recvClr {
+                        return false
+                    }
+                    fullArgs[0] = binderCtx.References.MapClrTypeToReferences(recvClr)!!
+                }
+                for var i = 0; i < closedInputs.Length; i++ {
+                    if closedInputs[i].ClrType is not{} inputClr {
+                        return false
+                    }
+                    fullArgs[i + offset] = binderCtx.References.MapClrTypeToReferences(inputClr)!!
+                }
+                let res = ClrOverloadResolution.Resolve(
+                    clrGroup.Candidates,
+                    fullArgs,
+                    trailingParameterCountToIgnore: (candidate MethodBase) -> if candidate is MethodInfo method &&
+                        ImportedFunctionSymbol.HasHiddenContextParameter(method) {
+                        1
+                    } else {
+                        0
+                    }
+                )
+                return res.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved
+            }
+            return false
+        }
+        let userGroup = cast[BoundMethodGroupExpression](argument)
+        if ResolveUserMethodGroupReturn(userGroup, closedInputs) is {} userReturn {
+            return target.ReturnType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(target.ReturnType) ||
+                Conversion.Classify(userReturn, target.ReturnType).IsImplicit
+        }
+        if target.ReturnType == TypeSymbol.Void {
+            for candidate in userGroup.Candidates {
+                let candidateOwner = if userGroup.StaticOwnerType != nil &&
+                    candidate.StaticOwnerType is StructSymbol declaredOwner {
+                    TypeMemberModel.ResolveStaticMemberOwner(userGroup.StaticOwnerType, declaredOwner)
+                } else {
+                    default(StructSymbol?)
+                }
+                if ExpressionBinder.TryCloseMethodGroupCandidate(
+                    candidate,
+                    userGroup.Receiver,
+                    candidateOwner,
+                    closedInputs,
+                    out var closedParameters,
+                    out _,
+                    out _
+                ) {
+                    var applicable = true
+                    for var i = 0; i < closedInputs.Length; i++ {
+                        if closedParameters[i] != closedInputs[i] && !Conversion.Classify(
+                            closedInputs[i],
+                            closedParameters[i]
+                        )
+                            .IsImplicit {
+                            applicable = false
+                            break
+                        }
+                    }
+                    if applicable {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     private func IsCallableArgumentConvertible(
         argument BoundExpression?,
         paramType TypeSymbol,
@@ -821,9 +1126,7 @@ internal partial class OverloadResolver {
         if argType == nil {
             return true
         }
-        if argType == TypeSymbol.Error && !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) {
-            return true
-        }
+        // Check deferred placeholders and untyped lambdas before error recovery (#6283).
         if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
             return ExpressionBinder.CanTargetDependentBlockArgument(deferredSyntax, paramType)
         }
@@ -836,11 +1139,20 @@ internal partial class OverloadResolver {
             return false
         }
         if lambdaSyntax != nil && argType == TypeSymbol.Error {
-            return true
+            return paramType is TypeParameterSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                paramType,
+                out _
+            )
         }
         if argument is BoundDefaultExpression &&
             argType == TypeSymbol.Error &&
             argument.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
+            return true
+        }
+        if ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) {
+            return IsMethodGroupConvertibleToDelegate(argument, paramType)
+        }
+        if argType == TypeSymbol.Error {
             return true
         }
         if argument.Syntax is InterpolatedStringExpressionSyntax && isFormattableStringTargetType(paramType) {
@@ -1934,10 +2246,14 @@ internal partial class OverloadResolver {
             }
             // A target-dependent lambda is represented by an Error-typed
             // placeholder until one candidate supplies its delegate shape.
-            // Return-shape/arity checks above are the meaningful applicability
-            // test; do not reject the surviving candidate merely because the
-            // placeholder has no natural function type yet.
+            // It can only convert to a delegate/function type or open type parameter.
             if lambdaSyntax != nil && argType == TypeSymbol.Error {
+                if !(paramType is TypeParameterSymbol) && !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                    paramType!!,
+                    out _
+                ) {
+                    return false
+                }
                 continue
             }
             if lambdaSyntax != nil &&
@@ -1970,6 +2286,14 @@ internal partial class OverloadResolver {
             if boundArguments[i] is BoundDefaultExpression &&
                 argType == TypeSymbol.Error &&
                 boundArguments[i].Syntax is DefaultExpressionSyntax{TypeClause: nil} {
+                continue
+            }
+            if boundArguments[i] is {} methodGroupArg && ClrOverloadResolution.IsUnresolvedMethodGroupArgument(
+                methodGroupArg
+            ) {
+                if !IsMethodGroupConvertibleToDelegate(methodGroupArg, paramType) {
+                    return false
+                }
                 continue
             }
             if boundArguments[i]?.Syntax is InterpolatedStringExpressionSyntax &&
@@ -2087,7 +2411,7 @@ internal partial class OverloadResolver {
     // before a lambda has a single contextual target. A `return;` makes the
     // lambda void-only; a `return value` makes it value-returning. Returns in
     // nested lambdas/functions belong to those nested bodies and are ignored.
-    private func IsLambdaReturnShapeCompatible(
+    internal func IsLambdaReturnShapeCompatible(
         argument BoundExpression,
         parameterType TypeSymbol,
         lambdaSyntax LambdaExpressionSyntax?
@@ -2100,7 +2424,7 @@ internal partial class OverloadResolver {
         return IsLambdaReturnShapeCompatible(lambda, target, argument)
     }
 
-    private func IsLambdaReturnShapeCompatible(
+    internal func IsLambdaReturnShapeCompatible(
         lambda LambdaExpressionSyntax,
         target FunctionTypeSymbol,
         boundLambda BoundExpression? = nil
@@ -2337,11 +2661,35 @@ internal partial class OverloadResolver {
         boundArguments ImmutableArray[BoundExpression].Builder,
         argumentCount int32,
         argumentNames ImmutableArray[string],
+        out substitution Dictionary[TypeParameterSymbol, TypeSymbol],
+        receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+    ) bool -> TryInferCandidateSubstitutionCore(
+        candidate,
+        boundArguments,
+        argumentCount,
+        argumentNames,
+        receiverSubstitution,
+        requireAllBound: true,
+        out substitution
+    )
+
+    private func TryInferCandidateSubstitutionCore(
+        candidate FunctionSymbol,
+        boundArguments ImmutableArray[BoundExpression].Builder,
+        argumentCount int32,
+        argumentNames ImmutableArray[string],
+        receiverSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
+        requireAllBound bool,
         out substitution Dictionary[TypeParameterSymbol, TypeSymbol]
     ) bool {
         substitution = Dictionary[TypeParameterSymbol, TypeSymbol]()
         if !candidate.IsGeneric {
             return true
+        }
+        if receiverSubstitution != nil {
+            for pair in receiverSubstitution {
+                substitution[pair.Key] = pair.Value
+            }
         }
         SeedFixedOwnerTypeParameters(
             (candidate.ContainingType as InterfaceSymbol) ?? candidate.StaticOwnerType ?? candidate.ReceiverType,
@@ -2394,9 +2742,24 @@ internal partial class OverloadResolver {
                 substitution
             )
         }
-        for tp in candidate.TypeParameters {
-            if !substitution.ContainsKey(tp) {
-                return false
+        // Retry unbound method type parameters through method-group arguments, matching
+        // BindUserInstanceCall (#3760, #6283).
+        if HasUnboundTypeParameter(candidate.TypeParameters, substitution) {
+            for var i = 0; i < fixedArguments.Length; i++ {
+                if fixedArguments[i] is {} methodGroupArg {
+                    InferFromUserMethodGroupArgument(
+                        candidate.Parameters[i + parameterOffset].Type,
+                        methodGroupArg,
+                        substitution
+                    )
+                }
+            }
+        }
+        if requireAllBound {
+            for tp in candidate.TypeParameters {
+                if !substitution.ContainsKey(tp) {
+                    return false
+                }
             }
         }
         return true
@@ -3368,6 +3731,143 @@ internal partial class OverloadResolver {
                 result = i
             }
             return result
+        }
+
+        private func ContainsAnyTypeParameter(
+            type TypeSymbol?,
+            typeParameters ImmutableArray[TypeParameterSymbol]
+        ) bool {
+            if type == nil || typeParameters.IsDefaultOrEmpty {
+                return false
+            }
+            if type is TypeParameterSymbol tp {
+                for candidate in typeParameters {
+                    if object.ReferenceEquals(candidate, tp) {
+                        return true
+                    }
+                }
+                return false
+            }
+            switch type {
+                case annotated is NullabilityAnnotatedTypeSymbol {
+                    return ContainsAnyTypeParameter(annotated.BaseType, typeParameters)
+                }
+                case nullable is NullableTypeSymbol {
+                    return ContainsAnyTypeParameter(nullable.UnderlyingType, typeParameters)
+                }
+                case platform is PlatformTypeSymbol {
+                    return ContainsAnyTypeParameter(platform.UnderlyingType, typeParameters)
+                }
+                case slice is SliceTypeSymbol {
+                    return ContainsAnyTypeParameter(slice.ElementType, typeParameters)
+                }
+                case array is ArrayTypeSymbol {
+                    return ContainsAnyTypeParameter(array.ElementType, typeParameters)
+                }
+                case rect is RectangularArrayTypeSymbol {
+                    return ContainsAnyTypeParameter(rect.ElementType, typeParameters)
+                }
+                case byRef is ByRefTypeSymbol {
+                    return ContainsAnyTypeParameter(byRef.PointeeType, typeParameters)
+                }
+                case ptr is PointerTypeSymbol {
+                    return ContainsAnyTypeParameter(ptr.PointeeType, typeParameters)
+                }
+                case seq is SequenceTypeSymbol {
+                    return ContainsAnyTypeParameter(seq.ElementType, typeParameters)
+                }
+                case asyncSeq is AsyncSequenceTypeSymbol {
+                    return ContainsAnyTypeParameter(asyncSeq.ElementType, typeParameters)
+                }
+                case ch is ChannelTypeSymbol {
+                    return ContainsAnyTypeParameter(ch.ElementType, typeParameters)
+                }
+                case map_ is MapTypeSymbol {
+                    return ContainsAnyTypeParameter(map_.KeyType, typeParameters) ||
+                        ContainsAnyTypeParameter(map_.ValueType, typeParameters)
+                }
+                case fn is FunctionTypeSymbol {
+                    for p in fn.ParameterTypes {
+                        if ContainsAnyTypeParameter(p, typeParameters) {
+                            return true
+                        }
+                    }
+                    return ContainsAnyTypeParameter(fn.ReturnType, typeParameters)
+                }
+                case fp is FunctionPointerTypeSymbol {
+                    for p in fp.ParameterTypes {
+                        if ContainsAnyTypeParameter(p, typeParameters) {
+                            return true
+                        }
+                    }
+                    return ContainsAnyTypeParameter(fp.ReturnType, typeParameters)
+                }
+                case tuple is TupleTypeSymbol {
+                    for e in tuple.ElementTypes {
+                        if ContainsAnyTypeParameter(e, typeParameters) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case st is StructSymbol {
+                    if !st.TypeArguments.IsDefaultOrEmpty {
+                        for ta in st.TypeArguments {
+                            if ContainsAnyTypeParameter(ta, typeParameters) {
+                                return true
+                            }
+                        }
+                    }
+                    if !st.EnclosingTypeArguments.IsDefaultOrEmpty {
+                        for ta in st.EnclosingTypeArguments {
+                            if ContainsAnyTypeParameter(ta, typeParameters) {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                case iface is InterfaceSymbol {
+                    if !iface.TypeArguments.IsDefaultOrEmpty {
+                        for ta in iface.TypeArguments {
+                            if ContainsAnyTypeParameter(ta, typeParameters) {
+                                return true
+                            }
+                        }
+                    }
+                    if !iface.EnclosingTypeArguments.IsDefaultOrEmpty {
+                        for ta in iface.EnclosingTypeArguments {
+                            if ContainsAnyTypeParameter(ta, typeParameters) {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                case del is DelegateTypeSymbol {
+                    if !del.TypeArguments.IsDefaultOrEmpty {
+                        for ta in del.TypeArguments {
+                            if ContainsAnyTypeParameter(ta, typeParameters) {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                case imp is ImportedTypeSymbol {
+                    if !imp.TypeArguments.IsDefaultOrEmpty {
+                        for ta in imp.TypeArguments {
+                            if ContainsAnyTypeParameter(ta, typeParameters) {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                default {
+                    return false
+                }
+            }
         }
 
         private func GetCallArgumentSyntax(

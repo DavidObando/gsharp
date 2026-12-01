@@ -380,6 +380,214 @@ func Use(c C?) {
         Assert.Contains("may be nil", error.Message)
     }
 
+    @Fact
+    func CallableFieldWithLambdaParameter_PrefersFieldOverExtensionAndTargetTypesLambda() {
+        const source = `package P
+
+class C1 {
+    var M ((int32) -> int32) -> int32
+    init() {
+        M = (f (int32) -> int32) -> f(1)
+    }
+}
+
+class C2 {
+    var M ((int32) -> int32) -> int32
+    init() {
+        M = (f (int32) -> int32) -> f(2)
+    }
+}
+
+class C3 {
+    var M (int32) -> int32
+    init() {
+        M = (x int32) -> x + 1
+    }
+}
+
+func (c C1) M(f (string) -> string) string -> f("ext")
+func (c C2) M(x int32) int32 -> x
+func (c C3) M(f (string) -> string) string -> f("ext3")
+
+func Use() {
+    let c1 = C1()
+    let r1 int32 = c1.M(x -> x)
+    let c2 = C2()
+    let r2 int32 = c2.M(x -> x)
+    let c3 = C3()
+    let r3 string = c3.M(x -> x)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "callable_lambda.gs"))
+        let compilation = Compilation(tree)
+        Assert.Empty(ErrorsOf(compilation))
+
+        let model = compilation.GetSemanticModel(tree)
+        let calls = tree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Where((ce CallExpressionSyntax) -> ce.Identifier.ValueText == "M")
+            .ToArray()
+        Assert.Equal(3, calls.Length)
+        Assert.IsType[FieldSymbol](model.GetSymbolInfo(calls[0].Identifier).Symbol)
+        Assert.Equal(TypeSymbol.Int32, model.GetTypeInfo(calls[0]).Type)
+        Assert.IsType[FieldSymbol](model.GetSymbolInfo(calls[1].Identifier).Symbol)
+        Assert.Equal(TypeSymbol.Int32, model.GetTypeInfo(calls[1]).Type)
+        Assert.True(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(calls[2]).Symbol).IsExtension)
+        Assert.Equal(TypeSymbol.String, model.GetTypeInfo(calls[2]).Type)
+    }
+
+    @Fact
+    func GenericInstanceMethod_WithMethodGroupInference_WinsOverNonGenericExtension() {
+        const source = `package P
+import System
+
+class Mapper {
+    init() {}
+    func Map[T](value int32, f Func[int32, T]) T -> f(value)
+}
+
+func (m Mapper) Map(value int32, f Func[int32, string]) string -> "ext"
+
+func Use() {
+    let m = Mapper()
+    let s string = m.Map(9, Convert.ToString)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "method_group_infer.gs"))
+        let compilation = Compilation(tree)
+        Assert.Empty(ErrorsOf(compilation))
+
+        let model = compilation.GetSemanticModel(tree)
+        let call = tree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Single((ce CallExpressionSyntax) -> ce.Identifier.ValueText == "Map")
+        Assert.False(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(call).Symbol).IsExtension)
+    }
+
+    @Fact
+    func ImportedClrDelegateField_WithNamedInvokeArgument_WinsOverSameNamedExtension() {
+        const source = `package P
+import System
+
+class Holder {
+    var M Func[int32, int32]
+    init() {
+        M = (x int32) -> x + 1
+    }
+}
+
+func (h Holder) M(arg int32) int32 -> 99
+
+func Use() {
+    let h = Holder()
+    let r int32 = h.M(arg: 1)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "clr_delegate_named.gs"))
+        let compilation = Compilation(tree)
+        Assert.Empty(ErrorsOf(compilation))
+
+        let model = compilation.GetSemanticModel(tree)
+        let call = tree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Single((ce CallExpressionSyntax) -> ce.Identifier.ValueText == "M")
+        Assert.IsType[FieldSymbol](model.GetSymbolInfo(call.Identifier).Symbol)
+    }
+
+    @Fact
+    func InScopeGenericTypeParameter_InContextualLambdaTarget_InfersParameterType() {
+        const source = `package P
+
+interface I[T] {
+    func M(f (T) -> T) T;
+}
+
+class Box[T] {
+    let Value T
+    init(v T) { Value = v }
+    func M(f (T) -> T) T -> f(Value)
+}
+
+func Use[T](i I[T], b Box[T]) T {
+    let a T = i.M((x) -> x)
+    let c T = b.M((x) -> x)
+    return c
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "in_scope_tp.gs"))
+        Assert.Empty(ErrorsOf(Compilation(tree)))
+    }
+
+    @Fact
+    func InapplicableInstanceMethod_DoesNotCommitWrongLambdaTargetBeforeExtension() {
+        const source = `package P
+
+class C {
+    init() {}
+    func M(x int32, f (int32) -> int32) int32 -> f(x)
+}
+
+func (c C) M(x string, f (string) -> int32) int32 -> f(x)
+
+func Use() {
+    let c = C()
+    let a int32 = c.M(5, n -> n + 1)
+    let b int32 = c.M("hello", s -> s.Length)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "other_arg_filter.gs"))
+        let compilation = Compilation(tree)
+        Assert.Empty(ErrorsOf(compilation))
+
+        let model = compilation.GetSemanticModel(tree)
+        let calls = tree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Where((ce CallExpressionSyntax) -> ce.Identifier.ValueText == "M")
+            .ToArray()
+        Assert.Equal(2, calls.Length)
+        Assert.False(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(calls[0]).Symbol).IsExtension)
+        Assert.True(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(calls[1]).Symbol).IsExtension)
+    }
+
+    @Fact
+    func DeferredBlockArgument_RejectsIncompatibleCallableFieldAndBindsExtension() {
+        const source = `package P
+
+class C {
+    var M (int32) -> int32
+    init() {
+        M = (x int32) -> x + 1
+    }
+}
+
+func (c C) M(f (int32) -> int32) int32 -> f(41)
+
+func Use() {
+    let c = C()
+    let r int32 = c.M({ (x) -> x })
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "deferred_block.gs"))
+        let compilation = Compilation(tree)
+        Assert.Empty(ErrorsOf(compilation))
+
+        let model = compilation.GetSemanticModel(tree)
+        let call = tree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Single((ce CallExpressionSyntax) -> ce.Identifier.ValueText == "M")
+        Assert.True(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(call).Symbol).IsExtension)
+    }
+
     shared {
         private func ErrorsOf(compilation Compilation)[]Diagnostic -> compilation
             .GetDiagnostics()

@@ -383,15 +383,126 @@ internal partial class ExpressionBinder {
         receiver BoundExpression?,
         methodName string,
         ce CallExpressionSyntax,
+        argumentNames ImmutableArray[string],
+        explicitTypeArgSymbols ImmutableArray[TypeSymbol],
         deferredIndices List[int32],
         boundArgs[]BoundExpression
     ) {
         if deferredIndices.Count == 0 || receiver?.Type == nil {
             return
         }
-        let candidates = MemberLookup.CollectSourceInstanceMethods(receiver.Type, methodName)
+        var instanceCandidates = MemberLookup.CollectSourceInstanceMethods(receiver.Type, methodName)
+        if receiver.Type is InterfaceSymbol ifaceRecv && IsInsideSameInterface(ifaceRecv.Definition ?? ifaceRecv) {
+            let privateOverloads = ifaceRecv.GetPrivateMethods(methodName)
+            if !privateOverloads.IsDefaultOrEmpty {
+                instanceCandidates = instanceCandidates.AddRange(privateOverloads)
+            }
+        } else if receiver.Type is StructSymbol structRecv {
+            let dimOverloads = CollectDefaultInterfaceMethods(structRecv, methodName)
+            if !dimOverloads.IsDefaultOrEmpty {
+                instanceCandidates = if instanceCandidates.IsDefaultOrEmpty {
+                    dimOverloads
+                } else {
+                    instanceCandidates.AddRange(dimOverloads)
+                }
+            }
+        }
         let extensionCandidates = $scope.TryLookupExtensionFunctions(receiver.Type, methodName)
-        if candidates.IsDefaultOrEmpty && extensionCandidates.IsDefaultOrEmpty {
+        let hasExtensions = !extensionCandidates.IsDefaultOrEmpty
+        for idx in deferredIndices.ToArray() {
+            if !(boundArgs[idx] is BoundErrorExpression{Syntax: LambdaExpressionSyntax lambdaSyntax}) {
+                continue
+            }
+            let lambdaArity = lambdaSyntax.Parameters.Count
+            let boundArgsImmutable = ImmutableArray.Create(boundArgs)
+            if !instanceCandidates.IsDefaultOrEmpty {
+                if overloads.TryResolveDeferredLambdaTargetFromUserCandidates(
+                    instanceCandidates,
+                    boundArgsImmutable,
+                    ce,
+                    argumentNames,
+                    receiver.Type,
+                    explicitTypeArgSymbols,
+                    idx,
+                    lambdaArity,
+                    receiverPrepended: false,
+                    filterInaccessible: hasExtensions,
+                    out var instanceTarget,
+                    out var instanceExprTree,
+                    out var hasApplicableInstance
+                ) {
+                    boundArgs[idx] = lambdas.BindLambdaExpression(
+                        lambdaSyntax,
+                        instanceTarget!!,
+                        isExpressionTreeTarget: instanceExprTree
+                    )
+                    deferredIndices.Remove(idx)
+                    continue
+                }
+                if hasApplicableInstance {
+                    continue
+                }
+            }
+            if ce.TypeArgumentList == nil && (receiver.Type is StructSymbol || receiver.Type is InterfaceSymbol) {
+                if TryResolveDeferredLambdaTargetFromCallableMember(
+                    receiver,
+                    receiver.Type,
+                    methodName,
+                    ce,
+                    boundArgsImmutable,
+                    argumentNames,
+                    idx,
+                    lambdaArity,
+                    filterInaccessible: hasExtensions,
+                    out var memberTarget,
+                    out var memberExprTree,
+                    out var hasApplicableCallableMember
+                ) {
+                    boundArgs[idx] = lambdas.BindLambdaExpression(
+                        lambdaSyntax,
+                        memberTarget!!,
+                        isExpressionTreeTarget: memberExprTree
+                    )
+                    deferredIndices.Remove(idx)
+                    continue
+                }
+                if hasApplicableCallableMember {
+                    continue
+                }
+            }
+            if hasExtensions {
+                PrependExtensionReceiverArguments(
+                    receiver,
+                    boundArgsImmutable,
+                    argumentNames,
+                    out var extArgs,
+                    out var extNames
+                )
+                if overloads.TryResolveDeferredLambdaTargetFromUserCandidates(
+                    extensionCandidates,
+                    extArgs,
+                    ce,
+                    extNames,
+                    receiver.Type,
+                    explicitTypeArgSymbols,
+                    idx,
+                    lambdaArity,
+                    receiverPrepended: true,
+                    filterInaccessible: false,
+                    out var extTarget,
+                    out var extExprTree,
+                    out _
+                ) {
+                    boundArgs[idx] = lambdas.BindLambdaExpression(
+                        lambdaSyntax,
+                        extTarget!!,
+                        isExpressionTreeTarget: extExprTree
+                    )
+                    deferredIndices.Remove(idx)
+                }
+            }
+        }
+        if deferredIndices.Count > 0 && instanceCandidates.IsDefaultOrEmpty && !hasExtensions {
             let receiverStruct = receiver.Type as StructSymbol
             if (receiverStruct != nil || receiver.Type is InterfaceSymbol) &&
                 (
@@ -407,79 +518,6 @@ internal partial class ExpressionBinder {
                 )
             ) {
                 deferredIndices.Clear()
-            }
-            return
-        }
-        let ProbeDelegateTarget = func (
-            probeCandidates ImmutableArray[FunctionSymbol],
-            idx int32,
-            lambdaArity int32,
-            isExtensionSet bool,
-            out foundTarget FunctionTypeSymbol?,
-            out foundExprTree bool,
-            out disagreed bool
-        ) {
-            foundTarget = nil
-            foundExprTree = false
-            disagreed = false
-            for candidate in probeCandidates {
-                let offset = if isExtensionSet || candidate.ExplicitReceiverParameter != nil {
-                    1
-                } else {
-                    0
-                }
-                let paramPos = idx + offset
-                if paramPos < 0 || paramPos >= candidate.Parameters.Length {
-                    continue
-                }
-                let paramType = candidate.Parameters[paramPos].Type
-                if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var fn) || fn == nil {
-                    continue
-                }
-                if fn.Arity != lambdaArity || TypeSymbol.ContainsTypeParameter(fn) {
-                    continue
-                }
-                foundExprTree |= MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _)
-                if foundTarget == nil {
-                    foundTarget = fn
-                } else if !object.ReferenceEquals(foundTarget, fn) && !foundTarget.Equals(fn) {
-                    disagreed = true
-                    break
-                }
-            }
-        }
-        for idx in deferredIndices.ToArray() {
-            if !(boundArgs[idx] is BoundErrorExpression{Syntax: LambdaExpressionSyntax lambdaSyntax}) {
-                continue
-            }
-            let lambdaArity = lambdaSyntax.Parameters.Count
-            ProbeDelegateTarget(
-                candidates,
-                idx,
-                lambdaArity,
-                isExtensionSet: false,
-                out var target,
-                out var isExpressionTreeTarget,
-                out var disagree
-            )
-            if target == nil && !disagree && !extensionCandidates.IsDefaultOrEmpty {
-                ProbeDelegateTarget(
-                    extensionCandidates,
-                    idx,
-                    lambdaArity,
-                    isExtensionSet: true,
-                    out target,
-                    out isExpressionTreeTarget,
-                    out disagree
-                )
-            }
-            if target != nil && !disagree {
-                boundArgs[idx] = lambdas.BindLambdaExpression(
-                    lambdaSyntax,
-                    target,
-                    isExpressionTreeTarget: isExpressionTreeTarget
-                )
-                deferredIndices.Remove(idx)
             }
         }
     }
@@ -1930,6 +1968,8 @@ internal partial class ExpressionBinder {
                         receiver,
                         methodName,
                         ce,
+                        argumentNames,
+                        typeArgSymbols,
                         deferredArrowLambdaIndices,
                         mutableArgs
                     )
