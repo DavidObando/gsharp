@@ -936,8 +936,9 @@ internal partial class OverloadResolver {
             sourceCtorCandidate is StructSymbol sourceCtorStruct &&
             (ctorPreferredArity < 0 || sourceTypeCandidateArity == ctorPreferredArity) &&
             IsConstructibleSourceType(sourceCtorStruct, syntax.Arguments.Count)
+        let isClrBackedTypeAlias = sourceCtorCandidate is ImportedTypeSymbol
         let sourceTypeTakesPrecedenceOverClr = hasSourceConstructibleType ||
-            (sourceTypeNotOverriddenByImport && sourceTypeCandidateArity == requestedTypeArity)
+            (sourceTypeNotOverriddenByImport && !isClrBackedTypeAlias && sourceTypeCandidateArity == requestedTypeArity)
         // ADR-0187 / issue #4350: construction syntax that names a constructible
         // source type is never shadowed by receiver-clause EXTENSION functions
         // of the same name. C# never considers an extension method for `new

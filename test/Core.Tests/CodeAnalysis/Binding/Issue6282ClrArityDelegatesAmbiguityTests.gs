@@ -182,6 +182,149 @@ func F() {
         Assert.Equal("'Hidden' is not generic and cannot be used with type arguments.", errors[21].Message)
     }
 
+    @Fact
+    func NestedClrGenericImportedByAliasOrEnclosingType_ReportsExpectedArityAndRespectsVisibility() {
+        let librarySource = `namespace Issue6282NestedImportLib
+{
+    public class Host
+    {
+        public class Big
+        {
+            public Big() { }
+        }
+
+        public class Big<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17>
+        {
+            public Big() { }
+        }
+
+        public class Secret
+        {
+            public Secret() { }
+        }
+
+        internal class Secret<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17>
+        {
+            public Secret() { }
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let args16 = string.Join(", ", Enumerable.Repeat("int32", 16))
+        let args17 = string.Join(", ", Enumerable.Repeat("int32", 17))
+
+        let validAliasSource = `package App
+import A = Issue6282NestedImportLib.Host.Big
+
+func F() {
+    let a0 = A()
+    let a17 = A[` + args17 + `]()
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(validAliasSource, resolver))
+
+        let wrongAliasSource = `package App
+import A = Issue6282NestedImportLib.Host.Big
+import S = Issue6282NestedImportLib.Host.Secret
+
+func F() {
+    let a2 = A[int32, int32]()
+    let a16 = A[` + args16 + `]()
+    let s2 = S[int32, int32]()
+}
+`
+        let aliasErrors = ErrorsOfWithResolver(wrongAliasSource, resolver)
+        Assert.Equal(3, aliasErrors.Length)
+        Assert.Equal("GS0148", aliasErrors[0].Id)
+        Assert.Contains("requires 17 type arguments", aliasErrors[0].Message, StringComparison.Ordinal)
+        Assert.Equal("GS0148", aliasErrors[1].Id)
+        Assert.Contains("requires 17 type arguments", aliasErrors[1].Message, StringComparison.Ordinal)
+        Assert.Equal("GS0643", aliasErrors[2].Id)
+
+        let validHostImportSource = `package App
+import Issue6282NestedImportLib.Host
+
+func F() {
+    let b0 = Big()
+    let b17 = Big[` + args17 + `]()
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(validHostImportSource, resolver))
+
+        let wrongHostImportSource = `package App
+import Issue6282NestedImportLib.Host
+
+func F() {
+    let b2 = Big[int32, int32]()
+    let b16 = Big[` + args16 + `]()
+    let s2 = Secret[int32, int32]()
+}
+`
+        let hostErrors = ErrorsOfWithResolver(wrongHostImportSource, resolver)
+        Assert.Equal(3, hostErrors.Length)
+        Assert.Equal("GS0148", hostErrors[0].Id)
+        Assert.Contains("requires 17 type arguments", hostErrors[0].Message, StringComparison.Ordinal)
+        Assert.Equal("GS0148", hostErrors[1].Id)
+        Assert.Contains("requires 17 type arguments", hostErrors[1].Message, StringComparison.Ordinal)
+        Assert.Equal("GS0643", hostErrors[2].Id)
+    }
+
+    @Fact
+    func ClrBackedTypeAliases_KeepClrConstructorAndDelegateRoutes() {
+        let validSource = `package App
+import System
+import System.Collections
+import System.Collections.Generic
+import System.Text
+
+type Builder = StringBuilder
+type IntList = List[int32]
+type MyAct = Action[int32]
+type MyCmp = Comparer[int32]
+
+func Nop(x int32) {}
+
+func F(obj object) {
+    let b0 = Builder()
+    let b1 = Builder(16)
+    let l0 = IntList()
+    let l1 = IntList(4)
+    let a = MyAct(Nop)
+    let c = MyCmp(obj)
+    a(1)
+    let _ = b0.Length + b1.Capacity + l0.Count + l1.Capacity + c.Compare(1, 2)
+}
+`
+        Assert.Empty(ErrorsOf(validSource))
+
+        let rejectedAliasTypeArgs = Assert.Single(ErrorsOf(`package App
+import System.Text
+
+type Builder = StringBuilder
+
+func F() {
+    let b = Builder[int32]()
+}
+`))
+        Assert.Equal("GS0643", rejectedAliasTypeArgs.Id)
+
+        let rejectedNilComparer = Assert.Single(ErrorsOf(`package App
+import System.Collections
+import System.Collections.Generic
+
+type MyCmp = Comparer[int32]
+
+func F() {
+    let c = MyCmp(nil)
+}
+`))
+        Assert.Equal("GS0155", rejectedNilComparer.Id)
+        Assert.Contains("System.Collections.Generic.Comparer", rejectedNilComparer.Message, StringComparison.Ordinal)
+    }
+
     // ── Issue #6286: Comparer[int32](nil) selects generic Comparer<T> ──────
 
     @Theory

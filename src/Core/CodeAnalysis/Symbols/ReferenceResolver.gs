@@ -1134,7 +1134,7 @@ class ReferenceResolver : IDisposable {
         }
         var arities SortedSet[int32]? = nil
         for candidate in candidates {
-            if TryParseMetadataGenericArity(candidate, fullName, out var arity) &&
+            if TryParseTrailingMetadataGenericArity(candidate, out var arity) &&
                 TryResolveType(candidate, effectiveConsumer, out var resolved) &&
                 resolved.IsGenericTypeDefinition {
                 arities ??= SortedSet[int32]()
@@ -1189,18 +1189,18 @@ class ReferenceResolver : IDisposable {
         return arities.ToImmutableArray()
     }
 
-    private func TryParseMetadataGenericArity(metadataName string, baseName string, out arity int32) bool {
+    private func TryParseTrailingMetadataGenericArity(metadataName string, out arity int32) bool {
         arity = 0
-        if metadataName.Length <= baseName.Length + 1 || !metadataName.StartsWith(baseName, StringComparison.Ordinal) ||
-            metadataName[baseName.Length] != '`' {
+        var suffix = metadataName.Length
+        while suffix > 0 && char.IsAsciiDigit(metadataName[suffix - 1]) {
+            suffix--
+        }
+        if suffix <= 0 || suffix >= metadataName.Length || metadataName[suffix - 1] != '`' {
             return false
         }
         var parsed = 0
-        for var i = baseName.Length + 1; i < metadataName.Length; i++ {
+        for var i = suffix; i < metadataName.Length; i++ {
             let ch = metadataName[i]
-            if ch < '0' || ch > '9' {
-                return false
-            }
             if parsed > (int32.MaxValue - int32(ch - '0')) / 10 {
                 return false
             }
@@ -1208,6 +1208,16 @@ class ReferenceResolver : IDisposable {
         }
         arity = parsed
         return arity > 0
+    }
+
+    private func TryParseMetadataGenericArity(metadataName string, baseName string, out arity int32) bool {
+        arity = 0
+        if metadataName.Length <= baseName.Length + 1 || !metadataName.StartsWith(baseName, StringComparison.Ordinal) ||
+            metadataName[baseName.Length] != '`' ||
+            metadataName.LastIndexOf('`') != baseName.Length {
+            return false
+        }
+        return TryParseTrailingMetadataGenericArity(metadataName, out arity)
     }
 
     private func BuildArityInsensitiveTypeNames() Dictionary[string, ImmutableArray[string]] ->
@@ -2664,27 +2674,49 @@ class ReferenceResolver : IDisposable {
             }
         }
 
+        private func StripTrailingArity(name string) string {
+            var suffix = name.Length
+            while suffix > 0 && char.IsAsciiDigit(name[suffix - 1]) {
+                suffix--
+            }
+            return if suffix > 0 && suffix < name.Length && name[suffix - 1] == '`' {
+                name.Substring(0, suffix - 1)
+            } else {
+                name
+            }
+        }
+
         private func BuildArityInsensitiveTypeNamesForNames(names IEnumerable[string]) Dictionary[
             string,
             ImmutableArray[string]
         ] {
             using let measurement = CompilationMeasurements.BeginPhase("references.arity-name-index")
+            let rawNames = names.ToArray()
+            let scopes = BuildTypeNameScopes(rawNames)
             let groups = Dictionary[string, List[string]](StringComparer.Ordinal)
-            for name in names {
-                var suffix = name.Length
-                while suffix > 0 && char.IsAsciiDigit(name[suffix - 1]) {
-                    suffix--
-                }
-                let key = if suffix > 0 && suffix < name.Length && name[suffix - 1] == '`' {
-                    name.Substring(0, suffix - 1)
-                } else {
-                    name
-                }
+            let AddKey = func (key string, rawName string) {
                 if !groups.TryGetValue(key, out var group) {
                     group = List[string]()
                     groups.Add(key, group)
                 }
-                group.Add(name)
+                group.Add(rawName)
+            }
+            for name in rawNames {
+                let rawKey = StripTrailingArity(name)
+                AddKey(rawKey, name)
+                let canonical = CanonicalTypeName(name, scopes)
+                let canonicalKey = StripTrailingArity(canonical)
+                if !string.Equals(canonicalKey, rawKey, StringComparison.Ordinal) {
+                    AddKey(canonicalKey, name)
+                }
+                let dottedKey = canonicalKey.Replace('+', '.')
+                if !string.Equals(dottedKey, canonicalKey, StringComparison.Ordinal) && !string.Equals(
+                    dottedKey,
+                    rawKey,
+                    StringComparison.Ordinal
+                ) {
+                    AddKey(dottedKey, name)
+                }
             }
             return groups.ToDictionary(
                 (pair KeyValuePair[string, List[string]]) -> pair.Key,
