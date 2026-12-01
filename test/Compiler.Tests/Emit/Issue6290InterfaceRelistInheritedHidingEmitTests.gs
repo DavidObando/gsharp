@@ -818,6 +818,190 @@ Console.WriteLine("${b.Read(in x)},${b[in k]},${m.Read(in x)},${m[in k]},${di.Re
         Assert.Equal("15,104,15,104,25,204,35,304", output.Trim())
     }
 
+    @Fact
+    func CrossAssemblyRefAndRefReadOnlyReturns_UnwrapByRefAndVerify() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`namespace ExtRefReturn6290 {
+    public interface IRef {
+        ref int GetRef();
+        ref readonly int GetRefReadOnly();
+        ref int Value { get; }
+        ref readonly int ReadOnlyValue { get; }
+        ref int this[int idx] { get; }
+        ref readonly int this[string key] { get; }
+    }
+
+    public class ExtBase : IRef {
+        private int _m = 10;
+        private int _p = 11;
+        private int _i = 12;
+        public ref int GetRef() => ref _m;
+        public ref readonly int GetRefReadOnly() => ref _m;
+        public ref int Value => ref _p;
+        public ref readonly int ReadOnlyValue => ref _p;
+        public ref int this[int idx] => ref _i;
+        public ref readonly int this[string key] => ref _i;
+    }
+
+    public class ExtMid : ExtBase {
+        private int _mm = 20;
+        private int _mp = 21;
+        private int _mi = 22;
+        public new ref int GetRef() => ref _mm;
+        public new ref readonly int GetRefReadOnly() => ref _mm;
+        public new ref int Value => ref _mp;
+        public new ref readonly int ReadOnlyValue => ref _mp;
+        public new ref int this[int idx] => ref _mi;
+        public new ref readonly int this[string key] => ref _mi;
+    }
+
+    public static class RefProbe {
+        public static void Bump(IRef r) {
+            r.GetRef() += 5;
+            r.Value += 5;
+            r[0] += 5;
+        }
+    }
+}`, "ExtRefReturn6290")
+        let source = `package RefReturn6290
+import System
+import ExtRefReturn6290
+
+class Unrelisted : ExtMid {
+}
+
+class Derived : ExtMid, IRef {
+}
+
+let u IRef = Unrelisted()
+let d IRef = Derived()
+RefProbe.Bump(d)
+Console.WriteLine("${u.GetRef()},${u.GetRefReadOnly()},${u.Value},${u.ReadOnlyValue},${u[0]},${u["k"]}|${d.GetRef()},${d.GetRefReadOnly()},${d.Value},${d.ReadOnlyValue},${d[0]},${d["k"]}")`
+        let output = CompileVerifyAndRun(source, "RefReturn6290", additionalReferences: []string{extDll})
+        Assert.Equal("10,10,11,11,12,12|25,25,26,26,27,27", output.Trim())
+    }
+
+    @Fact
+    func SourceSelfReferentialGenericConstraint_RenamedTypeParamRebindsWithoutGs0580() {
+        let source = `package SelfRefBound6290
+import System
+
+interface IBound[Self] {
+    func Tag() int32;
+}
+
+class Item : IBound[Item] {
+    let tag int32
+    init(tag int32) { this.tag = tag }
+    func Tag() int32 -> tag
+}
+
+interface I {
+    func Pick[T IBound[T]](a T, b T) T;
+}
+
+open class Base : I {
+    func Pick[T IBound[T]](a T, b T) T -> a
+}
+
+open class Mid : Base {
+    func Pick[U IBound[U]](a U, b U) U -> b
+}
+
+class Derived : Mid, I {
+}
+
+let first = Item(1)
+let second = Item(2)
+let m I = Mid()
+let d I = Derived()
+Console.WriteLine("${m.Pick[Item](first, second).Tag()},${d.Pick[Item](first, second).Tag()}")`
+        let output = CompileVerifyAndRun(source, "SelfRefBound6290")
+        Assert.Equal("1,2", output.Trim())
+    }
+
+    @Fact
+    func SourceGenericInterfaceProjectedMethodConstraint_RebindsWithoutGs0580() {
+        let source = `package ProjectedIfaceBound6290
+import System
+
+open class Animal {
+    let id int32
+    init(id int32) { this.id = id }
+    prop Id int32 -> id
+}
+
+interface I[T] {
+    func Pick[U T](a U, b U) U;
+}
+
+open class Base : I[Animal] {
+    func Pick[U Animal](a U, b U) U -> a
+}
+
+open class Mid : Base {
+    func Pick[U Animal](a U, b U) U -> b
+}
+
+class Derived : Mid, I[Animal] {
+}
+
+let first = Animal(1)
+let second = Animal(2)
+let m I[Animal] = Mid()
+let d I[Animal] = Derived()
+Console.WriteLine("${m.Pick[Animal](first, second).Id},${d.Pick[Animal](first, second).Id}")`
+        let output = CompileVerifyAndRun(source, "ProjectedIfaceBound6290")
+        Assert.Equal("1,2", output.Trim())
+    }
+
+    @Fact
+    func SourceClassAncestryAndImplementedInterfaceConstraints_ImplyWeakerTargetBounds() {
+        let source = `package ClassAncestryBound6290
+import System
+
+interface IFoo {
+    prop Code int32 { get; }
+}
+
+open class Animal {
+    let id int32
+    init(id int32) { this.id = id }
+    prop Id int32 -> id
+}
+
+class Dog : Animal, IFoo {
+    init(id int32) : base(id) { }
+    prop Code int32 -> Id * 10
+}
+
+interface I {
+    func PickClass[T Dog](a T, b T) T;
+    func PickIface[T Dog](a T, b T) T;
+}
+
+open class Base : I {
+    func PickClass[T Dog](a T, b T) T -> a
+    func PickIface[T Dog](a T, b T) T -> a
+}
+
+open class Mid : Base {
+    func PickClass[T Animal](a T, b T) T -> b
+    func PickIface[T IFoo](a T, b T) T -> b
+}
+
+class Derived : Mid, I {
+}
+
+let first = Dog(1)
+let second = Dog(2)
+let m I = Mid()
+let d I = Derived()
+Console.WriteLine("${m.PickClass[Dog](first, second).Id},${m.PickIface[Dog](first, second).Code}|${d.PickClass[Dog](first, second).Id},${d.PickIface[Dog](first, second).Code}")`
+        let output = CompileVerifyAndRun(source, "ClassAncestryBound6290")
+        Assert.Equal("1,10|2,20", output.Trim())
+    }
+
     shared {
         private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName

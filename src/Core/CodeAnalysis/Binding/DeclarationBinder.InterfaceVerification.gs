@@ -2085,6 +2085,7 @@ internal partial class DeclarationBinder {
                 if TryFindUnsatisfiedUserGenericConstraint(
                     impl,
                     declaringType,
+                    iface,
                     slot,
                     out var slotParamName,
                     out var candParamName,
@@ -3458,6 +3459,7 @@ internal partial class DeclarationBinder {
                             TryFindUnsatisfiedUserGenericConstraint(
                             candidate,
                             current,
+                            iface,
                             interfaceMethod,
                             out _,
                             out _,
@@ -3682,11 +3684,65 @@ internal partial class DeclarationBinder {
             return ClrTypeUtilities.AreSame(first, second)
         }
 
+        private func ConstraintTypeListsEquivalent(
+            first ImmutableArray[TypeSymbol],
+            second ImmutableArray[TypeSymbol]
+        ) bool {
+            let firstCount = if first.IsDefault {
+                0
+            } else {
+                first.Length
+            }
+            let secondCount = if second.IsDefault {
+                0
+            } else {
+                second.Length
+            }
+            if firstCount != secondCount {
+                return false
+            }
+            for var i = 0; i < firstCount; i++ {
+                if !ConstraintTypesEquivalent(first[i], second[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+
         private func ConstraintTypesEquivalent(first TypeSymbol, second TypeSymbol) bool {
             let a = UnwrapNullableConstraintType(first)
             let b = UnwrapNullableConstraintType(second)
             if TryGetMethodGenericPosition(a, out var posA) && TryGetMethodGenericPosition(b, out var posB) {
                 return posA == posB
+            }
+            if a is InterfaceSymbol ia && b is InterfaceSymbol ib {
+                return object.ReferenceEquals(ia.Definition ?? ia, ib.Definition ?? ib) &&
+                    ConstraintTypeListsEquivalent(ia.TypeArguments, ib.TypeArguments) &&
+                    ConstraintTypeListsEquivalent(ia.EnclosingTypeArguments, ib.EnclosingTypeArguments)
+            }
+            if a is StructSymbol sa && b is StructSymbol sb {
+                return object.ReferenceEquals(sa.Definition ?? sa, sb.Definition ?? sb) &&
+                    ConstraintTypeListsEquivalent(sa.TypeArguments, sb.TypeArguments) &&
+                    ConstraintTypeListsEquivalent(sa.EnclosingTypeArguments, sb.EnclosingTypeArguments)
+            }
+            if a is DelegateTypeSymbol da && b is DelegateTypeSymbol db {
+                return object.ReferenceEquals(da.Definition ?? da, db.Definition ?? db) &&
+                    ConstraintTypeListsEquivalent(da.TypeArguments, db.TypeArguments)
+            }
+            if a is ArrayTypeSymbol aa && b is ArrayTypeSymbol ab {
+                return ConstraintTypesEquivalent(aa.ElementType, ab.ElementType)
+            }
+            if a is SliceTypeSymbol sla && b is SliceTypeSymbol slb {
+                return ConstraintTypesEquivalent(sla.ElementType, slb.ElementType)
+            }
+            if a is PointerTypeSymbol pa && b is PointerTypeSymbol pb {
+                return ConstraintTypesEquivalent(pa.PointeeType, pb.PointeeType)
+            }
+            if a is ByRefTypeSymbol bra && b is ByRefTypeSymbol brb {
+                return ConstraintTypesEquivalent(bra.PointeeType, brb.PointeeType)
+            }
+            if a is TupleTypeSymbol ta && b is TupleTypeSymbol tb {
+                return ConstraintTypeListsEquivalent(ta.ElementTypes, tb.ElementTypes)
             }
             if a is ImportedTypeSymbol ia &&
                 b is ImportedTypeSymbol ib &&
@@ -3714,10 +3770,15 @@ internal partial class DeclarationBinder {
 
         private func SlotBoundsImplyReferenceType(slotBounds ImmutableArray[TypeSymbol]) bool {
             for bound in slotBounds {
-                if bound is StructSymbol s && s.IsClass {
+                let unwrapped = UnwrapNullableConstraintType(bound)
+                if unwrapped is StructSymbol s && s.IsClass {
                     return true
                 }
-                if bound.ClrType is {IsClass: true} clrClass &&
+                if unwrapped is TypeParameterSymbol tp &&
+                    (tp.HasReferenceTypeConstraint || tp.DependentBoundProvesReferenceType) {
+                    return true
+                }
+                if unwrapped.ClrType is {IsClass: true} clrClass &&
                     clrClass.FullName != "System.Object" &&
                     clrClass.FullName != "System.ValueType" &&
                     clrClass.FullName != "System.Enum" {
@@ -3734,13 +3795,85 @@ internal partial class DeclarationBinder {
                 if ConstraintTypesEquivalent(candidate, required) {
                     return true
                 }
+                if candidate is TypeParameterSymbol candTp &&
+                    candTp.ConstraintReferenceType is {} innerBound &&
+                    !object.ReferenceEquals(innerBound, candidate) &&
+                    SlotBoundsSatisfyBound(ImmutableArray.Create(innerBound), required) {
+                    return true
+                }
+                if candidate is StructSymbol candStruct {
+                    for ancestor in candStruct.GetHierarchy() {
+                        if ConstraintTypesEquivalent(ancestor, required) {
+                            return true
+                        }
+                        if required is InterfaceSymbol reqIface {
+                            for implIface in ancestor.Interfaces {
+                                for baseIface in implIface.SelfAndAllBaseInterfaces() {
+                                    if ConstraintTypesEquivalent(baseIface, reqIface) {
+                                        return true
+                                    }
+                                }
+                            }
+                        } else if required.ClrType is {IsInterface: true} {
+                            for (symbolicIface, concreteIface) in EnumerateClrInterfaceClosure(ancestor) {
+                                let implSym = symbolicIface ??
+                                    (
+                                    if concreteIface == nil {
+                                        default(TypeSymbol?)
+                                    } else {
+                                        TypeSymbol.FromClrTypeWithoutNullability(
+                                            concreteIface,
+                                            NullabilityFreeReason.TypeStructure
+                                        )
+                                    }
+                                )
+                                if implSym != nil &&
+                                    (
+                                    ConstraintTypesEquivalent(implSym, required) ||
+                                        ClrTypeImplementsInterface(implSym, required)
+                                ) {
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                    if TypeMemberModel.GetNearestImportedBase(candStruct) is {} importedBase {
+                        if required.ClrType is {IsInterface: true} &&
+                            ClrTypeImplementsInterface(importedBase, required) {
+                            return true
+                        }
+                        if importedBase.ClrType is {} importedClr && required.ClrType is {IsClass: true} {
+                            var walk Type? = importedClr
+                            while walk != nil {
+                                if ConstraintTypesEquivalent(
+                                    MemberLookup.GetClrAncestorTypeSymbol(importedBase, walk),
+                                    required
+                                ) {
+                                    return true
+                                }
+                                walk = walk.BaseType
+                            }
+                        }
+                    }
+                }
                 if required.ClrType is {IsInterface: true} && ClrTypeImplementsInterface(candidate, required) {
                     return true
                 }
-                if required is InterfaceSymbol reqIface && candidate is InterfaceSymbol candIface {
-                    for baseIface in candIface.SelfAndAllBaseInterfaces() {
-                        if ConformanceSignaturesEquivalent(baseIface, reqIface) {
-                            return true
+                if candidate is InterfaceSymbol candIface {
+                    if required is InterfaceSymbol reqIface {
+                        for baseIface in candIface.SelfAndAllBaseInterfaces() {
+                            if ConstraintTypesEquivalent(baseIface, reqIface) {
+                                return true
+                            }
+                        }
+                    } else if required.ClrType is {IsInterface: true} {
+                        for baseIface in candIface.SelfAndAllBaseInterfaces() {
+                            for clrBase in baseIface.BaseClrInterfaces {
+                                if ConstraintTypesEquivalent(clrBase, required) ||
+                                    ClrTypeImplementsInterface(clrBase, required) {
+                                    return true
+                                }
+                            }
                         }
                     }
                 }
@@ -3909,6 +4042,7 @@ internal partial class DeclarationBinder {
         internal func TryFindUnsatisfiedUserGenericConstraint(
             candidate FunctionSymbol,
             declaringType StructSymbol,
+            iface InterfaceSymbol,
             slot FunctionSymbol,
             out slotParamName string,
             out candidateParamName string,
@@ -3923,11 +4057,17 @@ internal partial class DeclarationBinder {
             if candidate.TypeParameters.Length != slot.TypeParameters.Length {
                 return false
             }
+            let ifaceTypeParamMap = BuildInterfaceTypeParameterMap(iface)
             for var i = 0; i < slot.TypeParameters.Length; i++ {
                 let candTp = candidate.TypeParameters[i]
                 let slotTp = slot.TypeParameters[i]
-                let slotBounds = if slotTp.ConstraintReferenceType is {} slotBound {
-                    ImmutableArray.Create(slotBound)
+                let slotBounds = if slotTp.ConstraintReferenceType is {} rawSlotBound {
+                    let projectedSlotBound = if ifaceTypeParamMap != nil {
+                        StructSymbol.SubstituteTypeParameters(rawSlotBound, ifaceTypeParamMap) ?? rawSlotBound
+                    } else {
+                        rawSlotBound
+                    }
+                    ImmutableArray.Create(projectedSlotBound)
                 } else {
                     ImmutableArray[TypeSymbol].Empty
                 }

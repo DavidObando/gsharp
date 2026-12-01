@@ -2878,17 +2878,48 @@ internal class InterfaceImplEmitter {
             )
         }
         if !defMethod.TypeParameters.IsDefaultOrEmpty {
-            let gpRowStart = this.emitCtx.PendingGenericParameters.Count
-            TypeDefEmitter.EmitGenericParamRows(this.emitCtx, emittedHandle, defMethod.TypeParameters)
-            let pendingRows = this.emitCtx.PendingGenericParameters
-            for var gi = gpRowStart; gi < pendingRows.Count; gi++ {
-                let gpRow = pendingRows[gi]
-                if gpRow.InterfaceConstraintType is {} constraintType {
-                    let substitutedConstraint TypeSymbol = declaringType.SubstituteMemberType(constraintType) ??
-                        constraintType
-                    pendingRows[gi] = gpRow with{
-                        InterfaceConstraintType = substitutedConstraint,
-                        PreResolvedConstraintHandle = this.outer.memberRefs.GetElementTypeToken(substitutedConstraint)
+            if bridge.ClrSlot is {IsGenericMethodDefinition: true} clrSlot && bridge.ClrSlotOwner is {} clrSlotOwner {
+                this.EmitClrGenericParamRows(emittedHandle, clrSlotOwner, clrSlot.GetGenericArguments())
+            } else {
+                let useSlotParams = bridge.UserInterface != nil &&
+                    bridge.UserMethodSlot != nil &&
+                    !bridge.UserMethodSlot.TypeParameters.IsDefaultOrEmpty &&
+                    bridge.UserMethodSlot.TypeParameters.Length == defMethod.TypeParameters.Length
+                let sourceTypeParams = if useSlotParams {
+                    bridge.UserMethodSlot!!.TypeParameters
+                } else {
+                    defMethod.TypeParameters
+                }
+                let ifaceTypeParamMap = if useSlotParams {
+                    DeclarationBinder.BuildInterfaceTypeParameterMap(bridge.UserInterface!!)
+                } else {
+                    default(Dictionary[TypeParameterSymbol, TypeSymbol]?)
+                }
+                let gpRowStart = this.emitCtx.PendingGenericParameters.Count
+                TypeDefEmitter.EmitGenericParamRows(this.emitCtx, emittedHandle, sourceTypeParams)
+                let pendingRows = this.emitCtx.PendingGenericParameters
+                for var gi = gpRowStart; gi < pendingRows.Count; gi++ {
+                    let gpRow = pendingRows[gi]
+                    if gpRow.InterfaceConstraintType is {} constraintType {
+                        let substitutedConstraint TypeSymbol = if useSlotParams {
+                            (
+                                if ifaceTypeParamMap != nil {
+                                    StructSymbol.SubstituteTypeParameters(constraintType, ifaceTypeParamMap) ??
+                                        constraintType
+                                } else {
+                                    constraintType
+                                }
+                            )
+                        } else {
+                            declaringType.SubstituteMemberType(constraintType) ?? constraintType
+                        }
+                        pendingRows[gi] = gpRow with{
+                            InterfaceConstraintType = substitutedConstraint,
+                            PreResolvedConstraintHandle = this
+                                .outer
+                                .memberRefs
+                                .GetElementTypeToken(substitutedConstraint)
+                        }
                     }
                 }
             }
@@ -3027,7 +3058,10 @@ internal class InterfaceImplEmitter {
             methodTypeArgs = argBuilder.MoveToImmutable()
         }
         let returnRefKind = RefCapabilities.GetReturnRefKind(importedTarget)
-        let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(importedOwner, importedTarget, methodTypeArgs)
+        var returnType = MemberLookup.GetClrMethodReturnTypeSymbol(importedOwner, importedTarget, methodTypeArgs)
+        if returnType is ByRefTypeSymbol returnByRef {
+            returnType = returnByRef.PointeeType
+        }
         let isInitOnly = ImportedTypeSymbol.IsInitOnlySetter(importedTarget)
         let paramBuilder = ImmutableArray.CreateBuilder[ParameterSymbol](rawParams.Length)
         for var i = 0; i < rawParams.Length; i++ {
@@ -3145,6 +3179,18 @@ internal class InterfaceImplEmitter {
                 "Interface re-implementation bridge MethodDef row was not emitted in planned order."
             )
         }
+        this.EmitClrGenericParamRows(emittedHandle, slotContractOwner, slotGenericArgs)
+        this
+            .outer
+            .customAttrEncoder
+            .EmitMethodNullability(emittedHandle, bridgeRows.Nullability, bridgeRows.ReturnRow, bridgeRows.Rows)
+    }
+
+    private func EmitClrGenericParamRows(
+        owner MethodDefinitionHandle,
+        slotContractOwner TypeSymbol,
+        slotGenericArgs[]Type
+    ) {
         for var i = 0; i < slotGenericArgs.Length; i++ {
             let ga = slotGenericArgs[i]
             let constraintMask = GenericParameterAttributes.SpecialConstraintMask | GenericParameterAttributes.VarianceMask
@@ -3177,7 +3223,7 @@ internal class InterfaceImplEmitter {
                 .PendingGenericParameters
                 .Add(
                 PendingGenericParameter(
-                    Owner: emittedHandle,
+                    Owner: owner,
                     Attributes: ga.GenericParameterAttributes & constraintMask,
                     Name: ga.Name,
                     Index: uint16(i),
@@ -3192,10 +3238,6 @@ internal class InterfaceImplEmitter {
                 )
             )
         }
-        this
-            .outer
-            .customAttrEncoder
-            .EmitMethodNullability(emittedHandle, bridgeRows.Nullability, bridgeRows.ReturnRow, bridgeRows.Rows)
     }
 
     shared {
