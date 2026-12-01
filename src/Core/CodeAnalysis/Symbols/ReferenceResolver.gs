@@ -645,6 +645,67 @@ class ReferenceResolver : IDisposable {
         return nestedType != nil
     }
 
+    /// Resolves a nested CLR type on [`containingType`](paramref) or an accessible base type,
+    /// filtering by metadata name (which includes arity) before hiding and enforcing
+    /// use-site visibility (#6289).
+    /// @param containingType The enclosing CLR type.
+    /// @param nestedName The metadata simple name (including `` `N `` for generic arity).
+    /// @param nestedType The resolved nested type on success.
+    /// @param declaringContainer The declaring type in the inheritance chain.
+    /// @param canAccessProtected Predicate answering whether the lexical use site has family access.
+    /// @returns Whether an accessible matching nested type exists.
+    internal func TryResolveNestedType(
+        containingType Type?,
+        nestedName string,
+        @NotNullWhen(true) out nestedType Type?,
+        @NotNullWhen(true) out declaringContainer Type?,
+        canAccessProtected((Type) -> bool)? = nil,
+        consumerAssemblyName string? = nil,
+        hasExplicitConsumerAssemblyName bool = false
+    ) bool {
+        nestedType = nil
+        declaringContainer = nil
+        if containingType == nil || string.IsNullOrEmpty(nestedName) {
+            return false
+        }
+        let effectiveConsumer = if hasExplicitConsumerAssemblyName {
+            consumerAssemblyName
+        } else {
+            consumerAssemblyName ?? CurrentAssemblyName
+        }
+        try {
+            var current Type? = containingType
+            while current != nil {
+                let lookupType = if current.IsConstructedGenericType {
+                    current.GetGenericTypeDefinition()
+                } else {
+                    current
+                }
+                let candidate = lookupType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
+                if candidate != nil {
+                    let hasFamilyAccess = canAccessProtected != nil && canAccessProtected(current)
+                    if ClrMemberVisibility.IsNestedTypeVisible(
+                        candidate,
+                        CanAccessInternalMembers(candidate.Assembly, effectiveConsumer),
+                        hasFamilyAccess
+                    ) {
+                        nestedType = candidate
+                        declaringContainer = current
+                        return true
+                    }
+                    // An inaccessible declaration still hides ancestors of the same name and arity.
+                    return false
+                }
+                current = current.BaseType
+            }
+        } catch (FileNotFoundException) {
+            return false
+        } catch (BadImageFormatException) {
+            return false
+        }
+        return false
+    }
+
     /// Issue #4924: finds the type whose members binding may see for
     /// [`type`](paramref), that is, its declaration on this compilation's target
     /// surface.
