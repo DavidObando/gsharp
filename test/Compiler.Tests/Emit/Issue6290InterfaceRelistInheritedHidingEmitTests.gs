@@ -1189,6 +1189,332 @@ Console.WriteLine("${extMid.PickCov[List[string]](listA, listB)[0]},${extDer.Pic
         Assert.Equal("a,b,1,2|a,b,1,2", output.Trim())
     }
 
+    @Fact
+    func DependentTypeParamReferenceConstraint_RejectsClassBoundAcceptsConcreteClass() {
+        // [A class, B A] admits A = object, B = int32, so forwarding to [A class, B class] must fail GS0580.
+        let tempDir = Directory.CreateTempSubdirectory("gs_6290_depclass_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "DepClassReject.gs")
+            let dllPath = Path.Combine(tempDir, "DepClassReject.dll")
+            File.WriteAllText(srcPath, `package DepClassReject6290
+
+interface I {
+    func Pick[A class, B A](a A, b B) B;
+}
+
+open class Base : I {
+    func Pick[A class, B A](a A, b B) B -> b
+}
+
+open class Mid : Base {
+    func Pick[A class, B class](a A, b B) B -> b
+}
+
+class Derived : Mid, I {
+}`)
+            let (exitCode, diagOutput) = RunCompilerRaw(
+                []string{"/out:" + dllPath, "/target:library", "/targetframework:net10.0", srcPath}
+            )
+            Assert.NotEqual(0, exitCode)
+            Assert.Contains("GS0580", diagOutput, StringComparison.Ordinal)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+
+        // [T Animal, U T] proves U is a non-universal reference class, so forwarding to [T Animal, U class] succeeds.
+        let okSource = `package DepClassAccept6290
+import System
+
+open class Animal {
+    let id int32
+    init(id int32) { this.id = id }
+    prop Id int32 -> id
+}
+
+class Dog : Animal {
+    init(id int32) : base(id) { }
+}
+
+interface I {
+    func Pick[T Animal, U T](a U, b U) U;
+}
+
+open class Base : I {
+    func Pick[T Animal, U T](a U, b U) U -> a
+}
+
+open class Mid : Base {
+    func Pick[T Animal, U class](a U, b U) U -> b
+}
+
+class Derived : Mid, I {
+}
+
+let d1 = Dog(1)
+let d2 = Dog(2)
+let m I = Mid()
+let d I = Derived()
+Console.WriteLine("${m.Pick[Animal, Dog](d1, d2).Id},${d.Pick[Animal, Dog](d1, d2).Id}")`
+        let output = CompileVerifyAndRun(okSource, "DepClassAccept6290")
+        Assert.Equal("1,2", output.Trim())
+    }
+
+    @Fact
+    func NullabilityConstraintImplication_RejectsTightenedNullabilityAcrossSourceAndImported() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`#nullable enable
+namespace ExtNullConstraint6290 {
+    public class Animal { }
+
+    public interface INullableClass {
+        T Pick<T>(T a, T b) where T : class?;
+    }
+
+    public class ExtBaseClass : INullableClass {
+        public T Pick<T>(T a, T b) where T : class? => a;
+    }
+
+    public class ExtMidClass : ExtBaseClass {
+        public new T Pick<T>(T a, T b) where T : class => b;
+    }
+
+    public interface IUnconstrained {
+        T Pick<T>(T a, T b);
+    }
+
+    public class ExtBaseNotNull : IUnconstrained {
+        public T Pick<T>(T a, T b) => a;
+    }
+
+    public class ExtMidNotNull : ExtBaseNotNull {
+        public new T Pick<T>(T a, T b) where T : notnull => b;
+    }
+
+    public interface INullableBound {
+        T Pick<T>(T a, T b) where T : Animal?;
+    }
+
+    public class ExtBaseBound : INullableBound {
+        public T Pick<T>(T a, T b) where T : Animal? => a;
+    }
+
+    public class ExtMidBound : ExtBaseBound {
+        public new T Pick<T>(T a, T b) where T : Animal => b;
+    }
+}`, "ExtNullConstraint6290")
+
+        let cases = [](string, string, bool){("SrcClassNullable", `package SrcNull1
+interface I { func Pick[T class?](a T, b T) T; }
+open class Base : I { func Pick[T class?](a T, b T) T -> a }
+open class Mid : Base { func Pick[T class](a T, b T) T -> b }
+class Derived : Mid, I { }`, false), ("SrcNotNull", `package SrcNull2
+interface I { func Pick[T](a T, b T) T; }
+open class Base : I { func Pick[T](a T, b T) T -> a }
+open class Mid : Base { func Pick[T notnull](a T, b T) T -> b }
+class Derived : Mid, I { }`, false), ("SrcBoundNullable", `package SrcNull3
+open class Animal { }
+interface I { func Pick[T Animal?](a T, b T) T; }
+open class Base : I { func Pick[T Animal?](a T, b T) T -> a }
+open class Mid : Base { func Pick[T Animal](a T, b T) T -> b }
+class Derived : Mid, I { }`, false), ("ExtClassNullable", `package ExtNull1
+import ExtNullConstraint6290
+class Derived : ExtMidClass, INullableClass { }`, true), ("ExtNotNull", `package ExtNull2
+import ExtNullConstraint6290
+class Derived : ExtMidNotNull, IUnconstrained { }`, true), ("ExtBoundNullable", `package ExtNull3
+import ExtNullConstraint6290
+class Derived : ExtMidBound, INullableBound { }`, true)}
+        for (name, src, needsExt) in cases {
+            let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName
+            try {
+                let srcPath = Path.Combine(tempDir, "$name.gs")
+                let dllPath = Path.Combine(tempDir, "$name.dll")
+                File.WriteAllText(srcPath, src)
+                let args = System
+                    .Collections
+                    .Generic
+                    .List[string]{"/out:" + dllPath, "/target:library", "/targetframework:net10.0"}
+                if needsExt {
+                    args.Add("/reference:" + extDll)
+                }
+                args.Add(srcPath)
+                let (exitCode, diagOutput) = RunCompilerRaw(args.ToArray())
+                Assert.True(exitCode != 0, "$name should fail with GS0580")
+                Assert.Contains("GS0580", diagOutput, StringComparison.Ordinal)
+            } finally {
+                try {
+                    Directory.Delete(tempDir, recursive: true)
+                } catch { }
+            }
+        }
+    }
+
+    @Fact
+    func ImportedGetSetProperty_SkipsSourceInitOnlyIntermediateAndPreservesBase() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`namespace ExtInitMismatch6290 {
+    public interface IMutable {
+        int Value { get; set; }
+    }
+}`, "ExtInitMismatch6290")
+        let source = `package InitMismatch6290
+import System
+import ExtInitMismatch6290
+
+open class SourceBase : IMutable {
+    var backing int32 = 10
+    private prop (IMutable) Value int32 {
+        get -> backing
+        set -> backing = value
+    }
+}
+
+open class SourceInitMid : SourceBase {
+    prop Value int32 { get; init; }
+    init() { Value = 20 }
+}
+
+class Derived : SourceInitMid, IMutable {
+}
+
+let d IMutable = Derived()
+let before = d.Value
+d.Value = 15
+Console.WriteLine("${before},${d.Value}")`
+        let output = CompileVerifyAndRun(source, "InitMismatch6290", additionalReferences: []string{extDll})
+        Assert.Equal("10,15", output.Trim())
+    }
+
+    @Fact
+    func SameShortNameSymbolicGenericClrEvents_BothRebindAndVerify() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`using System;
+namespace ExtSymbolicEvent6290 {
+    public interface IEvent<T> {
+        event Action? Ping;
+    }
+}`, "ExtSymbolicEvent6290")
+        let source = `package SymbolicEventCollision6290
+import System
+import ExtSymbolicEvent6290
+
+class A {
+    class Item { }
+}
+
+class B {
+    class Item { }
+}
+
+open class Base : IEvent[A.Item], IEvent[B.Item] {
+    event Ping Action?
+    func FireBase() {
+        Ping?.Invoke()
+    }
+}
+
+open class Mid : Base {
+    event Ping Action?
+    func FireMid() {
+        Ping?.Invoke()
+    }
+}
+
+class Derived : Mid, IEvent[A.Item], IEvent[B.Item] {
+}
+
+let der = Derived()
+let evA IEvent[A.Item] = der
+let evB IEvent[B.Item] = der
+var baseHits = 0
+var midHits = 0
+evA.Ping += () -> { midHits += 1 }
+evB.Ping += () -> { midHits += 10 }
+der.FireBase()
+baseHits = midHits
+midHits = 0
+der.FireMid()
+Console.WriteLine("${baseHits},${midHits}")`
+        let output = CompileVerifyAndRun(source, "SymbolicEventCollision6290", additionalReferences: []string{extDll})
+        Assert.Equal("0,11", output.Trim())
+    }
+
+    @Fact
+    func FixedArrayCovariantGenericConstraint_RebindsWithoutGs0580() {
+        let source = `package FixedArrayCov6290
+import System
+
+interface IOut[out T] {
+    func Read() T;
+}
+
+class PairBox : IOut[[2]int32] {
+    let value [2]int32
+    init(a int32, b int32) { this.value = [2]int32{a, b} }
+    func Read() [2]int32 -> value
+}
+
+interface I {
+    func Pick[T IOut[[2]int32]](a T, b T) T;
+}
+
+open class Base : I {
+    func Pick[T IOut[[2]int32]](a T, b T) T -> a
+}
+
+open class Mid : Base {
+    func Pick[U IOut[object]](a U, b U) U -> b
+}
+
+class Derived : Mid, I {
+}
+
+let first = PairBox(1, 2)
+let second = PairBox(3, 4)
+let m I = Mid()
+let d I = Derived()
+Console.WriteLine("${m.Pick[PairBox](first, second).Read()[0]},${d.Pick[PairBox](first, second).Read()[0]}")`
+        let output = CompileVerifyAndRun(source, "FixedArrayCov6290")
+        Assert.Equal("1,3", output.Trim())
+    }
+
+    @Fact
+    func ClassBoundedTypeParamCovariantConstraint_RebindsWithoutGs0580() {
+        let source = `package ClassParamCov6290
+import System
+import System.Collections.Generic
+
+open class Animal {
+    let id int32
+    init(id int32) { this.id = id }
+    prop Id int32 -> id
+}
+
+interface I {
+    func Pick[T Animal, U IEnumerable[T]](a U, b U) U;
+}
+
+open class Base : I {
+    func Pick[T Animal, U IEnumerable[T]](a U, b U) U -> a
+}
+
+open class Mid : Base {
+    func Pick[T Animal, U IEnumerable[object]](a U, b U) U -> b
+}
+
+class Derived : Mid, I {
+}
+
+let aList = List[Animal]{Animal(1)}
+let bList = List[Animal]{Animal(2)}
+let m I = Mid()
+let d I = Derived()
+Console.WriteLine("${m.Pick[Animal, List[Animal]](aList, bList)[0].Id},${d.Pick[Animal, List[Animal]](aList, bList)[0].Id}")`
+        let output = CompileVerifyAndRun(source, "ClassParamCov6290")
+        Assert.Equal("1,2", output.Trim())
+    }
+
     shared {
         private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName

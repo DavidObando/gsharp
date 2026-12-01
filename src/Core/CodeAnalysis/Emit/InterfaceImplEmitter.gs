@@ -594,7 +594,19 @@ internal class InterfaceImplEmitter {
                 }
             }
         }
-        let emittedClrSlots = HashSet[MethodInfo]()
+        let emittedClrSlots = List[(Owner TypeSymbol, Slot MethodInfo)]()
+        let TryEmitClrEventSlot = func (owner TypeSymbol, slot MethodInfo) bool {
+            for existing in emittedClrSlots {
+                if DeclarationBinder.ExactInterfaceTypeMatches(existing.Owner, owner) && DeclarationBinder.SameClrSlot(
+                    existing.Slot,
+                    slot
+                ) {
+                    return false
+                }
+            }
+            emittedClrSlots.Add((owner, slot))
+            return true
+        }
         for ifaceSymbol in structSymbol.ImplementedClrInterfaces {
             let declaredInterface = ifaceSymbol?.ClrType
             if declaredInterface?.IsInterface != true {
@@ -642,7 +654,7 @@ internal class InterfaceImplEmitter {
                         !this.cache.EventAccessorHandles.TryGetValue(ev, out var implAccessors) {
                         continue
                     }
-                    if slotEvent.AddMethod != nil && emittedClrSlots.Add(slotEvent.AddMethod!!) {
+                    if slotEvent.AddMethod != nil && TryEmitClrEventSlot(containingType, slotEvent.AddMethod!!) {
                         let declaration = this
                             .outer
                             .memberRefs
@@ -656,7 +668,7 @@ internal class InterfaceImplEmitter {
                         )
                         this.emitCtx.Metadata.AddMethodImplementation(implTypeDef, body, declaration)
                     }
-                    if slotEvent.RemoveMethod != nil && emittedClrSlots.Add(slotEvent.RemoveMethod!!) {
+                    if slotEvent.RemoveMethod != nil && TryEmitClrEventSlot(containingType, slotEvent.RemoveMethod!!) {
                         let declaration = this
                             .outer
                             .memberRefs

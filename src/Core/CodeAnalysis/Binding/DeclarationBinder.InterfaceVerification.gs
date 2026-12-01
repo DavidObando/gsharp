@@ -3789,20 +3789,130 @@ internal partial class DeclarationBinder {
             return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a, b)
         }
 
+        private func TypeBoundImpliesNonUniversalReferenceType(
+            bound TypeSymbol,
+            visited HashSet[TypeSymbol]? = nil
+        ) bool {
+            let unwrapped = UnwrapNullableConstraintType(bound)
+            if unwrapped is StructSymbol s {
+                return s.IsClass
+            }
+            if unwrapped is TypeParameterSymbol tp {
+                // Only concrete non-universal class bounds along a dependent chain prove
+                // reference-type identity; a dependent parameter's `class` flag does not
+                // because `object` admits value types.
+                if TypeParameterSymbol.IsNonUniversalReferenceClassConstraint(tp.ClassConstraint) {
+                    return true
+                }
+                let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if !seen.Add(tp) {
+                    return false
+                }
+                if tp.TypeParameterBound is {} depTp && TypeBoundImpliesNonUniversalReferenceType(depTp, seen) {
+                    return true
+                }
+                if tp.ClassConstraint is TypeParameterSymbol classTp &&
+                    TypeBoundImpliesNonUniversalReferenceType(classTp, seen) {
+                    return true
+                }
+                return false
+            }
+            if unwrapped.ClrType is {} clr {
+                if clr.IsGenericParameter {
+                    let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    if !seen.Add(unwrapped) {
+                        return false
+                    }
+                    for nested in clr.GetGenericParameterConstraints() {
+                        if TypeParameterSymbol.IsNonUniversalReferenceClassConstraint(nested) {
+                            return true
+                        }
+                        if nested.IsGenericParameter &&
+                            TypeBoundImpliesNonUniversalReferenceType(
+                            TypeSymbol.FromClrTypeWithoutNullability(nested, NullabilityFreeReason.TypeStructure),
+                            seen
+                        ) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                return TypeParameterSymbol.IsNonUniversalReferenceClassConstraint(clr)
+            }
+            return false
+        }
+
         private func SlotBoundsImplyReferenceType(slotBounds ImmutableArray[TypeSymbol]) bool {
             for bound in slotBounds {
-                let unwrapped = UnwrapNullableConstraintType(bound)
-                if unwrapped is StructSymbol s && s.IsClass {
+                if TypeBoundImpliesNonUniversalReferenceType(bound) {
                     return true
                 }
-                if unwrapped is TypeParameterSymbol tp &&
-                    (tp.HasReferenceTypeConstraint || tp.DependentBoundProvesReferenceType) {
+            }
+            return false
+        }
+
+        private func IsExplicitlyNonNullConstraintBound(bound TypeSymbol) bool {
+            if bound is PlatformTypeSymbol {
+                return false
+            }
+            if bound is NullableTypeSymbol nullableBound && !NullableLifting.IsAnyValueTypeNullable(nullableBound) {
+                return false
+            }
+            if bound is TypeParameterSymbol tp {
+                return tp.ProvesNotNullConstraint
+            }
+            return bound.ReferenceNullability == ReferenceNullabilityKind.NotNull
+        }
+
+        private func IsExplicitlyNullableConstraintBound(bound TypeSymbol) bool {
+            if bound is NullableTypeSymbol nullableBound && !NullableLifting.IsAnyValueTypeNullable(nullableBound) {
+                return true
+            }
+            if bound is TypeParameterSymbol tp {
+                return tp.HasNullableConstraintWithoutNotNull
+            }
+            return bound.ReferenceNullability == ReferenceNullabilityKind.Nullable
+        }
+
+        private func SlotBoundsProveNotNull(slotBounds ImmutableArray[TypeSymbol]) bool {
+            for bound in slotBounds {
+                if IsExplicitlyNonNullConstraintBound(bound) {
                     return true
                 }
-                if unwrapped.ClrType is {IsClass: true} clrClass &&
-                    clrClass.FullName != "System.Object" &&
-                    clrClass.FullName != "System.ValueType" &&
-                    clrClass.FullName != "System.Enum" {
+            }
+            return false
+        }
+
+        private func ClrParameterProvesNotNull(
+            param Type,
+            attrs GenericParameterAttributes,
+            bounds ImmutableArray[TypeSymbol]
+        ) bool {
+            if (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 ||
+                HasClrUnmanagedConstraint(param) ||
+                ClrNullability.HasNotNullConstraint(param) {
+                return true
+            }
+            if (attrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
+                ClrNullability.GetGenericParameterTypeSymbol(param)
+                .ReferenceNullability == ReferenceNullabilityKind.NotNull {
+                return true
+            }
+            return SlotBoundsProveNotNull(bounds)
+        }
+
+        private func ClrParameterAllowsObliviousNonNullClass(
+            param Type,
+            attrs GenericParameterAttributes,
+            bounds ImmutableArray[TypeSymbol]
+        ) bool {
+            if (attrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
+                ClrNullability.GetGenericParameterTypeSymbol(param)
+                .ReferenceNullability == ReferenceNullabilityKind.Platform {
+                return true
+            }
+            for bound in bounds {
+                if bound is PlatformTypeSymbol && TypeBoundImpliesNonUniversalReferenceType(bound) {
                     return true
                 }
             }
@@ -3816,6 +3926,7 @@ internal partial class DeclarationBinder {
             }
             if unwrapped is InterfaceSymbol ||
                 unwrapped is DelegateTypeSymbol ||
+                unwrapped is ArrayTypeSymbol ||
                 unwrapped is SliceTypeSymbol ||
                 unwrapped is RectangularArrayTypeSymbol ||
                 unwrapped is ChannelTypeSymbol ||
@@ -3823,19 +3934,19 @@ internal partial class DeclarationBinder {
                 unwrapped is FunctionTypeSymbol {
                 return true
             }
-            if unwrapped is ArrayTypeSymbol ||
-                unwrapped is TupleTypeSymbol ||
+            if unwrapped is TupleTypeSymbol ||
                 unwrapped is PointerTypeSymbol ||
                 unwrapped is ByRefTypeSymbol ||
                 unwrapped is EnumSymbol {
                 return false
             }
             if unwrapped is TypeParameterSymbol tp {
-                return tp.HasReferenceTypeConstraint || tp.DependentBoundProvesReferenceType
+                return tp.ProvesNonUniversalReferenceConstraint
             }
             if unwrapped.ClrType is {} clr {
                 if clr.IsGenericParameter {
-                    return (clr.GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0
+                    return (clr.GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0 ||
+                        TypeBoundImpliesNonUniversalReferenceType(unwrapped)
                 }
                 return !clr.IsValueType && !clr.IsByRef && !clr.IsPointer
             }
@@ -4074,8 +4185,16 @@ internal partial class DeclarationBinder {
             return false
         }
 
-        private func SlotBoundsSatisfyBound(slotBounds ImmutableArray[TypeSymbol], requiredBound TypeSymbol) bool {
+        private func SlotBoundsSatisfyBound(
+            slotBounds ImmutableArray[TypeSymbol],
+            requiredBound TypeSymbol,
+            slotProvesNotNull bool = false
+        ) bool {
+            let requiresNonNull = IsExplicitlyNonNullConstraintBound(requiredBound)
             for slotBound in slotBounds {
+                if requiresNonNull && IsExplicitlyNullableConstraintBound(slotBound) && !slotProvesNotNull {
+                    continue
+                }
                 if ConstraintBoundSatisfies(slotBound, requiredBound) {
                     return true
                 }
@@ -4110,6 +4229,9 @@ internal partial class DeclarationBinder {
                 let slotAttrs = slotParam.GenericParameterAttributes
                 let candBounds = MemberLookup.GetClrGenericParameterConstraintTypeSymbols(candidateOwner, candParam)
                 let slotBounds = MemberLookup.GetClrGenericParameterConstraintTypeSymbols(slotOwner, slotParam)
+                let slotProvesNotNull = ClrParameterProvesNotNull(slotParam, slotAttrs, slotBounds)
+                let candParamNullability = ClrNullability.GetGenericParameterTypeSymbol(candParam).ReferenceNullability
+                let slotParamNullability = ClrNullability.GetGenericParameterTypeSymbol(slotParam).ReferenceNullability
                 if (slotAttrs & GenericParameterAttributes.AllowByRefLike) != 0 &&
                     (candAttrs & GenericParameterAttributes.AllowByRefLike) == 0 {
                     slotParamName = slotParam.Name
@@ -4130,12 +4252,23 @@ internal partial class DeclarationBinder {
                     missingConstraint = "struct"
                     return true
                 }
-                if (candAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
-                    (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) == 0 &&
-                    !SlotBoundsImplyReferenceType(slotBounds) {
+                if (candAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
+                    let slotHasRef = (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 ||
+                        SlotBoundsImplyReferenceType(slotBounds)
+                    let candRequiresNonNullClass = candParamNullability == ReferenceNullabilityKind.NotNull
+                    let slotSatisfiesNonNullClass = slotProvesNotNull ||
+                        ClrParameterAllowsObliviousNonNullClass(slotParam, slotAttrs, slotBounds)
+                    if !slotHasRef || (candRequiresNonNullClass && !slotSatisfiesNonNullClass) {
+                        slotParamName = slotParam.Name
+                        candidateParamName = candParam.Name
+                        missingConstraint = "class"
+                        return true
+                    }
+                }
+                if ClrNullability.HasNotNullConstraint(candParam) && !slotProvesNotNull {
                     slotParamName = slotParam.Name
                     candidateParamName = candParam.Name
-                    missingConstraint = "class"
+                    missingConstraint = "notnull"
                     return true
                 }
                 if (candAttrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
@@ -4158,7 +4291,7 @@ internal partial class DeclarationBinder {
                         (slotAttrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
                         continue
                     }
-                    if !SlotBoundsSatisfyBound(slotBounds, candBound) {
+                    if !SlotBoundsSatisfyBound(slotBounds, candBound, slotProvesNotNull) {
                         slotParamName = slotParam.Name
                         candidateParamName = candParam.Name
                         missingConstraint = SymbolDisplay.ToTypeDisplayString(candBound)
@@ -4193,6 +4326,7 @@ internal partial class DeclarationBinder {
                 let slotParam = slotArgs[i]
                 let slotAttrs = slotParam.GenericParameterAttributes
                 let slotBounds = MemberLookup.GetClrGenericParameterConstraintTypeSymbols(slotOwner, slotParam)
+                let slotProvesNotNull = ClrParameterProvesNotNull(slotParam, slotAttrs, slotBounds)
                 if (slotAttrs & GenericParameterAttributes.AllowByRefLike) != 0 {
                     slotParamName = slotParam.Name
                     candidateParamName = candTp.Name
@@ -4212,12 +4346,23 @@ internal partial class DeclarationBinder {
                     missingConstraint = "struct"
                     return true
                 }
-                if candTp.HasReferenceTypeConstraint &&
-                    (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) == 0 &&
-                    !SlotBoundsImplyReferenceType(slotBounds) {
+                if candTp.HasReferenceTypeConstraint {
+                    let slotHasRef = (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 ||
+                        SlotBoundsImplyReferenceType(slotBounds)
+                    let candRequiresNonNullClass = !candTp.HasNullableReferenceTypeConstraint
+                    let slotSatisfiesNonNullClass = slotProvesNotNull ||
+                        ClrParameterAllowsObliviousNonNullClass(slotParam, slotAttrs, slotBounds)
+                    if !slotHasRef || (candRequiresNonNullClass && !slotSatisfiesNonNullClass) {
+                        slotParamName = slotParam.Name
+                        candidateParamName = candTp.Name
+                        missingConstraint = "class"
+                        return true
+                    }
+                }
+                if candTp.HasNotNullConstraint && !slotProvesNotNull {
                     slotParamName = slotParam.Name
                     candidateParamName = candTp.Name
-                    missingConstraint = "class"
+                    missingConstraint = "notnull"
                     return true
                 }
                 if candTp.HasDefaultConstructorConstraint &&
@@ -4234,7 +4379,7 @@ internal partial class DeclarationBinder {
                 }
                 if candTp.ConstraintReferenceType is {} rawBound {
                     let projectedBound = declaringType.SubstituteMemberType(rawBound) ?? rawBound
-                    if !SlotBoundsSatisfyBound(slotBounds, projectedBound) {
+                    if !SlotBoundsSatisfyBound(slotBounds, projectedBound, slotProvesNotNull) {
                         slotParamName = slotParam.Name
                         candidateParamName = candTp.Name
                         missingConstraint = SymbolDisplay.ToTypeDisplayString(projectedBound)
@@ -4277,6 +4422,11 @@ internal partial class DeclarationBinder {
                 } else {
                     ImmutableArray[TypeSymbol].Empty
                 }
+                let slotProvesNotNull = slotTp.HasNotNullConstraint ||
+                    (slotTp.HasReferenceTypeConstraint && !slotTp.HasNullableReferenceTypeConstraint) ||
+                    slotTp.HasValueTypeConstraint ||
+                    slotTp.HasUnmanagedConstraint ||
+                    SlotBoundsProveNotNull(slotBounds)
                 if candTp.HasUnmanagedConstraint && !slotTp.HasUnmanagedConstraint {
                     slotParamName = slotTp.Name
                     candidateParamName = candTp.Name
@@ -4289,12 +4439,20 @@ internal partial class DeclarationBinder {
                     missingConstraint = "struct"
                     return true
                 }
-                if candTp.HasReferenceTypeConstraint &&
-                    !slotTp.HasReferenceTypeConstraint &&
-                    !SlotBoundsImplyReferenceType(slotBounds) {
+                if candTp.HasReferenceTypeConstraint {
+                    let slotHasRef = slotTp.HasReferenceTypeConstraint || SlotBoundsImplyReferenceType(slotBounds)
+                    let candRequiresNonNullClass = !candTp.HasNullableReferenceTypeConstraint
+                    if !slotHasRef || (candRequiresNonNullClass && !slotProvesNotNull) {
+                        slotParamName = slotTp.Name
+                        candidateParamName = candTp.Name
+                        missingConstraint = "class"
+                        return true
+                    }
+                }
+                if candTp.HasNotNullConstraint && !slotProvesNotNull {
                     slotParamName = slotTp.Name
                     candidateParamName = candTp.Name
-                    missingConstraint = "class"
+                    missingConstraint = "notnull"
                     return true
                 }
                 if candTp.HasDefaultConstructorConstraint &&
@@ -4307,7 +4465,7 @@ internal partial class DeclarationBinder {
                 }
                 if candTp.ConstraintReferenceType is {} rawBound {
                     let projectedBound = declaringType.SubstituteMemberType(rawBound) ?? rawBound
-                    if !SlotBoundsSatisfyBound(slotBounds, projectedBound) {
+                    if !SlotBoundsSatisfyBound(slotBounds, projectedBound, slotProvesNotNull) {
                         slotParamName = slotTp.Name
                         candidateParamName = candTp.Name
                         missingConstraint = SymbolDisplay.ToTypeDisplayString(projectedBound)
@@ -4477,7 +4635,14 @@ internal partial class DeclarationBinder {
                         )
                     ) ||
                         (slotGetter != nil && !candidate.HasGetter) ||
-                        (slotSetter != nil && !candidate.HasSetter) ||
+                        (
+                        slotSetter != nil &&
+                            (
+                            !candidate.HasSetter || candidate.IsInitOnly != ImportedTypeSymbol.IsInitOnlySetter(
+                                slotSetter
+                            )
+                        )
+                    ) ||
                         !IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin, importedOrigin) {
                         continue
                     }
