@@ -1357,6 +1357,43 @@ func F(x Outer[int32].Plain[Nope].Tail[MissingB]) {}
         Assert.Equal("Plain", source.Substring(notGen.Location.Span.Start, notGen.Location.Span.Length))
     }
 
+    @Fact
+    func NearestGenericAncestor_WinsForUnannotatedStructLiteralInference() {
+        let source = `package P
+
+open class PtRoot {
+    init() {}
+    struct Pt[T] {
+        var X T
+    }
+}
+
+open class PtMid : PtRoot {
+    init() {}
+    private struct Pt {
+        var Z int32
+    }
+    struct Pt[T, U] {
+        var X T
+        var Y U
+    }
+}
+
+class PtLeaf : PtMid {
+    init() {}
+}
+
+func F() {
+    let p = PtLeaf.Pt{X: 1, Y: "s"}
+    let x int32 = p.X
+    let y string = p.Y
+    let r = PtLeaf.Pt[int32]{X: 2}
+    let rx int32 = r.X
+}
+`
+        Assert.Empty(ErrorsOf(source))
+    }
+
     // ── Issue #6280: non-generic nested type clauses report GS0149 ─────────
 
     @Theory
