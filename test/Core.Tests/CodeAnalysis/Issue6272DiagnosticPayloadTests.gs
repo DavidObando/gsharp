@@ -437,6 +437,53 @@ func Test() {
         }
     }
 
+    /// PR #6265 (PRRT_kwDOCzQNb86-Mdzp): when two imported types differ only in an
+    /// inner `?`, GS0154 states it in the message and in the `ExpectedType` and
+    /// `ActualType` payload. The matching nullable parameter accepts the value.
+    @Fact
+    func Gs0154_InnerNullabilityOnlyMismatch_PayloadStatesTheMessageTypes() {
+        using let fixture = CSharpFixture(`#nullable enable
+namespace Inner4321 {
+    public static class Src {
+        public static System.Collections.Generic.List<string?> Items() => new System.Collections.Generic.List<string?>();
+        public static int Required(System.Collections.Generic.List<string> items) => items.Count;
+        public static int Accepts(System.Collections.Generic.List<string?> items) => items.Count;
+    }
+}
+`)
+        let source = `package Demo
+
+import Inner4321
+
+func Test() int32 {
+    let ok = Src.Accepts(Src.Items())
+    return ok + Src.Required(Src.Items())
+}
+`
+        let text = SourceText.From(source, "test.gs")
+        let tree = SyntaxTree.Parse(text)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostic = Assert.Single(compilation.GetDiagnostics())
+        Assert.Equal("GS0154", diagnostic.Id)
+        Assert.Equal("Src.Items()", text.ToString(diagnostic.Location.Span))
+        Assert.Equal(source.IndexOf("Src.Items())\n}", StringComparison.Ordinal), diagnostic.Location.Span.Start)
+        Assert.Equal(
+            "Parameter 'items' requires a value of type 'System.Collections.Generic.List[string]' but was given a value of type 'System.Collections.Generic.List[string?]'.",
+            diagnostic.Message
+        )
+        Assert.Equal("items", diagnostic.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal("Required", diagnostic.Properties[DiagnosticPropertyKeys.CalleeName])
+        Assert.Equal(
+            "System.Collections.Generic.List[string]",
+            diagnostic.Properties[DiagnosticPropertyKeys.ExpectedType]
+        )
+        Assert.Equal(
+            "System.Collections.Generic.List[string?]",
+            diagnostic.Properties[DiagnosticPropertyKeys.ActualType]
+        )
+    }
+
     @Fact
     func Gs0154_GenericSourceConstructors_KeepOpenSymbolIdAndSingleCandidateOverload() {
         let source = `package Demo

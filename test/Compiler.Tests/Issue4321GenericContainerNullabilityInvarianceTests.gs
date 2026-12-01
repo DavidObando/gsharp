@@ -561,12 +561,81 @@ func Main() {
         }
     }
 
+    /// PR #6265 (PRRT_kwDOCzQNb86-MdzB): the hierarchy projection walks a complete
+    /// finite metadata hierarchy. `D0<T> : … : D256<T> : List<T>` reaches
+    /// `IEnumerable<T>` past 256 levels, and `Grow0<T> : Grow1<T[]> : Grow2<T[][]>`
+    /// grows its arguments on a finite path. Both keep their inner `?` for
+    /// conversion and inference, and both reject a non-null view.
+    @Fact
+    func DeepAndGrowingFiniteMetadataHierarchies_ProjectCompletely_CompileVerifyAndRejectInvalid() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        let contractSource = StringBuilder(
+            "#nullable enable\nusing System.Collections.Generic;\nnamespace Deep4321\n{\n"
+        )
+        contractSource.Append("    public class D256<T> : List<T> { }\n")
+        for var i = 255; i >= 0; i-- {
+            contractSource.Append("    public class D${i}<T> : D${i + 1}<T> { }\n")
+        }
+        contractSource.Append(`    public class Grow2<T> : List<T> { }
+    public class Grow1<T> : Grow2<T[]> { }
+    public class Grow0<T> : Grow1<T[]> { }
+    public static class Make
+    {
+        public static D0<string?> Deep() => new D0<string?> { null, "x" };
+        public static Grow0<string?> Growing() => new Grow0<string?> { new[] { new string?[] { null } } };
+    }
+}
+`)
+        let contract = fixture.CompileCSharp(contractSource.ToString(), "Deep4321")
+        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray()
+        const prefix = `import System
+import System.Collections.Generic
+import System.Linq
+import Deep4321
+
+`
+        let validSource = prefix + `func Main() {
+    let deep = Make.Deep()
+    let view IEnumerable[string?] = deep
+    let first string? = Enumerable.First(deep)
+    let growing = Make.Growing()
+    let growView IEnumerable[[][]string?] = growing
+    let growFirst [][]string? = Enumerable.First(growing)
+    Console.Write("${first == nil}|${Enumerable.Count(view)}|${growFirst[0][0] == nil}|${Enumerable.Count(growView)}")
+}
+`
+        let dll = fixture.Compile(validSource, "DeepValid4321", executable: true, refArgs)
+        IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
+        Assert.Equal(Encoding.UTF8.GetBytes("True|2|True|1"), fixture.RunBytes(dll))
+
+        let rejectedCases = [](Name string, Body string, Expected string){
+            ("deep-nonnull-view", "    let bad IEnumerable[string] = Make.Deep()", "(7,35,7,46): error GS0155:"),
+            ("deep-nonnull-first", "    let bad string = Enumerable.First(Make.Deep())", "(7,22,7,51): error GS0155:"),
+            (
+                "growing-nonnull-view",
+                "    let bad IEnumerable[[][]string] = Make.Growing()",
+                "(7,39,7,53): error GS0155:"
+            )
+        }
+        Assert.NotEmpty(rejectedCases)
+        for (name, body, expected) in rejectedCases {
+            let source = prefix + "func Check() {\n" + body + "\n}\n"
+            let (code, output) = fixture.TryCompile(source, "DeepRejected4321_" + name, executable: false, refArgs)
+            Assert.True(code != 0, name + ": expected failure " + expected + ", got exit 0:\n" + output)
+            Assert.Contains("DeepRejected4321_" + name + ".gs" + expected, output, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+            Assert.False(File.Exists(Path.Combine(fixture.Directory, "DeepRejected4321_" + name + ".dll")))
+        }
+    }
+
     /// PR #6265 (PRRT_kwDOCzQNb8691fTH): a metadata `List<string?>` bound and a
     /// nullable `NullRows : List<string?>` bound fix `T` at `List[string?]?` in
     /// both argument orders, through source inference (`Pick`) and imported
     /// inference (`ImmutableArray.Create`). The fixed base keeps its inner `?`.
-    /// A `StrictRows : List<string>` bound has no valid `T`, and the fixed `T`
-    /// stays nullable at the top level.
+    /// A `StrictRows : List<string>` bound has no valid `T`, the fixed `T` stays
+    /// nullable at the top level, and a `notnull` type parameter is not lifted.
     @Fact
     func NullableDerivedAndAnnotatedBaseBounds_FixNullableBaseInBothOrders_CompileVerifyAndRejectInvalid() {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -585,6 +654,12 @@ namespace Merge4321
         public static List<string?> Items() => new List<string?> { null };
         public static NullRows? MaybeRows() => new NullRows { "r" };
         public static StrictRows? MaybeStrict() => new StrictRows { "s" };
+        public static NullRows Rows() => new NullRows { "n" };
+    }
+
+    public static class Api
+    {
+        public static T[] Pair<T>(T a, T b) where T : notnull => new[] { a, b };
     }
 }
 `
@@ -608,13 +683,14 @@ func Pick[T](a T, b T) T -> b
     let c1 ImmutableArray[List[string?]?] = ImmutableArray.Create(xs, rows)
     let c2 ImmutableArray[List[string?]?] = ImmutableArray.Create(rows, xs)
     let c3 ImmutableArray[List[string?]?] = ImmutableArray.Create(local, rows)
+    let pairs []List[string?] = Api.Pair(xs, Src.Rows())
     p1!!.Add(nil)
-    Console.Write("${p1!!.Count}|${p2!!.Count}|${c1[1]!!.Count}|${c2[1]!!.Count}|${c3[0]!!.Count}")
+    Console.Write("${p1!!.Count}|${p2!!.Count}|${c1[1]!!.Count}|${c2[1]!!.Count}|${c3[0]!!.Count}|${pairs.Length}")
 }
 `
         let dll = fixture.Compile(validSource, "MergeValid4321", executable: true, refArgs)
         IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
-        Assert.Equal(Encoding.UTF8.GetBytes("2|1|2|1|0"), fixture.RunBytes(dll))
+        Assert.Equal(Encoding.UTF8.GetBytes("2|1|2|1|0|2"), fixture.RunBytes(dll))
 
         let rejectedCases = [](Name string, Body string, Expected string){
             ("pick-strict-rows", "    let bad = Pick(Src.Items(), Src.MaybeStrict())", "(9,33,9,50): error GS0154:"),
@@ -637,6 +713,11 @@ func Pick[T](a T, b T) T -> b
                 "pick-fixed-type-stays-nullable",
                 "    let bad List[string?] = Pick(Src.Items(), Src.MaybeRows())",
                 "(9,29,9,63): error GS0156:"
+            ),
+            (
+                "notnull-type-parameter-keeps-conflict",
+                "    let bad = Api.Pair(Src.Items(), Src.MaybeRows())",
+                "(9,37,9,52): error GS0154:"
             ),
             (
                 "create-fixed-type-stays-nullable",

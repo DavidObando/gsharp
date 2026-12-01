@@ -287,7 +287,7 @@ partial class CSharpToGSharpTranslator {
                         extName
                     ),
                     extArgs,
-                    extTypeArgs
+                    this.ResolveCallTypeArguments(invocation, extTypeArgs)
                 )
             }
             // A SOURCE-defined extension method called in STATIC (unreduced) form
@@ -334,7 +334,7 @@ partial class CSharpToGSharpTranslator {
                         this.EmittedName(staticExt.ReducedFrom ?? staticExt, (staticExt.ReducedFrom ?? staticExt).Name)
                     ),
                     staticExtRest,
-                    staticExtTypeArgs
+                    this.ResolveCallTypeArguments(invocation, staticExtTypeArgs)
                 )
             }
             // A SOURCE-defined extension method called through its BARE name
@@ -377,7 +377,7 @@ partial class CSharpToGSharpTranslator {
                         this.EmittedName(bareExt.ReducedFrom ?? bareExt, (bareExt.ReducedFrom ?? bareExt).Name)
                     ),
                     bareExtRest,
-                    bareExtTypeArgs
+                    this.ResolveCallTypeArguments(invocation, bareExtTypeArgs)
                 )
             }
             // A generic call `Foo<T>(...)` carries its type arguments on the name;
@@ -542,15 +542,37 @@ partial class CSharpToGSharpTranslator {
                 target = this.SnapshotReorderedDelegateTarget(target, invocation)
             }
             let arguments = this.TranslateCallArguments(invocation, invocation.ArgumentList.Arguments)
-            // Issue #3501 (GS0155): C# inferred a generic overload whose type
-            // arguments include a same-compilation user type (e.g.
-            // `builder.AddRange(fields)` selecting `AddRange<TDerived>` with
-            // `TDerived = FieldSymbol`). gsc's erased inference collapses the
-            // user type to `object`, letting an invariant same-name sibling win
-            // and fail conversion — spell the type arguments explicitly so the
-            // C#-chosen overload binds.
-            if (typeArguments == nil || typeArguments.Count == 0) &&
-                this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol inferredGeneric &&
+            return InvocationExpression(target, arguments, this.ResolveCallTypeArguments(invocation, typeArguments))
+        }
+
+        // Issue #4321: the one type-argument decision for every call spelling. Authored
+        // type arguments stay as written (MapTypeArguments already promotes them). Inferred
+        // type arguments take the nullability that the result's sink needs. Without a
+        // promotion they are spelled out only where gsc erasure would bind a colliding
+        // sibling (#3501), through the same promotion as authored arguments.
+        private func ResolveCallTypeArguments(
+            invocation InvocationExpressionSyntax,
+            authored IReadOnlyList[GTypeReference]?
+        ) IReadOnlyList[GTypeReference]? {
+            if authored != nil && authored.Count > 0 {
+                return authored
+            }
+            return this.PromoteInferredGenericCallTypeArguments(invocation) ?? this.ErasureCollisionTypeArguments(
+                invocation
+            )
+        }
+
+        // Issue #3501 (GS0155): C# inferred a generic overload whose type
+        // arguments include a same-compilation user type (e.g.
+        // `builder.AddRange(fields)` selecting `AddRange<TDerived>` with
+        // `TDerived = FieldSymbol`). gsc's erased inference collapses the
+        // user type to `object`, letting an invariant same-name sibling win
+        // and fail conversion — spell the type arguments explicitly so the
+        // C#-chosen overload binds.
+        private func ErasureCollisionTypeArguments(invocation InvocationExpressionSyntax) IReadOnlyList[
+            GTypeReference
+        ]? {
+            if this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol inferredGeneric &&
                 inferredGeneric.IsGenericMethod &&
                 (
                 inferredGeneric.MethodKind == MethodKind.Ordinary ||
@@ -563,15 +585,15 @@ partial class CSharpToGSharpTranslator {
                     (t.TypeKind == TypeKind.Class || t.TypeKind == TypeKind.Struct || t.TypeKind == TypeKind.Interface)
             ) &&
                 HasErasureCollidingNonGenericSibling(inferredGeneric) {
-                typeArguments = inferredGeneric
-                    .TypeArguments
-                    .Select((t ITypeSymbol) -> this.typeMapper.Map(t, this.context, invocation.GetLocation())!!)
-                    .ToList()
+                let result = List[GTypeReference](inferredGeneric.TypeArguments.Length)
+                for var i = 0; i < inferredGeneric.TypeArguments.Length; i++ {
+                    let typeArgument = inferredGeneric.TypeArguments[i]
+                    let mapped = this.typeMapper.Map(typeArgument, this.context, invocation.GetLocation())
+                    result.Add(this.PromoteObliviousTypeArgument(mapped, typeArgument, invocation, i)!!)
+                }
+                return result
             }
-            if typeArguments == nil || typeArguments.Count == 0 {
-                typeArguments = this.PromoteInferredGenericCallTypeArguments(invocation)
-            }
-            return InvocationExpression(target, arguments, typeArguments)
+            return nil
         }
 
         private func TranslateStaticExtensionReceiver(receiverArgument IArgumentOperation?) GExpression? {

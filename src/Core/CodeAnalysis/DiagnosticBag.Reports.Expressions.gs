@@ -562,20 +562,20 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             actualType: actualType,
             context: context
         )
-        if string.Equals(expectedType.ToString(), actualType.ToString(), StringComparison.Ordinal) {
-            let expectedDisplay = SymbolDisplay.FormatTypeWithInnerNullability(expectedType)
-            let actualDisplay = SymbolDisplay.FormatTypeWithInnerNullability(actualType)
-            if !string.Equals(expectedDisplay, actualDisplay, StringComparison.Ordinal) {
-                ReportCallResolutionWithProperties(
-                    location,
-                    DiagnosticDescriptors.WrongArgumentType,
-                    properties,
-                    name,
-                    expectedDisplay,
+        if TryGetInnerNullabilityDisplays(expectedType, actualType, out var expectedDisplay, out var actualDisplay) {
+            // The structured payload states the same types as the message.
+            ReportCallResolutionWithProperties(
+                location,
+                DiagnosticDescriptors.WrongArgumentType,
+                properties.SetItem(DiagnosticPropertyKeys.ExpectedType, expectedDisplay).SetItem(
+                    DiagnosticPropertyKeys.ActualType,
                     actualDisplay
-                )
-                return
-            }
+                ),
+                name,
+                expectedDisplay,
+                actualDisplay
+            )
+            return
         }
         ReportCallResolutionWithProperties(
             location,
@@ -694,22 +694,34 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param fromType From type.
     /// @param toType To type.
     func ReportCannotConvert(location TextLocation, fromType TypeSymbol, toType TypeSymbol) {
-        if string.Equals(fromType.ToString(), toType.ToString(), StringComparison.Ordinal) {
-            let fromDisplay = SymbolDisplay.FormatTypeWithInnerNullability(fromType)
-            let toDisplay = SymbolDisplay.FormatTypeWithInnerNullability(toType)
-            if !string.Equals(fromDisplay, toDisplay, StringComparison.Ordinal) {
-                ReportConversion(
-                    location,
-                    DiagnosticDescriptors.CannotConvert,
-                    fromType,
-                    toType,
-                    fromDisplay,
-                    toDisplay
-                )
-                return
-            }
+        if TryGetInnerNullabilityDisplays(fromType, toType, out var fromDisplay, out var toDisplay) {
+            ReportConversion(location, DiagnosticDescriptors.CannotConvert, fromType, toType, fromDisplay, toDisplay)
+            return
         }
         ReportConversion(location, DiagnosticDescriptors.CannotConvert, fromType, toType, fromType, toType)
+    }
+
+    /// Issue #4321: gives displays with inner nullability when two types differ only
+    /// there. The plain display hides a metadata-annotated inner `?`.
+    /// @param left The first type.
+    /// @param right The second type.
+    /// @param leftDisplay The first display, with inner nullability.
+    /// @param rightDisplay The second display, with inner nullability.
+    /// @returns `true` when the plain displays are equal and the inner displays are not.
+    private func TryGetInnerNullabilityDisplays(
+        left TypeSymbol,
+        right TypeSymbol,
+        out leftDisplay string,
+        out rightDisplay string
+    ) bool {
+        leftDisplay = string.Empty
+        rightDisplay = string.Empty
+        if !string.Equals(left.ToString(), right.ToString(), StringComparison.Ordinal) {
+            return false
+        }
+        leftDisplay = SymbolDisplay.FormatTypeWithInnerNullability(left)
+        rightDisplay = SymbolDisplay.FormatTypeWithInnerNullability(right)
+        return !string.Equals(leftDisplay, rightDisplay, StringComparison.Ordinal)
     }
 
     /// Reports why a requested structural projection is unsafe or incomplete.

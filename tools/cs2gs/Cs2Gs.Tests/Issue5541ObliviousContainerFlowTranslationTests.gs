@@ -272,6 +272,53 @@ public static class Use
             }, []string{"Explicit", "2", "Returned", "1"})
     }
 
+    /// PR #6265 (PRRT_kwDOCzQNb86-Md0X, PRRT_kwDOCzQNb86-Md1B): every spelling of
+    /// a call takes one type-argument decision. The static and bare forms of a
+    /// source extension, its instance form, and an overload whose erasure collides
+    /// with a non-generic sibling all state the nullable type argument that the
+    /// `T?[]` sink needs. Authored type arguments and a non-null sink stay unchanged.
+    @Fact
+    func Every_Call_Spelling_States_The_Sink_Type_Argument() {
+        this.Check("CallSpelling", `using System.Collections.Generic;
+
+public sealed class Item { }
+
+public static class Use
+{
+    public static T[] Pack<T>(this T value) { return new[] { value }; }
+    static T[] Collide<T>(IEnumerable<T> xs) { return new List<T>(xs).ToArray(); }
+    static object[] Collide(IEnumerable<object> xs) { return new object[] { "o" }; }
+    public static int StaticForm(string p) { string?[] xs = Use.Pack(p); xs[0] = null; return xs.Length + (xs[0] == null ? 10 : 0); }
+    public static int BareForm(string p) { string?[] xs = Pack(p); xs[0] = null; return xs.Length + (xs[0] == null ? 20 : 0); }
+    public static int InstanceForm(string p) { string?[] xs = p.Pack(); xs[0] = null; return xs.Length + (xs[0] == null ? 30 : 0); }
+    public static int Authored(string p) { string[] xs = Use.Pack<string>(p); return xs[0].Length; }
+    public static int NonNullSink(string p) { string[] xs = Pack(p); return xs[0].Length; }
+    public static int Collision(string p) { Item?[] xs = Collide(new[] { new Item() }); xs[0] = null; return xs.Length + (xs[0] == null ? 40 : 0); }
+    public static int CollisionNonNull(string p) { Item[] xs = Collide(new[] { new Item() }); return xs.Length; }
+}`, []string{
+                "let xs = p.Pack[string?]()",
+                "let xs = p.Pack[string]()",
+                "let xs = p.Pack()",
+                "let xs = Collide[Item?]([]Item?{Item()})",
+                "let xs = Collide[Item]([]Item{Item()})"
+            }, []string{
+                "StaticForm",
+                "11",
+                "BareForm",
+                "21",
+                "InstanceForm",
+                "31",
+                "Authored",
+                "2",
+                "NonNullSink",
+                "2",
+                "Collision",
+                "41",
+                "CollisionNonNull",
+                "1"
+            })
+    }
+
     /// Review of #5571: a construction that states a nullable type argument makes its
     /// element reads nullable even when no storage holds the container.
     @Fact

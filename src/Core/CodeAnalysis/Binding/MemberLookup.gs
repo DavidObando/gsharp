@@ -7223,18 +7223,20 @@ internal class MemberLookup {
                 seeds.Add(rootImported)
             }
             if seeds.Count > 0 {
-                let pending = Queue[(Imported ImportedTypeSymbol, Depth int32)]()
+                // Each path carries the definitions above it. Valid CLR metadata has an
+                // acyclic declaration graph, so a path holds each definition at most once
+                // and every finite hierarchy is walked completely. A definition that repeats
+                // on its own path is a metadata cycle; it stops that path and is reported.
+                let pending = Queue[(Imported ImportedTypeSymbol, Ancestors ImmutableHashSet[Type])]()
                 let visitedByDef = Dictionary[Type, List[ImmutableArray[TypeSymbol]]](TypeIdentityComparer.Instance)
+                let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
                 var yieldedDeclared = false
                 var metadataFailed = false
                 for seed in seeds {
-                    pending.Enqueue((seed, 0))
+                    pending.Enqueue((seed, noAncestors))
                 }
                 while pending.Count > 0 {
-                    let (current, depth) = pending.Dequeue()
-                    if depth >= 256 {
-                        continue
-                    }
+                    let (current, ancestors) = pending.Dequeue()
                     let currentOpen Type? = current.OpenDefinition ??
                         (
                         if current.ClrType is {IsGenericType: true} genericClr {
@@ -7244,6 +7246,11 @@ internal class MemberLookup {
                         }
                     )
                     if currentOpen == nil {
+                        continue
+                    }
+                    if ancestors.Contains(currentOpen) {
+                        ClrNullability.RecordMetadataReadFailure()
+                        metadataFailed = true
                         continue
                     }
                     let currentArgs = if !current.TypeArguments.IsDefaultOrEmpty {
@@ -7272,9 +7279,10 @@ internal class MemberLookup {
                         metadataFailed = true
                         continue
                     }
+                    let childAncestors = ancestors.Add(currentOpen)
                     for relationship in relationships {
                         if GetProjectionReceiverImportedType(relationship) is {} nextImported {
-                            pending.Enqueue((nextImported, depth + 1))
+                            pending.Enqueue((nextImported, childAncestors))
                         }
                     }
                 }
