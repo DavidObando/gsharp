@@ -1107,6 +1107,109 @@ class ReferenceResolver : IDisposable {
         )
     }
 
+    /// Gets the positive generic arities of accessible CLR types matching [`fullName`](paramref),
+    /// sorted in ascending order (#6282).
+    internal func GetGenericArities(
+        fullName string,
+        consumerAssemblyName string? = nil,
+        hasExplicitConsumerAssemblyName bool = false
+    ) ImmutableArray[int32] {
+        if string.IsNullOrEmpty(fullName) {
+            return ImmutableArray[int32].Empty
+        }
+        let arityMap = (
+            if Volatile.Read(&warmNameIndex) == nil {
+                typeNameIndex.Value.ArityInsensitiveNames
+            } else {
+                arityInsensitiveTypeNames
+            }
+        ).Value
+        if !arityMap.TryGetValue(fullName, out var candidates) || candidates.IsDefaultOrEmpty {
+            return ImmutableArray[int32].Empty
+        }
+        let effectiveConsumer = if hasExplicitConsumerAssemblyName {
+            consumerAssemblyName
+        } else {
+            consumerAssemblyName ?? CurrentAssemblyName
+        }
+        var arities SortedSet[int32]? = nil
+        for candidate in candidates {
+            if TryParseMetadataGenericArity(candidate, fullName, out var arity) &&
+                TryResolveType(candidate, effectiveConsumer, out var resolved) &&
+                resolved.IsGenericTypeDefinition {
+                arities ??= SortedSet[int32]()
+                arities.Add(arity)
+            }
+        }
+        if arities == nil || arities.Count == 0 {
+            return ImmutableArray[int32].Empty
+        }
+        return arities.ToImmutableArray()
+    }
+
+    /// Gets the positive metadata generic arities of nested types named [`simpleName`](paramref)
+    /// declared on [`containingType`](paramref) or its base types, sorted in ascending order (#6282).
+    internal func GetNestedGenericArities(containingType Type?, simpleName string) ImmutableArray[int32] {
+        if containingType == nil || string.IsNullOrEmpty(simpleName) {
+            return ImmutableArray[int32].Empty
+        }
+        var arities SortedSet[int32]? = nil
+        try {
+            var current Type? = containingType
+            while current != nil {
+                let lookupType = if current.IsConstructedGenericType {
+                    current.GetGenericTypeDefinition()
+                } else {
+                    current
+                }
+                for nested in lookupType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic) {
+                    if TryParseMetadataGenericArity(nested.Name, simpleName, out var arity) {
+                        arities ??= SortedSet[int32]()
+                        arities.Add(arity)
+                    }
+                }
+                current = current.BaseType
+            }
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            // Keep any arities found on accessible base levels.
+
+        } catch (FileNotFoundException) {
+            // Keep any arities found on accessible base levels.
+
+        } catch (BadImageFormatException) {
+            // Keep any arities found on accessible base levels.
+
+        } catch (NotSupportedException) {
+            // Keep any arities found on accessible base levels.
+
+        }
+        if arities == nil || arities.Count == 0 {
+            return ImmutableArray[int32].Empty
+        }
+        return arities.ToImmutableArray()
+    }
+
+    private func TryParseMetadataGenericArity(metadataName string, baseName string, out arity int32) bool {
+        arity = 0
+        if metadataName.Length <= baseName.Length + 1 || !metadataName.StartsWith(baseName, StringComparison.Ordinal) ||
+            metadataName[baseName.Length] != '`' {
+            return false
+        }
+        var parsed = 0
+        for var i = baseName.Length + 1; i < metadataName.Length; i++ {
+            let ch = metadataName[i]
+            if ch < '0' || ch > '9' {
+                return false
+            }
+            if parsed > (int32.MaxValue - int32(ch - '0')) / 10 {
+                return false
+            }
+            parsed = parsed * 10 + int32(ch - '0')
+        }
+        arity = parsed
+        return arity > 0
+    }
+
     private func BuildArityInsensitiveTypeNames() Dictionary[string, ImmutableArray[string]] ->
     BuildArityInsensitiveTypeNamesForNames(cast[IEnumerable[string]](CurrentNameIndex().Keys))
 

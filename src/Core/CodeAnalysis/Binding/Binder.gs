@@ -4724,7 +4724,9 @@ partial class Binder {
                 )
             }
             if element == nil {
-                if !ambiguousAcrossImportedPackages && syntax.HasTypeArguments {
+                let ambiguousAtRequestedArity = ambiguousAcrossImportedPackages &&
+                    $scope.IsImportedSourceTypeAmbiguousAtArity(identifierToken.ValueText, requestedArity)
+                if !ambiguousAtRequestedArity && syntax.HasTypeArguments {
                     let missingExpectedArity = GetTypeClauseExpectedArityForUnqualified(
                         identifierToken,
                         nil,
@@ -4752,6 +4754,9 @@ partial class Binder {
                 // colliding same-named top-level types are each imported, not
                 // that the type is undefined.
                 if ambiguousAcrossImportedPackages {
+                    if syntax.HasTypeArguments && syntax.TypeArguments is {} ambiguousArgs {
+                        BindTypeClauseArgumentsForRejectionRecovery(ambiguousArgs)
+                    }
                     Diagnostics.ReportAmbiguousSourceType(identifierToken.Location, identifierToken.ValueText)
                 } else if !identifierToken.IsMissing {
                     // The parser synthesized a missing type name token and
@@ -5110,7 +5115,7 @@ partial class Binder {
             return sourceExpectedArity
         }
         if !$scope.IsExplicitTypeAliasName(name) {
-            for var arity = 1; arity <= 16; arity++ {
+            for arity in $scope.GetImportedGenericClassArities(name) {
                 if arity != excludedArity && $scope.TryLookupImportedGenericClass(
                     name,
                     arity,
@@ -5144,6 +5149,31 @@ partial class Binder {
         CanAccessProtectedClrNestedType
     )
 
+    private func GetOuterPrefixGenericArities(segmentTexts[]string, outerLen int32) ImmutableArray[int32] {
+        if outerLen == 1 {
+            return $scope.GetImportedGenericClassArities(segmentTexts[0])
+        }
+        let prefix = $scope.ExpandQualifiedTypeName(segmentTexts, outerLen)
+        var arities SortedSet[int32]? = nil
+        for arity in $scope.GetClrGenericArities(prefix) {
+            arities ??= SortedSet[int32]()
+            arities.Add(arity)
+        }
+        for import_ in $scope.GetDeclaredImports() {
+            if string.IsNullOrEmpty(import_.Target) {
+                continue
+            }
+            for arity in $scope.GetClrGenericArities(import_.Target + "." + prefix) {
+                arities ??= SortedSet[int32]()
+                arities.Add(arity)
+            }
+        }
+        if arities == nil || arities.Count == 0 {
+            return ImmutableArray[int32].Empty
+        }
+        return arities.ToImmutableArray()
+    }
+
     private func TryFindQualifiedClrTypeClauseExpectedArity(
         segmentTexts[]string,
         outerLen int32,
@@ -5152,7 +5182,7 @@ partial class Binder {
     ) bool {
         expectedArity = 0
         if outerLen == segmentTexts.Length {
-            for var arity = 1; arity <= 16; arity++ {
+            for arity in GetOuterPrefixGenericArities(segmentTexts, outerLen) {
                 if arity != excludedArity &&
                     TryResolveOuterPrefix(segmentTexts, outerLen, arity) is {IsGenericTypeDefinition: true} {
                     expectedArity = arity
@@ -5182,7 +5212,7 @@ partial class Binder {
             return false
         }
         let lastName = segmentTexts[segmentTexts.Length - 1]
-        for var arity = 1; arity <= 16; arity++ {
+        for arity in $scope.GetNestedClrGenericArities(parent, lastName) {
             if arity != excludedArity &&
                 TryResolveNestedClrTypeInBinder(
                 parent,
@@ -5219,7 +5249,7 @@ partial class Binder {
         if importedBase == nil {
             return false
         }
-        for var arity = 1; arity <= 16; arity++ {
+        for arity in $scope.GetNestedClrGenericArities(importedBase, nestedName) {
             if arity != excludedArity &&
                 TryResolveNestedClrTypeInBinder(
                 importedBase,
@@ -6476,7 +6506,7 @@ partial class Binder {
             }
             if nestedDef == nil || declaringContainer == nil {
                 if ownArgsList is {} missingArityArgs {
-                    for var candidateArity = 1; candidateArity <= 16; candidateArity++ {
+                    for candidateArity in $scope.GetNestedClrGenericArities(currentClr, name) {
                         if candidateArity != ownArity &&
                             TryResolveNestedClrTypeInBinder(
                             currentClr,
@@ -6531,7 +6561,7 @@ partial class Binder {
                     BindTypeClauseArgumentsForRejectionRecovery(badArgs)
                     BindTrailingSegmentTypeArgumentsForRejectionRecovery(syntax, i + 1, segmentCount)
                     var nestedExpectedArity = 0
-                    for var candidateArity = 1; candidateArity <= 16; candidateArity++ {
+                    for candidateArity in $scope.GetNestedClrGenericArities(currentClr, name) {
                         if candidateArity != ownArity &&
                             TryResolveNestedClrTypeInBinder(
                             currentClr,

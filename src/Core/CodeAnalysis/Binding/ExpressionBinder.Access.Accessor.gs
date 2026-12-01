@@ -1919,30 +1919,44 @@ internal partial class ExpressionBinder {
                 if genericSegmentTail == nil && resolvedOpenGeneric {
                     return false
                 }
-                for var otherArity = 1; otherArity <= 16; otherArity++ {
-                    if otherArity != genericArity &&
-                        (
-                        $scope.TryResolveType(
-                            currentPath + "." + genericIdentifier.ValueText + "`" + otherArity.ToString(),
-                            out _
-                        ) ||
-                            (
-                            currentContainerClrType != nil &&
-                                TryResolveNestedClrTypeForUseSite(
-                                currentContainerClrType,
-                                genericIdentifier.ValueText + "`" + otherArity.ToString(),
-                                out _,
-                                out _
-                            )
-                        )
+                var qualifiedArities SortedSet[int32]? = nil
+                let qualifiedCandidateName = currentPath + "." + genericIdentifier.ValueText
+                for arity in $scope.GetClrGenericArities(qualifiedCandidateName) {
+                    qualifiedArities ??= SortedSet[int32]()
+                    qualifiedArities.Add(arity)
+                }
+                if currentContainerClrType != nil {
+                    for arity in $scope.GetNestedClrGenericArities(
+                        currentContainerClrType,
+                        genericIdentifier.ValueText
                     ) {
-                        invalidGenericType = genericIdentifier
-                        invalidGenericExpectedArity = otherArity
-                        invalidGenericActualArity = genericArity
-                        invalidGenericArgsLocation = GetTypeReceiverTypeArgumentsLocation(genericSegmentPart)
-                        invalidGenericSegment = genericSegmentPart
-                        invalidGenericMember = genericSegmentTail
-                        return false
+                        qualifiedArities ??= SortedSet[int32]()
+                        qualifiedArities.Add(arity)
+                    }
+                }
+                if qualifiedArities != nil {
+                    for otherArity in qualifiedArities {
+                        if otherArity != genericArity &&
+                            (
+                            $scope.TryResolveType(qualifiedCandidateName + "`" + otherArity.ToString(), out _) ||
+                                (
+                                currentContainerClrType != nil &&
+                                    TryResolveNestedClrTypeForUseSite(
+                                    currentContainerClrType,
+                                    genericIdentifier.ValueText + "`" + otherArity.ToString(),
+                                    out _,
+                                    out _
+                                )
+                            )
+                        ) {
+                            invalidGenericType = genericIdentifier
+                            invalidGenericExpectedArity = otherArity
+                            invalidGenericActualArity = genericArity
+                            invalidGenericArgsLocation = GetTypeReceiverTypeArgumentsLocation(genericSegmentPart)
+                            invalidGenericSegment = genericSegmentPart
+                            invalidGenericMember = genericSegmentTail
+                            return false
+                        }
                     }
                 }
                 if $scope.TryResolveType(currentPath + "." + genericIdentifier.ValueText, out _) ||
@@ -3511,9 +3525,10 @@ internal partial class ExpressionBinder {
             (alias is StructSymbol sDef && sDef.IsGenericDefinition && sDef.TypeParameters.Length == arity) ||
                 (alias is InterfaceSymbol iDef && iDef.IsGenericDefinition && iDef.TypeParameters.Length == arity)
         )
+        let sourceAmbiguousAtArity = typeNameAmbiguous && $scope.IsImportedSourceTypeAmbiguousAtArity(name, arity)
         var openClrType Type? = nil
         var genericAmbiguity ImportedTypeAmbiguity? = nil
-        var clrGenericDef = resolvedType == nil && !typeNameAmbiguous && $scope.TryLookupImportedGenericClass(
+        var clrGenericDef = resolvedType == nil && !sourceAmbiguousAtArity && $scope.TryLookupImportedGenericClass(
             name,
             arity,
             out openClrType,
@@ -3532,7 +3547,8 @@ internal partial class ExpressionBinder {
         }
         if !userGenericDef && !clrGenericDef {
             if reportInvalidTypeArguments {
-                if typeNameAmbiguous {
+                if sourceAmbiguousAtArity {
+                    BindTypeArgumentsForRejectionRecovery(index)
                     Diagnostics.ReportAmbiguousSourceType(targetName.IdentifierToken.Location, name)
                     failureHandled = true
                 } else {
@@ -3765,9 +3781,10 @@ internal partial class ExpressionBinder {
             (alias is StructSymbol sDef && sDef.IsGenericDefinition && sDef.TypeParameters.Length == arity) ||
                 (alias is InterfaceSymbol iDef && iDef.IsGenericDefinition && iDef.TypeParameters.Length == arity)
         )
+        let sourceAmbiguousAtArity = typeNameAmbiguous && $scope.IsImportedSourceTypeAmbiguousAtArity(name, arity)
         var openClrType Type? = nil
         var genericAmbiguity ImportedTypeAmbiguity? = nil
-        var clrGenericDef = resolvedType == nil && !typeNameAmbiguous && $scope.TryLookupImportedGenericClass(
+        var clrGenericDef = resolvedType == nil && !sourceAmbiguousAtArity && $scope.TryLookupImportedGenericClass(
             name,
             arity,
             out openClrType,
@@ -3786,7 +3803,8 @@ internal partial class ExpressionBinder {
         }
         if !userGenericDef && !clrGenericDef {
             if reportInvalidTypeArguments {
-                if typeNameAmbiguous {
+                if sourceAmbiguousAtArity {
+                    BindTypeArgumentsForRejectionRecovery(generic)
                     Diagnostics.ReportAmbiguousSourceType(generic.Identifier.Location, name)
                     failureHandled = true
                 } else {

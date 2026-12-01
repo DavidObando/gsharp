@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Symbols
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
 import System.Globalization
@@ -173,6 +174,34 @@ class SubmissionImports {
             )
         }
         return false
+    }
+
+    /// Collects all positive generic arities declared for [`name`](paramref) across prior
+    /// submissions (#6282).
+    internal func CollectGenericTypeArities(name string, ref arities SortedSet[int32]?) {
+        var collected = arities
+        for submission in NewestFirst {
+            let scope_ = submission.GlobalScope
+            for s in scope_.Structs {
+                if string.Equals(s.Name, name, StringComparison.Ordinal) && !s.TypeParameters.IsDefaultOrEmpty {
+                    collected ??= SortedSet[int32]()
+                    collected.Add(s.TypeParameters.Length)
+                }
+            }
+            for i in scope_.Interfaces {
+                if string.Equals(i.Name, name, StringComparison.Ordinal) && !i.TypeParameters.IsDefaultOrEmpty {
+                    collected ??= SortedSet[int32]()
+                    collected.Add(i.TypeParameters.Length)
+                }
+            }
+            for d in scope_.Delegates {
+                if string.Equals(d.Name, name, StringComparison.Ordinal) && !d.TypeParameters.IsDefaultOrEmpty {
+                    collected ??= SortedSet[int32]()
+                    collected.Add(d.TypeParameters.Length)
+                }
+            }
+        }
+        arities = collected
     }
 
     shared {

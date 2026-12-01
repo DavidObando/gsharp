@@ -1301,29 +1301,9 @@ internal partial class ExpressionBinder {
             // User wrote `List(...)` without `[T]`; can't construct an open generic.
             return false
         }
-        // Issue #3421: a nullable type-call target is unambiguously a checked
-        // conversion, never construction. Resolve imported generic targets
-        // here because ordinary name lookup does not materialize their closed
-        // CLR type.
-        if syntax.NullableQuestionToken is {} nullableTargetQuestion && syntax.Arguments.Count == 1 {
-            var checkedTarget = if openGenericDefinition != nil && !symbolicTypeArgs.IsDefaultOrEmpty {
-                cast[TypeSymbol](
-                    ImportedTypeSymbol.GetConstructed(resolvedClrType, openGenericDefinition, symbolicTypeArgs)
-                )
-            } else {
-                TypeSymbol.FromClrTypeWithoutNullability(resolvedClrType, NullabilityFreeReason.TypeStructure)
-            }
-            if openGenericDefinition == nil && $scope.TryCreateSemanticAggregate(
-                resolvedClrType,
-                out var nullableAggregate
-            ) {
-                checkedTarget = nullableAggregate
-            }
-            result = conversions.BindConversion(
-                syntax.Arguments[0],
-                binderCtx.BindSourceNullable(checkedTarget, nullableTargetQuestion.Location),
-                allowExplicit: true
-            )
+        // Issue #3421 / #6286 / #6288: nullable targets and single-argument calls on
+        // CLR delegates, abstract classes, and interfaces bind directly as conversions.
+        if TryBindClrNonConstructorCall(resolvedClrType, syntax, openGenericDefinition, symbolicTypeArgs, out result) {
             return true
         }
         // Issue #2263: for an imported `data class` the CLR type carries a real
@@ -1686,10 +1666,65 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    /// Binds a call on an already-resolved CLR type when it is a nullable target conversion,
+    /// a single-argument conversion to a delegate, abstract class, or interface (#6286, #6288),
+    /// or an invalid instantiation attempt on a generic abstract or interface type.
+    private func TryBindClrNonConstructorCall(
+        resolvedClrType Type,
+        syntax CallExpressionSyntax,
+        openGenericDefinition Type?,
+        symbolicTypeArgs ImmutableArray[TypeSymbol],
+        @NotNullWhen(true) out result BoundExpression?
+    ) bool {
+        result = nil
+        let isSingleArgConversionShape = syntax.Arguments.Count == 1 && OverloadResolver.UnwrapNamedArgumentValue(
+            syntax.Arguments[0]
+        ) is not RefArgumentExpressionSyntax{IsInlineDeclaration: true}
+        let isNullableTargetConversion = syntax.NullableQuestionToken != nil && syntax.Arguments.Count == 1
+        let isNonConstructibleOrDelegate = resolvedClrType.IsAbstract ||
+            resolvedClrType.IsInterface ||
+            ClrTypeUtilities.IsDelegateType(resolvedClrType)
+        if !isNullableTargetConversion && !(isNonConstructibleOrDelegate && isSingleArgConversionShape) {
+            if syntax.TypeArgumentList != nil && (resolvedClrType.IsAbstract || resolvedClrType.IsInterface) {
+                let abstractTarget = BuildClrCallTargetType(resolvedClrType, openGenericDefinition, symbolicTypeArgs)
+                BindCallArgumentsForErrorRecovery(syntax.Arguments)
+                Diagnostics.ReportCannotInstantiateAbstractType(syntax.Identifier.Location, abstractTarget.Name)
+                result = BoundErrorExpression(syntax)
+                return true
+            }
+            return false
+        }
+        var targetType = BuildClrCallTargetType(resolvedClrType, openGenericDefinition, symbolicTypeArgs)
+        if syntax.NullableQuestionToken is {} nullableTargetQuestion {
+            targetType = binderCtx.BindSourceNullable(targetType, nullableTargetQuestion.Location)
+        }
+        reportObsoleteUseIfApplicable(syntax.Identifier.Location, targetType, targetType.Name)
+        result = conversions.BindConversion(syntax.Arguments[0], targetType, allowExplicit: true)
+        return true
+    }
+
+    private func BuildClrCallTargetType(
+        resolvedClrType Type,
+        openGenericDefinition Type?,
+        symbolicTypeArgs ImmutableArray[TypeSymbol]
+    ) TypeSymbol {
+        var targetType = if openGenericDefinition != nil && !symbolicTypeArgs.IsDefaultOrEmpty {
+            cast[TypeSymbol](
+                ImportedTypeSymbol.GetConstructed(resolvedClrType, openGenericDefinition, symbolicTypeArgs)
+            )
+        } else {
+            TypeSymbol.FromClrTypeWithoutNullability(resolvedClrType, NullabilityFreeReason.TypeStructure)
+        }
+        if openGenericDefinition == nil && $scope.TryCreateSemanticAggregate(resolvedClrType, out var aggregate) {
+            targetType = aggregate
+        }
+        return targetType
+    }
+
     private func TryFindImportedClassExpectedArity(name string, excludedArity int32, out expectedArity int32) bool {
         // A generic class of the same name gives its arity before the non-generic class gives 0
         // (#6203), so GS0148 names the generic class, as C# CS0305 does.
-        for var arity = 1; arity <= 16; arity++ {
+        for arity in $scope.GetImportedGenericClassArities(name) {
             if arity != excludedArity && $scope.TryLookupImportedGenericClass(name, arity, out _, out _) {
                 expectedArity = arity
                 return true
@@ -3159,11 +3194,10 @@ internal partial class ExpressionBinder {
             }
             return false
         }
-        let constructedTarget = if openGenericDefinition != nil && !symbolicTypeArgs.IsDefaultOrEmpty {
-            cast[TypeSymbol](ImportedTypeSymbol.GetConstructed(nestedType, openGenericDefinition, symbolicTypeArgs))
-        } else {
-            TypeSymbol.FromClrTypeWithoutNullability(nestedType, NullabilityFreeReason.TypeStructure)
+        if TryBindClrNonConstructorCall(nestedType, syntax, openGenericDefinition, symbolicTypeArgs, out result) {
+            return true
         }
+        let constructedTarget = BuildClrCallTargetType(nestedType, openGenericDefinition, symbolicTypeArgs)
         let bound = TryBindClrConstructorFromType(
             nestedType,
             syntax,
@@ -3362,7 +3396,7 @@ internal partial class ExpressionBinder {
         }
         // A generic nested type of the same name gives its arity before the non-generic nested type
         // gives 0 (#6203), so GS0148 names the generic type, as C# CS0305 does.
-        for var arity = 1; arity <= 16; arity++ {
+        for arity in $scope.GetNestedClrGenericArities(containingType, nestedName) {
             if arity != explicitArity &&
                 TryResolveNestedClrTypeForCall(
                 containingType,

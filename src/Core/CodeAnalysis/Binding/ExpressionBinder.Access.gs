@@ -290,12 +290,15 @@ internal partial class ExpressionBinder {
         binderCtx.ExpectCallArguments(terminalCall.Arguments)
         var handled = false
         try {
-            handled = TryBindClrConstructorFromType(
+            var noApplicableOverload = false
+            var boundArguments = default(ImmutableArray[BoundExpression])
+            handled = TryBindClrNonConstructorCall(clrType, terminalCall, openGenericDef, symbolicArgs, out result) ||
+                TryBindClrConstructorFromType(
                 clrType,
                 terminalCall,
                 out result,
-                out var noApplicableOverload,
-                out var boundArguments,
+                out noApplicableOverload,
+                out boundArguments,
                 openGenericDef,
                 symbolicArgs
             ) ||
@@ -956,7 +959,7 @@ internal partial class ExpressionBinder {
             let fullName = prefix + "." + typeSimpleName
             // A generic type of the same name gives its arity before the non-generic type gives 0
             // (#6203), so GS0148 names the generic type, as C# CS0305 does.
-            for var arity = 1; arity <= 16; arity++ {
+            for arity in $scope.GetClrGenericArities(fullName) {
                 if arity != excludedArity && $scope.TryResolveType(fullName + "`" + arity.ToString(), out _) {
                     expectedArity = arity
                     return true
@@ -1005,7 +1008,7 @@ internal partial class ExpressionBinder {
                 if walkFailed {
                     continue
                 }
-                for var arity = 1; arity <= 16; arity++ {
+                for arity in $scope.GetNestedClrGenericArities(current, typeSimpleName) {
                     if arity != excludedArity &&
                         TryResolveNestedClrTypeForCall(
                         current,
