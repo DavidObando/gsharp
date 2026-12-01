@@ -285,7 +285,8 @@ partial class TestParityStage : IMigrationStage {
             context.Options.Config,
             context.Options.GeneratedProjectPaths,
             context.Options.SourceRoot,
-            budget
+            budget,
+            context.EmittedAssemblyPath
         )
         return this.EvaluateMirroredTestRun(context, result, budget)
     }
