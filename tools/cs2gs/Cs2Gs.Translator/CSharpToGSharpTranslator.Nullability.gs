@@ -6202,6 +6202,27 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
+                    // Element writes through aliases of a local array are indexed for the whole compilation.
+                    if arraySymbol is ILocalSymbol &&
+                        this
+                        .GetEnvelopeCompilationIndex(innerState)
+                        .ElementWrites
+                        .TryGetValue(arraySymbol, out var aliasElemWrites) {
+                        for entry in aliasElemWrites {
+                            using let writeModelScope = this.context.UseSemanticModelFor(
+                                entry.Tree,
+                                this.context.Compilation
+                            )
+                            if this.ArrayElementWriteToSymbolMayBeNull(
+                                entry.Assignment,
+                                arraySymbol,
+                                this.context.SemanticModel,
+                                innerState
+                            ) {
+                                return true
+                            }
+                        }
+                    }
                     if arraySymbol is IFieldSymbol && object.ReferenceEquals(scopeOwner, this.context.Compilation) {
                         return this.ArrayMemberReceivesNullableWriteInCompilation(arraySymbol, innerState)
                     }
@@ -8168,14 +8189,11 @@ partial class CSharpToGSharpTranslator {
                             owningModel
                         )
                     } else if candidate is ArrowExpressionClauseSyntax{Expression: {} arrowExpr} arrowClause {
+                        // Each expression body returns its value, except a non-get accessor body.
                         let ownerSym ISymbol? = switch arrowClause.Parent {
-                            case methodDecl is MethodDeclarationSyntax: owningModel.GetDeclaredSymbol(methodDecl)
-                            case localFunc is LocalFunctionStatementSyntax: owningModel.GetDeclaredSymbol(localFunc)
-                            case propDecl is PropertyDeclarationSyntax: owningModel.GetDeclaredSymbol(propDecl)
                             case accessorDecl is AccessorDeclarationSyntax when
-                            accessorDecl.IsKind(SyntaxKind.GetAccessorDeclaration): owningModel.GetDeclaredSymbol(
-                                accessorDecl
-                            )
+                            !accessorDecl.IsKind(SyntaxKind.GetAccessorDeclaration): default(ISymbol?)
+                            case {} owner: owningModel.GetDeclaredSymbol(owner)
                             default: default(ISymbol?)
                         }
                         RecordReturnedArrayAliases(ownerSym, arrowExpr, owningModel)
@@ -8293,6 +8311,9 @@ partial class CSharpToGSharpTranslator {
                                 if !entry.IsArrayElement && entry.Symbol is ILocalSymbol{RefKind: RefKind.Ref} {
                                     localAliasWrites.Add((entry.Symbol, assignment, tree))
                                 }
+                                if entry.IsArrayElement && entry.Symbol is ILocalSymbol {
+                                    aliasElementWrites.Add((entry.Symbol, assignment, tree))
+                                }
                                 if entry.Symbol is IPropertySymbol ||
                                     (
                                     entry.Symbol is IFieldSymbol entryField && !entryField.ContainingType.IsTupleType
@@ -8315,7 +8336,8 @@ partial class CSharpToGSharpTranslator {
                                     (arrRoot is IFieldSymbol arrField && !arrField.ContainingType.IsTupleType) {
                                     AddElemEntry(arrRoot, assignment, tree)
                                 }
-                                if arrRoot is IMethodSymbol || arrRoot is IPropertySymbol {
+                                // An element write through an alias also writes every array that the alias can hold.
+                                if arrRoot is IMethodSymbol || arrRoot is IPropertySymbol || arrRoot is ILocalSymbol {
                                     aliasElementWrites.Add((arrRoot, assignment, tree))
                                 }
                             }
@@ -8405,11 +8427,16 @@ partial class CSharpToGSharpTranslator {
                         for src in sources {
                             if visited.Add(src) {
                                 queue.Enqueue(src)
-                                if src is IPropertySymbol ||
+                                // A deconstruction value is paired by target symbol, so each source
+                                // of a deconstructed alias element escapes instead.
+                                if elemWrite.Assignment.Left is not ElementAccessExpressionSyntax {
+                                    if IsArrayOrErasedCarrierSymbol(src) {
+                                        pendingEscapes.Add((src, default(SyntaxNode?), elemWrite.Tree))
+                                    }
+                                } else if src is IPropertySymbol ||
+                                    src is ILocalSymbol ||
                                     (src is IFieldSymbol srcField && !srcField.ContainingType.IsTupleType) {
                                     AddElemEntry(src, elemWrite.Assignment, elemWrite.Tree)
-                                } else if src is ILocalSymbol && IsArrayOrErasedCarrierSymbol(src) {
-                                    pendingEscapes.Add((src, default(SyntaxNode?), elemWrite.Tree))
                                 }
                             }
                         }
@@ -8481,16 +8508,53 @@ partial class CSharpToGSharpTranslator {
             // arguments and callback bindings differ between calls to one callee.
             // A negative result never covers another escape. Only marked escapes
             // stop the walk: one marking pass marks every alias that the seed reaches.
-            // A callable result node stands for each array that a call returns, so it is
-            // expanded to its returned storage but never marked as escaped storage itself.
+            // A callable result node stands for each array that a call returns: a method or a
+            // source property without backing storage. A callee local that only results return is
+            // fresh for each call. These nodes are expanded to their sources but never marked.
+            let resultNodes = Dictionary[ISymbol, bool](SymbolEqualityComparer.Default)
+            let IsCallableResult = (symbol ISymbol) -> {
+                if symbol is IMethodSymbol {
+                    return true
+                }
+                if symbol is not IPropertySymbol resultProperty ||
+                    resultProperty.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                    return false
+                }
+                if !resultNodes.TryGetValue(resultProperty, out var computed) {
+                    computed = !resultProperty
+                        .ContainingType
+                        .GetMembers()
+                        .OfType[IFieldSymbol]()
+                        .Any(
+                        (f IFieldSymbol) -> SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, resultProperty)
+                    )
+                    resultNodes[resultProperty] = computed
+                }
+                return computed
+            }
+            let sharedLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            for entry in aliasSources {
+                if !IsCallableResult(entry.Key) {
+                    for src in entry.Value {
+                        if src is ILocalSymbol {
+                            sharedLocals.Add(src)
+                        }
+                    }
+                }
+            }
             let expandedResults = HashSet[ISymbol](SymbolEqualityComparer.Default)
-            let MarkEscaped = (symbol ISymbol) -> if symbol is IMethodSymbol {
+            let MarkEscaped = (symbol ISymbol, fromResult bool) -> if IsCallableResult(symbol) ||
+                (
+                fromResult && symbol is ILocalSymbol && !sharedLocals.Contains(symbol) &&
+                    !index.CapturedOrByRefArrayVariables.Contains(symbol)
+            ) {
                 expandedResults.Add(symbol)
             } else {
                 index.ArrayContentEscapes.Add(symbol)
             }
             for escape in pendingEscapes {
-                if index.ArrayContentEscapes.Contains(escape.Symbol) || expandedResults.Contains(escape.Symbol) {
+                if index.ArrayContentEscapes.Contains(escape.Symbol) ||
+                    (IsCallableResult(escape.Symbol) && expandedResults.Contains(escape.Symbol)) {
                     continue
                 }
                 using let escapeModelScope = this.context.UseSemanticModelFor(escape.Tree, compilation)
@@ -8503,14 +8567,14 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 let queue = Queue[ISymbol]()
-                MarkEscaped(escape.Symbol)
+                MarkEscaped(escape.Symbol, false)
                 queue.Enqueue(escape.Symbol)
                 while queue.Count != 0 {
                     let current = queue.Dequeue()
                     if aliasSources.TryGetValue(current, out var sources) {
                         for src in sources {
                             CompilationMeasurements.Count("translation.cross_project_envelope_alias_edge_visits")
-                            if MarkEscaped(src) {
+                            if MarkEscaped(src, expandedResults.Contains(current)) {
                                 queue.Enqueue(src)
                             }
                         }
@@ -8525,7 +8589,7 @@ partial class CSharpToGSharpTranslator {
                         ?.OriginalDefinition
                     if fallbackOwner != nil && !SymbolEqualityComparer.Default.Equals(fallbackOwner, current) {
                         CompilationMeasurements.Count("translation.cross_project_envelope_alias_edge_visits")
-                        if MarkEscaped(fallbackOwner) {
+                        if MarkEscaped(fallbackOwner, false) {
                             queue.Enqueue(fallbackOwner)
                         }
                     }
@@ -8565,6 +8629,9 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             var setterBackedProperty IPropertySymbol? = nil
+            // A required member is set by the object initializer after the constructor runs, so
+            // only constructor reads before initialization can observe its default (#5964).
+            var initializedAfterConstruction = false
             switch member {
                 case field is IFieldSymbol {
                     if field.IsImplicitlyDeclared && field.AssociatedSymbol is IPropertySymbol associatedProperty {
@@ -8593,7 +8660,7 @@ partial class CSharpToGSharpTranslator {
                             state
                         )
                         if associatedProperty.IsRequired && setterInitializesBacking {
-                            return false
+                            initializedAfterConstruction = true
                         }
                         if setterInitializesBacking {
                             setterBackedProperty = associatedProperty.OriginalDefinition
@@ -8608,7 +8675,7 @@ partial class CSharpToGSharpTranslator {
                             return true
                         }
                         if field.IsRequired {
-                            return false
+                            initializedAfterConstruction = true
                         }
                         for reference in field.DeclaringSyntaxReferences {
                             if reference.GetSyntax() is VariableDeclaratorSyntax{Initializer: {} fieldInit} fieldDecl &&
@@ -8652,11 +8719,32 @@ partial class CSharpToGSharpTranslator {
                     if !isAutoProperty {
                         return false
                     }
+                    // An automatic getter with a custom setter reads a backing field that only a
+                    // proven setter initializes. The backing-field query owns that proof.
+                    if property.SetMethod is {} customSetter && customSetter.DeclaringSyntaxReferences.Any(
+                        (r SyntaxReference) -> r.GetSyntax() is AccessorDeclarationSyntax customAccessor &&
+                            (customAccessor.Body != nil || customAccessor.ExpressionBody != nil)
+                    ) &&
+                        property
+                        .ContainingType
+                        .GetMembers()
+                        .OfType[IFieldSymbol]()
+                        .FirstOrDefault(
+                        (f IFieldSymbol) -> SymbolEqualityComparer.Default.Equals(
+                            f.AssociatedSymbol,
+                            property.OriginalDefinition
+                        )
+                    ) is {} backingField {
+                        return this.MemberMayObserveClrDefaultNull(backingField, state)
+                    }
                     if !property.IsStatic && property.ContainingType.TypeKind == TypeKind.Struct {
                         return true
                     }
-                    if property.IsRequired || hasInitializer {
+                    if hasInitializer {
                         return false
+                    }
+                    if property.IsRequired {
+                        initializedAfterConstruction = true
                     }
                 }
                 default {
@@ -8704,12 +8792,23 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 checkedNonCopyCtor = true
-                if ctor.IsImplicitlyDeclared || !this.ConstructorDefinitelyAssignsMember(
+                // A `[SetsRequiredMembers]` constructor replaces the object initializer.
+                let requireExit = !initializedAfterConstruction || ctor.GetAttributes().Any(
+                    (a AttributeData) -> a.AttributeClass?.Name == "SetsRequiredMembersAttribute"
+                )
+                if ctor.IsImplicitlyDeclared {
+                    if requireExit {
+                        return true
+                    }
+                    continue
+                }
+                if !this.ConstructorDefinitelyAssignsMember(
                     ctor,
                     canonical,
                     state,
                     HashSet[IMethodSymbol](SymbolEqualityComparer.Default),
-                    setterBackedProperty
+                    setterBackedProperty,
+                    requireExit
                 ) {
                     return true
                 }
@@ -8835,23 +8934,29 @@ partial class CSharpToGSharpTranslator {
             member ISymbol,
             state EnvelopeQueryState,
             visited HashSet[IMethodSymbol],
-            setterBackedProperty IPropertySymbol? = nil
+            setterBackedProperty IPropertySymbol? = nil,
+            requireExit bool = true
         ) bool {
             let canonicalCtor = ctor.OriginalDefinition
             if !visited.Add(canonicalCtor) {
                 return false
             }
+            var hasBody = false
             for reference in canonicalCtor.DeclaringSyntaxReferences {
                 let syntax = reference.GetSyntax()
                 if syntax is not ConstructorDeclarationSyntax ctorDecl {
                     continue
                 }
+                hasBody = true
                 using let modelScope = this.context.UseSemanticModelForSymbol(syntax.SyntaxTree, canonicalCtor)
                 if modelScope == nil {
                     continue
                 }
                 let owningModel = this.context.SemanticModel
-                if ctorDecl.Initializer is {} ctorInit && ctorInit.IsKind(SyntaxKind.ThisConstructorInitializer) &&
+                // Without an exit requirement, the graph checks the chained call as an own call.
+                if requireExit && ctorDecl.Initializer is {} ctorInit && ctorInit.IsKind(
+                    SyntaxKind.ThisConstructorInitializer
+                ) &&
                     owningModel.GetSymbolInfo(ctorInit).Symbol is IMethodSymbol chainedCtor &&
                     this.ConstructorDefinitelyAssignsMember(chainedCtor, member, state, visited, setterBackedProperty) {
                     return true
@@ -8869,11 +8974,16 @@ partial class CSharpToGSharpTranslator {
                         state,
                         owningModel,
                         setterBackedProperty: setterBackedProperty,
-                        checkReadsBeforeInit: true
+                        checkReadsBeforeInit: true,
+                        requireExit: requireExit
                     )
                 }
             }
-            return false
+            // A primary constructor has no body that can read the member. Its base call can.
+            return !requireExit &&
+                !hasBody &&
+                canonicalCtor.ContainingType.BaseType?.SpecialType is SpecialType.System_Object or
+                SpecialType.System_ValueType
         }
 
         // Forward MUST-be-non-null fixed-point over Roslyn's constructor ControlFlowGraph:
@@ -8887,7 +8997,8 @@ partial class CSharpToGSharpTranslator {
             model SemanticModel,
             setterBackedProperty IPropertySymbol? = nil,
             nonNullParameter IParameterSymbol? = nil,
-            checkReadsBeforeInit bool = false
+            checkReadsBeforeInit bool = false,
+            requireExit bool = true
         ) bool {
             let blockCount = graph.Blocks.Length
             if blockCount == 0 {
@@ -9127,7 +9238,7 @@ partial class CSharpToGSharpTranslator {
                     break
                 }
             }
-            if !exitOk {
+            if requireExit && !exitOk {
                 return false
             }
             if !checkReadsBeforeInit {

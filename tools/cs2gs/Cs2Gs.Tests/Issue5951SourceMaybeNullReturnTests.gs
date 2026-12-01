@@ -6121,6 +6121,81 @@ public sealed class FactoryIgnoringArgumentClean : ITaskInt
     }
 }
 `)
+        // A block-bodied factory local and a computed getter result are fresh for each call.
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class BlockFactoryResultsClean : ITaskInt
+{
+    static Task<int>[] Fresh()
+    {
+        var items = new[] { Task.FromResult(1) };
+        return items;
+    }
+    public Task<int> Read()
+    {
+        var kept = Fresh();
+        System.Array.Clear(Fresh(), 0, 1);
+        return kept[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ComputedGetterResultsClean : ITaskInt
+{
+    static Task<int>[] Fresh => new[] { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        var kept = Fresh;
+        System.Array.Clear(Fresh, 0, 1);
+        return kept[0];
+    }
+}
+`)
+        // A factory local that a field also holds is shared between calls.
+        AssertEnvelopeRejected("CachedFactoryLocalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CachedFactoryLocalImpl : ITaskInt
+{
+    static Task<int>[] s_cache = { Task.FromResult(1) };
+    static Task<int>[] Fresh()
+    {
+        var items = s_cache;
+        return items;
+    }
+    public Task<int> Read()
+    {
+        System.Array.Clear(Fresh(), 0, 1);
+        return s_cache[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("FieldHeldFactoryLocalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class FieldHeldFactoryLocalImpl : ITaskInt
+{
+    static Task<int>[] s_last = { Task.FromResult(0) };
+    static Task<int>[] Fresh()
+    {
+        var items = new[] { Task.FromResult(1) };
+        s_last = items;
+        return items;
+    }
+    public Task<int> Read()
+    {
+        System.Array.Clear(Fresh(), 0, 1);
+        return s_last[0];
+    }
+}
+`)
         // Returned shared storage still escapes through each call.
         AssertEnvelopeRejected("SharedReturnedStorageImpl", `
 #nullable disable
@@ -6698,6 +6773,153 @@ public sealed class StaticInitializerNoOpClean : ITaskInt
     static readonly Task<int> A = new InitNoOpHelper().Make();
     internal static readonly Task<int> B = Task.FromResult(1);
     public Task<int> Read() => A;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_RecordsReturnedStorageOfExpressionBodiedIndexers() {
+        AssertEnvelopeRejected("IndexerReturnedStorageImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class IndexerReturnedStorageImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    Task<int>[] this[int i] => _items;
+    public Task<int> Read()
+    {
+        System.Array.Clear(this[0], 0, 1);
+        return _items[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_AppliesElementWritesThroughLocalAliases() {
+        AssertEnvelopeRejected("LocalAliasElementNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class LocalAliasElementNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new[] { Task.FromResult(1) };
+        var alias = tasks;
+        alias[0] = (new Task<int>[1])[0];
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("LocalAliasDeconstructNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class LocalAliasDeconstructNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new[] { Task.FromResult(1) };
+        var alias = tasks;
+        (alias[0], var count) = ((new Task<int>[1])[0], 1);
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class LocalAliasElementNonNullClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new[] { Task.FromResult(1) };
+        var alias = tasks;
+        alias[0] = Task.FromResult(2);
+        return tasks[0];
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_ChecksConstructorReadsOfRequiredMembers() {
+        // The object initializer sets a required member after the constructor runs.
+        AssertEnvelopeRejected("RequiredReadInCtorImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredReadInCtorImpl : ITaskInt
+{
+    public required Task<int> Current { get; init; }
+    public RequiredReadInCtorImpl() { System.Console.WriteLine(Read() == null); }
+    public Task<int> Read() => Current;
+}
+`)
+        AssertEnvelopeRejected("RequiredFieldReadInCtorImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredFieldReadInCtorImpl : ITaskInt
+{
+    public required Task<int> _current;
+    public RequiredFieldReadInCtorImpl() { System.Console.WriteLine(Read() == null); }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("SetsRequiredWithoutAssignImpl", `
+#nullable disable
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using Library;
+public sealed class SetsRequiredWithoutAssignImpl : ITaskInt
+{
+    public required Task<int> Current { get; init; }
+    [SetsRequiredMembers]
+    public SetsRequiredWithoutAssignImpl() { }
+    public Task<int> Read() => Current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredNoCtorReadClean : ITaskInt
+{
+    public required Task<int> Current { get; init; }
+    public RequiredNoCtorReadClean() { System.Console.WriteLine(1); }
+    public Task<int> Read() => Current;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_ProvesAutomaticGettersThroughTheirSetters() {
+        AssertEnvelopeRejected("ConditionalSetterImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ConditionalSetterImpl : ITaskInt
+{
+    static bool Store;
+    Task<int> Current { get; set { if (Store) field = value; } }
+    public ConditionalSetterImpl() { Current = Task.FromResult(1); }
+    public Task<int> Read() => Current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class UnconditionalSetterClean : ITaskInt
+{
+    static int Writes;
+    Task<int> Current { get; set { Writes++; field = value; } }
+    public UnconditionalSetterClean() { Current = Task.FromResult(1); }
+    public Task<int> Read() => Current;
 }
 `)
     }
