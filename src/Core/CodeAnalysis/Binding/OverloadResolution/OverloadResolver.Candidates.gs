@@ -812,7 +812,17 @@ internal partial class OverloadResolver {
             } else if isByRefArgument {
                 return false
             }
-            if !IsCallableArgumentConvertible(argument, paramType, ce, i) {
+            if !IsCallableArgumentConvertible(
+                argument,
+                paramType,
+                ce,
+                i,
+                if !parameters.IsDefaultOrEmpty {
+                    parameters[slot]
+                } else {
+                    default(ParameterSymbol?)
+                }
+            ) {
                 return false
             }
         }
@@ -1142,7 +1152,8 @@ internal partial class OverloadResolver {
         argument BoundExpression?,
         paramType TypeSymbol,
         ce CallExpressionSyntax,
-        argumentIndex int32
+        argumentIndex int32,
+        parameter ParameterSymbol? = nil
     ) bool {
         if argument == nil {
             return true
@@ -1181,6 +1192,9 @@ internal partial class OverloadResolver {
             return true
         }
         if argument.Syntax is InterpolatedStringExpressionSyntax && isFormattableStringTargetType(paramType) {
+            return true
+        }
+        if ConversionClassifier.AcceptsNilAnnotatedArgument(parameter, argType, paramType) {
             return true
         }
         let conversion = conversions.ClassifyArgumentConversion(argument, paramType)
@@ -2323,6 +2337,9 @@ internal partial class OverloadResolver {
             }
             if boundArguments[i]?.Syntax is InterpolatedStringExpressionSyntax &&
                 isFormattableStringTargetType(paramType) {
+                continue
+            }
+            if ConversionClassifier.AcceptsNilAnnotatedArgument(parameter, argType, paramType) {
                 continue
             }
             // Issue #1627: the #1552 point-fix gate that used to live here

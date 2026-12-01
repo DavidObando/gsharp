@@ -816,6 +816,35 @@ func Use(c BaseAndEnumerable) string {
         Assert.Empty(ErrorsOf(Compilation(tree)))
     }
 
+    @Fact
+    func AllowNullInstanceParameter_AcceptsNullableArgumentAndWinsOverSameNamedExtension() {
+        const source = `package P
+import System.Diagnostics.CodeAnalysis
+
+class Holder {
+    init() {}
+    func Keep(@AllowNull value string) int32 -> 1
+}
+
+func (self Holder) Keep(value string?) int32 -> 2
+
+func Use(h Holder, s string?) {
+    let r int32 = h.Keep(s)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "allow_null_inst.gs"))
+        let compilation = Compilation(tree)
+        Assert.Empty(ErrorsOf(compilation))
+
+        let model = compilation.GetSemanticModel(tree)
+        let call = tree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Single((ce CallExpressionSyntax) -> ce.Identifier.ValueText == "Keep")
+        Assert.False(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(call).Symbol).IsExtension)
+    }
+
     shared {
         private func ErrorsOf(compilation Compilation)[]Diagnostic -> compilation
             .GetDiagnostics()
