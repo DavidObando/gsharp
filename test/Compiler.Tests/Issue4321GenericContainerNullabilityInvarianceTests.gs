@@ -561,6 +561,100 @@ func Main() {
         }
     }
 
+    /// PR #6265 (PRRT_kwDOCzQNb8691fTH): a metadata `List<string?>` bound and a
+    /// nullable `NullRows : List<string?>` bound fix `T` at `List[string?]?` in
+    /// both argument orders, through source inference (`Pick`) and imported
+    /// inference (`ImmutableArray.Create`). The fixed base keeps its inner `?`.
+    /// A `StrictRows : List<string>` bound has no valid `T`, and the fixed `T`
+    /// stays nullable at the top level.
+    @Fact
+    func NullableDerivedAndAnnotatedBaseBounds_FixNullableBaseInBothOrders_CompileVerifyAndRejectInvalid() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        const mergeContract = `#nullable enable
+using System.Collections.Generic;
+
+namespace Merge4321
+{
+    public sealed class NullRows : List<string?> { }
+
+    public sealed class StrictRows : List<string> { }
+
+    public static class Src
+    {
+        public static List<string?> Items() => new List<string?> { null };
+        public static NullRows? MaybeRows() => new NullRows { "r" };
+        public static StrictRows? MaybeStrict() => new StrictRows { "s" };
+    }
+}
+`
+        let contract = fixture.CompileCSharp(mergeContract, "Merge4321")
+        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray()
+        const prefix = `import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import Merge4321
+
+func Pick[T](a T, b T) T -> b
+
+`
+        let validSource = prefix + `func Main() {
+    let xs = Src.Items()
+    let rows = Src.MaybeRows()
+    let local = List[string?]()
+    let p1 List[string?]? = Pick(xs, rows)
+    let p2 List[string?]? = Pick(rows, xs)
+    let c1 ImmutableArray[List[string?]?] = ImmutableArray.Create(xs, rows)
+    let c2 ImmutableArray[List[string?]?] = ImmutableArray.Create(rows, xs)
+    let c3 ImmutableArray[List[string?]?] = ImmutableArray.Create(local, rows)
+    p1!!.Add(nil)
+    Console.Write("${p1!!.Count}|${p2!!.Count}|${c1[1]!!.Count}|${c2[1]!!.Count}|${c3[0]!!.Count}")
+}
+`
+        let dll = fixture.Compile(validSource, "MergeValid4321", executable: true, refArgs)
+        IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
+        Assert.Equal(Encoding.UTF8.GetBytes("2|1|2|1|0"), fixture.RunBytes(dll))
+
+        let rejectedCases = [](Name string, Body string, Expected string){
+            ("pick-strict-rows", "    let bad = Pick(Src.Items(), Src.MaybeStrict())", "(9,33,9,50): error GS0154:"),
+            (
+                "pick-strict-rows-reversed",
+                "    let bad = Pick(Src.MaybeStrict(), Src.Items())",
+                "(9,20,9,37): error GS0154:"
+            ),
+            (
+                "create-strict-rows",
+                "    let bad = ImmutableArray.Create(Src.Items(), Src.MaybeStrict())",
+                "(9,37,9,48): error GS0154:"
+            ),
+            (
+                "create-strict-rows-reversed",
+                "    let bad = ImmutableArray.Create(Src.MaybeStrict(), Src.Items())",
+                "(9,56,9,67): error GS0154:"
+            ),
+            (
+                "pick-fixed-type-stays-nullable",
+                "    let bad List[string?] = Pick(Src.Items(), Src.MaybeRows())",
+                "(9,29,9,63): error GS0156:"
+            ),
+            (
+                "create-fixed-type-stays-nullable",
+                "    let bad ImmutableArray[List[string?]] = ImmutableArray.Create(Src.Items(), Src.MaybeRows())",
+                "(9,45,9,96): error GS0155:"
+            )
+        }
+        Assert.NotEmpty(rejectedCases)
+        for (name, body, expected) in rejectedCases {
+            let source = prefix + "func Check() {\n" + body + "\n}\n"
+            let (code, output) = fixture.TryCompile(source, "MergeRejected4321_" + name, executable: false, refArgs)
+            Assert.True(code != 0, name + ": expected failure " + expected + ", got exit 0:\n" + output)
+            Assert.Contains("MergeRejected4321_" + name + ".gs" + expected, output, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+            Assert.False(File.Exists(Path.Combine(fixture.Directory, "MergeRejected4321_" + name + ".dll")))
+        }
+    }
+
     /// PR #6265 ROOT2 (PRRT_kwDOCzQNb869wk9U): symbolic and open generic receivers
     /// (`Rows[T]`, `Rows[Marker]`, `FixedInterfaceRows[T]`, `FixedInterfaceRows[Marker]`,
     /// `NullableItems[Marker]`, `NullableItems[TRef]`) preserve declared hierarchy nullability

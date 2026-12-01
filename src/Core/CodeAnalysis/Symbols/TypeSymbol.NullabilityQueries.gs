@@ -198,6 +198,30 @@ open partial class TypeSymbol : Symbol {
         }
     }
 
+    /// Removes a top-level reference `?` and platform `!`, repeatedly, and
+    /// keeps every inner position. A value-type `Nullable<V>` stays. Issue #4321:
+    /// a caller that rewraps the result must not lose inner nullability
+    /// (`List[string?]?` becomes `List[string?]`).
+    /// @returns The type without its top-level reference nullability.
+    internal func StripTopLevelReferenceNullability() TypeSymbol {
+        var type = this
+        while true {
+            switch type {
+                case platform is PlatformTypeSymbol {
+                    type = platform.UnderlyingType
+                    continue
+                }
+                case nullable is NullableTypeSymbol when !NullableLifting.IsAnyValueTypeNullable(nullable) {
+                    type = nullable.UnderlyingType
+                    continue
+                }
+                default {
+                    return type
+                }
+            }
+        }
+    }
+
     /// Returns the declaration type for a known null constant.
     internal func ForNullConstant() TypeSymbol -> if ReferenceNullability == ReferenceNullabilityKind.NotNull {
         NullableTypeSymbol.Get(this)

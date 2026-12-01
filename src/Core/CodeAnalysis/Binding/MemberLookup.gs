@@ -9141,6 +9141,30 @@ internal class MemberLookup {
                     return nil
                 }
             }
+            // Issue #4321: when a nullable bound blocks every candidate, retry with
+            // each reference bound lifted to `T?`, as the C# best common type does.
+            // `List[string?]` and `Rows?` then fix at `List[string?]?`. Each bound
+            // keeps its inner nullability. A `notnull` type parameter keeps the conflict.
+            if best == nil &&
+                lower != nil &&
+                !(openTypeParameter != nil && ClrNullability.HasNotNullConstraint(openTypeParameter)) {
+                let lifted = List[TypeSymbol](lower.Count)
+                var anyNullable = false
+                var changed = false
+                for bound in lower {
+                    anyNullable |= bound.ReferenceNullability == ReferenceNullabilityKind.Nullable
+                    let core = bound.StripTopLevelReferenceNullability()
+                    if Conversion.IsReferenceLikeTarget(core) && !(bound is NullableTypeSymbol) {
+                        lifted.Add(NullableTypeSymbol.Get(core))
+                        changed = true
+                    } else {
+                        lifted.Add(bound)
+                    }
+                }
+                if anyNullable && changed {
+                    return FindSymbolicInferenceCandidate(lifted, upper, openTypeParameter)
+                }
+            }
             if best is NullableTypeSymbol nullableUpperOnly && !NullableLifting.IsAnyValueTypeNullable(
                 nullableUpperOnly
             ) &&
@@ -10276,9 +10300,9 @@ internal class MemberLookup {
                     }
                     if Conversion.IsReferenceLikeTarget(other.StripToBareShape()) {
                         return if existingNullable || incomingNullable {
-                            NullableTypeSymbol.Get(widenedBase.StripToBareShape())
+                            NullableTypeSymbol.Get(widenedBase.StripTopLevelReferenceNullability())
                         } else if existing is PlatformTypeSymbol || incoming is PlatformTypeSymbol {
-                            PlatformTypeSymbol.Get(widenedBase.StripToBareShape())
+                            PlatformTypeSymbol.Get(widenedBase.StripTopLevelReferenceNullability())
                         } else {
                             widenedBase
                         }
@@ -10290,18 +10314,18 @@ internal class MemberLookup {
             ) != true {
                 if IsBaseTypeOf(existing.StripToBareShape(), incoming.StripToBareShape()) {
                     return if existingNullable || incomingNullable {
-                        NullableTypeSymbol.Get(existing.StripToBareShape())
+                        NullableTypeSymbol.Get(existing.StripTopLevelReferenceNullability())
                     } else if existing is PlatformTypeSymbol || incoming is PlatformTypeSymbol {
-                        PlatformTypeSymbol.Get(existing.StripToBareShape())
+                        PlatformTypeSymbol.Get(existing.StripTopLevelReferenceNullability())
                     } else {
                         existing
                     }
                 }
                 if IsBaseTypeOf(incoming.StripToBareShape(), existing.StripToBareShape()) {
                     return if existingNullable || incomingNullable {
-                        NullableTypeSymbol.Get(incoming.StripToBareShape())
+                        NullableTypeSymbol.Get(incoming.StripTopLevelReferenceNullability())
                     } else if existing is PlatformTypeSymbol || incoming is PlatformTypeSymbol {
-                        PlatformTypeSymbol.Get(incoming.StripToBareShape())
+                        PlatformTypeSymbol.Get(incoming.StripTopLevelReferenceNullability())
                     } else {
                         incoming
                     }
