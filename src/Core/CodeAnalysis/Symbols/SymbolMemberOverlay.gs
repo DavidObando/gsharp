@@ -154,6 +154,16 @@ internal class SymbolMemberOverlay {
         return node
     }
 
+    internal func ResolveNonNullSyntax[TNode SyntaxNode](node TNode) TNode {
+        if node == nil || syntaxMap.Count == 0 {
+            return node
+        }
+        if syntaxMap.TryGetValue(node, out var mapped) && mapped is TNode typed {
+            return typed
+        }
+        return node
+    }
+
     internal func TryGetPropertyAccessors(property PropertySymbol)(
         HasValue bool,
         Getter BlockStatementSyntax?,
@@ -1495,6 +1505,14 @@ internal shared class SymbolMemberOverlayContext {
         } else {
             node
         }
+    }
+
+    internal func ResolveNonNullSyntax[TNode SyntaxNode](node TNode) TNode {
+        let overlay = current
+        if overlay == nil || node == nil {
+            return node
+        }
+        return overlay.ResolveNonNullSyntax(node)
     }
 }
 

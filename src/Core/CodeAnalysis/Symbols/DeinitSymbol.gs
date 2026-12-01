@@ -42,13 +42,13 @@ class DeinitSymbol {
 
     /// Gets the declaring syntax node.
     prop Declaration DeinitDeclarationSyntax {
-        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)!!
+        get -> SymbolMemberOverlayContext.ResolveNonNullSyntax(_declaration)
         private set -> _declaration = value
     }
 
     internal func CloneForForkView(overlay SymbolMemberOverlay) DeinitSymbol {
         let clone = cast[DeinitSymbol](MemberwiseClone())
-        clone._declaration = overlay.ResolveSyntax(_declaration)!!
+        clone._declaration = overlay.ResolveNonNullSyntax(_declaration)
         clone.Function = overlay.MaterializeSymbol_Locked(Function) as FunctionSymbol ?? Function
         return clone
     }

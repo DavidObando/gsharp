@@ -59,7 +59,7 @@ class EnumSymbol : TypeSymbol {
     ) {
         definition.Declaration
     } else {
-        SymbolMemberOverlayContext.ResolveSyntax(declarationSyntax)!!
+        SymbolMemberOverlayContext.ResolveNonNullSyntax(declarationSyntax)
     }
 
     internal func CloneForForkView(overlay SymbolMemberOverlay) EnumSymbol {
@@ -67,7 +67,7 @@ class EnumSymbol : TypeSymbol {
         overlay.RegisterMaterialized_Locked(this, clone)
         if Definition == nil || object.ReferenceEquals(Definition, this) {
             clone.Definition = clone
-            clone.declarationSyntax = overlay.ResolveSyntax(declarationSyntax)!!
+            clone.declarationSyntax = overlay.ResolveNonNullSyntax(declarationSyntax)
             clone.members = overlay.MaterializeEnumMemberArray(members)
         } else if Definition is {} def {
             clone.Definition = overlay.MaterializeSymbol_Locked(def) as EnumSymbol ?? def

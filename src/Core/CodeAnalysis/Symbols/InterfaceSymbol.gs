@@ -135,7 +135,7 @@ class InterfaceSymbol : TypeSymbol {
         get -> if Definition is {} definition && !object.ReferenceEquals(definition, this) {
             definition.Declaration
         } else {
-            SymbolMemberOverlayContext.ResolveSyntax(_declaration)!!
+            SymbolMemberOverlayContext.ResolveNonNullSyntax(_declaration)
         }
         private set -> _declaration = value
     }
@@ -621,7 +621,7 @@ class InterfaceSymbol : TypeSymbol {
         clone.forkViewOriginal = this
         if Definition == nil || object.ReferenceEquals(Definition, this) {
             clone.Definition = clone
-            clone._declaration = overlay.ResolveSyntax(_declaration)!!
+            clone._declaration = overlay.ResolveNonNullSyntax(_declaration)
             clone.methods = overlay.MaterializeFunctionArray(methods)
             clone.staticMethods = overlay.MaterializeFunctionArray(staticMethods)
             clone.privateMethods = overlay.MaterializeFunctionArray(privateMethods)
