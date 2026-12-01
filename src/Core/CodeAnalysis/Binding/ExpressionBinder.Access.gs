@@ -233,7 +233,8 @@ internal partial class ExpressionBinder {
             out var openGenericDef,
             out var symbolicArgs,
             out var constraintFailed,
-            out var typeArgumentsFailed
+            out var typeArgumentsFailed,
+            honorStaticMemberHiding: true
         ) {
             if constraintFailed {
                 result = BoundErrorExpression(syntax)
@@ -251,7 +252,8 @@ internal partial class ExpressionBinder {
                     namespacePrefix,
                     typeSimpleName,
                     terminalTypeArguments.Arguments.Count,
-                    out var expectedArity
+                    out var expectedArity,
+                    honorStaticMemberHiding: true
                 ) {
                     for arg in terminalTypeArguments.Arguments {
                         let _ = bindTypeClause(arg)
@@ -807,7 +809,8 @@ internal partial class ExpressionBinder {
         out openGenericDefinition Type?,
         out symbolicTypeArgs ImmutableArray[TypeSymbol],
         out constraintFailed bool,
-        out typeArgumentsFailed bool
+        out typeArgumentsFailed bool,
+        honorStaticMemberHiding bool = false
     ) bool {
         clrType = nil
         openGenericDefinition = nil
@@ -895,7 +898,8 @@ internal partial class ExpressionBinder {
             out openGenericDefinition,
             out symbolicTypeArgs,
             out constraintFailed,
-            out typeArgumentsFailed
+            out typeArgumentsFailed,
+            honorStaticMemberHiding
         ) {
             return true
         }
@@ -940,7 +944,8 @@ internal partial class ExpressionBinder {
         namespacePrefix string,
         typeSimpleName string,
         excludedArity int32,
-        out expectedArity int32
+        out expectedArity int32,
+        honorStaticMemberHiding bool = false
     ) bool {
         var foundNonGeneric = false
         let seenPrefixes = HashSet[string](StringComparer.Ordinal)
@@ -1002,9 +1007,11 @@ internal partial class ExpressionBinder {
                 }
                 for var arity = 1; arity <= 16; arity++ {
                     if arity != excludedArity &&
-                        TryResolveNestedClrTypeForUseSite(
+                        TryResolveNestedClrTypeForCall(
                         current,
-                        typeSimpleName + "`" + arity.ToString(),
+                        typeSimpleName,
+                        arity,
+                        honorStaticMemberHiding,
                         out var candidate,
                         out var candidateDeclaring
                     ) {
@@ -1020,9 +1027,11 @@ internal partial class ExpressionBinder {
                         }
                     }
                 }
-                if TryResolveNestedClrTypeForUseSite(
+                if TryResolveNestedClrTypeForCall(
                     current,
                     typeSimpleName,
+                    0,
+                    honorStaticMemberHiding,
                     out var plainNested,
                     out var plainDeclaring
                 ) {
@@ -1059,7 +1068,8 @@ internal partial class ExpressionBinder {
         out openGenericDefinition Type?,
         out symbolicTypeArgs ImmutableArray[TypeSymbol],
         out constraintFailed bool,
-        out typeArgumentsFailed bool
+        out typeArgumentsFailed bool,
+        honorStaticMemberHiding bool = false
     ) bool {
         constraintFailed = false
         typeArgumentsFailed = false
@@ -1089,8 +1099,10 @@ internal partial class ExpressionBinder {
             if outerType == nil {
                 continue
             }
-            // Walk remaining prefix segments as nested types.
+            // Walk remaining prefix segments as nested types, preserving symbolic/nullable
+            // enclosing arguments across every intermediate step (#6289).
             var current = outerType
+            var currentSymbolic ImportedTypeSymbol? = nil
             var walkFailed = false
             for var i = outerLen; i < prefixSegments.Length; i++ {
                 if !TryResolveNestedClrTypeForUseSite(current, prefixSegments[i], out var next, out var declaring) {
@@ -1098,15 +1110,32 @@ internal partial class ExpressionBinder {
                     break
                 }
                 if next.IsGenericTypeDefinition && declaring.IsConstructedGenericType {
-                    let baseArgs = declaring.GetGenericArguments()
-                    if next.GetGenericArguments().Length == baseArgs.Length {
+                    GetEffectiveClrNestedEnclosingArguments(
+                        current,
+                        currentSymbolic,
+                        declaring,
+                        out var stepClrArgs,
+                        out var stepSymbolicArgs,
+                        out var stepHasSymbolic
+                    )
+                    if next.GetGenericArguments().Length == stepClrArgs.Length {
                         try {
-                            next = next.MakeGenericType(baseArgs)
+                            let closedStep = next.MakeGenericType(stepClrArgs)
+                            currentSymbolic = if stepHasSymbolic {
+                                ImportedTypeSymbol.GetConstructed(closedStep, next, stepSymbolicArgs)
+                            } else {
+                                nil
+                            }
+                            next = closedStep
                         } catch (ArgumentException) {
                             walkFailed = true
                             break
                         }
+                    } else {
+                        currentSymbolic = nil
                     }
+                } else {
+                    currentSymbolic = nil
                 }
                 current = next
             }
@@ -1120,16 +1149,20 @@ internal partial class ExpressionBinder {
                 if typeArgumentList == nil {
                     return false
                 }
-                let _ = TryResolveNestedClrTypeForUseSite(
+                let _ = TryResolveNestedClrTypeForCall(
                     current,
-                    typeSimpleName + "`" + arity.ToString(),
+                    typeSimpleName,
+                    arity,
+                    honorStaticMemberHiding,
                     out nestedType,
                     out declaringContainer
                 )
             } else {
-                let _ = TryResolveNestedClrTypeForUseSite(
+                let _ = TryResolveNestedClrTypeForCall(
                     current,
                     typeSimpleName,
+                    0,
+                    honorStaticMemberHiding,
                     out nestedType,
                     out declaringContainer
                 )
@@ -1139,7 +1172,7 @@ internal partial class ExpressionBinder {
             }
             GetEffectiveClrNestedEnclosingArguments(
                 current,
-                outerReceiver: nil,
+                outerReceiver: currentSymbolic,
                 declaringContainer,
                 out var enclosingClrArgs,
                 out var enclosingSymbolicArgs,

@@ -3108,7 +3108,8 @@ internal partial class ExpressionBinder {
                 classSymbol,
                 syntax.Identifier.ValueText,
                 failedTypeArguments.Arguments.Count,
-                out var expectedArity
+                out var expectedArity,
+                honorStaticMemberHiding: true
             ) {
                 if expectedArity != failedTypeArguments.Arguments.Count {
                     Diagnostics.ReportWrongTypeArgumentCount(
@@ -3131,7 +3132,8 @@ internal partial class ExpressionBinder {
             out var nestedType,
             out var openGenericDefinition,
             out var symbolicTypeArgs,
-            out var constraintFailed
+            out var constraintFailed,
+            honorStaticMemberHiding: true
         ) {
             if constraintFailed {
                 result = BoundErrorExpression(syntax)
@@ -3142,7 +3144,8 @@ internal partial class ExpressionBinder {
                 classSymbol,
                 syntax.Identifier.ValueText,
                 unexpectedTypeArguments.Arguments.Count,
-                out var expectedArity
+                out var expectedArity,
+                honorStaticMemberHiding: true
             ) &&
                 expectedArity != unexpectedTypeArguments.Arguments.Count {
                 Diagnostics.ReportWrongTypeArgumentCount(
@@ -3186,6 +3189,68 @@ internal partial class ExpressionBinder {
         getCurrentFunction()
     )
 
+    private func HasVisibleClrStaticMemberBeforeDeclaringType(
+        containingType Type,
+        declaringContainer Type,
+        memberName string
+    ) bool {
+        if object.ReferenceEquals(containingType, declaringContainer) || containingType.IsSameAs(declaringContainer) {
+            return false
+        }
+        const Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
+        var current Type? = containingType
+        while current != nil && !current.IsSameAs(declaringContainer) {
+            let includeInternal = $scope.CanAccessInternalMembers(current.Assembly)
+            let fromDerived = CanAccessProtectedClrNestedType(current)
+            for method in ClrTypeUtilities.SafeGetMethods(current, Flags) {
+                if string.Equals(method.Name, memberName, StringComparison.Ordinal) &&
+                    (
+                    ClrMemberVisibility.IsVisible(method, includeInternal) ||
+                        (fromDerived && ClrMemberVisibility.IsVisibleFromDerived(method, includeInternal))
+                ) {
+                    return true
+                }
+            }
+            for prop_ in ClrTypeUtilities.SafeGetProperties(current, Flags) {
+                if string.Equals(prop_.Name, memberName, StringComparison.Ordinal) &&
+                    (
+                    ClrMemberVisibility.IsVisible(prop_, includeInternal) ||
+                        (
+                        fromDerived &&
+                            (
+                            ClrMemberVisibility.GetDerivedVisibleGetter(prop_, includeInternal) != nil ||
+                                ClrMemberVisibility.GetDerivedVisibleSetter(prop_, includeInternal) != nil
+                        )
+                    )
+                ) {
+                    return true
+                }
+            }
+            for field in ClrTypeUtilities.SafeGetFields(current, Flags) {
+                if string.Equals(field.Name, memberName, StringComparison.Ordinal) &&
+                    (
+                    ClrMemberVisibility.IsVisible(field, includeInternal) ||
+                        (fromDerived && ClrMemberVisibility.IsVisibleFromDerived(field, includeInternal))
+                ) {
+                    return true
+                }
+            }
+            try {
+                if current.GetEvent(memberName, Flags) is {} evt &&
+                    (
+                    ClrMemberVisibility.IsVisible(evt, includeInternal) ||
+                        (fromDerived && ClrMemberVisibility.IsVisibleFromDerived(evt, includeInternal))
+                ) {
+                    return true
+                }
+                current = current.BaseType
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                break
+            }
+        }
+        return false
+    }
+
     private func TryResolveNestedClrTypeForUseSite(
         containingType Type?,
         nestedName string,
@@ -3199,6 +3264,33 @@ internal partial class ExpressionBinder {
         out declaringContainer,
         CanAccessProtectedClrNestedType
     )
+
+    private func TryResolveNestedClrTypeForCall(
+        containingType Type?,
+        simpleName string,
+        arity int32,
+        honorStaticMemberHiding bool,
+        @NotNullWhen(true) out nestedType Type?,
+        @NotNullWhen(true) out declaringContainer Type?
+    ) bool {
+        let metaName = if arity > 0 {
+            simpleName + "`" + arity.ToString()
+        } else {
+            simpleName
+        }
+        if !TryResolveNestedClrTypeForUseSite(containingType, metaName, out nestedType, out declaringContainer) {
+            return false
+        }
+        if honorStaticMemberHiding &&
+            containingType != nil &&
+            declaringContainer != nil &&
+            HasVisibleClrStaticMemberBeforeDeclaringType(containingType, declaringContainer, simpleName) {
+            nestedType = nil
+            declaringContainer = nil
+            return false
+        }
+        return true
+    }
 
     private func GetEffectiveClrNestedEnclosingArguments(
         containingType Type,
@@ -3244,13 +3336,16 @@ internal partial class ExpressionBinder {
         nestedName string,
         explicitArity int32,
         out expectedArity int32,
-        isArityBlocked((int32) -> bool)? = nil
+        isArityBlocked((int32) -> bool)? = nil,
+        honorStaticMemberHiding bool = false
     ) bool {
         let containingType = classSymbol.ClassType
         if explicitArity > 0 &&
-            TryResolveNestedClrTypeForUseSite(
+            TryResolveNestedClrTypeForCall(
             containingType,
-            nestedName + "`" + explicitArity.ToString(),
+            nestedName,
+            explicitArity,
+            honorStaticMemberHiding,
             out var matchingNested,
             out var matchingDeclaring
         ) {
@@ -3269,9 +3364,11 @@ internal partial class ExpressionBinder {
         // gives 0 (#6203), so GS0148 names the generic type, as C# CS0305 does.
         for var arity = 1; arity <= 16; arity++ {
             if arity != explicitArity &&
-                TryResolveNestedClrTypeForUseSite(
+                TryResolveNestedClrTypeForCall(
                 containingType,
-                nestedName + "`" + arity.ToString(),
+                nestedName,
+                arity,
+                honorStaticMemberHiding,
                 out var otherNested,
                 out var otherDeclaring
             ) {
@@ -3287,7 +3384,14 @@ internal partial class ExpressionBinder {
                 }
             }
         }
-        if TryResolveNestedClrTypeForUseSite(containingType, nestedName, out var plainNested, out var plainDeclaring) {
+        if TryResolveNestedClrTypeForCall(
+            containingType,
+            nestedName,
+            0,
+            honorStaticMemberHiding,
+            out var plainNested,
+            out var plainDeclaring
+        ) {
             let outerArity = if plainDeclaring.IsGenericType {
                 plainDeclaring.GetGenericArguments().Length
             } else {
@@ -3318,7 +3422,8 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out closedType Type?,
         out openGenericDefinition Type?,
         out symbolicTypeArgs ImmutableArray[TypeSymbol],
-        out constraintFailed bool
+        out constraintFailed bool,
+        honorStaticMemberHiding bool = false
     ) bool -> TryResolveClosedNestedClrType(
         classSymbol,
         nestedName,
@@ -3328,7 +3433,8 @@ internal partial class ExpressionBinder {
         out openGenericDefinition,
         out symbolicTypeArgs,
         out constraintFailed,
-        out _
+        out _,
+        honorStaticMemberHiding
     )
 
     private func TryResolveClosedNestedClrType(
@@ -3340,7 +3446,8 @@ internal partial class ExpressionBinder {
         out openGenericDefinition Type?,
         out symbolicTypeArgs ImmutableArray[TypeSymbol],
         out constraintFailed bool,
-        out typeArgumentsFailed bool
+        out typeArgumentsFailed bool,
+        honorStaticMemberHiding bool = false
     ) bool {
         closedType = nil
         openGenericDefinition = nil
@@ -3352,17 +3459,21 @@ internal partial class ExpressionBinder {
         var nestedType Type? = nil
         var declaringContainer Type? = nil
         if arity > 0 {
-            let _ = TryResolveNestedClrTypeForUseSite(
+            let _ = TryResolveNestedClrTypeForCall(
                 containingType,
-                nestedName + "`" + arity.ToString(),
+                nestedName,
+                arity,
+                honorStaticMemberHiding,
                 out nestedType,
                 out declaringContainer
             )
         }
         if nestedType == nil {
-            let _ = TryResolveNestedClrTypeForUseSite(
+            let _ = TryResolveNestedClrTypeForCall(
                 containingType,
                 nestedName,
+                0,
+                honorStaticMemberHiding,
                 out nestedType,
                 out declaringContainer
             )

@@ -2092,7 +2092,7 @@ internal partial class ExpressionBinder {
         leftPart ExpressionSyntax,
         @NotNullWhen(true) out nestedClassSymbol ImportedClassSymbol?,
         out failureHandled bool,
-        isArityBlockedBySource((string, int32) -> bool)? = nil
+        sourceContainer TypeSymbol? = nil
     ) bool {
         nestedClassSymbol = nil
         failureHandled = false
@@ -2157,8 +2157,8 @@ internal partial class ExpressionBinder {
                 out var nestedGenericType,
                 out var declaringContainer
             ) {
-                let isArityBlocked((int32) -> bool)? = if isArityBlockedBySource != nil {
-                    (candidateArity int32) -> isArityBlockedBySource(genericName, candidateArity)
+                let isArityBlocked((int32) -> bool)? = if sourceContainer != nil {
+                    (candidateArity int32) -> IsSourceNestedArityBlocked(sourceContainer, genericName, candidateArity)
                 } else {
                     default(((int32) -> bool)?)
                 }
@@ -2166,9 +2166,20 @@ internal partial class ExpressionBinder {
                     classSymbol,
                     genericName,
                     genericArity,
-                    out var expectedArity,
+                    out var clrExpectedArity,
                     isArityBlocked
                 ) {
+                    let sourceExpectedArity = if sourceContainer != nil {
+                        $scope.GetNestedGenericTypeArityInHierarchy(sourceContainer, genericName, genericArity)
+                    } else {
+                        0
+                    }
+                    let expectedArity = if sourceExpectedArity > 0 &&
+                        (clrExpectedArity == 0 || sourceExpectedArity < clrExpectedArity) {
+                        sourceExpectedArity
+                    } else {
+                        clrExpectedArity
+                    }
                     BindTypeArgumentsForRejectionRecovery(leftPart)
                     if expectedArity == 0 {
                         Diagnostics.ReportTypeNotGeneric(genericIdentifier.Location, genericName)

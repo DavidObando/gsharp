@@ -1903,6 +1903,21 @@ partial class BoundScope {
                 declaringContainer = container
                 return true
             }
+            // An arity-0 accessibility barrier (such as a private non-generic mid-level type)
+            // does not hide reachable inherited generic arities, while a nearer static member
+            // hides every arity (#6289).
+            let genericArity = GetNestedGenericTypeArityInHierarchy(container, simpleName, excludedArity: 0)
+            if genericArity > 0 &&
+                TryLookupNestedTypeAliasInHierarchy(
+                container,
+                simpleName,
+                genericArity,
+                out type,
+                out declaringContainer,
+                out _
+            ) {
+                return true
+            }
             if zeroBlocked {
                 type = nil
                 declaringContainer = nil

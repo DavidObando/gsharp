@@ -5168,7 +5168,16 @@ partial class Binder {
         if outerClrType == nil {
             return false
         }
-        let parent = WalkNestedSegments(outerClrType, segmentTexts, outerLen, segmentTexts.Length - 1, 0, out _, out _)
+        let parent = WalkNestedSegments(
+            outerClrType,
+            segmentTexts,
+            outerLen,
+            segmentTexts.Length - 1,
+            0,
+            out _,
+            out _,
+            out _
+        )
         if parent == nil {
             return false
         }
@@ -5364,6 +5373,21 @@ partial class Binder {
                         out nested,
                         out resolvedOwner
                     ) {
+                        if !blockedByHiding && syntax.SegmentHasTypeArguments(i) &&
+                            previousDefinition is StructSymbol fallbackPrevStruct &&
+                            TypeMemberModel.GetNearestImportedBase(fallbackPrevStruct)?.ClrType is {} fallbackClrBase &&
+                            (
+                            TryFindInheritedImportedClrNestedGenericArity(
+                                fallbackPrevStruct,
+                                segmentTexts[i],
+                                requestedArity,
+                                out _
+                            ) ||
+                                TryResolveNestedClrTypeInBinder(fallbackClrBase, segmentTexts[i], out _, out _)
+                        ) {
+                            candidateImportedTailIndex = i
+                            break
+                        }
                         allResolved = false
                         break
                     }
@@ -5814,6 +5838,7 @@ partial class Binder {
                 totalSegments,
                 targetArity,
                 out var walkedParentContainer,
+                out var walkedParentSymbolic,
                 out var walkedDeclaringContainer
             )
             if walked != nil {
@@ -5837,6 +5862,7 @@ partial class Binder {
                         segmentTexts,
                         outerLen,
                         walkedParentContainer,
+                        walkedParentSymbolic,
                         walkedDeclaringContainer
                     )
                 }
@@ -6014,15 +6040,19 @@ partial class Binder {
         end int32,
         targetArity int32,
         out lastParentContainer Type?,
+        out lastParentSymbolic ImportedTypeSymbol?,
         out lastDeclaringContainer Type?
     ) Type? {
         lastParentContainer = nil
+        lastParentSymbolic = nil
         lastDeclaringContainer = nil
         var current = container
+        var currentSymbolic ImportedTypeSymbol? = nil
         for var i = start; i < end; i++ {
             let name = segmentTexts[i]
             let isLast = i == end - 1
             let parentBeforeStep = current
+            let parentSymbolicBeforeStep = currentSymbolic
             var next Type? = nil
             var declaring Type? = nil
             if isLast && targetArity > 0 {
@@ -6040,17 +6070,38 @@ partial class Binder {
                 return nil
             }
             if !isLast && next.IsGenericTypeDefinition && declaring != nil && declaring.IsConstructedGenericType {
-                let baseArgs = declaring.GetGenericArguments()
-                if next.GetGenericArguments().Length == baseArgs.Length {
+                MemberLookup.TryGetEffectiveClrNestedEnclosingArguments(
+                    current,
+                    currentSymbolic,
+                    declaring,
+                    out var stepSymbolicArgs,
+                    out var stepHasSymbolic
+                )
+                if next.GetGenericArguments().Length == stepSymbolicArgs.Length {
+                    let stepClrArgs = [stepSymbolicArgs.Length]Type
+                    for var k = 0; k < stepSymbolicArgs.Length; k++ {
+                        stepClrArgs[k] = ProjectGenericArgument(stepSymbolicArgs[k], typeof(object), &stepHasSymbolic)
+                    }
                     try {
-                        next = next.MakeGenericType(baseArgs)
+                        let closedStep = next.MakeGenericType(stepClrArgs)
+                        currentSymbolic = if stepHasSymbolic {
+                            ImportedTypeSymbol.GetConstructed(closedStep, next, stepSymbolicArgs)
+                        } else {
+                            nil
+                        }
+                        next = closedStep
                     } catch (ArgumentException) {
                         return nil
                     }
+                } else {
+                    currentSymbolic = nil
                 }
+            } else if !isLast {
+                currentSymbolic = nil
             }
             current = next
             lastParentContainer = parentBeforeStep
+            lastParentSymbolic = parentSymbolicBeforeStep
             lastDeclaringContainer = declaring
         }
         return current
@@ -6069,6 +6120,7 @@ partial class Binder {
         segmentTexts[]string,
         outerLen int32,
         parentContainer Type? = nil,
+        parentSymbolic ImportedTypeSymbol? = nil,
         declaringContainer Type? = nil
     ) TypeSymbol? {
         var enclosingClrArgs = Array.Empty[Type]()
@@ -6077,7 +6129,7 @@ partial class Binder {
         if declaringContainer != nil && declaringContainer.IsConstructedGenericType {
             MemberLookup.TryGetEffectiveClrNestedEnclosingArguments(
                 parentContainer ?? declaringContainer,
-                outerReceiver: nil,
+                outerReceiver: parentSymbolic,
                 declaringContainer,
                 out enclosingSymbolicArgs,
                 out enclosingHasSymbolic
@@ -6366,6 +6418,24 @@ partial class Binder {
         )
     }
 
+    private func BindTrailingSegmentTypeArgumentsForRejectionRecovery(
+        syntax TypeClauseSyntax,
+        startSegment int32,
+        segmentCount int32
+    ) {
+        for var j = startSegment; j < segmentCount; j++ {
+            if syntax.SegmentHasTypeArguments(j) {
+                BindTypeClauseArgumentsForRejectionRecovery(
+                    Invariant.Required(
+                        syntax.GetSegmentTypeArguments(j),
+                        "SegmentHasTypeArguments(j) was true",
+                        expression: "syntax.GetSegmentTypeArguments(j)"
+                    )
+                )
+            }
+        }
+    }
+
     private func TryConstructClrNestedTail(
         syntax TypeClauseSyntax,
         segmentTexts[]string,
@@ -6422,17 +6492,7 @@ partial class Binder {
                             let otherOwn = otherDef.GetGenericArguments().Length - otherEnclosing
                             if otherOwn > 0 && otherOwn != ownArity {
                                 BindTypeClauseArgumentsForRejectionRecovery(missingArityArgs)
-                                for var j = i + 1; j < segmentCount; j++ {
-                                    if syntax.SegmentHasTypeArguments(j) {
-                                        BindTypeClauseArgumentsForRejectionRecovery(
-                                            Invariant.Required(
-                                                syntax.GetSegmentTypeArguments(j),
-                                                "SegmentHasTypeArguments(j) was true",
-                                                expression: "syntax.GetSegmentTypeArguments(j)"
-                                            )
-                                        )
-                                    }
-                                }
+                                BindTrailingSegmentTypeArgumentsForRejectionRecovery(syntax, i + 1, segmentCount)
                                 ReportInvalidTypeClauseTypeArguments(segLocation, name, otherOwn, ownArity)
                                 failureHandled = true
                                 return nil
@@ -6469,6 +6529,7 @@ partial class Binder {
             if expectedTotal != enclosingClrArgs.Length + ownArity {
                 if ownArgsList is {} badArgs {
                     BindTypeClauseArgumentsForRejectionRecovery(badArgs)
+                    BindTrailingSegmentTypeArgumentsForRejectionRecovery(syntax, i + 1, segmentCount)
                     var nestedExpectedArity = 0
                     for var candidateArity = 1; candidateArity <= 16; candidateArity++ {
                         if candidateArity != ownArity &&
@@ -6536,6 +6597,7 @@ partial class Binder {
                 }
             }
             if anyOwnFailed {
+                BindTrailingSegmentTypeArgumentsForRejectionRecovery(syntax, i + 1, segmentCount)
                 failureHandled = true
                 return nil
             }

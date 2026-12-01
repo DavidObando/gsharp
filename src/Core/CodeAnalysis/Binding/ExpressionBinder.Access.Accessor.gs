@@ -2450,10 +2450,7 @@ internal partial class ExpressionBinder {
                             nested.LeftPart,
                             out var importedNested,
                             out var importedNestedFailureHandled,
-                            isArityBlockedBySource: (
-                                nestedName string,
-                                candidateArity int32
-                            ) -> IsSourceNestedArityBlocked(structSym, nestedName, candidateArity)
+                            sourceContainer: structSym
                         ) {
                             importedNested = CloseImportedNestedType(
                                 importedBase,
@@ -2555,7 +2552,8 @@ internal partial class ExpressionBinder {
                             out _,
                             out _,
                             out var importedCtorConstraintFailed,
-                            out var importedCtorTypeArgsFailed
+                            out var importedCtorTypeArgsFailed,
+                            honorStaticMemberHiding: true
                         ) {
                             if TryBindNestedTypeConstructorCall(importedBaseSymbol, ce, out var importedNestedCtor) {
                                 return importedNestedCtor
@@ -2575,7 +2573,8 @@ internal partial class ExpressionBinder {
                                 structSym,
                                 ce.Identifier.ValueText,
                                 candidateArity
-                            )
+                            ),
+                            honorStaticMemberHiding: true
                         ) &&
                             clrExpectedArity > 0 {
                             let sourceGenericArity = $scope.GetNestedGenericTypeArityInHierarchy(

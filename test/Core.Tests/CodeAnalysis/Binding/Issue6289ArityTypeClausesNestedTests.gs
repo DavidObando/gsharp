@@ -1047,6 +1047,316 @@ class SubVis : DerivedVis {
         Assert.Empty(ErrorsOfWithResolver(probeSource, strangerNamedResolver, assemblyName: "FriendComp"))
     }
 
+    @Fact
+    func MultiSegmentInheritedClrNullableBase_PreservesNullabilityAcrossTypeClauseCallLiteralAndStatic() {
+        let librarySource = `#nullable enable
+namespace Issue6289DeepNullLib
+{
+    public class NullBase<T>
+    {
+        public class Mid
+        {
+            public class Leaf
+            {
+                public T Value;
+                public Leaf(T value) { Value = value; }
+                public static T DefaultValue() => default!;
+            }
+            public struct LeafPt
+            {
+                public T Value;
+            }
+        }
+    }
+
+    public class NullDerived : NullBase<string?> { }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let validSource = `package App
+import Issue6289DeepNullLib
+
+func CheckValid(x NullDerived.Mid.Leaf, y Issue6289DeepNullLib.NullDerived.Mid.Leaf) {
+    let ok1 string? = x.Value
+    let ok2 string? = y.Value
+    let ok3 string? = NullDerived.Mid.Leaf(nil).Value
+    let ok4 string? = Issue6289DeepNullLib.NullDerived.Mid.Leaf(nil).Value
+    let ok5 string? = NullDerived.Mid.Leaf.DefaultValue()
+    let ok6 string? = Issue6289DeepNullLib.NullDerived.Mid.Leaf.DefaultValue()
+    let ok7 string? = NullDerived.Mid.LeafPt{Value: nil}.Value
+    let ok8 string? = Issue6289DeepNullLib.NullDerived.Mid.LeafPt{Value: nil}.Value
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(validSource, resolver))
+
+        let invalidSource = `package App
+import Issue6289DeepNullLib
+
+func CheckInvalid(x NullDerived.Mid.Leaf, y Issue6289DeepNullLib.NullDerived.Mid.Leaf) {
+    let s1 string = x.Value
+    let s2 string = y.Value
+    let s3 string = NullDerived.Mid.Leaf(nil).Value
+    let s4 string = Issue6289DeepNullLib.NullDerived.Mid.Leaf(nil).Value
+    let s5 string = NullDerived.Mid.Leaf.DefaultValue()
+    let s6 string = Issue6289DeepNullLib.NullDerived.Mid.Leaf.DefaultValue()
+    let s7 string = NullDerived.Mid.LeafPt{Value: nil}.Value
+    let s8 string = Issue6289DeepNullLib.NullDerived.Mid.LeafPt{Value: nil}.Value
+}
+`
+        let errors = ErrorsOfWithResolver(invalidSource, resolver)
+        Assert.Equal(8, errors.Length)
+        Assert.All(errors, (e Diagnostic) -> Assert.Equal("GS0155", e.Id))
+    }
+
+    @Fact
+    func NearerClrStaticMethod_WinsOverInheritedClrNestedConstructorDirectlyAndThroughSourceDerived() {
+        let librarySource = `namespace Issue6289ClrStaticLib
+{
+    public class ClrRoot
+    {
+        public class Item
+        {
+            public Item() { }
+        }
+        public class Item<T>
+        {
+            public Item() { }
+        }
+    }
+
+    public class ClrMid : ClrRoot
+    {
+        public static int Item() => 42;
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let validSource = `package App
+import Issue6289ClrStaticLib
+
+class SourceSub : ClrMid {}
+
+func F() {
+    let a int32 = ClrMid.Item()
+    let b int32 = Issue6289ClrStaticLib.ClrMid.Item()
+    let c int32 = SourceSub.Item()
+    var t1 ClrMid.Item? = nil
+    var t2 ClrMid.Item[int32]? = nil
+    var t3 SourceSub.Item? = nil
+    var t4 SourceSub.Item[int32]? = nil
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(validSource, resolver))
+
+        let badArgsSource = `package App
+import Issue6289ClrStaticLib
+
+class SourceSub : ClrMid {}
+
+func F() {
+    let a = ClrMid.Item[int32]()
+    let b = Issue6289ClrStaticLib.ClrMid.Item[int32]()
+    let c = SourceSub.Item[int32]()
+}
+`
+        let errors = ErrorsOfWithResolver(badArgsSource, resolver)
+        Assert.Equal(3, errors.Length)
+        Assert.All(errors, (e Diagnostic) -> Assert.Equal("GS0643", e.Id))
+    }
+
+    @Fact
+    func SourceClassDerivingFromClrBaseWithoutSourceNamesake_DiagnosesWrongArityAndUnresolvedArgsInTypeClause() {
+        let librarySource = `namespace Issue6289NoNamesakeLib
+{
+    public class BaseLib
+    {
+        public class Item<T> { }
+        public class Plain { }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let wrongAritySource = `package App
+import Issue6289NoNamesakeLib
+
+class D : BaseLib {}
+
+func F(x D.Item[int32, int32]) {}
+`
+        let err = Assert.Single(ErrorsOfWithResolver(wrongAritySource, resolver))
+        Assert.Equal("GS0148", err.Id)
+        Assert.Equal("Item", wrongAritySource.Substring(err.Location.Span.Start, err.Location.Span.Length))
+        Assert.Equal("Generic function 'Item' requires 1 type arguments but was given 2.", err.Message)
+
+        let unresolvedSource = `package App
+import Issue6289NoNamesakeLib
+
+class D : BaseLib {}
+
+func F(x D.Item[Nope, MissingB]) {}
+`
+        let unresolvedErrors = ErrorsOfWithResolver(unresolvedSource, resolver)
+        Assert.Equal(3, unresolvedErrors.Length)
+        let missing = unresolvedErrors.Where((d Diagnostic) -> d.Id == "GS0113").ToArray()
+        Assert.Equal(2, missing.Length)
+        Assert.Equal(
+            "Nope",
+            unresolvedSource.Substring(missing[0].Location.Span.Start, missing[0].Location.Span.Length)
+        )
+        Assert.Equal(
+            "MissingB",
+            unresolvedSource.Substring(missing[1].Location.Span.Start, missing[1].Location.Span.Length)
+        )
+        let arityErr = Assert.Single(unresolvedErrors, (d Diagnostic) -> d.Id == "GS0148")
+        Assert.Equal("Item", unresolvedSource.Substring(arityErr.Location.Span.Start, arityErr.Location.Span.Length))
+
+        let nonGenericSource = `package App
+import Issue6289NoNamesakeLib
+
+class D : BaseLib {}
+
+func F(x D.Plain[int32]) {}
+`
+        let nonGenErr = Assert.Single(ErrorsOfWithResolver(nonGenericSource, resolver))
+        Assert.Equal("GS0149", nonGenErr.Id)
+        Assert.Equal("Plain", nonGenericSource.Substring(nonGenErr.Location.Span.Start, nonGenErr.Location.Span.Length))
+    }
+
+    @Fact
+    func PrivateMidNonGeneric_DoesNotBlockInheritedPublicGenericFallback() {
+        let source = `package P
+
+open class PtRoot {
+    init() {}
+    struct Pt[T] {
+        var X T
+    }
+}
+
+open class PtMid : PtRoot {
+    init() {}
+    private struct Pt {
+        var X int32
+    }
+}
+
+class PtLeaf : PtMid {
+    init() {}
+}
+
+func Valid() {
+    let ok = PtLeaf.Pt[int32]{X: 1}
+}
+`
+        Assert.Empty(ErrorsOf(source))
+
+        let wrongArity = `package P
+
+open class PtRoot {
+    init() {}
+    struct Pt[T] {
+        var X T
+    }
+}
+
+open class PtMid : PtRoot {
+    init() {}
+    private struct Pt {
+        var X int32
+    }
+}
+
+class PtLeaf : PtMid {
+    init() {}
+}
+
+func F() {
+    let p = PtLeaf.Pt[int32, int32]{X: 1}
+    var t PtLeaf.Pt[int32, int32]? = nil
+}
+`
+        let errors = ErrorsOf(wrongArity)
+        Assert.Equal(2, errors.Length)
+        Assert.All(
+            errors,
+            (e Diagnostic) -> {
+                Assert.Equal("GS0148", e.Id)
+                Assert.Equal("Generic function 'Pt' requires 1 type arguments but was given 2.", e.Message)
+            }
+        )
+    }
+
+    @Fact
+    func MixedSourceGenericAndClrNonGenericStaticReceiver_ReportsGS0148WithSourceGenericArity() {
+        let librarySource = `namespace Issue6289MixedRevLib
+{
+    public class BaseLib
+    {
+        public class Rev
+        {
+            public static int Make() => 1;
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+        let source = `package App
+import Issue6289MixedRevLib
+
+class SourceDerived : BaseLib {
+    class Rev[T] {
+        shared {
+            func Make() int32 -> 2
+        }
+    }
+}
+
+func F() {
+    let x = SourceDerived.Rev[int32, int32].Make()
+}
+`
+        let err = Assert.Single(ErrorsOfWithResolver(source, resolver))
+        Assert.Equal("GS0148", err.Id)
+        Assert.Equal("Generic function 'Rev' requires 1 type arguments but was given 2.", err.Message)
+    }
+
+    @Fact
+    func PerSegmentClrMismatch_RecoversTrailingSegmentTypeArguments() {
+        let librarySource = `namespace Issue6289TrailLib
+{
+    public class Outer<T>
+    {
+        public class Plain
+        {
+            public class Tail<U> { }
+        }
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+        let source = `package App
+import Issue6289TrailLib
+
+func F(x Outer[int32].Plain[Nope].Tail[MissingB]) {}
+`
+        let errors = ErrorsOfWithResolver(source, resolver)
+        Assert.Equal(3, errors.Length)
+        let missing = errors.Where((d Diagnostic) -> d.Id == "GS0113").ToArray()
+        Assert.Equal(2, missing.Length)
+        Assert.Equal("Nope", source.Substring(missing[0].Location.Span.Start, missing[0].Location.Span.Length))
+        Assert.Equal("MissingB", source.Substring(missing[1].Location.Span.Start, missing[1].Location.Span.Length))
+        let notGen = Assert.Single(errors, (d Diagnostic) -> d.Id == "GS0149")
+        Assert.Equal("Plain", source.Substring(notGen.Location.Span.Start, notGen.Location.Span.Length))
+    }
+
     // ── Issue #6280: non-generic nested type clauses report GS0149 ─────────
 
     @Theory
