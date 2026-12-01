@@ -6251,7 +6251,7 @@ public sealed class InterfaceReturnedStorageImpl : ITaskInt, IItems
     }
 }
 `)
-        // A grandchild override that returns its formal binds the actual of a base-typed call.
+        // A base-typed call that can dispatch to a grandchild override escapes its array argument.
         AssertEnvelopeRejected("TransitiveOverrideFormalImpl", `
 #nullable disable
 using System.Threading.Tasks;
@@ -6266,6 +6266,44 @@ public sealed class TransitiveOverrideFormalImpl : ITaskInt
     {
         PassBase pass = new PassLeaf();
         System.Array.Clear(pass.Pass(_items), 0, 1);
+        return _items[0];
+    }
+}
+`)
+        // A sealed receiver call that can return its argument also escapes that argument.
+        AssertEnvelopeRejected("ExactTransitiveFormalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+class ExactPassBase { public virtual Task<int>[] Pass(Task<int>[] xs) => new Task<int>[1]; }
+class ExactPassMiddle : ExactPassBase { public override Task<int>[] Pass(Task<int>[] xs) => new Task<int>[1]; }
+sealed class ExactPassLeaf : ExactPassMiddle { public override Task<int>[] Pass(Task<int>[] xs) => xs; }
+public sealed class ExactTransitiveFormalImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        ExactPassLeaf leaf = new ExactPassLeaf();
+        System.Array.Clear(leaf.Pass(_items), 0, 1);
+        return _items[0];
+    }
+}
+`)
+        // A grandchild override returns its storage through the base slot (transitive dispatch slots).
+        AssertEnvelopeRejected("TransitiveReturnedStorageImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class StorageBase { public virtual Task<int>[] Get() => new Task<int>[1]; }
+public class StorageMiddle : StorageBase { public override Task<int>[] Get() => new Task<int>[1]; }
+public sealed class TransitiveReturnedStorageImpl : StorageMiddle, ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    public override Task<int>[] Get() => _items;
+    public Task<int> Read()
+    {
+        StorageBase source = this;
+        System.Array.Clear(source.Get(), 0, 1);
         return _items[0];
     }
 }
@@ -6442,6 +6480,224 @@ public sealed class ExplicitObjectBaseClean : ExplicitObjectBase, ITaskInt
     readonly Task<int> _current;
     public ExplicitObjectBaseClean() { _current = Task.FromResult(1); }
     public Task<int> Read() => _current;
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_OrdersConstructorStateWithinOneOperation() {
+        // Each constructor body runs in C# evaluation order inside one statement.
+        let template = `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NAME : ITaskInt
+{
+    readonly Task<int> _current;
+    static void Accept(Task<int> a, Task<int> b) { }
+    static Task<int> Wrap(Task<int> t) => t;
+    void Use(Task<int> t) { System.Console.WriteLine(Read() == null); }
+    public NAME(bool flag) { BODY }
+    public Task<int> Read() => _current;
+}
+public sealed class HolderNAME
+{
+    public static HolderNAME Make(Task<int> t) => new HolderNAME();
+    public void Take(Task<int> t) { }
+}
+`
+        let Source = (name string, body string) -> template.Replace("NAME", name).Replace("BODY", body)
+        AssertEnvelopeClean(Source("AssignThenReadArgumentClean", "Accept(_current = Task.FromResult(1), Read());"))
+        AssertEnvelopeRejected(
+            "ReadThenAssignArgumentImpl",
+            Source("ReadThenAssignArgumentImpl", "Accept(Read(), _current = Task.FromResult(1));")
+        )
+        AssertEnvelopeRejected(
+            "NamedReadThenAssignImpl",
+            Source("NamedReadThenAssignImpl", "Accept(b: Read(), a: _current = Task.FromResult(1));")
+        )
+        AssertEnvelopeClean(Source("OwnCallAfterArgumentClean", "Use(_current = Task.FromResult(1));"))
+        AssertEnvelopeRejected(
+            "NullAssignThenReadImpl",
+            Source("NullAssignThenReadImpl", "Accept(_current = null, Read()); _current = Task.FromResult(1);")
+        )
+        AssertEnvelopeClean(Source("NestedAssignThenReadClean", "Accept(Wrap(_current = Task.FromResult(1)), Read());"))
+        AssertEnvelopeClean(
+            Source(
+                "ReceiverAssignThenReadClean",
+                "HolderReceiverAssignThenReadClean.Make(_current = Task.FromResult(1)).Take(Read());"
+            )
+        )
+        AssertEnvelopeRejected(
+            "OneArmAssignThenReadImpl",
+            Source(
+                "OneArmAssignThenReadImpl",
+                "Accept(flag ? (_current = Task.FromResult(1)) : null, Read()); _current = Task.FromResult(2);"
+            )
+        )
+        AssertEnvelopeClean(
+            Source(
+                "BothArmsAssignThenReadClean",
+                "Accept(flag ? (_current = Task.FromResult(1)) : (_current = Task.FromResult(2)), Read());"
+            )
+        )
+        AssertEnvelopeClean(Source("CoalesceAssignThenReadClean", "Accept(_current ??= Task.FromResult(1), Read());"))
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_AppliesWritesToRefIterationVariables() {
+        AssertEnvelopeRejected("RefIterationNullImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class RefIterationNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] items = { Task.FromResult(1) };
+        foreach (ref Task<int> t in items.AsSpan()) { t = null; return t; }
+        return Task.FromResult(0);
+    }
+}
+`)
+        AssertEnvelopeRejected("RefIterationSpanNullImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class RefIterationSpanNullImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Span<Task<int>> span = [Task.FromResult(1)];
+        foreach (ref Task<int> t in span) { t = null; return t; }
+        return Task.FromResult(0);
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PlainIterationClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        Task<int>[] items = { Task.FromResult(1) };
+        foreach (Task<int> t in items) { return t; }
+        return Task.FromResult(0);
+    }
+}
+`)
+    }
+
+    @Fact
+    func CrossProjectEnvelopeDiagnostic_ReachesStaticMembersThroughAnySourceCode() {
+        // Instance helpers, constructors, instance field initializers, and other type
+        // initializers can read a static member before its type initializer sets it.
+        AssertEnvelopeRejected("StaticInstanceHelperImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PeekHelper { public Task<int> Peek() => StaticInstanceHelperImpl.T; }
+public sealed class StaticInstanceHelperImpl : ITaskInt
+{
+    internal static readonly Task<int> T;
+    static readonly Task<int> Saved;
+    static StaticInstanceHelperImpl() { Saved = new PeekHelper().Peek(); T = Task.FromResult(1); }
+    public Task<int> Read() => Saved;
+}
+`)
+        AssertEnvelopeRejected("StaticInitializerHelperImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class LaterPeekHelper { public Task<int> Peek() => StaticInitializerHelperImpl.B; }
+public sealed class StaticInitializerHelperImpl : ITaskInt
+{
+    static readonly Task<int> A = new LaterPeekHelper().Peek();
+    internal static readonly Task<int> B = Task.FromResult(1);
+    public Task<int> Read() => A;
+}
+`)
+        AssertEnvelopeRejected("StaticCtorHelperBodyImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CtorPeekHelper
+{
+    readonly Task<int> _seen;
+    public CtorPeekHelper() { _seen = StaticCtorHelperBodyImpl.T; }
+    public Task<int> Peek() => _seen;
+}
+public sealed class StaticCtorHelperBodyImpl : ITaskInt
+{
+    internal static readonly Task<int> T;
+    static StaticCtorHelperBodyImpl() { new CtorPeekHelper(); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("StaticFieldInitHelperImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class FieldPeekHelper { public readonly Task<int> Seen = StaticFieldInitHelperImpl.T; }
+public sealed class StaticFieldInitHelperImpl : ITaskInt
+{
+    internal static readonly Task<int> T;
+    static StaticFieldInitHelperImpl() { new FieldPeekHelper(); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("CrossTypeInitializerImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public static class OtherInitializer { public static readonly Task<int> X = CrossTypeInitializerImpl.B; }
+public sealed class CrossTypeInitializerImpl : ITaskInt
+{
+    static readonly Task<int> A = OtherInitializer.X;
+    internal static readonly Task<int> B = Task.FromResult(1);
+    public Task<int> Read() => A;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NoOpHelper { public NoOpHelper() { } public Task<int> Make() => Task.FromResult(2); }
+public sealed class StaticNoOpHelperClean : ITaskInt
+{
+    internal static readonly Task<int> T;
+    static readonly Task<int> Saved;
+    static StaticNoOpHelperClean() { Saved = new NoOpHelper().Make(); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class AfterPeekHelper { public Task<int> Peek() => StaticPeekAfterInitClean.T; }
+public sealed class StaticPeekAfterInitClean : ITaskInt
+{
+    internal static readonly Task<int> T;
+    static readonly Task<int> Saved;
+    static StaticPeekAfterInitClean() { T = Task.FromResult(1); Saved = new AfterPeekHelper().Peek(); }
+    public Task<int> Read() => Saved;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class InitNoOpHelper { public Task<int> Make() => Task.FromResult(2); }
+public sealed class StaticInitializerNoOpClean : ITaskInt
+{
+    static readonly Task<int> A = new InitNoOpHelper().Make();
+    internal static readonly Task<int> B = Task.FromResult(1);
+    public Task<int> Read() => A;
 }
 `)
     }

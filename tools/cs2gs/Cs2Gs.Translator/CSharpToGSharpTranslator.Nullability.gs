@@ -6854,17 +6854,21 @@ partial class CSharpToGSharpTranslator {
                             return true
                         }
                     }
-                    // A foreach variable holds the elements of its sequence (#5964).
+                    // A foreach variable starts with the elements of its sequence (#5964). A `ref`
+                    // iteration variable can also receive writes, so the scope writes below still apply.
                     if canonical is ILocalSymbol loopLocal {
                         for reference in loopLocal.DeclaringSyntaxReferences {
                             let declaration = reference.GetSyntax()
                             if declaration is ForEachStatementSyntax loop {
                                 using let loopModel = this.context.UseSemanticModelForSymbol(loop.SyntaxTree, loopLocal)
-                                return loopModel == nil || this.SpreadOperandHasNullableElement(
+                                if loopModel == nil || this.SpreadOperandHasNullableElement(
                                     this.context.SemanticModel.GetOperation(loop.Expression),
                                     this.context.SemanticModel,
                                     innerState
-                                )
+                                ) {
+                                    return true
+                                }
+                                break
                             }
                             if declaration.Ancestors().Any(
                                 (a SyntaxNode) -> a is ForEachVariableStatementSyntax deconstructLoop &&
@@ -7821,7 +7825,8 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
-        // Returns the ordinals of the callee formals (or overriding formals) that its result can alias.
+        // Returns the ordinals of the callee formals that its result can alias. An override is not
+        // bound here: a call that can dispatch to an override has storage effects that escape its arrays.
         private func ReturnedFormalOrdinals(
             callee IMethodSymbol,
             aliasSources Dictionary[ISymbol, List[ISymbol]],
@@ -7839,11 +7844,7 @@ partial class CSharpToGSharpTranslator {
             while queue.Count != 0 {
                 let current = queue.Dequeue()
                 if current is IParameterSymbol{ContainingSymbol: IMethodSymbol owner} formal &&
-                    (
-                    SymbolEqualityComparer.Default.Equals(owner.OriginalDefinition, callee) || EnvelopeDispatchSlots(
-                        owner.OriginalDefinition
-                    ).Contains(callee, SymbolEqualityComparer.Default)
-                ) {
+                    SymbolEqualityComparer.Default.Equals(owner.OriginalDefinition, callee) {
                     ordinals.Add(formal.Ordinal)
                 }
                 if aliasSources.TryGetValue(current, out var sources) {
@@ -8716,52 +8717,53 @@ partial class CSharpToGSharpTranslator {
             return !checkedNonCopyCtor
         }
 
-        // Issue #5964: an initializer proves its member only when it reads no own static
-        // state that may still be default. A static field that an earlier declarator in
-        // the same file initializes is set; other own static members and constructions
-        // of the own type can run before later initializers.
+        // Issue #5964: an initializer proves its member only when it can read no own static
+        // state that may still be default. The shared reachability walk decides each state.
+        // A static member that an earlier declaration in the same file initializes is set.
         private func InitializerProvesMember(member ISymbol, declaration SyntaxNode, value ExpressionSyntax) bool {
             let ownType = member.ContainingType?.OriginalDefinition
+            if ownType == nil {
+                return true
+            }
             using let modelScope = this.context.UseSemanticModelForSymbol(value.SyntaxTree, member)
             if modelScope == nil || this.context.SemanticModel.GetOperation(value) is not{} valueOp {
                 return false
             }
-            for op in valueOp.DescendantsAndSelf() {
-                let used ISymbol? = switch op {
-                    case fieldRef is IFieldReferenceOperation: fieldRef.Field
-                    case propRef is IPropertyReferenceOperation: propRef.Property
-                    case call is IInvocationOperation: call.TargetMethod
-                    case methodRef is IMethodReferenceOperation: methodRef.Method
-                    case eventRef is IEventReferenceOperation: eventRef.Event
-                    case creation is IObjectCreationOperation: creation.Constructor
-                    default: default(ISymbol?)
-                }
-                // A static initializer can also reach own static state through static source code of another type.
-                let reachesOwnState = SymbolEqualityComparer.Default.Equals(
-                    used?.ContainingType?.OriginalDefinition,
-                    ownType
-                ) ||
-                    (
-                    member.IsStatic &&
-                        used != nil &&
-                        used.IsStatic &&
-                        used is not IFieldSymbol &&
-                        !used.DeclaringSyntaxReferences.IsDefaultOrEmpty
-                )
-                if used == nil ||
-                    !reachesOwnState ||
-                    used is IFieldSymbol{IsConst: true} ||
-                    (!used.IsStatic && used is not IMethodSymbol{MethodKind: MethodKind.Constructor}) {
+            for typeMember in ownType.GetMembers() {
+                if typeMember is not IFieldSymbol{IsStatic: true, IsConst: false} field {
                     continue
                 }
-                if member.IsStatic && used is IFieldSymbol usedField && usedField.DeclaringSyntaxReferences.Any(
+                // An auto-property is the source name of its backing field.
+                let ownState ISymbol? = if field.IsImplicitlyDeclared {
+                    field.AssociatedSymbol as IPropertySymbol
+                } else {
+                    field
+                }
+                if ownState == nil {
+                    continue
+                }
+                if member.IsStatic && ownState.DeclaringSyntaxReferences.Any(
                     (r SyntaxReference) -> r.SyntaxTree == declaration.SyntaxTree &&
                         r.Span.End <= declaration.SpanStart &&
-                        r.GetSyntax() is VariableDeclaratorSyntax{Initializer: not nil}
+                        r.GetSyntax() is VariableDeclaratorSyntax{Initializer: not nil} or
+                        PropertyDeclarationSyntax{Initializer: not nil}
                 ) {
                     continue
                 }
-                return false
+                this.OperationTransfersMemberState(
+                    valueOp,
+                    false,
+                    ownState,
+                    nil,
+                    nil,
+                    HashSet[ISymbol](SymbolEqualityComparer.Default),
+                    true,
+                    nil,
+                    out var exposed
+                )
+                if exposed {
+                    return false
+                }
             }
             return true
         }
@@ -8967,80 +8969,75 @@ partial class CSharpToGSharpTranslator {
                 default: false
             }
 
-            let ApplyOp = (op IOperation, current bool) -> {
-                var assigned = current
-                let opStack = Stack[IOperation]()
-                opStack.Push(op)
-                while opStack.Count != 0 {
-                    let cur = opStack.Pop()
-                    if cur is IAnonymousFunctionOperation || cur is ILocalFunctionOperation {
-                        continue
-                    }
-                    switch cur {
-                        case cap is IFlowCaptureOperation {
-                            if MatchesOwnMember(cap.Value) {
-                                captureIsOwnMember.Add(cap.Id)
-                            }
-                            opStack.Push(cap.Value)
-                        }
-                        case simple is ISimpleAssignmentOperation when MatchesOwnMember(simple.Target) {
-                            let savedCutoff = state.CutoffDepth
-                            state.CutoffDepth = int32.MaxValue
-                            let rhsMayBeNull = ValueMayBeNull(simple.Value)
-                            let rhsCutoff = state.CutoffDepth
-                            state.CutoffDepth = Math.Min(savedCutoff, rhsCutoff)
-                            assigned = !rhsMayBeNull && rhsCutoff == int32.MaxValue
-                        }
-                        case coal is ICoalesceAssignmentOperation when MatchesOwnMember(coal.Target) {
-                            let savedCutoff = state.CutoffDepth
-                            state.CutoffDepth = int32.MaxValue
-                            let rhsMayBeNull = ValueMayBeNull(coal.Value)
-                            let rhsCutoff = state.CutoffDepth
-                            state.CutoffDepth = Math.Min(savedCutoff, rhsCutoff)
-                            if !rhsMayBeNull && rhsCutoff == int32.MaxValue {
-                                assigned = true
-                            }
-                        }
-                        case deconstruct is IDeconstructionAssignmentOperation {
-                            let cls = this.ClassifyOwnMemberDeconstruction(
-                                deconstruct.Target,
-                                deconstruct.Value,
-                                member,
-                                state,
-                                model
-                            )
-                            if cls > 0 {
-                                assigned = true
-                            } else if cls < 0 {
-                                assigned = false
-                            }
-                        }
-                        case arg is IArgumentOperation when
-                        (arg.Parameter?.RefKind == RefKind.Ref || arg.Parameter?.RefKind == RefKind.Out) &&
-                            MatchesOwnMember(arg.Value) {
-                            assigned = false
-                        }
-                        default {
-                            let children = cur.ChildOperations.ToList()
-                            for var c = children.Count - 1; c >= 0; c-- {
-                                opStack.Push(children[c])
-                            }
-                        }
+            // A member store transfers the state at its storage point in evaluation order (#5964).
+            let StoreMember = (store IOperation, current bool) -> {
+                if store is IDeconstructionAssignmentOperation deconstruct {
+                    let cls = this.ClassifyOwnMemberDeconstruction(
+                        deconstruct.Target,
+                        deconstruct.Value,
+                        member,
+                        state,
+                        model
+                    )
+                    return if cls > 0 {
+                        true
+                    } else if cls < 0 {
+                        false
+                    } else {
+                        current
                     }
                 }
-                return assigned
+                let value = switch store {
+                    case simple is ISimpleAssignmentOperation: simple.Value
+                    case coal is ICoalesceAssignmentOperation: coal.Value
+                    default: default(IOperation?)
+                }
+                if value == nil {
+                    return false
+                }
+                let savedCutoff = state.CutoffDepth
+                state.CutoffDepth = int32.MaxValue
+                let rhsMayBeNull = ValueMayBeNull(value)
+                let rhsCutoff = state.CutoffDepth
+                state.CutoffDepth = Math.Min(savedCutoff, rhsCutoff)
+                let proves = !rhsMayBeNull && rhsCutoff == int32.MaxValue
+                return proves || (store is ICoalesceAssignmentOperation && current)
             }
 
-            let TransferBlock = (block BasicBlock, start bool) -> {
+            var exposedBeforeInit = false
+            let visiting = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            // Every pass uses this one ordered transfer. The exposure pass also checks each
+            // read, call, and escape against the state at that point (#5964).
+            let TransferOps = (block BasicBlock, start bool, checkExposure bool) -> {
                 var assigned = start
-                for op in block.Operations {
-                    assigned = ApplyOp(op, assigned)
-                }
-                if block.BranchValue != nil {
-                    assigned = ApplyOp(block.BranchValue, assigned)
+                for var i = 0; i <= block.Operations.Length; i++ {
+                    let op = if i < block.Operations.Length {
+                        block.Operations[i]
+                    } else {
+                        block.BranchValue
+                    }
+                    if op == nil {
+                        continue
+                    }
+                    assigned = this.OperationTransfersMemberState(
+                        op,
+                        assigned,
+                        member,
+                        setterBackedProperty,
+                        captureIsOwnMember,
+                        visiting,
+                        checkExposure,
+                        StoreMember,
+                        out var exposed
+                    )
+                    if exposed {
+                        exposedBeforeInit = true
+                        break
+                    }
                 }
                 return assigned
             }
+            let TransferBlock = (block BasicBlock, start bool) -> TransferOps(block, start, false)
 
             // A null test of the member proves it on the branch where the test fails. Every pass,
             // including finally regions, uses this one edge transfer (#5964).
@@ -9136,8 +9133,6 @@ partial class CSharpToGSharpTranslator {
             if !checkReadsBeforeInit {
                 return true
             }
-            var exposedBeforeInit = false
-            let visiting = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
             let TryRegionMustState = (finallyRegion ControlFlowRegion) -> {
                 let enclosing = finallyRegion.EnclosingRegion
                 if enclosing == nil || enclosing.NestedRegions.IsEmpty {
@@ -9153,31 +9148,8 @@ partial class CSharpToGSharpTranslator {
                 return must
             }
             let CheckBlockExposure = (blk BasicBlock, startAssigned bool) -> {
-                if exposedBeforeInit {
-                    return
-                }
-                var assigned = startAssigned
-                for op in blk.Operations {
-                    if !assigned && this.OperationMayExposeMemberBeforeInit(
-                        op,
-                        member,
-                        setterBackedProperty,
-                        captureIsOwnMember,
-                        visiting
-                    ) {
-                        exposedBeforeInit = true
-                        return
-                    }
-                    assigned = ApplyOp(op, assigned)
-                }
-                if blk.BranchValue is {} branchVal && !assigned && this.OperationMayExposeMemberBeforeInit(
-                    branchVal,
-                    member,
-                    setterBackedProperty,
-                    captureIsOwnMember,
-                    visiting
-                ) {
-                    exposedBeforeInit = true
+                if !exposedBeforeInit {
+                    TransferOps(blk, startAssigned, true)
                 }
             }
             for var ord = 0; ord < blockCount && !exposedBeforeInit; ord++ {
@@ -9221,14 +9193,14 @@ partial class CSharpToGSharpTranslator {
             return !exposedBeforeInit
         }
 
-        // Issue #5964: reports whether an own-instance call can read the member or publish `this`.
+        // Issue #5964: reports whether a reaching call can read the member or publish `this`.
         // C# binds a virtual call to the least-overridden member, so dispatch stays conservative.
         // The visited set is a reachability set: one exposing callee makes each caller expose.
         private func MethodMayExposeMemberBeforeInit(
             method IMethodSymbol,
             member ISymbol,
             setterBackedProperty IPropertySymbol?,
-            visiting HashSet[IMethodSymbol]
+            visiting HashSet[ISymbol]
         ) bool {
             if method.MethodKind == MethodKind.Constructor &&
                 method.ContainingType.SpecialType == SpecialType.System_Object {
@@ -9245,8 +9217,26 @@ partial class CSharpToGSharpTranslator {
                 .ContainingType
                 .BaseType
                 ?.SpecialType is not(SpecialType.System_Object or SpecialType.System_ValueType)
+            // Instance field initializers run before a constructor body. They cannot name `this`,
+            // so they can reach only a static member.
+            let InstanceInitializersMayExpose = () -> {
+                if !member.IsStatic {
+                    return false
+                }
+                for typeMember in canonical.ContainingType.GetMembers() {
+                    if !typeMember.IsStatic && this.MemberInitializerMayExposeMember(
+                        typeMember,
+                        member,
+                        setterBackedProperty,
+                        visiting
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            }
             if canonical.MethodKind == MethodKind.Constructor && canonical.IsImplicitlyDeclared {
-                return hasOpaqueBaseCall
+                return hasOpaqueBaseCall || (visiting.Add(canonical) && InstanceInitializersMayExpose())
             }
             if canonical.IsAbstract ||
                 canonical.IsExtern ||
@@ -9270,7 +9260,8 @@ partial class CSharpToGSharpTranslator {
                     case ctorDecl is ConstructorDeclarationSyntax {
                         if hasOpaqueBaseCall || ctorDecl.Initializer?.IsKind(
                             SyntaxKind.ThisConstructorInitializer
-                        ) == true {
+                        ) == true ||
+                            InstanceInitializersMayExpose() {
                             return true
                         }
                         body = cast[SyntaxNode?](ctorDecl.Body) ?? ctorDecl.ExpressionBody
@@ -9302,26 +9293,43 @@ partial class CSharpToGSharpTranslator {
                 if bodyOp == nil {
                     return true
                 }
-                if this.OperationMayExposeMemberBeforeInit(
+                this.OperationTransfersMemberState(
                     bodyOp,
+                    false,
                     member,
                     setterBackedProperty,
-                    captureIsOwnMember: nil,
-                    visiting
-                ) {
+                    nil,
+                    visiting,
+                    true,
+                    nil,
+                    out var exposed
+                )
+                if exposed {
                     return true
                 }
             }
             return false
         }
 
-        private func OperationMayExposeMemberBeforeInit(
+        // Issue #5964: walks one operation in C# evaluation order and returns the member state.
+        // A store changes the state after its target operands, its value, and an own setter run.
+        // A read, a reaching call, or a `this` escape exposes the member only on a weak state.
+        // A null `store` keeps the state, because a callee body is a tree and not a graph.
+        // One exposing query ends the walk, so the visited set stays a reachability set.
+        private func OperationTransfersMemberState(
             rootOp IOperation,
+            start bool,
             member ISymbol,
             setterBackedProperty IPropertySymbol?,
             captureIsOwnMember HashSet[CaptureId]?,
-            visiting HashSet[IMethodSymbol]
+            visiting HashSet[ISymbol],
+            checkExposure bool,
+            store Func[IOperation, bool, bool]?,
+            out exposed bool
         ) bool {
+            var assigned = start
+            var exposes = false
+            let Weak = () -> checkExposure && !assigned
             let IsContainingTypeInstance = (inst IOperation?) -> {
                 var cur = inst
                 while cur is IConversionOperation conv && conv.OperatorMethod == nil && !conv.IsTryCast {
@@ -9359,55 +9367,194 @@ partial class CSharpToGSharpTranslator {
                     (MatchesOwnMember(bin.RightOperand) && IsDefinitelyNullOperation(bin.LeftOperand))
                 default: false
             }
-            // An instance member is reachable through own-instance calls. A static member is
-            // reachable through any static source code, such as a helper called from a static
-            // constructor; metadata code cannot name a source member.
-            let RunsAgainstMember = (instance IOperation?, callee ISymbol) -> if member.IsStatic {
-                callee.IsStatic && !callee.DeclaringSyntaxReferences.IsDefaultOrEmpty
-            } else {
-                IsContainingTypeInstance(instance)
+            // One reachability rule decides each used method, accessor, constructor, or field.
+            // An instance member is reachable through own-instance calls only. A static member is
+            // reachable from any source code and from the initializer of another source type.
+            // Metadata code cannot name a source member.
+            let UseMayExpose = (used ISymbol?, instance IOperation?) -> {
+                if used == nil {
+                    return false
+                }
+                if !member.IsStatic {
+                    return used is IMethodSymbol ownMethod &&
+                        IsContainingTypeInstance(instance) &&
+                        this.MethodMayExposeMemberBeforeInit(ownMethod, member, setterBackedProperty, visiting)
+                }
+                if (used.IsStatic || used is IMethodSymbol{MethodKind: MethodKind.Constructor}) &&
+                    used.ContainingType is {} usedType &&
+                    this.TypeInitializerMayExposeMember(usedType, member, setterBackedProperty, visiting) {
+                    return true
+                }
+                return used is IMethodSymbol sourceMethod &&
+                    sourceMethod.ContainingType is {} sourceType &&
+                    !sourceType.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                    this.MethodMayExposeMemberBeforeInit(sourceMethod, member, setterBackedProperty, visiting)
             }
-            // A missing setter means a getter-only auto-property write to its backing field.
-            let AccessorMayExpose = (accessor IMethodSymbol?) -> accessor != nil &&
-                this.MethodMayExposeMemberBeforeInit(accessor, member, setterBackedProperty, visiting)
-            // A compound, `??=`, or increment write runs both accessors of an own property.
+            // A compound, `??=`, or increment write runs both accessors of a property.
             let IsReadWriteTarget = (propRef IPropertyReferenceOperation) -> switch propRef.Parent {
                 case compound is ICompoundAssignmentOperation: object.ReferenceEquals(compound.Target, propRef)
                 case coalesce is ICoalesceAssignmentOperation: object.ReferenceEquals(coalesce.Target, propRef)
                 case increment is IIncrementOrDecrementOperation: object.ReferenceEquals(increment.Target, propRef)
                 default: false
             }
-            let stack = Stack[IOperation]()
-            // Issue #5964: an own property write runs its setter, even when the property is
-            // the member. A `??=` write also runs the getter; a getter read of the member
-            // itself is the null test. Field writes and other targets expose nothing.
-            let WriteTargetMayExpose = (target IOperation?, readsTarget bool) -> {
-                if target is IPropertyReferenceOperation ownProp &&
-                    RunsAgainstMember(ownProp.Instance, ownProp.Property) {
-                    for arg in ownProp.Arguments {
-                        stack.Push(arg)
+            // A property write runs its setter, even when the property is the member. A missing
+            // setter means a getter-only auto-property write to its backing field.
+            let SetterMayExpose = (target IOperation?) -> target is IPropertyReferenceOperation writtenProp &&
+                UseMayExpose(writtenProp.Property.SetMethod, writtenProp.Instance)
+            // Phase 0 visits an operation, phase 1 completes it after its operands, and
+            // phase 2 starts the conditional value of a `??=` write.
+            let stack = Stack[(Op IOperation, Phase int32, Saved bool)]()
+            let Visit = (op IOperation) -> stack.Push((op, 0, false))
+            let VisitChildren = (op IOperation, skip IOperation?) -> {
+                let children = op.ChildOperations.ToList()
+                for var c = children.Count - 1; c >= 0; c-- {
+                    if !object.ReferenceEquals(children[c], skip) {
+                        Visit(children[c])
                     }
-                    return AccessorMayExpose(ownProp.Property.SetMethod) ||
-                        (readsTarget && !MatchesOwnMember(ownProp) && AccessorMayExpose(ownProp.Property.GetMethod))
                 }
-                if target is IFieldReferenceOperation ownField &&
-                    (MatchesOwnMember(ownField) || IsContainingTypeInstance(ownField.Instance)) {
-                    return false
-                }
-                if target != nil && !MatchesOwnMember(target) {
-                    stack.Push(target)
-                }
-                return false
             }
-            stack.Push(rootOp)
-            while stack.Count != 0 {
-                let cur = stack.Pop()
+            // The receiver and arguments of a member access run before the access itself.
+            // An own-instance receiver is not an escape.
+            let VisitAccessOperands = (instance IOperation?, arguments ImmutableArray[IArgumentOperation]) -> {
+                for var a = arguments.Length - 1; a >= 0; a-- {
+                    Visit(arguments[a])
+                }
+                if instance != nil && !IsContainingTypeInstance(instance) {
+                    Visit(instance)
+                }
+            }
+            // Target operands run before the value. A member target has none.
+            let VisitTargetOperands = (target IOperation?) -> {
+                if target == nil || MatchesOwnMember(target) {
+                    return
+                }
+                switch target {
+                    case writtenProp is IPropertyReferenceOperation {
+                        VisitAccessOperands(writtenProp.Instance, writtenProp.Arguments)
+                    }
+                    case writtenField is IFieldReferenceOperation {
+                        VisitAccessOperands(writtenField.Instance, ImmutableArray[IArgumentOperation].Empty)
+                    }
+                    default {
+                        Visit(target)
+                    }
+                }
+            }
+            let DeconstructionTargets = (target IOperation) -> {
+                let result = List[IOperation]()
+                let pending = Stack[IOperation]()
+                pending.Push(target)
+                while pending.Count != 0 {
+                    var cur = pending.Pop()
+                    while cur is IConversionOperation conv && conv.OperatorMethod == nil {
+                        cur = conv.Operand
+                    }
+                    if cur is ITupleOperation tuple {
+                        for var e = tuple.Elements.Length - 1; e >= 0; e-- {
+                            pending.Push(tuple.Elements[e])
+                        }
+                    } else if cur is not IDeclarationExpressionOperation {
+                        result.Add(cur)
+                    }
+                }
+                return result
+            }
+            Visit(rootOp)
+            while stack.Count != 0 && !exposes {
+                let (cur, phase, saved) = stack.Pop()
+                if phase == 1 {
+                    switch cur {
+                        case simple is ISimpleAssignmentOperation {
+                            if Weak() && SetterMayExpose(simple.Target) {
+                                exposes = true
+                            } else if store != nil && MatchesOwnMember(simple.Target) {
+                                assigned = store(simple, assigned)
+                            }
+                        }
+                        case coal is ICoalesceAssignmentOperation {
+                            // The value and the setter run only on the null path, so both paths join.
+                            if Weak() && SetterMayExpose(coal.Target) {
+                                exposes = true
+                            }
+                            let joined = saved && assigned
+                            assigned = if store != nil && MatchesOwnMember(coal.Target) {
+                                store(coal, joined)
+                            } else {
+                                joined
+                            }
+                        }
+                        case deconstruct is IDeconstructionAssignmentOperation {
+                            for target in DeconstructionTargets(deconstruct.Target) {
+                                if Weak() && SetterMayExpose(target) {
+                                    exposes = true
+                                }
+                            }
+                            if store != nil {
+                                assigned = store(deconstruct, assigned)
+                            }
+                        }
+                        case arg is IArgumentOperation {
+                            if store != nil {
+                                assigned = store(arg, assigned)
+                            }
+                        }
+                        case propRef is IPropertyReferenceOperation {
+                            exposes = Weak() &&
+                                (
+                                UseMayExpose(propRef.Property.GetMethod, propRef.Instance) ||
+                                    (IsReadWriteTarget(propRef) && SetterMayExpose(propRef))
+                            )
+                        }
+                        case inv is IInvocationOperation {
+                            exposes = Weak() && UseMayExpose(inv.TargetMethod, inv.Instance)
+                        }
+                        case creation is IObjectCreationOperation {
+                            exposes = Weak() && UseMayExpose(creation.Constructor, nil)
+                        }
+                        default { }
+                    }
+                    continue
+                }
+                if phase == 2 {
+                    let coal = cast[ICoalesceAssignmentOperation](cur)
+                    // A `??=` write reads its target first. A read of the member itself is the null test.
+                    if Weak() &&
+                        coal.Target is IPropertyReferenceOperation readProp &&
+                        !MatchesOwnMember(readProp) &&
+                        UseMayExpose(readProp.Property.GetMethod, readProp.Instance) {
+                        exposes = true
+                        continue
+                    }
+                    stack.Push((cur, 1, assigned))
+                    Visit(coal.Value)
+                    continue
+                }
                 if cur is IAnonymousFunctionOperation || cur is ILocalFunctionOperation {
-                    for desc in cur.Descendants() {
-                        if desc is IInstanceReferenceOperation{
-                            ReferenceKind: InstanceReferenceKind.ContainingTypeInstance
-                        } {
-                            return true
+                    // A delegate can run before initialization. Its body keeps the weak state.
+                    if Weak() {
+                        for desc in cur.Descendants() {
+                            if desc is IInstanceReferenceOperation{
+                                ReferenceKind: InstanceReferenceKind.ContainingTypeInstance
+                            } {
+                                exposes = true
+                                break
+                            }
+                        }
+                        for child in cur.ChildOperations {
+                            if !exposes {
+                                this.OperationTransfersMemberState(
+                                    child,
+                                    false,
+                                    member,
+                                    setterBackedProperty,
+                                    nil,
+                                    visiting,
+                                    true,
+                                    nil,
+                                    out var bodyExposes
+                                )
+                                exposes = bodyExposes
+                            }
                         }
                     }
                     continue
@@ -9417,124 +9564,165 @@ partial class CSharpToGSharpTranslator {
                 }
                 switch cur {
                     case cap is IFlowCaptureOperation when MatchesOwnMember(cap.Value) {
-                        continue
+                        if captureIsOwnMember != nil {
+                            captureIsOwnMember.Add(cap.Id)
+                        }
                     }
                     case capRef is IFlowCaptureReferenceOperation when
                     captureIsOwnMember != nil && captureIsOwnMember.Contains(capRef.Id) {
-                        return true
+                        exposes = Weak()
                     }
                     case simple is ISimpleAssignmentOperation {
-                        stack.Push(simple.Value)
-                        if WriteTargetMayExpose(simple.Target, false) {
-                            return true
-                        }
+                        stack.Push((cur, 1, false))
+                        Visit(simple.Value)
+                        VisitTargetOperands(simple.Target)
                     }
                     case coal is ICoalesceAssignmentOperation {
-                        stack.Push(coal.Value)
-                        if WriteTargetMayExpose(coal.Target, true) {
-                            return true
-                        }
+                        stack.Push((cur, 2, false))
+                        VisitTargetOperands(coal.Target)
                     }
                     case deconstruct is IDeconstructionAssignmentOperation {
-                        // Deconstruction targets are writes: own properties run only their setters.
-                        stack.Push(deconstruct.Value)
-                        let targets = Stack[IOperation]()
-                        targets.Push(deconstruct.Target)
-                        while targets.Count != 0 {
-                            var target = targets.Pop()
-                            while target is IConversionOperation targetConv && targetConv.OperatorMethod == nil {
-                                target = targetConv.Operand
-                            }
-                            switch target {
-                                case tuple is ITupleOperation {
-                                    for element in tuple.Elements {
-                                        targets.Push(element)
-                                    }
-                                }
-                                case IDeclarationExpressionOperation {
-                                    continue
-                                }
-                                default {
-                                    if WriteTargetMayExpose(target, false) {
-                                        return true
-                                    }
-                                }
-                            }
+                        // Target receivers and indices run first, then the value, then the writes.
+                        stack.Push((cur, 1, false))
+                        Visit(deconstruct.Value)
+                        let targets = DeconstructionTargets(deconstruct.Target)
+                        for var t = targets.Count - 1; t >= 0; t-- {
+                            VisitTargetOperands(targets[t])
                         }
+                    }
+                    case arg is IArgumentOperation when
+                    (arg.Parameter?.RefKind == RefKind.Ref || arg.Parameter?.RefKind == RefKind.Out) &&
+                        MatchesOwnMember(arg.Value) {
+                        stack.Push((cur, 1, false))
+                        Visit(arg.Value)
                     }
                     case fieldRef is IFieldReferenceOperation {
                         if MatchesOwnMember(fieldRef) {
-                            return true
-                        }
-                        if fieldRef.Instance != nil && !IsContainingTypeInstance(fieldRef.Instance) {
-                            stack.Push(fieldRef.Instance)
+                            exposes = Weak()
+                        } else if Weak() && UseMayExpose(fieldRef.Field, fieldRef.Instance) {
+                            exposes = true
+                        } else {
+                            VisitAccessOperands(fieldRef.Instance, ImmutableArray[IArgumentOperation].Empty)
                         }
                     }
                     case propRef is IPropertyReferenceOperation {
                         if MatchesOwnMember(propRef) {
-                            return true
-                        }
-                        if RunsAgainstMember(propRef.Instance, propRef.Property) {
-                            if AccessorMayExpose(propRef.Property.GetMethod) ||
-                                (IsReadWriteTarget(propRef) && AccessorMayExpose(propRef.Property.SetMethod)) {
-                                return true
-                            }
-                            for arg in propRef.Arguments {
-                                stack.Push(arg)
-                            }
-                            continue
-                        }
-                        let children = cur.ChildOperations.ToList()
-                        for var c = children.Count - 1; c >= 0; c-- {
-                            stack.Push(children[c])
+                            exposes = Weak()
+                        } else {
+                            stack.Push((cur, 1, false))
+                            VisitAccessOperands(propRef.Instance, propRef.Arguments)
                         }
                     }
                     case inv is IInvocationOperation {
-                        let isOwnInstance = IsContainingTypeInstance(inv.Instance)
-                        if RunsAgainstMember(inv.Instance, inv.TargetMethod) && this.MethodMayExposeMemberBeforeInit(
-                            inv.TargetMethod,
-                            member,
-                            setterBackedProperty,
-                            visiting
-                        ) {
-                            return true
-                        }
-                        let children = cur.ChildOperations.ToList()
-                        for var c = children.Count - 1; c >= 0; c-- {
-                            if !(isOwnInstance && object.ReferenceEquals(children[c], inv.Instance)) {
-                                stack.Push(children[c])
+                        stack.Push((cur, 1, false))
+                        VisitChildren(
+                            cur,
+                            if IsContainingTypeInstance(inv.Instance) {
+                                inv.Instance
+                            } else {
+                                nil
                             }
-                        }
+                        )
+                    }
+                    case creation is IObjectCreationOperation {
+                        stack.Push((cur, 1, false))
+                        VisitChildren(cur, nil)
                     }
                     case methodRef is IMethodReferenceOperation {
-                        if IsContainingTypeInstance(methodRef.Instance) ||
+                        exposes = Weak() &&
                             (
-                            RunsAgainstMember(methodRef.Instance, methodRef.Method) &&
-                                this.MethodMayExposeMemberBeforeInit(
-                                methodRef.Method,
-                                member,
-                                setterBackedProperty,
-                                visiting
-                            )
-                        ) {
-                            return true
-                        }
+                            IsContainingTypeInstance(methodRef.Instance) ||
+                                UseMayExpose(methodRef.Method, methodRef.Instance)
+                        )
                     }
                     case eventRef is IEventReferenceOperation {
-                        if IsContainingTypeInstance(eventRef.Instance) {
-                            return true
-                        }
+                        exposes = Weak() && IsContainingTypeInstance(eventRef.Instance)
                     }
                     case instRef is IInstanceReferenceOperation when
                     instRef.ReferenceKind == InstanceReferenceKind.ContainingTypeInstance {
-                        return true
+                        exposes = Weak()
                     }
                     default {
-                        let children = cur.ChildOperations.ToList()
-                        for var c = children.Count - 1; c >= 0; c-- {
-                            stack.Push(children[c])
-                        }
+                        VisitChildren(cur, nil)
                     }
+                }
+            }
+            exposed = exposes
+            return assigned
+        }
+
+        // Issue #5964: the first use of another source type can run its static initializers and
+        // static constructor. That code can read a static member of the type under analysis.
+        private func TypeInitializerMayExposeMember(
+            type INamedTypeSymbol,
+            member ISymbol,
+            setterBackedProperty IPropertySymbol?,
+            visiting HashSet[ISymbol]
+        ) bool {
+            let canonical = type.OriginalDefinition
+            if SymbolEqualityComparer.Default.Equals(canonical, member.ContainingType?.OriginalDefinition) ||
+                canonical.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+                !visiting.Add(canonical) {
+                return false
+            }
+            for typeMember in canonical.GetMembers() {
+                if !typeMember.IsStatic {
+                    continue
+                }
+                if typeMember is IMethodSymbol{MethodKind: MethodKind.StaticConstructor} typeCtor {
+                    if !typeCtor.IsImplicitlyDeclared && this.MethodMayExposeMemberBeforeInit(
+                        typeCtor,
+                        member,
+                        setterBackedProperty,
+                        visiting
+                    ) {
+                        return true
+                    }
+                    continue
+                }
+                if this.MemberInitializerMayExposeMember(typeMember, member, setterBackedProperty, visiting) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        // Issue #5964: reports whether the field or property initializer of `owner` can read `member`.
+        private func MemberInitializerMayExposeMember(
+            owner ISymbol,
+            member ISymbol,
+            setterBackedProperty IPropertySymbol?,
+            visiting HashSet[ISymbol]
+        ) bool {
+            if owner is not(IFieldSymbol or IPropertySymbol) {
+                return false
+            }
+            for reference in owner.DeclaringSyntaxReferences {
+                let value = switch reference.GetSyntax() {
+                    case declarator is VariableDeclaratorSyntax: declarator.Initializer?.Value
+                    case property is PropertyDeclarationSyntax: property.Initializer?.Value
+                    default: default(ExpressionSyntax?)
+                }
+                if value == nil {
+                    continue
+                }
+                using let modelScope = this.context.UseSemanticModelForSymbol(value.SyntaxTree, owner)
+                if modelScope == nil || this.context.SemanticModel.GetOperation(value) is not{} valueOp {
+                    return true
+                }
+                this.OperationTransfersMemberState(
+                    valueOp,
+                    false,
+                    member,
+                    setterBackedProperty,
+                    nil,
+                    visiting,
+                    true,
+                    nil,
+                    out var exposed
+                )
+                if exposed {
+                    return true
                 }
             }
             return false
