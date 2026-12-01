@@ -553,6 +553,72 @@ func F() {
     }
 
     @Fact
+    func NestedClrDelegateOnConstructedGenericOuter_TargetTypesUntypedLambdaAndRespectsStaticHiding() {
+        let librarySource = `namespace Issue6288NestedGenLib
+{
+    public class Host<T>
+    {
+        public delegate U D<U>(U value);
+        public delegate T OuterDel(T value);
+    }
+
+    public class DerivedHost : Host<int>
+    {
+        public static int D(int x) => x + 1;
+    }
+
+    public class DerivedGenericMethodHost : Host<int>
+    {
+        public static int D<U>(System.Func<U, U> f) => 1;
+    }
+}
+`
+        using let library = CSharpFixture(librarySource)
+        using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
+
+        let validSource = `package App
+import System
+import Issue6288NestedGenLib
+
+class Item {
+    let Value int32
+    init(v int32) { Value = v }
+}
+
+func F() {
+    let d1 = Host[int32].D[int32](x -> x + 1)
+    let d2 = Host[string].D[int32](x -> x * 2)
+    let d3 = Host[int32].OuterDel(x -> x + 3)
+    let d4 = Host[Item].D[Item](x -> x)
+    let m1 int32 = DerivedGenericMethodHost.D[int32](x -> x)
+    let h1 int32 = DerivedHost.D(5)
+    let _ = d1(1) + d2(2) + d3(3) + d4(Item(4)).Value + m1 + h1
+}
+`
+        Assert.Empty(ErrorsOfWithResolver(validSource, resolver))
+
+        // Static method D on DerivedHost hides inherited nested Host<int>.D<U>.
+        let hiddenErrors = ErrorsOfWithResolver(`package App
+import Issue6288NestedGenLib
+
+func F() {
+    let bad = DerivedHost.D[int32](x -> x)
+}
+`, resolver)
+        Assert.Contains(hiddenErrors, (d Diagnostic) -> d.Id == "GS0643")
+
+        // Unresolved type argument reports GS0113 once without duplicate type-argument binding.
+        let missingTypeArgErrors = ErrorsOfWithResolver(`package App
+import Issue6288NestedGenLib
+
+func F() {
+    let bad = Host[int32].D[MissingType6288](x -> x)
+}
+`, resolver)
+        Assert.Equal(1, missingTypeArgErrors.Count((d Diagnostic) -> d.Id == "GS0113"))
+    }
+
+    @Fact
     func SourceGenericDelegateShadowingClrDelegate_WinsAtMatchingArity() {
         let source = `package App
 import System

@@ -1674,6 +1674,19 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    private func IsClrNonConstructorCallShape(resolvedClrType Type, syntax CallExpressionSyntax) bool {
+        let isSingleArgConversionShape = syntax.Arguments.Count == 1 && OverloadResolver.UnwrapNamedArgumentValue(
+            syntax.Arguments[0]
+        ) is not RefArgumentExpressionSyntax{IsInlineDeclaration: true}
+        let isNullableTargetConversion = syntax.NullableQuestionToken != nil && syntax.Arguments.Count == 1
+        let isNonConstructibleOrDelegate = resolvedClrType.IsAbstract ||
+            resolvedClrType.IsInterface ||
+            ClrTypeUtilities.IsDelegateType(resolvedClrType)
+        return isNullableTargetConversion ||
+            (isNonConstructibleOrDelegate && isSingleArgConversionShape) ||
+            (syntax.TypeArgumentList != nil && (resolvedClrType.IsAbstract || resolvedClrType.IsInterface))
+    }
+
     /// Binds a call on an already-resolved CLR type when it is a nullable target conversion,
     /// a single-argument conversion to a delegate, abstract class, or interface (#6286, #6288),
     /// or an invalid instantiation attempt on a generic abstract or interface type.
@@ -3176,9 +3189,15 @@ internal partial class ExpressionBinder {
             out var openGenericDefinition,
             out var symbolicTypeArgs,
             out var constraintFailed,
+            out var typeArgumentsFailed,
             honorStaticMemberHiding: true
         ) {
             if constraintFailed {
+                result = BoundErrorExpression(syntax)
+                return true
+            }
+            if typeArgumentsFailed {
+                BindCallArgumentsForErrorRecovery(syntax.Arguments)
                 result = BoundErrorExpression(syntax)
                 return true
             }
@@ -3224,6 +3243,110 @@ internal partial class ExpressionBinder {
             &result,
             constructedTarget
         )
+    }
+
+    /// Reports whether [`syntax`](paramref) targets an exact-arity nested CLR delegate, abstract,
+    /// interface, or nullable conversion without a competing visible static member (#6288).
+    private func ShouldBindNestedClrNonConstructorCallBeforeArguments(
+        classSymbol ImportedClassSymbol,
+        syntax CallExpressionSyntax
+    ) bool {
+        let memberName = syntax.Identifier.ValueText
+        let explicitTypeArity = syntax.TypeArgumentList?.Arguments.Count ?? 0
+        if HasCompetingVisibleClrStaticMember(classSymbol, memberName, explicitTypeArity) {
+            return false
+        }
+        if !TryResolveNestedClrTypeForCall(
+            classSymbol.ClassType,
+            memberName,
+            explicitTypeArity,
+            honorStaticMemberHiding: true,
+            out var nestedType,
+            out var declaringContainer
+        ) {
+            return false
+        }
+        if !nestedType.IsGenericTypeDefinition {
+            if explicitTypeArity != 0 {
+                return false
+            }
+        } else {
+            let outerArity = if declaringContainer.IsGenericType {
+                declaringContainer.GetGenericArguments().Length
+            } else {
+                0
+            }
+            if nestedType.GetGenericArguments().Length != outerArity + explicitTypeArity {
+                return false
+            }
+        }
+        return IsClrNonConstructorCallShape(nestedType, syntax)
+    }
+
+    private func HasCompetingVisibleClrStaticMember(
+        classSymbol ImportedClassSymbol,
+        memberName string,
+        explicitTypeArity int32
+    ) bool {
+        let candidateMethods = classSymbol.GetVisibleStaticCandidateMethods(memberName)
+        if explicitTypeArity == 0 {
+            if candidateMethods.Count > 0 {
+                return true
+            }
+        } else {
+            for method in candidateMethods {
+                if method.IsGenericMethodDefinition && method.GetGenericArguments().Length == explicitTypeArity {
+                    return true
+                }
+            }
+        }
+        return HasVisibleClrStaticNonMethodMember(classSymbol.ClassType, memberName)
+    }
+
+    private func HasVisibleClrStaticNonMethodMember(containingType Type, memberName string) bool {
+        const Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
+        var current Type? = containingType
+        while current != nil {
+            let includeInternal = $scope.CanAccessInternalMembers(current.Assembly)
+            let fromDerived = CanAccessProtectedClrNestedType(current)
+            for prop_ in ClrTypeUtilities.SafeGetProperties(current, Flags) {
+                if string.Equals(prop_.Name, memberName, StringComparison.Ordinal) &&
+                    (
+                    ClrMemberVisibility.IsVisible(prop_, includeInternal) ||
+                        (
+                        fromDerived &&
+                            (
+                            ClrMemberVisibility.GetDerivedVisibleGetter(prop_, includeInternal) != nil ||
+                                ClrMemberVisibility.GetDerivedVisibleSetter(prop_, includeInternal) != nil
+                        )
+                    )
+                ) {
+                    return true
+                }
+            }
+            for field in ClrTypeUtilities.SafeGetFields(current, Flags) {
+                if string.Equals(field.Name, memberName, StringComparison.Ordinal) &&
+                    (
+                    ClrMemberVisibility.IsVisible(field, includeInternal) ||
+                        (fromDerived && ClrMemberVisibility.IsVisibleFromDerived(field, includeInternal))
+                ) {
+                    return true
+                }
+            }
+            try {
+                if current.GetEvent(memberName, Flags) is {} evt &&
+                    (
+                    ClrMemberVisibility.IsVisible(evt, includeInternal) ||
+                        (fromDerived && ClrMemberVisibility.IsVisibleFromDerived(evt, includeInternal))
+                ) {
+                    return true
+                }
+                current = current.BaseType
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                break
+            }
+        }
+        return false
     }
 
     private func CanAccessProtectedClrNestedType(declaringType Type) bool -> binderCtx.HasClrFamilyAccess(
