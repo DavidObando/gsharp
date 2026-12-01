@@ -390,9 +390,11 @@ internal partial class OverloadResolver {
         explicitTypeArguments ImmutableArray[TypeSymbol],
         hasUnresolvedTypeArguments bool,
         out selected FunctionSymbol?,
+        out applicableCandidates ImmutableArray[FunctionSymbol],
         receiverPrepended bool = false
     ) UserCandidateMatchStatus {
         selected = nil
+        applicableCandidates = ImmutableArray[FunctionSymbol].Empty
         if overloads.IsDefaultOrEmpty {
             return UserCandidateMatchStatus.NoApplicableCandidate
         }
@@ -514,12 +516,13 @@ internal partial class OverloadResolver {
         if applicable.Count == 0 {
             return UserCandidateMatchStatus.NoApplicableCandidate
         }
-        if applicable.Count == 1 || hasUnresolvedTypeArguments {
-            selected = applicable[0]
+        applicableCandidates = applicable.ToImmutable()
+        if applicableCandidates.Length == 1 || hasUnresolvedTypeArguments {
+            selected = applicableCandidates[0]
             return UserCandidateMatchStatus.Matched
         }
         let best FunctionSymbol? = SelectBestUserOverloadCore(
-            applicable.ToImmutable(),
+            applicableCandidates,
             argumentCount,
             argumentNames,
             builder,
@@ -648,13 +651,14 @@ internal partial class OverloadResolver {
         } else {
             arity
         }
-        var requiredCount = fixedCount
-        if !parameters.IsDefaultOrEmpty {
-            for var i = fixedCount - 1; i >= 0; i-- {
-                if parameters[i].HasExplicitDefaultValue {
-                    requiredCount = i
-                } else {
-                    break
+        // Count all non-optional fixed parameters (including optional-before-required layouts, #5815/#6283).
+        var requiredCount = 0
+        if parameters.IsDefaultOrEmpty {
+            requiredCount = fixedCount
+        } else {
+            for var i = 0; i < fixedCount; i++ {
+                if !parameters[i].HasExplicitDefaultValue {
+                    requiredCount++
                 }
             }
         }
@@ -832,10 +836,12 @@ internal partial class OverloadResolver {
         filterInaccessible bool,
         out target FunctionTypeSymbol?,
         out isExpressionTreeTarget bool,
+        out inferReturnTypeFromBody bool,
         out hasApplicableCandidate bool
     ) bool {
         target = nil
         isExpressionTreeTarget = false
+        inferReturnTypeFromBody = false
         hasApplicableCandidate = false
         if candidates.IsDefaultOrEmpty {
             return false
@@ -997,19 +1003,38 @@ internal partial class OverloadResolver {
             if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramType, out var fn) || fn == nil {
                 continue
             }
-            if fn.Arity != lambdaArity || ContainsAnyTypeParameter(fn, cand.TypeParameters) {
+            if fn.Arity != lambdaArity {
                 continue
+            }
+            var hasUnresolvedInput = false
+            for inputType in fn.ParameterTypes {
+                if ContainsAnyTypeParameter(inputType, cand.TypeParameters) {
+                    hasUnresolvedInput = true
+                    break
+                }
+            }
+            if hasUnresolvedInput {
+                continue
+            }
+            let candInferReturn = ContainsAnyTypeParameter(fn.ReturnType, cand.TypeParameters)
+            let normalizedFn = if candInferReturn {
+                FunctionTypeSymbol.Get(fn.ParameterTypes, default(ImmutableArray[bool]), TypeSymbol.Object)
+            } else {
+                fn
             }
             isExpressionTreeTarget |= MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(paramType, out _)
             if target == nil {
-                target = fn
-            } else if !object.ReferenceEquals(target, fn) && !target.Equals(fn) {
+                target = normalizedFn
+                inferReturnTypeFromBody = candInferReturn
+            } else if inferReturnTypeFromBody != candInferReturn ||
+                (!object.ReferenceEquals(target, normalizedFn) && !target.Equals(normalizedFn)) {
                 disagreed = true
                 break
             }
         }
         if disagreed {
             target = nil
+            inferReturnTypeFromBody = false
             return false
         }
         return target != nil
@@ -2353,21 +2378,60 @@ internal partial class OverloadResolver {
             let isSlicePassThrough = singleVariadicArgument >= 0 &&
                 boundArguments[singleVariadicArgument] is {} passThroughArgument &&
                 IsVariadicCarrierPassThrough(conversions, passThroughArgument, carrierType)
-            // A tail element that still mentions a type parameter — `...T`, but
-            // also a composite like `...in chan[T]` (ADR-0174 D9's `merge`) —
-            // cannot be classified until inference has run, so applicability is
-            // decided by the substituted signature instead of rejecting here.
-            if !isSlicePassThrough && !TypeSymbol.ContainsTypeParameter(elementType) {
+            // Skip the tail only when it still mentions an unresolved type parameter of this
+            // candidate; in-scope enclosing type parameters are checked normally (#6283).
+            if !isSlicePassThrough && !ContainsAnyTypeParameter(elementType, candidate.TypeParameters) {
                 for var i = 0; i < argumentCount && i < boundArguments.Count; i++ {
                     if MapArgumentIndexToParameterSlot(candidate, argumentNames, i, parameterOffset, paramLen) <
                     fixedParamCount {
                         continue
                     }
-                    let argType TypeSymbol? = boundArguments[i]?.Type
+                    let tailArg = boundArguments[i]
+                    let argType TypeSymbol? = tailArg?.Type
+                    if tailArg != nil && ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(
+                        tailArg,
+                        out var tailDeferredSyntax
+                    ) {
+                        if !ExpressionBinder.CanTargetDependentBlockArgument(tailDeferredSyntax, elementType) {
+                            return false
+                        }
+                        continue
+                    }
+                    let rawTailSyntax = GetCallArgumentSyntax(callSyntax, i, receiverPrepended)
+                    let tailLambdaSyntax LambdaExpressionSyntax? = if rawTailSyntax != nil {
+                        GetLambdaArgumentSyntax(rawTailSyntax)
+                    } else {
+                        default(LambdaExpressionSyntax?)
+                    }
+                    if tailArg != nil && !IsLambdaReturnShapeCompatible(tailArg, elementType, tailLambdaSyntax) {
+                        return false
+                    }
+                    if tailLambdaSyntax != nil && argType == TypeSymbol.Error {
+                        if !(elementType is TypeParameterSymbol) &&
+                            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(elementType, out _) {
+                            return false
+                        }
+                        continue
+                    }
                     if argType == nil {
                         continue
                     }
-                    let conversion = if boundArguments[i] is {} argument {
+                    if tailArg is BoundDefaultExpression &&
+                        argType == TypeSymbol.Error &&
+                        tailArg.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
+                        continue
+                    }
+                    if tailArg != nil && ClrOverloadResolution.IsUnresolvedMethodGroupArgument(tailArg) {
+                        if !IsMethodGroupConvertibleToDelegate(tailArg, elementType) {
+                            return false
+                        }
+                        continue
+                    }
+                    if tailArg?.Syntax is InterpolatedStringExpressionSyntax &&
+                        isFormattableStringTargetType(elementType) {
+                        continue
+                    }
+                    let conversion = if tailArg is {} argument {
                         conversions.ClassifyArgumentConversion(argument, elementType)
                     } else {
                         conversions.ClassifyArgumentConversion(argType, elementType)
@@ -2375,10 +2439,10 @@ internal partial class OverloadResolver {
                     if conversion.Exists && (conversion.IsImplicit || conversion.IsIdentity) {
                         continue
                     }
-                    if ExpressionBinder.IsImplicitConstantNarrowingArgument(boundArguments[i], elementType) {
+                    if ExpressionBinder.IsImplicitConstantNarrowingArgument(tailArg, elementType) {
                         continue
                     }
-                    if conversions.CanApplyUserDefinedImplicitArgumentConversion(boundArguments[i], elementType) {
+                    if conversions.CanApplyUserDefinedImplicitArgumentConversion(tailArg, elementType) {
                         continue
                     }
                     return false

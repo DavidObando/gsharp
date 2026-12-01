@@ -588,6 +588,162 @@ func Use() {
         Assert.True(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(call).Symbol).IsExtension)
     }
 
+    @Fact
+    func ExternalAmbiguousInstanceMethodsWithPrivateExactOverloadAndExtension_ReportAmbiguity() {
+        const source = `package P
+
+interface I1 {}
+interface I2 {}
+class D : I1, I2 {
+    init() {}
+}
+
+class Host {
+    init() {}
+    public func M(x I1) int32 -> 1
+    public func M(x I2) int32 -> 2
+    private func M(x D) int32 -> 3
+}
+
+func (h Host) M(x string) int32 -> 4
+
+func Use(h Host, d D) {
+    let r = h.M(d)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "ambig_private.gs"))
+        let error = Assert.Single(ErrorsOf(Compilation(tree)))
+        Assert.Equal("GS0266", error.Id)
+    }
+
+    @Fact
+    func InapplicableInstanceAndExtensionWithDeferredBlockPlaceholder_ReportsDiagnostic() {
+        const source = `package P
+
+class C {
+    init() {}
+    func M(x int32) int32 -> x
+}
+
+func (c C) M(x string) string -> x
+
+func Use(c C) {
+    let r = c.M({ (x) -> x })
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "deferred_block_fail.gs"))
+        let errors = ErrorsOf(Compilation(tree))
+        Assert.NotEmpty(errors)
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == "GS0267")
+    }
+
+    @Fact
+    func VariadicInstanceMethod_ChecksTailBeforeBlockingExtension() {
+        const source = `package P
+
+class C {
+    init() {}
+    func M(xs ...int32) int32 -> xs.Length
+}
+
+class Box[T] {
+    init() {}
+    func M(xs ...T) int32 -> xs.Length
+}
+
+class FnVar {
+    init() {}
+    func M(fs ...((int32) -> int32)) int32 -> fs.Length
+}
+
+func (c C) M(x string) string -> x
+func (b Box[T]) M[T](x string) string -> x
+func (f FnVar) M(x int32) int32 -> x
+
+func Use[T](c C, b Box[T], fv FnVar, arr []int32) {
+    let a string = c.M("a")
+    let i1 int32 = c.M(1, 2)
+    let i2 int32 = c.M(arr)
+    let bs string = b.M("a")
+    let f1 int32 = fv.M(x -> x + 1)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "variadic_tail.gs"))
+        let compilation = Compilation(tree)
+        Assert.Empty(ErrorsOf(compilation))
+
+        let model = compilation.GetSemanticModel(tree)
+        let calls = tree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Where((ce CallExpressionSyntax) -> ce.Identifier.ValueText == "M")
+            .ToArray()
+        Assert.Equal(5, calls.Length)
+        Assert.True(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(calls[0]).Symbol).IsExtension)
+        Assert.False(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(calls[1]).Symbol).IsExtension)
+        Assert.False(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(calls[2]).Symbol).IsExtension)
+        Assert.True(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(calls[3]).Symbol).IsExtension)
+        Assert.False(Assert.IsType[FunctionSymbol](model.GetSymbolInfo(calls[4]).Symbol).IsExtension)
+    }
+
+    @Fact
+    func CallableFieldWithOptionalBeforeRequiredParameter_WinsOverExtensionForNamedCall() {
+        const source = `package P
+
+class Holder[T] {
+    var M T
+    init(m T) { M = m }
+}
+
+func MakeHolder[T](m T) Holder[T] -> Holder[T](m)
+func (h Holder[T]) M[T](y int32) int32 -> 99
+
+func Use() {
+    let h = MakeHolder((x int32 = 7, y int32) -> x + y)
+    let r int32 = h.M(y: 3)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "opt_before_req.gs"))
+        let compilation = Compilation(tree)
+        Assert.Empty(ErrorsOf(compilation))
+
+        let model = compilation.GetSemanticModel(tree)
+        let call = tree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Single((ce CallExpressionSyntax) -> ce.Identifier.ValueText == "M")
+        Assert.IsType[FieldSymbol](model.GetSymbolInfo(call.Identifier).Symbol)
+    }
+
+    @Fact
+    func GenericMethodWithReturnOnlyTypeParameter_InfersLambdaInputTypeWithoutGS0304() {
+        const source = `package P
+
+class Mapper {
+    init() {}
+    func Map[T](f (int32) -> T) T -> f(1)
+}
+
+func Use() {
+    let m = Mapper()
+    let r int32 = m.Map(x -> x + 1)
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "return_only_tp.gs"))
+        let compilation = Compilation(tree)
+        Assert.Empty(ErrorsOf(compilation))
+
+        let model = compilation.GetSemanticModel(tree)
+        let call = tree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Single((ce CallExpressionSyntax) -> ce.Identifier.ValueText == "Map")
+        Assert.Equal(TypeSymbol.Int32, model.GetTypeInfo(call).Type)
+    }
+
     shared {
         private func ErrorsOf(compilation Compilation)[]Diagnostic -> compilation
             .GetDiagnostics()

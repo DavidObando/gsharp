@@ -315,6 +315,7 @@ internal partial class ExpressionBinder {
                 typeArgSymbols,
                 typeArgumentsAlreadyBound,
                 out var applicableSelected,
+                out var applicableExtensionCandidates,
                 receiverPrepended: true
             )
             switch status {
@@ -336,7 +337,7 @@ internal partial class ExpressionBinder {
                 }
                 case UserCandidateMatchStatus.Ambiguous {
                     let _ = overloads.SelectInstanceOverloadOrReport(
-                        candidates,
+                        applicableExtensionCandidates,
                         allArguments,
                         ce,
                         methodName,
@@ -516,8 +517,7 @@ internal partial class ExpressionBinder {
             ownerType?.ClrType
         }
         if ownerType is {} nonNullOwner && (nonNullOwner is StructSymbol or InterfaceSymbol) {
-            if ce.TypeArgumentList != nil ||
-                (!isStatic && !$scope.TryLookupExtensionFunctions(nonNullOwner, methodName).IsDefaultOrEmpty) {
+            if ce.TypeArgumentList != nil || (!isStatic && HasAnyExtensionCandidateForName(nonNullOwner, methodName)) {
                 return false
             }
             let query = if isStatic {

@@ -384,6 +384,7 @@ internal partial class ExpressionBinder {
         methodName string,
         ce CallExpressionSyntax,
         argumentNames ImmutableArray[string],
+        explicitTypeArgs[]?Type,
         explicitTypeArgSymbols ImmutableArray[TypeSymbol],
         deferredIndices List[int32],
         boundArgs[]BoundExpression
@@ -408,7 +409,10 @@ internal partial class ExpressionBinder {
             }
         }
         let extensionCandidates = $scope.TryLookupExtensionFunctions(receiver.Type, methodName)
-        let hasExtensions = !extensionCandidates.IsDefaultOrEmpty
+        let hasUserExtensions = !extensionCandidates.IsDefaultOrEmpty
+        let hasAnyExtensions = hasUserExtensions ||
+            this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0
+        let unblockedForImportedExtensions = List[int32]()
         for idx in deferredIndices.ToArray() {
             if !(boundArgs[idx] is BoundErrorExpression{Syntax: LambdaExpressionSyntax lambdaSyntax}) {
                 continue
@@ -426,14 +430,16 @@ internal partial class ExpressionBinder {
                     idx,
                     lambdaArity,
                     receiverPrepended: false,
-                    filterInaccessible: hasExtensions,
+                    filterInaccessible: hasAnyExtensions,
                     out var instanceTarget,
                     out var instanceExprTree,
+                    out var instanceInferReturn,
                     out var hasApplicableInstance
                 ) {
                     boundArgs[idx] = lambdas.BindLambdaExpression(
                         lambdaSyntax,
                         instanceTarget!!,
+                        inferReturnTypeFromBody: instanceInferReturn,
                         isExpressionTreeTarget: instanceExprTree
                     )
                     deferredIndices.Remove(idx)
@@ -453,7 +459,7 @@ internal partial class ExpressionBinder {
                     argumentNames,
                     idx,
                     lambdaArity,
-                    filterInaccessible: hasExtensions,
+                    filterInaccessible: hasAnyExtensions,
                     out var memberTarget,
                     out var memberExprTree,
                     out var hasApplicableCallableMember
@@ -470,7 +476,7 @@ internal partial class ExpressionBinder {
                     continue
                 }
             }
-            if hasExtensions {
+            if hasUserExtensions {
                 PrependExtensionReceiverArguments(
                     receiver,
                     boundArgsImmutable,
@@ -491,18 +497,67 @@ internal partial class ExpressionBinder {
                     filterInaccessible: false,
                     out var extTarget,
                     out var extExprTree,
+                    out var extInferReturn,
                     out _
                 ) {
                     boundArgs[idx] = lambdas.BindLambdaExpression(
                         lambdaSyntax,
                         extTarget!!,
+                        inferReturnTypeFromBody: extInferReturn,
                         isExpressionTreeTarget: extExprTree
                     )
                     deferredIndices.Remove(idx)
+                    continue
+                }
+            }
+            unblockedForImportedExtensions.Add(idx)
+        }
+        // Source receivers have no ClrType during binding, so the preceding CLR pass skipped
+        // imported extension probes. Probe projected imported extensions for remaining slots (#6283).
+        if unblockedForImportedExtensions.Count > 0 &&
+            receiver.Type.ClrType == nil &&
+            this.memberLookup.CollectImportedExtensionMethods(methodName).Count > 0 {
+            if MemberLookup.TryProjectErasedClrType(receiver.Type, out var projectedClr) && projectedClr != nil {
+                if receiver.Type is StructSymbol{IsClass: true} userReceiverClass && projectedClr.IsSameAs(
+                    typeof(object)
+                ) &&
+                    TryProjectUserClassReceiverInterface(userReceiverClass, out var receiverIface) {
+                    projectedClr = receiverIface
+                }
+                let extensionProbes = List[MemberLookup.ImportedMethodProbe]()
+                for probe in this.memberLookup.CollectImportedMethodProbes(
+                    nil,
+                    projectedClr,
+                    methodName,
+                    includeExtensions: true
+                ) {
+                    if probe.ReceiverParameterOffset == 1 {
+                        extensionProbes.Add(probe)
+                    }
+                }
+                if extensionProbes.Count > 0 {
+                    let projectedReceiverType = TypeSymbol.FromClrTypeWithoutNullability(
+                        projectedClr,
+                        NullabilityFreeReason.TypeStructure
+                    )
+                    ResolveDeferredArrowLambdaArgumentsWithProbes(
+                        extensionProbes,
+                        projectedReceiverType,
+                        ce,
+                        explicitTypeArgs,
+                        explicitTypeArgSymbols,
+                        unblockedForImportedExtensions,
+                        boundArgs
+                    )
+                    for idx in unblockedForImportedExtensions {
+                        if !(boundArgs[idx] is BoundErrorExpression{Syntax: LambdaExpressionSyntax}) {
+                            deferredIndices.Remove(idx)
+                        }
+                    }
                 }
             }
         }
-        if deferredIndices.Count > 0 && instanceCandidates.IsDefaultOrEmpty && !hasExtensions {
+        if deferredIndices.Count > 0 && instanceCandidates.IsDefaultOrEmpty && !hasAnyExtensions {
             let receiverStruct = receiver.Type as StructSymbol
             if (receiverStruct != nil || receiver.Type is InterfaceSymbol) &&
                 (
@@ -750,6 +805,26 @@ internal partial class ExpressionBinder {
         if probes.Count == 0 {
             return
         }
+        ResolveDeferredArrowLambdaArgumentsWithProbes(
+            probes,
+            receiverType,
+            ce,
+            explicitTypeArgs,
+            explicitTypeArgSymbols,
+            deferredIndices,
+            boundArgs
+        )
+    }
+
+    private func ResolveDeferredArrowLambdaArgumentsWithProbes(
+        probes IReadOnlyList[MemberLookup.ImportedMethodProbe],
+        receiverType TypeSymbol?,
+        ce CallExpressionSyntax,
+        explicitTypeArgs[]?Type,
+        explicitTypeArgSymbols ImmutableArray[TypeSymbol],
+        deferredIndices List[int32],
+        boundArgs[]BoundExpression
+    ) {
         let deferred = HashSet[int32](deferredIndices)
         // Issue #903: when the receiver carries a same-compilation user element
         // type (e.g. `List[Check]` where `Check` is a struct/class still being
@@ -1969,6 +2044,7 @@ internal partial class ExpressionBinder {
                         methodName,
                         ce,
                         argumentNames,
+                        explicitTypeArgs,
                         typeArgSymbols,
                         deferredArrowLambdaIndices,
                         mutableArgs
@@ -4861,6 +4937,7 @@ internal partial class ExpressionBinder {
             typeArgSymbols,
             hasUnresolvedTypeArguments,
             out var applicableSelected,
+            out var applicableInstanceCandidates,
             receiverPrepended: false
         )
         switch status {
@@ -4883,7 +4960,7 @@ internal partial class ExpressionBinder {
             }
             case UserCandidateMatchStatus.Ambiguous {
                 let _ = overloads.SelectInstanceOverloadOrReport(
-                    instanceOverloads,
+                    applicableInstanceCandidates,
                     arguments,
                     ce,
                     methodName,
@@ -5159,7 +5236,9 @@ internal partial class ExpressionBinder {
         CallCandidateRecorder.RecordExtensionFunctions(deferred.UserExtensions)
         if arguments.Any(
             (argument BoundExpression) -> argument.Type == TypeSymbol.Error &&
-                !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
+                !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) &&
+                !ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _) &&
+                !(argument is BoundErrorExpression{Syntax: LambdaExpressionSyntax})
         ) {
             result = BoundErrorExpression(ce)
             return true

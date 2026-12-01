@@ -245,6 +245,87 @@ func Main() {
         Assert.Equal(expected, output)
     }
 
+    @Fact
+    func ImportedExtension_DefersUnusedCallablePropertyGetterEffects() {
+        const libSource = `package RefExtLib
+import System
+
+public func (o object) M(s string) string -> "imp-str:" + s
+`
+        const appSource = `package AppPkg
+import System
+import RefExtLib
+
+class Box {
+    let Value string
+    init(v string) { Value = v }
+}
+
+var g Box? = Box("kept")
+
+class Holder {
+    prop M (int32) -> int32 {
+        get {
+            g = nil
+            return (x int32) -> x + 1
+        }
+    }
+    init() {}
+}
+
+let h = Holder()
+if g != nil {
+    Console.WriteLine(h.M(g.Value))
+}
+`
+        let output = CompileWithLibraryAndRun(libSource, appSource)
+        Assert.Equal("imp-str:kept" + Environment.NewLine, output)
+    }
+
+    @Fact
+    func ImportedExtension_ProvidesContextualLambdaTargetForSourceReceiver() {
+        const libSource = `package RefExtLib
+import System
+
+public func (o object) L(f Func[int32, int32]) int32 -> f(41)
+`
+        const appSource = `package AppPkg
+import System
+import RefExtLib
+
+class WithStrMethod {
+    init() {}
+    func L(s string) string -> "inst:" + s
+}
+
+class OptFieldHolder[T] {
+    var M T
+    init(m T) { M = m }
+}
+
+func MakeOptHolder[T](m T) OptFieldHolder[T] -> OptFieldHolder[T](m)
+
+class RetMapper {
+    init() {}
+    func Map[T](f (int32) -> T) T -> f(1)
+}
+
+func (h OptFieldHolder[T]) M[T](y int32) int32 -> 99
+
+func Main() {
+    let w = WithStrMethod()
+    Console.WriteLine(w.L(x -> x + 1))
+    let opt = MakeOptHolder((x int32 = 7, y int32) -> x + y)
+    Console.WriteLine(opt.M(y: 3))
+    let rm = RetMapper()
+    Console.WriteLine(rm.Map(x -> x + 41))
+}
+`
+        let output = CompileWithLibraryAndRun(libSource, appSource)
+        let expected = string.Join(Environment.NewLine, []string{"42", "10", "42"}) + Environment.NewLine
+        Assert.Equal(expected, output)
+    }
+
     shared {
         private func CompileAndRun(sources[]string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6283_").FullName
