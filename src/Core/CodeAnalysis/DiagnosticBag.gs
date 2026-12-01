@@ -517,7 +517,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         properties ImmutableDictionary[string, string?],
-        messageArguments ...object
+        messageArguments ...object?
     ) -> ReportWithSuggestions(
         location,
         descriptor,
