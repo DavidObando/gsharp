@@ -68,8 +68,10 @@ class EnumSymbol : TypeSymbol {
         if Definition == nil || object.ReferenceEquals(Definition, this) {
             clone.Definition = clone
             clone.declarationSyntax = overlay.ResolveSyntax(declarationSyntax)!!
+            clone.members = overlay.MaterializeEnumMemberArray(members)
         } else if Definition is {} def {
             clone.Definition = overlay.MaterializeSymbol_Locked(def) as EnumSymbol ?? def
+            clone._enclosingTypeArguments = overlay.MaterializeTypeArray_Locked(_enclosingTypeArguments)
         }
         clone.RemapContainingTypeForForkView(overlay)
         return clone
@@ -124,6 +126,12 @@ class EnumSymbol : TypeSymbol {
 
     prop TypeParameters ImmutableArray[TypeParameterSymbol] {
         get {
+            if EmitTypeParameterContext.Active is {} emitOverlay && emitOverlay.TryGetEnumTypeParameters(
+                this,
+                out var reified
+            ) {
+                return reified
+            }
             return _typeParameters
         }
         private set {
@@ -164,11 +172,16 @@ class EnumSymbol : TypeSymbol {
     /// Sets metadata-only generic parameters for the reified nested enum TypeDef.
     /// @param typeParameters The flattened enclosing parameters.
     internal func SetTypeParameters(typeParameters ImmutableArray[TypeParameterSymbol]) {
-        TypeParameters = if typeParameters.IsDefault {
+        let normalized = if typeParameters.IsDefault {
             ImmutableArray[TypeParameterSymbol].Empty
         } else {
             typeParameters
         }
+        if EmitTypeParameterContext.Active is {} emitOverlay {
+            emitOverlay.SetEnumTypeParameters(this, normalized)
+            return
+        }
+        TypeParameters = normalized
     }
 
     shared {

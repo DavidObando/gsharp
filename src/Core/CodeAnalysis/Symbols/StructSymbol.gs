@@ -619,6 +619,9 @@ class StructSymbol : TypeSymbol {
         private set -> staticEventsStore = value
     }
 
+    private var forkViewOverlay SymbolMemberOverlay?
+    private var forkViewOriginal StructSymbol?
+
     /// Gets the bound initializer expressions for static fields with non-default values (Issue #262). Keyed
     /// by field symbol.
     private var _staticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] = ImmutableDictionary[
@@ -628,8 +631,9 @@ class StructSymbol : TypeSymbol {
 
     prop StaticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
-            if SymbolMemberOverlayContext.Active is {} overlay {
-                let overlaid = overlay.TryGetStructStaticFieldInitializers(this)
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            if overlay != nil {
+                let overlaid = overlay.TryGetStructStaticFieldInitializers(forkViewOriginal ?? this)
                 if overlaid.HasValue {
                     return overlaid.Initializers
                 }
@@ -650,8 +654,9 @@ class StructSymbol : TypeSymbol {
 
     prop InstanceFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
-            if SymbolMemberOverlayContext.Active is {} overlay {
-                let overlaid = overlay.TryGetStructInstanceFieldInitializers(this)
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            if overlay != nil {
+                let overlaid = overlay.TryGetStructInstanceFieldInitializers(forkViewOriginal ?? this)
                 if overlaid.HasValue {
                     return overlaid.Initializers
                 }
@@ -671,8 +676,9 @@ class StructSymbol : TypeSymbol {
 
     prop StaticInitializerStatements ImmutableArray[BoundStatement] {
         get {
-            if SymbolMemberOverlayContext.Active is {} overlay {
-                let overlaid = overlay.TryGetStaticInitializerStatements(this)
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            if overlay != nil {
+                let overlaid = overlay.TryGetStaticInitializerStatements(forkViewOriginal ?? this)
                 if overlaid.HasValue {
                     return overlaid.Statements
                 }
@@ -718,6 +724,12 @@ class StructSymbol : TypeSymbol {
 
     prop TypeParameters ImmutableArray[TypeParameterSymbol] {
         get {
+            if EmitTypeParameterContext.Active is {} emitOverlay && emitOverlay.TryGetStructTypeParameters(
+                this,
+                out var reified
+            ) {
+                return reified
+            }
             return _typeParameters
         }
         private set {
@@ -1717,6 +1729,8 @@ class StructSymbol : TypeSymbol {
     internal func CloneForForkView(overlay SymbolMemberOverlay) StructSymbol {
         let clone = cast[StructSymbol](MemberwiseClone())
         overlay.RegisterMaterialized_Locked(this, clone)
+        clone.forkViewOverlay = overlay
+        clone.forkViewOriginal = this
         let isSelfDef = Definition == nil || object.ReferenceEquals(Definition, this)
         if isSelfDef {
             clone.Definition = clone
@@ -1766,13 +1780,27 @@ class StructSymbol : TypeSymbol {
         if instanceFieldInits.HasValue {
             clone._instanceFieldInitializers = instanceFieldInits.Initializers
         }
+        clone.substitutionMap = nil
         clone.instanceMethodsIndex = nil
         clone.staticMethodsIndex = nil
+        clone.cachedHierarchy = nil
         clone.substitutedFields = nil
         clone.substitutedProperties = nil
         clone.substitutedInheritedPositionalProperties = nil
         clone.substitutedStaticProperties = nil
+        clone.substitutedBaseClass = nil
         clone.substitutedPrimaryConstructorParameters = nil
+        clone.substitutedInterfaces = nil
+        clone.substitutedImplementedClrInterfaces = nil
+        clone.substitutedImportedBaseType = nil
+        clone.dataClassCloneMethod = nil
+        clone.dataEqualsSelf = nil
+        clone.dataEqualsObject = nil
+        clone.dataGetHashCode = nil
+        clone.dataToString = nil
+        clone.dataDeconstruct = nil
+        clone.dataPrintMembers = nil
+        clone.dataEqualsBase = nil
         return clone
     }
 
@@ -1789,6 +1817,10 @@ class StructSymbol : TypeSymbol {
     /// and keeps (cref:DeclaredTypeParameters).
     /// @param typeParameters The reified enclosing-plus-own type parameters.
     internal func SetReifiedTypeParameters(typeParameters ImmutableArray[TypeParameterSymbol]) {
+        if EmitTypeParameterContext.Active is {} emitOverlay {
+            emitOverlay.SetStructTypeParameters(this, typeParameters)
+            return
+        }
         if !_hasReifiedTypeParameters {
             _declaredTypeParameters = _typeParameters
             _hasReifiedTypeParameters = true

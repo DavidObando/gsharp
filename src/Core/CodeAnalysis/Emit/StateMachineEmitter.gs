@@ -875,8 +875,8 @@ internal class StateMachineEmitter {
             let parameterValueFactory(ParameterSymbol) -> BoundExpression = (
                 parameter ParameterSymbol
             ) -> BoundVariableExpression(nil, parameter)
-            let thisProxyValue BoundExpression? = if plan.Function.ThisParameter != nil {
-                BoundVariableExpression(nil, plan.Function.ThisParameter)
+            let thisProxyValue BoundExpression? = if plan.Function.ThisParameter is {} planThis {
+                BoundVariableExpression(nil, planThis)
             } else {
                 default(BoundVariableExpression?)
             }
@@ -2012,10 +2012,8 @@ internal class StateMachineEmitter {
         }
         // Issue #641: capture `this` into <>4__this so MoveNext can access
         // instance members of the enclosing class.
-        if thisProxyField != nil && kickoffFunction.ThisParameter != nil {
-            initializers.Add(
-                BoundFieldInitializer(thisProxyField, BoundVariableExpression(nil, kickoffFunction.ThisParameter))
-            )
+        if thisProxyField != nil && kickoffFunction.ThisParameter is {} kickoffThis {
+            initializers.Add(BoundFieldInitializer(thisProxyField, BoundVariableExpression(nil, kickoffThis)))
         }
         return BoundStructLiteralExpression(nil, smClass, initializers.ToImmutable())
     }

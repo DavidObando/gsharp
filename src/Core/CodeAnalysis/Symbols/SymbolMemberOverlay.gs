@@ -673,6 +673,31 @@ internal class SymbolMemberOverlay {
         }
     }
 
+    internal func MaterializeEnumMemberArray(members ImmutableArray[EnumMemberSymbol]) ImmutableArray[
+        EnumMemberSymbol
+    ] {
+        if members.IsDefaultOrEmpty {
+            return members
+        }
+        var builder ImmutableArray[EnumMemberSymbol].Builder? = nil
+        for var i = 0; i < members.Length; i++ {
+            let member = members[i]
+            let materialized = MaterializeSymbol_Locked(member) as EnumMemberSymbol ?? member
+            if !object.ReferenceEquals(materialized, member) && builder == nil {
+                builder = ImmutableArray.CreateBuilder[EnumMemberSymbol](members.Length)
+                for var j = 0; j < i; j++ {
+                    builder.Add(members[j])
+                }
+            }
+            builder?.Add(materialized)
+        }
+        return if builder != nil {
+            builder.MoveToImmutable()
+        } else {
+            members
+        }
+    }
+
     internal func MaterializeConstructorArray(constructors ImmutableArray[ConstructorSymbol]) ImmutableArray[
         ConstructorSymbol
     ] {
@@ -739,6 +764,7 @@ internal class SymbolMemberOverlay {
             case ev is EventSymbol: ev.CloneForForkView(this)
             case iface is InterfaceSymbol: iface.CloneForForkView(this)
             case en is EnumSymbol: en.CloneForForkView(this)
+            case em is EnumMemberSymbol: em.CloneForForkView(this)
             case del is DelegateTypeSymbol: del.CloneForForkView(this)
             case alias is TypeAliasSymbol: alias.CloneForForkView(this)
             case imp is ImportSymbol: imp.CloneForForkView(this)
@@ -1010,6 +1036,13 @@ internal class SymbolMemberOverlay {
                         }
                     }
                 }
+                if !iface.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    for arg in iface.EnclosingTypeArguments {
+                        if NeedsTypeMaterialization(arg, seen) {
+                            return true
+                        }
+                    }
+                }
                 if iface.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, seen) {
                     return true
                 }
@@ -1080,8 +1113,17 @@ internal class SymbolMemberOverlay {
                 return false
             }
             case en is EnumSymbol {
-                return HasMappedSyntax((en.Definition ?? en).RawDeclaration) ||
-                    (en.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, seen))
+                if HasMappedSyntax((en.Definition ?? en).RawDeclaration) {
+                    return true
+                }
+                if !en.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    for arg in en.EnclosingTypeArguments {
+                        if NeedsTypeMaterialization(arg, seen) {
+                            return true
+                        }
+                    }
+                }
+                return en.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, seen)
             }
             case del is DelegateTypeSymbol {
                 let target = del.Definition ?? del
@@ -1205,7 +1247,12 @@ internal class SymbolMemberOverlay {
                     NeedsTypeMaterialization(fn.StaticOwnerType) ||
                     NeedsTypeMaterialization(fn.ExtensionReceiverType) ||
                     NeedsTypeMaterialization(fn.RawAnchoredContainingType) ||
-                    NeedsTypeMaterialization(fn.Type) {
+                    NeedsTypeMaterialization(fn.Type) ||
+                    (fn.ThisParameter is {} tp && NeedsTypeMaterialization(tp.Type)) ||
+                    (
+                    fn.ExplicitReceiverParameter is {} erp &&
+                        (HasMappedSyntax(erp.RawDeclaringSyntax) || NeedsTypeMaterialization(erp.Type))
+                ) {
                     return true
                 }
                 for param in fn.Parameters {
@@ -1214,6 +1261,9 @@ internal class SymbolMemberOverlay {
                     }
                 }
                 return false
+            }
+            case em is EnumMemberSymbol {
+                return NeedsTypeMaterialization(em.EnumType) || NeedsTypeMaterialization(em.RawAnchoredContainingType)
             }
             case p is ParameterSymbol {
                 return HasMappedSyntax(p.RawDeclaringSyntax) || NeedsTypeMaterialization(p.Type)
@@ -1300,5 +1350,97 @@ internal shared class SymbolMemberOverlayContext {
         } else {
             node
         }
+    }
+}
+
+/// Emission-local store for nested-generic reified type parameter vectors so concurrent
+/// emissions never mutate shared base symbols (#6269).
+internal class EmitTypeParameterOverlay {
+    private let structTypeParams ConcurrentDictionary[
+        StructSymbol,
+        ImmutableArray[TypeParameterSymbol]
+    ] = ConcurrentDictionary[StructSymbol, ImmutableArray[TypeParameterSymbol]](ReferenceEqualityComparer.Instance)
+    private let enumTypeParams ConcurrentDictionary[
+        EnumSymbol,
+        ImmutableArray[TypeParameterSymbol]
+    ] = ConcurrentDictionary[EnumSymbol, ImmutableArray[TypeParameterSymbol]](ReferenceEqualityComparer.Instance)
+    private let interfaceTypeParams ConcurrentDictionary[
+        InterfaceSymbol,
+        ImmutableArray[TypeParameterSymbol]
+    ] = ConcurrentDictionary[InterfaceSymbol, ImmutableArray[TypeParameterSymbol]](ReferenceEqualityComparer.Instance)
+
+    internal func SetStructTypeParameters(symbol StructSymbol, parameters ImmutableArray[TypeParameterSymbol]) {
+        structTypeParams[symbol] = parameters
+    }
+
+    internal func TryGetStructTypeParameters(
+        symbol StructSymbol,
+        out parameters ImmutableArray[TypeParameterSymbol]
+    ) bool {
+        if structTypeParams.Count > 0 && structTypeParams.TryGetValue(symbol, out parameters) {
+            return true
+        }
+        parameters = ImmutableArray[TypeParameterSymbol].Empty
+        return false
+    }
+
+    internal func SetEnumTypeParameters(symbol EnumSymbol, parameters ImmutableArray[TypeParameterSymbol]) {
+        enumTypeParams[symbol] = parameters
+    }
+
+    internal func TryGetEnumTypeParameters(symbol EnumSymbol, out parameters ImmutableArray[TypeParameterSymbol]) bool {
+        if enumTypeParams.Count > 0 && enumTypeParams.TryGetValue(symbol, out parameters) {
+            return true
+        }
+        parameters = ImmutableArray[TypeParameterSymbol].Empty
+        return false
+    }
+
+    internal func SetInterfaceTypeParameters(symbol InterfaceSymbol, parameters ImmutableArray[TypeParameterSymbol]) {
+        interfaceTypeParams[symbol] = parameters
+    }
+
+    internal func TryGetInterfaceTypeParameters(
+        symbol InterfaceSymbol,
+        out parameters ImmutableArray[TypeParameterSymbol]
+    ) bool {
+        if interfaceTypeParams.Count > 0 && interfaceTypeParams.TryGetValue(symbol, out parameters) {
+            return true
+        }
+        parameters = ImmutableArray[TypeParameterSymbol].Empty
+        return false
+    }
+}
+
+/// Ambient thread-local scope for (cref:EmitTypeParameterOverlay) during metadata emission (#6269).
+internal shared class EmitTypeParameterContext {
+    @ThreadStatic
+    private var current EmitTypeParameterOverlay?
+
+    internal struct Scope : IDisposable {
+        private let previous EmitTypeParameterOverlay?
+        private let active bool
+
+        internal init(previous EmitTypeParameterOverlay?, active bool) {
+            this.previous = previous
+            this.active = active
+        }
+
+        func Dispose() {
+            if active {
+                EmitTypeParameterContext.current = previous
+            }
+        }
+    }
+
+    internal prop Active EmitTypeParameterOverlay? -> current
+
+    internal func Enter(overlay EmitTypeParameterOverlay?) Scope {
+        let previous = current
+        if object.ReferenceEquals(previous, overlay) {
+            return Scope(previous, active: false)
+        }
+        current = overlay
+        return Scope(previous, active: true)
     }
 }

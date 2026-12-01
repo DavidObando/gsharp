@@ -14,6 +14,8 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.IO
 import System.Linq
+import System.Reflection.Metadata
+import System.Reflection.PortableExecutable
 import System.Threading.Tasks
 import Xunit
 
@@ -1673,6 +1675,487 @@ open class Service {
         Assert.Same(serviceTree, origService.Declaration!!.SyntaxTree)
         Assert.Contains(origService.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
         Assert.DoesNotContain(origService.Methods, (m FunctionSymbol) -> m.Name == "Added")
+    }
+
+    @Fact
+    func Fork_BodyOnlyEdit_RefDelegateLiteralShapeChange_MatchesFreshBindOrdinals() {
+        let baseTree = Parse("RefLit.gs", `package P
+class Host {
+    func Run() int64 {
+        let f = func(ref n int32) {
+            n = n + 1
+        }
+        var v int32 = 1
+        f(ref v)
+        return int64(v)
+    }
+}
+`)
+        let otherTree = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 1\n}\n")
+        let baseComp = Compilation(baseTree, otherTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        let _ = EmitBytes(baseComp)
+
+        let editedTree = Parse("RefLit.gs", `package P
+class Host {
+    func Run() int64 {
+        let f = func(ref n int64) {
+            n = n + 1
+        }
+        var v int64 = 1
+        f(ref v)
+        return v
+    }
+}
+`)
+        let fork = baseComp.Fork(baseTree, editedTree)
+        let fresh = Compilation(editedTree, otherTree){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+        Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let forkSynth = fork
+            .BoundProgram
+            .Delegates
+            .Where((d DelegateTypeSymbol) -> d.Name.StartsWith("<>RefFunc", StringComparison.Ordinal))
+            .ToArray()
+        let freshSynth = fresh
+            .BoundProgram
+            .Delegates
+            .Where((d DelegateTypeSymbol) -> d.Name.StartsWith("<>RefFunc", StringComparison.Ordinal))
+            .ToArray()
+        Assert.Equal(freshSynth.Length, forkSynth.Length)
+        let onlyForkDel = Assert.Single(forkSynth)
+        Assert.Equal("<>RefFunc0", onlyForkDel.Name)
+        Assert.Equal(TypeSymbol.Int64, Assert.Single(onlyForkDel.Parameters).Type)
+        Assert.Equal(ReadSynthesizedDelegateNames(EmitBytes(fresh)), ReadSynthesizedDelegateNames(EmitBytes(fork)))
+    }
+
+    @Fact
+    func Fork_InsertingRefDelegateMemberBeforeExisting_MatchesFreshBindDelegateOrdinals() {
+        let baseMethodTree = Parse("Host.gs", `package P
+class Host {
+    func Second(f (ref string) -> void) {
+    }
+}
+`)
+        let otherTree = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 1\n}\n")
+        let baseComp = Compilation(baseMethodTree, otherTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedMethodTree = Parse("Host.gs", `package P
+class Host {
+    private func First(f (ref int32) -> void) {
+    }
+    func Second(f (ref string) -> void) {
+    }
+}
+`)
+        let methodFork = baseComp.Fork(baseMethodTree, editedMethodTree)
+        let methodFresh = Compilation(editedMethodTree, otherTree){IsLibrary = true}
+        Assert.Empty(methodFork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        let forkMethodOrder = methodFork
+            .BoundProgram
+            .Delegates
+            .Where((d DelegateTypeSymbol) -> d.Name.StartsWith("<>RefFunc", StringComparison.Ordinal))
+            .Select((d DelegateTypeSymbol) -> "${d.Name}:${Assert.Single(d.Parameters).Type.Name}")
+            .ToArray()
+        let freshMethodOrder = methodFresh
+            .BoundProgram
+            .Delegates
+            .Where((d DelegateTypeSymbol) -> d.Name.StartsWith("<>RefFunc", StringComparison.Ordinal))
+            .Select((d DelegateTypeSymbol) -> "${d.Name}:${Assert.Single(d.Parameters).Type.Name}")
+            .ToArray()
+        Assert.Equal(freshMethodOrder, forkMethodOrder)
+        Assert.Equal(
+            ReadSynthesizedDelegateNames(EmitBytes(methodFresh)),
+            ReadSynthesizedDelegateNames(EmitBytes(methodFork))
+        )
+
+        // Same guard for top-level functions.
+        let baseTopTree = Parse("Top.gs", `package P
+func TopSecond(f (ref string) -> void) {
+}
+`)
+        let baseTopComp = Compilation(baseTopTree, otherTree){IsLibrary = true}
+        Assert.Empty(baseTopComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedTopTree = Parse("Top.gs", `package P
+func TopFirst(f (ref int32) -> void) {
+}
+func TopSecond(f (ref string) -> void) {
+}
+`)
+        let topFork = baseTopComp.Fork(baseTopTree, editedTopTree)
+        let topFresh = Compilation(editedTopTree, otherTree){IsLibrary = true}
+        Assert.Empty(topFork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        let forkTopOrder = topFork
+            .BoundProgram
+            .Delegates
+            .Where((d DelegateTypeSymbol) -> d.Name.StartsWith("<>RefFunc", StringComparison.Ordinal))
+            .Select((d DelegateTypeSymbol) -> "${d.Name}:${Assert.Single(d.Parameters).Type.Name}")
+            .ToArray()
+        let freshTopOrder = topFresh
+            .BoundProgram
+            .Delegates
+            .Where((d DelegateTypeSymbol) -> d.Name.StartsWith("<>RefFunc", StringComparison.Ordinal))
+            .Select((d DelegateTypeSymbol) -> "${d.Name}:${Assert.Single(d.Parameters).Type.Name}")
+            .ToArray()
+        Assert.Equal(freshTopOrder, forkTopOrder)
+    }
+
+    @Fact
+    func Fork_ConcurrentNestedGenericEmissions_DoNotCorruptSharedTypeParameters() {
+        let nestedTree = Parse("Nested.gs", `package P
+class Outer[T] {
+    class Middle[U] {
+        var First T
+        var Second U
+        init(first T, second U) {
+            First = first
+            Second = second
+        }
+    }
+
+    interface IInner[V] {
+        func Echo(x T, y V) T;
+    }
+
+    enum Tag {
+        Alpha,
+        Beta
+    }
+}
+`)
+        let helperTree = Parse("Helper.gs", `package P
+class Helper {
+    func Run() int32 {
+        return 1
+    }
+}
+`)
+        let baseComp = Compilation(nestedTree, helperTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let forks = Enumerable
+            .Range(0, 4)
+            .Select(
+            (i int32) -> {
+                let edited = Parse(
+                    "Helper.gs",
+                    "package P\nclass Helper {\n    func Run() int32 {\n        return ${i + 10}\n    }\n}\n"
+                )
+                let f = baseComp.Fork(helperTree, edited)
+                Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, f.IncrementalReuse!!.Kind)
+                return f
+            }
+        )
+            .ToArray()
+
+        for var round = 0; round < 15; round++ {
+            using let gate = System.Threading.ManualResetEventSlim(false)
+            let targets = Enumerable.Repeat(baseComp, 1).Concat(forks).ToArray()
+            let tasks = targets.Select(
+                (comp Compilation) -> Task.Run(
+                    () -> {
+                        gate.Wait()
+                        using let pe = MemoryStream()
+                        using let refPe = MemoryStream()
+                        let res = comp.Emit(pe, pdbStream: nil, refStream: refPe)
+                        Assert.True(
+                            res.Success,
+                            string.Join("\n", res.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+                        )
+                        let arities = ReadTypeDefGenericArities(pe.ToArray())
+                        Assert.Equal(1, arities["Outer`1"])
+                        Assert.Equal(2, arities["Middle`1"])
+                        Assert.Equal(2, arities["IInner`1"])
+                        Assert.Equal(1, arities["Tag"])
+                    }
+                )
+            )
+                .ToArray()
+            gate.Set()
+            Task.WaitAll(tasks)
+        }
+
+        let outer = Assert.IsType[StructSymbol](baseComp.GetTypeByMetadataName("P.Outer`1"))
+        let middle = baseComp.BoundProgram.Structs.Single((s StructSymbol) -> s.Name == "Middle")
+        let innerIface = baseComp.BoundProgram.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IInner")
+        let tagEnum = baseComp.BoundProgram.Enums.Single((e EnumSymbol) -> e.Name == "Tag")
+        Assert.Single(outer.TypeParameters)
+        Assert.Single(middle.TypeParameters)
+        Assert.Single(innerIface.TypeParameters)
+        Assert.Empty(tagEnum.TypeParameters)
+    }
+
+    @Fact
+    func Fork_BodyOnlyEdit_EnumMembersAndSemanticQueriesExposeForkEnumType() {
+        let baseTree = Parse("Colors.gs", `package P
+enum Color {
+    Red,
+    Green
+}
+
+func Pick() Color {
+    return Color.Red
+}
+`)
+        let otherTree = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 1\n}\n")
+        let baseComp = Compilation(baseTree, otherTree){IsLibrary = true, RecordMemberGroups = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedTree = Parse("Colors.gs", `package P
+enum Color {
+    Red,
+    Green
+}
+
+func Pick() Color {
+    return Color.Green
+}
+`)
+        let fork = baseComp.Fork(baseTree, editedTree)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+        Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let forkEnum = Assert.IsType[EnumSymbol](fork.GetTypeByMetadataName("P.Color"))
+        Assert.Same(editedTree, forkEnum.Declaration.SyntaxTree)
+        Assert.Equal(2, forkEnum.Members.Length)
+        Assert.Same(forkEnum, forkEnum.Members[0].EnumType)
+        Assert.Same(editedTree, forkEnum.Members[0].EnumType.Declaration.SyntaxTree)
+        Assert.Same(forkEnum, forkEnum.Members[1].EnumType)
+
+        let forkModel = fork.GetSemanticModel(editedTree)
+        let memberAccess = editedTree.Root.DescendantNodes().OfType[AccessorExpressionSyntax]().Single()
+        let queriedMember = Assert.IsType[EnumMemberSymbol](forkModel.GetSymbolInfo(memberAccess).Symbol)
+        Assert.Same(forkEnum.Members[1], queriedMember)
+        Assert.Same(forkEnum, queriedMember.EnumType)
+        Assert.Same(editedTree, queriedMember.EnumType.Declaration.SyntaxTree)
+        let rightName = Assert.IsType[NameExpressionSyntax](memberAccess.RightPart)
+        let memberGroup = forkModel.GetMemberGroup(rightName.IdentifierToken)
+        let memberFromGroup = Assert.IsType[EnumMemberSymbol](Assert.Single(memberGroup))
+        Assert.Same(forkEnum.Members[1], memberFromGroup)
+        Assert.Same(editedTree, memberFromGroup.EnumType.Declaration.SyntaxTree)
+
+        // Base enum and members keep pointing to baseTree.
+        let baseEnum = Assert.IsType[EnumSymbol](baseComp.GetTypeByMetadataName("P.Color"))
+        Assert.Same(baseTree, baseEnum.Declaration.SyntaxTree)
+        Assert.Same(baseTree, baseEnum.Members[0].EnumType.Declaration.SyntaxTree)
+    }
+
+    @Fact
+    func Fork_ReturnedInstanceMethod_ThisParameterExposesForkMembersAndMatchesLookupThis() {
+        let baseTree = Parse("Service.gs", `package P
+class Service {
+    var Val int32 = 1
+    func Existing() int32 {
+        return this.Val
+    }
+    private func ToRemove() int32 {
+        return 0
+    }
+}
+
+func (s Service) op_AdditionAssignment(delta int32) {
+    s.Val = s.Val + delta
+}
+`)
+        let otherTree = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 1\n}\n")
+        let baseComp = Compilation(baseTree, otherTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let editedSource = `package P
+class Service {
+    var Val int32 = 1
+    func Existing() int32 {
+        let local = this.Val
+        return local + Added()
+    }
+    private func Added() int32 {
+        return 2
+    }
+}
+
+func (s Service) op_AdditionAssignment(delta int32) {
+    s.Val = s.Val + delta
+}
+`
+        let editedTree = Parse("Service.gs", editedSource)
+        let fork = baseComp.Fork(baseTree, editedTree)
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, fork.IncrementalReuse!!.Kind)
+        Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let forkModel = fork.GetSemanticModel(editedTree)
+        let existingDecl = editedTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .Single((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Existing")
+        let forkExisting = Assert.IsType[FunctionSymbol](forkModel.GetDeclaredSymbol(existingDecl))
+        Assert.NotNull(forkExisting.ThisParameter)
+        let thisParam = forkExisting.ThisParameter!!
+        Assert.Same(forkExisting.ReceiverType, thisParam.Type)
+        let thisOwner = Assert.IsType[StructSymbol](thisParam.Type)
+        Assert.Contains(thisOwner.Methods, (m FunctionSymbol) -> m.Name == "Added")
+        Assert.DoesNotContain(thisOwner.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+
+        let posInsideExisting = editedSource.IndexOf("let local", StringComparison.Ordinal)
+        let lookedUpThis = Assert.IsType[ParameterSymbol](
+            Assert.Single(forkModel.LookupSymbols(posInsideExisting, name: "this"))
+        )
+        Assert.Same(thisParam, lookedUpThis)
+
+        let opDecl = editedTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .Single((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "op_AdditionAssignment")
+        let forkOp = Assert.IsType[FunctionSymbol](forkModel.GetDeclaredSymbol(opDecl))
+        Assert.NotNull(forkOp.ExplicitReceiverParameter)
+        let explicitRecv = forkOp.ExplicitReceiverParameter!!
+        Assert.Same(explicitRecv, forkOp.ThisParameter)
+        Assert.Same(forkOp.Parameters[0], explicitRecv)
+        let recvOwner = Assert.IsType[StructSymbol](explicitRecv.Type)
+        Assert.Contains(recvOwner.Methods, (m FunctionSymbol) -> m.Name == "Added")
+        Assert.DoesNotContain(recvOwner.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+    }
+
+    @Fact
+    func Fork_GetTypeByMetadataNameBeforeDiagnostics_SynchronizesStaticInitializerStatements() {
+        let baseTree = Parse("Config.gs", `package P
+class Config {
+    shared {
+        var Value int32 = 0
+        init {
+            Value = 1
+        }
+    }
+}
+`)
+        let otherTree = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 1\n}\n")
+        let baseComp = Compilation(baseTree, otherTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let baseConfig = Assert.IsType[StructSymbol](baseComp.GetTypeByMetadataName("P.Config"))
+        Assert.Single(baseConfig.StaticInitializerStatements)
+
+        let editedTree = Parse("Config.gs", `package P
+class Config {
+    shared {
+        var Value int32 = 0
+        init {
+            Value = 1
+            Value = 2
+        }
+    }
+}
+`)
+        let fork = baseComp.Fork(baseTree, editedTree)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+
+        // Query BEFORE GetDiagnostics() so the fork view is cached prior to body binding.
+        let cachedForkConfig = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Config"))
+        Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        Assert.Equal(2, cachedForkConfig.StaticInitializerStatements.Length)
+        let laterForkConfig = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Config"))
+        Assert.Same(cachedForkConfig, laterForkConfig)
+        Assert.Equal(2, laterForkConfig.StaticInitializerStatements.Length)
+
+        // Base compilation still retains its single static initializer statement.
+        Assert.Single(baseConfig.StaticInitializerStatements)
+    }
+
+    @Fact
+    func Fork_ConstructedGenericType_ClearsSubstitutionMapAndExposesMaterializedTypeArgument() {
+        let boxTree = Parse("Box.gs", `package P
+class Box[T] {
+    var Item T
+    init(item T) {
+        Item = item
+    }
+}
+`)
+        let serviceTree = Parse("Service.gs", `package P
+class Service {
+    var X int32 = 1
+    private func ToRemove() int32 {
+        return 0
+    }
+}
+`)
+        let holderTree = Parse("Holder.gs", `package P
+class Holder {
+    var Wrapped Box[Service] = Box[Service](Service())
+}
+`)
+        let baseComp = Compilation(boxTree, serviceTree, holderTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        // Eagerly evaluate Box[Service].Fields on base so substitutionMap & substitutedFields are cached.
+        let baseHolder = Assert.IsType[StructSymbol](baseComp.GetTypeByMetadataName("P.Holder"))
+        let baseBoxOfService = Assert.IsType[StructSymbol](Assert.Single(baseHolder.Fields).Type)
+        let baseItemField = Assert.Single(baseBoxOfService.Fields)
+        let baseItemService = Assert.IsType[StructSymbol](baseItemField.Type)
+        Assert.Same(serviceTree, baseItemService.Declaration!!.SyntaxTree)
+        Assert.Contains(baseItemService.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+
+        let editedService = Parse("Service.gs", `package P
+class Service {
+    var X int32 = 1
+    private func Added() int32 {
+        return 2
+    }
+}
+`)
+        let fork = baseComp.Fork(serviceTree, editedService)
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, fork.IncrementalReuse!!.Kind)
+        Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let forkHolder = Assert.IsType[StructSymbol](fork.GetTypeByMetadataName("P.Holder"))
+        let forkBoxOfService = Assert.IsType[StructSymbol](Assert.Single(forkHolder.Fields).Type)
+        let forkItemField = Assert.Single(forkBoxOfService.Fields)
+        let forkItemService = Assert.IsType[StructSymbol](forkItemField.Type)
+        Assert.Same(editedService, forkItemService.Declaration!!.SyntaxTree)
+        Assert.Contains(forkItemService.Methods, (m FunctionSymbol) -> m.Name == "Added")
+        Assert.DoesNotContain(forkItemService.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+
+        // Base Box[Service].Fields remains untouched.
+        let baseItemAfter = Assert.IsType[StructSymbol](Assert.Single(baseBoxOfService.Fields).Type)
+        Assert.Same(serviceTree, baseItemAfter.Declaration!!.SyntaxTree)
+        Assert.Contains(baseItemAfter.Methods, (m FunctionSymbol) -> m.Name == "ToRemove")
+        Assert.DoesNotContain(baseItemAfter.Methods, (m FunctionSymbol) -> m.Name == "Added")
+    }
+
+    private func ReadSynthesizedDelegateNames(peBytes[]uint8)[]string {
+        return ReadAllTypeDefNames(peBytes).Where(
+            (name string) -> name.StartsWith("<>RefFunc", StringComparison.Ordinal)
+        )
+            .ToArray()
+    }
+
+    private func ReadTypeDefGenericArities(peBytes[]uint8) Dictionary[string, int32] {
+        using let stream = MemoryStream(peBytes)
+        using let peReader = PEReader(stream)
+        let reader = peReader.GetMetadataReader()
+        let result = Dictionary[string, int32](StringComparer.Ordinal)
+        for handle in reader.TypeDefinitions {
+            let td = reader.GetTypeDefinition(handle)
+            result[reader.GetString(td.Name)] = td.GetGenericParameters().Count
+        }
+        return result
+    }
+
+    private func ReadAllTypeDefNames(peBytes[]uint8)[]string {
+        using let stream = MemoryStream(peBytes)
+        using let peReader = PEReader(stream)
+        let reader = peReader.GetMetadataReader()
+        let names = List[string]()
+        for handle in reader.TypeDefinitions {
+            let td = reader.GetTypeDefinition(handle)
+            names.Add(reader.GetString(td.Name))
+        }
+        return names.ToArray()
     }
 
     private func Parse(name string, text string) SyntaxTree -> SyntaxTree.Parse(SourceText.From(text, name))

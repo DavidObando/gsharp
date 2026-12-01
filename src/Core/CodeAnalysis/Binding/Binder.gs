@@ -726,8 +726,7 @@ partial class Binder {
             // member by bare name (instance wins). It is also reused as the
             // de-dup set within the instance-member inheritance walk below.
             let seenMembers = HashSet[string]()
-            if function.ThisParameter != nil {
-                let thisParameter = function.ThisParameter
+            if function.ThisParameter is {} thisParameter {
                 $scope.TryDeclareVariable(thisParameter)
                 // ADR-0058 / ADR-0184 / issue #376: EVERY struct instance member's
                 // `this` is implicitly `scoped ref` in C#, not just a `ref struct`'s
@@ -9131,17 +9130,12 @@ partial class Binder {
             // cache on this pass's scope chain, so a shape spelled in a
             // declaration's type clause and the same shape appearing inside a
             // method body resolve to ONE synthesized delegate symbol.
-            // A speculative or fork pass binds against a compilation that keeps its cache, so it gets a copy.
+            // Copy the declaration pass's ref-kind delegate cache for every body pass so body-time
+            // synthesis never mutates globalScope.RefDelegateCache or contaminates later forks (#6269).
             // Do not seed body-pass caches from baseProgram (#6269): bodies that synthesize anonymous types
             // or ref-kind delegates re-bind in deterministic fresh-bind order so ordinals stay exact.
             if globalScope?.RefDelegateCache != nil {
-                parentScope.InstallSynthesizedRefDelegateCache(
-                    if speculative || bodyOptions.IsFork {
-                        globalScope.RefDelegateCache!!.CreateSpeculativeCopy()
-                    } else {
-                        globalScope.RefDelegateCache!!
-                    }
-                )
+                parentScope.InstallSynthesizedRefDelegateCache(globalScope.RefDelegateCache!!.CreateSpeculativeCopy())
             }
             // Issue #5281: continue the declaration pass's anonymous-type cache so a shape
             // used at top level and in a body is ONE type and no two types share a name.
@@ -10275,8 +10269,8 @@ partial class Binder {
             for var i = 0; i < parameters.Length; i++ {
                 parameterMap[parameters[i]] = method.Parameters[i]
             }
-            if binding.ThisParameter != nil && method.ThisParameter != nil {
-                parameterMap[binding.ThisParameter] = method.ThisParameter
+            if binding.ThisParameter is {} bindingThis && method.ThisParameter is {} methodThis {
+                parameterMap[bindingThis] = methodThis
             }
             return binding
         }

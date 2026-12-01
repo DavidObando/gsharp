@@ -287,6 +287,9 @@ class InterfaceSymbol : TypeSymbol {
         }
     }
 
+    private var forkViewOverlay SymbolMemberOverlay?
+    private var forkViewOriginal InterfaceSymbol?
+
     /// Gets the bound initializer expressions for interface static fields with
     /// non-default values (issue #1030). Keyed by field symbol; run in the
     /// interface's synthesized `.cctor` in (cref:StaticFields)
@@ -298,8 +301,9 @@ class InterfaceSymbol : TypeSymbol {
 
     prop StaticFieldInitializers ImmutableDictionary[FieldSymbol, BoundExpression] {
         get {
-            if SymbolMemberOverlayContext.Active is {} overlay {
-                let overlaid = overlay.TryGetInterfaceStaticFieldInitializers(this)
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            if overlay != nil {
+                let overlaid = overlay.TryGetInterfaceStaticFieldInitializers(forkViewOriginal ?? this)
                 if overlaid.HasValue {
                     return overlaid.Initializers
                 }
@@ -347,6 +351,12 @@ class InterfaceSymbol : TypeSymbol {
 
     prop TypeParameters ImmutableArray[TypeParameterSymbol] {
         get {
+            if EmitTypeParameterContext.Active is {} emitOverlay && emitOverlay.TryGetInterfaceTypeParameters(
+                this,
+                out var reified
+            ) {
+                return reified
+            }
             return _typeParameters
         }
         private set {
@@ -578,6 +588,8 @@ class InterfaceSymbol : TypeSymbol {
     internal func CloneForForkView(overlay SymbolMemberOverlay) InterfaceSymbol {
         let clone = cast[InterfaceSymbol](MemberwiseClone())
         overlay.RegisterMaterialized_Locked(this, clone)
+        clone.forkViewOverlay = overlay
+        clone.forkViewOriginal = this
         if Definition == nil || object.ReferenceEquals(Definition, this) {
             clone.Definition = clone
             clone._declaration = overlay.ResolveSyntax(_declaration)!!
@@ -639,6 +651,10 @@ class InterfaceSymbol : TypeSymbol {
     /// and keeps (cref:DeclaredTypeParameters).
     /// @param typeParameters The reified enclosing-plus-own type parameters.
     internal func SetReifiedTypeParameters(typeParameters ImmutableArray[TypeParameterSymbol]) {
+        if EmitTypeParameterContext.Active is {} emitOverlay {
+            emitOverlay.SetInterfaceTypeParameters(this, typeParameters)
+            return
+        }
         if !_hasReifiedTypeParameters {
             _declaredTypeParameters = _typeParameters
             _hasReifiedTypeParameters = true

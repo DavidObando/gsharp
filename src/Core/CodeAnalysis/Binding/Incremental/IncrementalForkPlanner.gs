@@ -507,7 +507,9 @@ internal shared class IncrementalForkPlanner {
         let removedFunctionSymbols = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
         // Carry synthesized signature delegates (e.g. `(ref int32) -> void`) into the fork's own
         // cache and declaration table so emitted PE metadata includes their TypeDefs (#6270).
+        let baseSynthDelegateCount = baseScope.RefDelegateCache?.Symbols.Count ?? 0
         let forkRefDelegateCache = baseScope.RefDelegateCache?.CreateSpeculativeCopy() ?? SynthesizedRefDelegateCache()
+        var membersQueryingRefDelegates = 0
 
         // Bind newly added/changed struct methods and build per-struct overlays.
         for kv in pendingStructEdits {
@@ -538,6 +540,7 @@ internal shared class IncrementalForkPlanner {
                 oldTreeSet,
                 bindingOverlay,
                 forkRefDelegateCache,
+                &membersQueryingRefDelegates,
                 addedDiagnostics,
                 addedFailedCalls
             )
@@ -553,6 +556,7 @@ internal shared class IncrementalForkPlanner {
                 oldTreeSet,
                 bindingOverlay,
                 forkRefDelegateCache,
+                &membersQueryingRefDelegates,
                 addedDiagnostics,
                 addedFailedCalls
             )
@@ -580,6 +584,7 @@ internal shared class IncrementalForkPlanner {
             for edit in pendingTopLevelEdits {
                 let boundList = List[FunctionSymbol]()
                 for addedDecl in edit.AddedDeclarations {
+                    let queriesBefore = forkRefDelegateCache.QueryCount
                     let result = Binder.BindIncrementalTopLevelFunction(
                         baseScope,
                         references,
@@ -589,6 +594,9 @@ internal shared class IncrementalForkPlanner {
                         bindingOverlay,
                         forkRefDelegateCache
                     )
+                    if forkRefDelegateCache.QueryCount > queriesBefore {
+                        membersQueryingRefDelegates++
+                    }
                     addedDiagnostics.AddRange(result.Diagnostics)
                     addedFailedCalls.AddRange(result.FailedCalls)
                     if result.Symbol is {} boundFn {
@@ -603,6 +611,18 @@ internal shared class IncrementalForkPlanner {
                 removedTopLevel,
                 pendingTopLevelEdits,
                 addedByTree
+            )
+        }
+
+        // Fall back if incremental signature binding could assign ref-kind delegate ordinals in a
+        // different order than a fresh declaration pass (#6270).
+        if membersQueryingRefDelegates > 0 &&
+            forkRefDelegateCache.Symbols.Count > 1 &&
+            (baseSynthDelegateCount > 0 || membersQueryingRefDelegates > 1) {
+            return Miss(
+                IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+                "Added or changed signatures may reorder declaration-synthesized ref-kind delegates.",
+                treePairs.Count
             )
         }
 
@@ -945,12 +965,29 @@ internal shared class IncrementalForkPlanner {
                 baseTreeFunctions[fnDecl] = fn
             }
         }
+        let baseTreeOutOfBodyMethods = Dictionary[FunctionDeclarationSyntax, FunctionSymbol](
+            ReferenceEqualityComparer.Instance
+        )
+        for st in baseScope.Structs {
+            for m in st.Methods {
+                if m.Declaration is {} mDecl && object.ReferenceEquals(mDecl.SyntaxTree, oldTree) {
+                    baseTreeOutOfBodyMethods[mDecl] = m
+                }
+            }
+            for m in st.StaticMethods {
+                if m.Declaration is {} mDecl && object.ReferenceEquals(mDecl.SyntaxTree, oldTree) {
+                    baseTreeOutOfBodyMethods[mDecl] = m
+                }
+            }
+        }
         let (matchedFns, removedFns, addedFns) = DiffFunctionDeclarations(oldFunctions, newFunctions)
         for (oldFn, newFn) in matchedFns {
             syntaxMap[oldFn] = newFn
             anchors.Add(DeclAnchorPair(oldFn, newFn))
             if baseTreeFunctions.TryGetValue(oldFn, out var fnSym) {
                 MapParameterSyntaxes(fnSym.Parameters, newFn.Parameters, newFn.Receiver, syntaxMap)
+            } else if baseTreeOutOfBodyMethods.TryGetValue(oldFn, out var attachedSym) {
+                MapParameterSyntaxes(attachedSym.Parameters, newFn.Parameters, newFn.Receiver, syntaxMap)
             }
         }
         if removedFns.Count > 0 || addedFns.Count > 0 {
@@ -1627,6 +1664,7 @@ internal shared class IncrementalForkPlanner {
         oldTreeSet HashSet[SyntaxTree],
         overlay SymbolMemberOverlay,
         forkRefDelegateCache SynthesizedRefDelegateCache,
+        ref membersQueryingRefDelegates int32,
         addedDiagnostics ImmutableArray[Diagnostic].Builder,
         addedFailedCalls ImmutableArray[BoundErrorExpression].Builder
     ) ImmutableArray[FunctionSymbol] {
@@ -1646,6 +1684,7 @@ internal shared class IncrementalForkPlanner {
         let workingExisting = List[FunctionSymbol](surviving)
         for kv in addedByOldTree {
             for addedDecl in kv.Value.AddedDecls {
+                let queriesBefore = forkRefDelegateCache.QueryCount
                 let result = Binder.BindIncrementalStructMethod(
                     baseScope,
                     references,
@@ -1657,6 +1696,9 @@ internal shared class IncrementalForkPlanner {
                     overlay,
                     forkRefDelegateCache
                 )
+                if forkRefDelegateCache.QueryCount > queriesBefore {
+                    membersQueryingRefDelegates++
+                }
                 addedDiagnostics.AddRange(result.Diagnostics)
                 addedFailedCalls.AddRange(result.FailedCalls)
                 if result.Symbol is {} boundMethod {
@@ -1723,6 +1765,12 @@ internal shared class IncrementalForkPlanner {
         // Emit any tree whose old part had zero methods before the edit.
         for kv in addedByOldTree {
             emitTreeMethods(kv.Key)
+        }
+        // Keep surviving out-of-body or synthetic methods (e.g. receiver operators) attached to the type.
+        for sym in surviving {
+            if emittedSymbols.Add(sym) {
+                ordered.Add(sym)
+            }
         }
         return ordered.ToImmutable()
     }
