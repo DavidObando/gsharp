@@ -262,7 +262,9 @@ dotnet_diagnostic.RULE_OVERRIDE.severity = warning
             Assert.NotEmpty(firstAnalyzers)
             Assert.Equal(firstAnalyzers.Length, secondAnalyzers.Length)
             for var i = 0; i < firstAnalyzers.Length; i++ {
-                Assert.Same(firstAnalyzers[i], secondAnalyzers[i])
+                // Reuses the same loaded Type from the cached ALC while isolating instances per load.
+                Assert.Same(firstAnalyzers[i].GetType(), secondAnalyzers[i].GetType())
+                Assert.NotSame(firstAnalyzers[i], secondAnalyzers[i])
             }
             // Simulate a rebuilt DLL at the same path (works on Windows too because bytes load via stream).
             File.Copy(sourceDll, copiedDll, overwrite: true)
@@ -383,6 +385,278 @@ func Helper(s string) string -> s
                 return withAnalyzers.GetAllDiagnostics()
             }
         )
+    }
+
+    @Fact
+    func ConcurrentIndependentWrappers_WithSharedStatefulAnalyzer_DoNotRaceOrMixDiagnostics() {
+        let treeA = SyntaxTree.Parse(SourceText.From(SimpleSource, "alpha.gs"))
+        let treeB = SyntaxTree.Parse(SourceText.From(SimpleSource, "beta.gs"))
+        using let compA = Compilation(treeA)
+        using let compB = Compilation(treeB)
+        let sharedStateful = StatefulTreeRecordingAnalyzer()
+        let analyzers = ImmutableArray.Create[GSharpDiagnosticAnalyzer](sharedStateful)
+        const threadCount = 8
+        const iterations = 16
+        let barrier = Barrier(threadCount)
+        let tasks = [threadCount]Task
+        for var i = 0; i < threadCount; i++ {
+            let isAlpha = i % 2 == 0
+            tasks[i] = Task.Run(
+                func () {
+                    barrier.SignalAndWait()
+                    for var iter = 0; iter < iterations; iter++ {
+                        let target = if isAlpha {
+                            compA
+                        } else {
+                            compB
+                        }
+                        let expectedFile = if isAlpha {
+                            "alpha.gs"
+                        } else {
+                            "beta.gs"
+                        }
+                        let diagnostics = target.WithAnalyzers(analyzers).GetAnalyzerDiagnostics()
+                        let diag = Assert.Single(diagnostics)
+                        Assert.Equal("PROBE6277_STATE", diag.Id)
+                        Assert.Equal("Observed:$expectedFile", diag.Message)
+                    }
+                }
+            )
+        }
+        Task.WaitAll(tasks)
+    }
+
+    @Fact
+    func AnalyzerAssemblyLoader_ThrowingProviderOrAnalyzerCtor_DoesNotDisableOtherRole() {
+        let tempDir = CreateTempDirectory("role-isolation")
+        try {
+            let workingAnalyzerBadProviderDll = Path.Combine(tempDir, "WorkingAnalyzerBadProvider.dll")
+            EmitTestPluginAssembly(workingAnalyzerBadProviderDll, `package PluginA
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
+import GSharp.Core.CodeAnalysis.CodeFixes
+import System
+import System.Collections.Immutable
+
+@GSharpDiagnosticAnalyzer
+class WorkingPluginAnalyzer : GSharpDiagnosticAnalyzer {
+    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
+    override func Initialize(context AnalysisContext) { }
+    shared {
+        let Rule DiagnosticDescriptor = DiagnosticDescriptor("PLUG01", "t", "m", "c", DiagnosticSeverity.Warning, true)
+    }
+}
+
+@GSharpCodeFixProvider
+class ThrowingPluginProvider : GSharpCodeFixProvider {
+    init() {
+        throw InvalidOperationException("broken provider constructor")
+    }
+    override prop FixableDiagnosticIds ImmutableArray[string] -> ImmutableArray.Create("PLUG01")
+    override func RegisterCodeFixes(context CodeFixContext) { }
+}
+`)
+            let badAnalyzerWorkingProviderDll = Path.Combine(tempDir, "BadAnalyzerWorkingProvider.dll")
+            EmitTestPluginAssembly(badAnalyzerWorkingProviderDll, `package PluginB
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
+import GSharp.Core.CodeAnalysis.CodeFixes
+import System
+import System.Collections.Immutable
+
+@GSharpDiagnosticAnalyzer
+class ThrowingPluginAnalyzer : GSharpDiagnosticAnalyzer {
+    init() {
+        throw InvalidOperationException("broken analyzer constructor")
+    }
+    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
+    override func Initialize(context AnalysisContext) { }
+    shared {
+        let Rule DiagnosticDescriptor = DiagnosticDescriptor("PLUG02", "t", "m", "c", DiagnosticSeverity.Warning, true)
+    }
+}
+
+@GSharpCodeFixProvider
+class WorkingPluginProvider : GSharpCodeFixProvider {
+    override prop FixableDiagnosticIds ImmutableArray[string] -> ImmutableArray.Create("PLUG02")
+    override func RegisterCodeFixes(context CodeFixContext) { }
+}
+`)
+            using let loader = AnalyzerAssemblyLoader()
+            let analyzers = loader.LoadAnalyzers([]string{workingAnalyzerBadProviderDll}, out var analyzerDiags)
+            Assert.Empty(analyzerDiags)
+            let loadedAnalyzer = Assert.Single(analyzers)
+            Assert.Equal("PluginA.WorkingPluginAnalyzer", loadedAnalyzer.GetType().FullName)
+            Assert.Equal(1, loader.CachedAssemblyCount)
+            let providersFromA = loader.LoadCodeFixProviders(
+                []string{workingAnalyzerBadProviderDll},
+                out var providerADiags
+            )
+            Assert.Empty(providersFromA)
+            Assert.Contains(providerADiags, (d Diagnostic) -> d.Id == "GS9301")
+
+            let providers = loader.LoadCodeFixProviders([]string{badAnalyzerWorkingProviderDll}, out var providerDiags)
+            Assert.Empty(providerDiags)
+            let loadedProvider = Assert.Single(providers)
+            Assert.Equal("PluginB.WorkingPluginProvider", loadedProvider.GetType().FullName)
+            let analyzersFromB = loader.LoadAnalyzers([]string{badAnalyzerWorkingProviderDll}, out var analyzerBDiags)
+            Assert.Empty(analyzersFromB)
+            Assert.Contains(analyzerBDiags, (d Diagnostic) -> d.Id == "GS9301")
+            // A throwing analyzer constructor does not discard the cached assembly for code-fix loading.
+            let providersAgain = loader.LoadCodeFixProviders(
+                []string{badAnalyzerWorkingProviderDll},
+                out var providerAgainDiags
+            )
+            Assert.Empty(providerAgainDiags)
+            Assert.Single(providersAgain)
+        } finally {
+            TryDeleteDirectory(tempDir)
+        }
+    }
+
+    @Fact
+    func CompilationWithAnalyzers_CancellationInsideFinalCallback_ThrowsAndDoesNotCachePartialDiagnostics() {
+        let tree = SyntaxTree.Parse(SourceText.From(SimpleSource, "cancel.gs"))
+        using let compilation = Compilation(tree)
+        using let cts = CancellationTokenSource()
+        let analyzer = CancelInFinalCallbackAnalyzer(cts)
+        let withAnalyzers = compilation.WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](analyzer))
+        Assert.ThrowsAny[OperationCanceledException](
+            func () object? {
+                return withAnalyzers.GetAnalyzerDiagnostics(cts.Token)
+            }
+        )
+        // A later uncancelled call must not observe an empty cached result from the cancelled run.
+        let full = withAnalyzers.GetAnalyzerDiagnostics(default(CancellationToken))
+        let reported = Assert.Single(full)
+        Assert.Equal("PROBE6277_FINAL", reported.Id)
+    }
+
+    @Fact
+    func ProjectAnalyzerConfiguration_FromResponseFile_ResolvesRelativeAnalyzerAgainstWorkingDirectory() {
+        let tempDir = CreateTempDirectory("rsp-workingdir")
+        try {
+            let projectDir = Path.Combine(tempDir, "App")
+            let analyzerDir = Path.Combine(projectDir, "analyzers")
+            let rspDir = Path.Combine(projectDir, "obj", "Debug")
+            Directory.CreateDirectory(analyzerDir)
+            Directory.CreateDirectory(rspDir)
+            let expectedDll = Path.Combine(analyzerDir, "Rules.dll")
+            File.WriteAllBytes(expectedDll, Array.Empty[uint8]())
+            let rspPath = Path.Combine(rspDir, "App.rsp")
+            File.WriteAllLines(rspPath, []string{"/gsanalyzer:analyzers/Rules.dll", "/warnaserror"})
+            let config = ProjectAnalyzerConfiguration.FromResponseFile(rspPath, projectDir)
+            let resolved = Assert.Single(config.AnalyzerPaths)
+            Assert.Equal(Path.GetFullPath(expectedDll), resolved)
+            Assert.True(File.Exists(resolved))
+            Assert.True(config.SeverityOptions.TreatWarningsAsErrors)
+        } finally {
+            TryDeleteDirectory(tempDir)
+        }
+    }
+
+    @Fact
+    func SeverityOptions_EditorConfigIgnoresDefaultHiddenInfo_MatchingSdkReader_WhileCliAcceptsAliases() {
+        let tempDir = CreateTempDirectory("editorconfig-sdk-parity")
+        try {
+            let childDir = Path.Combine(tempDir, "sub")
+            Directory.CreateDirectory(childDir)
+            File.WriteAllText(Path.Combine(tempDir, ".editorconfig"), `root = true
+[*.gs]
+dotnet_diagnostic.RULE_DEFAULT.severity = error
+`)
+            File.WriteAllText(Path.Combine(childDir, ".editorconfig"), `[*.gs]
+dotnet_diagnostic.RULE_DEFAULT.severity = default
+dotnet_diagnostic.RULE_HIDDEN.severity = hidden
+dotnet_diagnostic.RULE_INFO.severity = info
+dotnet_diagnostic.RULE_SILENT.severity = silent
+dotnet_diagnostic.RULE_SUGGESTION.severity = suggestion
+`)
+            let fromEditorConfig = DiagnosticSeverityOptions.FromEditorConfig(childDir)
+            // Matches EditorConfigSeverityReader: `default`, `hidden`, and `info` are ignored in .editorconfig.
+            Assert.Equal(ReportDiagnostic.Error, fromEditorConfig.SpecificDiagnosticOptions["RULE_DEFAULT"])
+            Assert.False(fromEditorConfig.SpecificDiagnosticOptions.ContainsKey("RULE_HIDDEN"))
+            Assert.False(fromEditorConfig.SpecificDiagnosticOptions.ContainsKey("RULE_INFO"))
+            Assert.Equal(ReportDiagnostic.Hidden, fromEditorConfig.SpecificDiagnosticOptions["RULE_SILENT"])
+            Assert.Equal(ReportDiagnostic.Info, fromEditorConfig.SpecificDiagnosticOptions["RULE_SUGGESTION"])
+            // Command-line /gsdiag: still accepts both CLI names (hidden, info) and aliases (silent, suggestion).
+            let fromCli = DiagnosticSeverityOptions.FromCommandLineArguments(
+                []string{"/gsdiag:RULE_HIDDEN=hidden;RULE_INFO=info;RULE_SILENT=silent;RULE_SUGGESTION=suggestion"}
+            )
+            Assert.Equal(ReportDiagnostic.Hidden, fromCli.SpecificDiagnosticOptions["RULE_HIDDEN"])
+            Assert.Equal(ReportDiagnostic.Info, fromCli.SpecificDiagnosticOptions["RULE_INFO"])
+            Assert.Equal(ReportDiagnostic.Hidden, fromCli.SpecificDiagnosticOptions["RULE_SILENT"])
+            Assert.Equal(ReportDiagnostic.Info, fromCli.SpecificDiagnosticOptions["RULE_SUGGESTION"])
+        } finally {
+            TryDeleteDirectory(tempDir)
+        }
+    }
+
+    @GSharpDiagnosticAnalyzer
+    private class StatefulTreeRecordingAnalyzer : GSharpDiagnosticAnalyzer {
+        private var recordedTree string = string.Empty
+
+        override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
+
+        override func Initialize(context AnalysisContext) {
+            context.RegisterSyntaxTreeAction(
+                (ctx SyntaxTreeAnalysisContext) -> {
+                    recordedTree = ctx.Tree.Text.FileName
+                    Thread.Yield()
+                }
+            )
+            context.RegisterCompilationAction(
+                (ctx CompilationAnalysisContext) -> {
+                    Thread.Yield()
+                    ctx.ReportDiagnostic(Diagnostic.Create(Rule, default(TextLocation), recordedTree))
+                }
+            )
+        }
+
+        shared {
+            let Rule DiagnosticDescriptor = DiagnosticDescriptor(
+                "PROBE6277_STATE",
+                "Stateful probe",
+                "Observed:{0}",
+                "Testing",
+                DiagnosticSeverity.Warning,
+                isEnabledByDefault: true
+            )
+        }
+    }
+
+    @GSharpDiagnosticAnalyzer
+    private class CancelInFinalCallbackAnalyzer : GSharpDiagnosticAnalyzer {
+        private let cts CancellationTokenSource
+
+        init(cts CancellationTokenSource) {
+            this.cts = cts
+        }
+
+        override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
+
+        override func Initialize(context AnalysisContext) {
+            context.RegisterCompilationAction(
+                (ctx CompilationAnalysisContext) -> {
+                    if ctx.CancellationToken.CanBeCanceled {
+                        cts.Cancel()
+                        return
+                    }
+                    ctx.ReportDiagnostic(Diagnostic.Create(Rule, default(TextLocation)))
+                }
+            )
+        }
+
+        shared {
+            let Rule DiagnosticDescriptor = DiagnosticDescriptor(
+                "PROBE6277_FINAL",
+                "Final callback probe",
+                "Completed final callback.",
+                "Testing",
+                DiagnosticSeverity.Warning,
+                isEnabledByDefault: true
+            )
+        }
     }
 
     @GSharpDiagnosticAnalyzer
@@ -593,6 +867,25 @@ func Third() int32 -> Second()
                 }
             }
             return (references, defines.ToImmutable(), sources)
+        }
+
+        private func EmitTestPluginAssembly(outputPath string, source string) {
+            let tree = SyntaxTree.Parse(SourceText.From(source, Path.ChangeExtension(outputPath, ".gs")))
+            let coreLocation = typeof(GSharpDiagnosticAnalyzer).Assembly.Location
+            using let references = ReferenceResolver.WithRuntimeReferences([]string{coreLocation})
+            using let compilation = Compilation(references, tree){
+                AssemblyName = Path.GetFileNameWithoutExtension(outputPath),
+                IsLibrary = true
+            }
+            using let peStream = File.Create(outputPath)
+            let result = compilation.Emit(peStream)
+            Assert.True(
+                result.Success,
+                "Failed to emit test plugin assembly: " + string.Join(
+                    "; ",
+                    result.Diagnostics.Select((d Diagnostic) -> d.ToString())
+                )
+            )
         }
 
         private func CreateTempDirectory(prefix string) string {

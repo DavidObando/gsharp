@@ -87,11 +87,18 @@ class ProjectAnalyzerConfiguration {
         /// Reads an MSBuild-emitted compiler response file (`.rsp`) and extracts its `/gsanalyzer:`
         /// paths and severity configuration.
         /// @param responseFilePath Path to the `.rsp` file.
+        /// @param workingDirectory Optional compiler working directory (typically the project directory,
+        /// matching MSBuild's `BasePath`) used to resolve relative analyzer paths; `null` resolves
+        /// relative paths against the response file's directory.
         /// @returns The project analyzer configuration recorded in the response file.
-        func FromResponseFile(responseFilePath string) ProjectAnalyzerConfiguration {
+        func FromResponseFile(responseFilePath string, workingDirectory string? = nil) ProjectAnalyzerConfiguration {
             ArgumentNullException.ThrowIfNull(responseFilePath, paramName: "responseFilePath")
             let fullRspPath = Path.GetFullPath(responseFilePath)
-            let baseDirectory = Path.GetDirectoryName(fullRspPath)
+            let baseDirectory = if string.IsNullOrWhiteSpace(workingDirectory) {
+                Path.GetDirectoryName(fullRspPath)
+            } else {
+                Path.GetFullPath(workingDirectory)
+            }
             let tokens = DiagnosticSeverityOptions.ReadResponseFileTokens(fullRspPath)
             return FromCommandLineArguments(tokens, baseDirectory)
         }

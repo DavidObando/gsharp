@@ -388,7 +388,7 @@ class DiagnosticSeverityOptions {
                                 continue
                             }
                             let id = NormalizeDiagnosticId(pair.Substring(0, equalsIndex))
-                            let report = ParseSeverityValue(pair.Substring(equalsIndex + 1))
+                            let report = ParseCommandLineSeverityValue(pair.Substring(equalsIndex + 1))
                             if id.Length > 0 && report != nil {
                                 overrides[id] = report
                             }
@@ -516,13 +516,25 @@ class DiagnosticSeverityOptions {
             return trimmed
         }
 
-        internal func ParseSeverityValue(value string) ReportDiagnostic? -> switch value.Trim().ToLowerInvariant() {
+        internal func ParseCommandLineSeverityValue(value string) ReportDiagnostic? ->
+        switch value.Trim().ToLowerInvariant() {
             case "none": ReportDiagnostic.Suppress
-            case "silent" or "hidden": ReportDiagnostic.Hidden
-            case "suggestion" or "info": ReportDiagnostic.Info
+            case "hidden" or "silent": ReportDiagnostic.Hidden
+            case "info" or "suggestion": ReportDiagnostic.Info
             case "warning": ReportDiagnostic.Warn
             case "error": ReportDiagnostic.Error
-            case "default": ReportDiagnostic.Default
+            default: default(ReportDiagnostic?)
+        }
+
+        // Matches EditorConfigSeverityReader.MapSeverity in Gsharp.NET.Sdk so in-process reads
+        // accept the exact same `.editorconfig` values as the build (ignoring `default`, `hidden`, `info`).
+        private func ParseEditorConfigSeverityValue(value string) ReportDiagnostic? ->
+        switch value.Trim().ToLowerInvariant() {
+            case "none": ReportDiagnostic.Suppress
+            case "silent": ReportDiagnostic.Hidden
+            case "suggestion": ReportDiagnostic.Info
+            case "warning": ReportDiagnostic.Warn
+            case "error": ReportDiagnostic.Error
             default: default(ReportDiagnostic?)
         }
 
@@ -633,7 +645,7 @@ class DiagnosticSeverityOptions {
                 if id.Length == 0 {
                     continue
                 }
-                let report = ParseSeverityValue(value)
+                let report = ParseEditorConfigSeverityValue(value)
                 if report != nil {
                     severities[id] = report
                 }

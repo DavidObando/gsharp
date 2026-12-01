@@ -1552,7 +1552,7 @@ type sealed class GSharp.Core.CodeAnalysis.Analyzers.ProjectAnalyzerConfiguratio
   method public System.Collections.Immutable.ImmutableArray`1<String> get_AnalyzerPaths()
   method public Void .ctor(System.Collections.Immutable.ImmutableArray`1<String> analyzerPaths, GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions severityOptions = null)
   method public static GSharp.Core.CodeAnalysis.Analyzers.ProjectAnalyzerConfiguration FromCommandLineArguments(System.Collections.Generic.IEnumerable`1<String> arguments, String baseDirectory = null)
-  method public static GSharp.Core.CodeAnalysis.Analyzers.ProjectAnalyzerConfiguration FromResponseFile(String responseFilePath)
+  method public static GSharp.Core.CodeAnalysis.Analyzers.ProjectAnalyzerConfiguration FromResponseFile(String responseFilePath, String workingDirectory = null)
   property public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions SeverityOptions { get; }
   property public System.Collections.Immutable.ImmutableArray`1<String> AnalyzerPaths { get; }
 type sealed class GSharp.Core.CodeAnalysis.Binding.AccessPath : System.Object, System.IEquatable`1<GSharp.Core.CodeAnalysis.Binding.AccessPath>

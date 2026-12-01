@@ -87,6 +87,8 @@ class CompilationWithAnalyzers {
                 severityOptions,
                 cancellationToken
             )
+            // Recheck cancellation after driver execution so an early-returning callback cannot cache partial results.
+            cancellationToken.ThrowIfCancellationRequested()
             let configured = severityOptions.Apply(produced)
             let sorted = SortDiagnostics(Compilation, configured)
             Volatile.Write[DiagnosticSnapshot?](&cachedAnalyzerDiagnostics, DiagnosticSnapshot(sorted))

@@ -21,10 +21,11 @@ import SystemObject = System.Object
 /// (issues #5138, #6277).
 /// @remarks Thread-safe for concurrent callers. Each canonical assembly path is cached with its
 /// file length and UTC last-write timestamp so repeated calls reuse the same load context,
-/// (cref:Assembly), and discovered analyzer instances. When an assembly file changes on disk,
-/// the stale context is unloaded and the updated bytes are loaded cleanly. Assemblies are loaded
-/// from in-memory bytes so on-disk DLLs stay unlocked for rebuilds. Call (cref:Clear) or
-/// (cref:Dispose) to unload cached contexts.
+/// (cref:Assembly), and discovered type metadata while creating isolated analyzer and code-fix
+/// provider instances per load. When an assembly file changes on disk, the stale context is
+/// unloaded and the updated bytes are loaded cleanly. Assemblies are loaded from in-memory bytes
+/// so on-disk DLLs stay unlocked for rebuilds. Call (cref:Clear) or (cref:Dispose) to unload
+/// cached contexts.
 class AnalyzerAssemblyLoader : IDisposable {
     private let gate object = SystemObject()
     private let cache Dictionary[string, CachedEntry] = Dictionary[string, CachedEntry](PathComparer)
@@ -50,7 +51,8 @@ class AnalyzerAssemblyLoader : IDisposable {
         return GetOrLoadEntry(analyzerPath).Assembly
     }
 
-    /// Loads every assembly in [`analyzerPaths`](paramref) and returns their discovered analyzers.
+    /// Loads every assembly in [`analyzerPaths`](paramref) and returns fresh instances of their
+    /// discovered analyzers while reusing cached load contexts and type metadata.
     /// Load failures surface as GS9301; Core version mismatches as GS9303.
     /// @param analyzerPaths Analyzer assembly paths.
     /// @param hostDiagnostics GS9301 and GS9303 diagnostics produced while loading.
@@ -72,7 +74,21 @@ class AnalyzerAssemblyLoader : IDisposable {
                 }
                 let entry = GetOrLoadEntry(fullPath)
                 diagnostics.AddRange(entry.CoreVersionDiagnostics)
-                analyzers.AddRange(entry.Analyzers)
+                for type in entry.AnalyzerTypes {
+                    try {
+                        // `!!`: discovery admits only non-abstract reference types.
+                        analyzers.Add(cast[GSharpDiagnosticAnalyzer](Activator.CreateInstance(type)!!))
+                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                        diagnostics.Add(
+                            Diagnostic.Create(
+                                DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                default(TextLocation),
+                                path,
+                                "the analyzer '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                            )
+                        )
+                    }
+                }
                 if entry.ZeroDiscoveryMessage != nil {
                     diagnostics.Add(
                         Diagnostic.Create(
@@ -100,8 +116,8 @@ class AnalyzerAssemblyLoader : IDisposable {
         return analyzers.ToImmutable()
     }
 
-    /// Loads every assembly in [`analyzerPaths`](paramref) and returns their discovered code-fix providers
-    /// (ADR-0227 D2), reusing cached load contexts.
+    /// Loads every assembly in [`analyzerPaths`](paramref) and returns fresh instances of their
+    /// discovered code-fix providers (ADR-0227 D2), reusing cached load contexts and type metadata.
     /// @param analyzerPaths Analyzer assembly paths.
     /// @param hostDiagnostics GS9301 and GS9303 diagnostics produced while loading.
     /// @returns The discovered providers in path order, then full type name order.
@@ -122,7 +138,21 @@ class AnalyzerAssemblyLoader : IDisposable {
                 }
                 let entry = GetOrLoadEntry(fullPath)
                 diagnostics.AddRange(entry.CoreVersionDiagnostics)
-                providers.AddRange(entry.CodeFixProviders)
+                for type in entry.CodeFixProviderTypes {
+                    try {
+                        // `!!`: discovery admits only non-abstract reference types.
+                        providers.Add(cast[GSharpCodeFixProvider](Activator.CreateInstance(type)!!))
+                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                        diagnostics.Add(
+                            Diagnostic.Create(
+                                DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                default(TextLocation),
+                                path,
+                                "the code-fix provider '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                            )
+                        )
+                    }
+                }
             } catch (ex Exception) when !(ex is OutOfMemoryException) &&
                 !(ex is StackOverflowException) &&
                 !(ex is ObjectDisposedException) {
@@ -161,7 +191,22 @@ class AnalyzerAssemblyLoader : IDisposable {
                 }
                 let entry = GetOrLoadEntry(fullPath)
                 diagnostics.AddRange(entry.CoreVersionDiagnostics)
-                for provider in entry.CodeFixProviders {
+                for type in entry.CodeFixProviderTypes {
+                    var provider GSharpCodeFixProvider? = nil
+                    try {
+                        // `!!`: discovery admits only non-abstract reference types.
+                        provider = cast[GSharpCodeFixProvider](Activator.CreateInstance(type)!!)
+                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                        diagnostics.Add(
+                            Diagnostic.Create(
+                                DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                default(TextLocation),
+                                entry.FullPath,
+                                "the code-fix provider '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                            )
+                        )
+                        continue
+                    }
                     try {
                         registry.Add(provider)
                     } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
@@ -288,27 +333,21 @@ class AnalyzerAssemblyLoader : IDisposable {
             let versionDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
             CheckCoreVersion(assembly, fullPath, versionDiagnostics)
             let exportedTypes = assembly.GetExportedTypes()
-            let analyzerTypes = exportedTypes.Where(
+            let analyzerTypes = exportedTypes
+                .Where(
                 (type Type) -> !type.IsAbstract && typeof(GSharpDiagnosticAnalyzer).IsAssignableFrom(type) &&
                     type.GetCustomAttribute[GSharpDiagnosticAnalyzerAttribute]() != nil
             )
                 .OrderBy((type Type) -> type.FullName, StringComparer.Ordinal)
-            let analyzers = ImmutableArray.CreateBuilder[GSharpDiagnosticAnalyzer]()
-            for type in analyzerTypes {
-                // `!!`: the filter admits only non-abstract reference types.
-                analyzers.Add(cast[GSharpDiagnosticAnalyzer](Activator.CreateInstance(type)!!))
-            }
-            let providerTypes = exportedTypes.Where(
+                .ToImmutableArray()
+            let providerTypes = exportedTypes
+                .Where(
                 (type Type) -> !type.IsAbstract && typeof(GSharpCodeFixProvider).IsAssignableFrom(type) &&
                     type.GetCustomAttribute[GSharpCodeFixProviderAttribute]() != nil
             )
                 .OrderBy((type Type) -> type.FullName, StringComparer.Ordinal)
-            let providers = ImmutableArray.CreateBuilder[GSharpCodeFixProvider]()
-            for type in providerTypes {
-                // `!!`: the filter admits only non-abstract reference types.
-                providers.Add(cast[GSharpCodeFixProvider](Activator.CreateInstance(type)!!))
-            }
-            let zeroDiscovery string? = if analyzers.Count == 0 && providers.Count == 0 {
+                .ToImmutableArray()
+            let zeroDiscovery string? = if analyzerTypes.Length == 0 && providerTypes.Length == 0 {
                 "the assembly contains no [GSharpDiagnosticAnalyzer] types deriving from GSharpDiagnosticAnalyzer. " +
                     DescribeZeroDiscovery(assembly, fullPath, exportedTypes)
             } else {
@@ -320,8 +359,8 @@ class AnalyzerAssemblyLoader : IDisposable {
                 lastWriteTimeUtcTicks,
                 loadContext,
                 assembly,
-                analyzers.ToImmutable(),
-                providers.ToImmutable(),
+                analyzerTypes,
+                providerTypes,
                 versionDiagnostics.ToImmutable(),
                 zeroDiscovery
             )
@@ -338,8 +377,8 @@ class AnalyzerAssemblyLoader : IDisposable {
             lastWriteTimeUtcTicks int64,
             loadContext AnalyzerLoadContext,
             assembly Assembly,
-            analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
-            codeFixProviders ImmutableArray[GSharpCodeFixProvider],
+            analyzerTypes ImmutableArray[Type],
+            codeFixProviderTypes ImmutableArray[Type],
             coreVersionDiagnostics ImmutableArray[Diagnostic],
             zeroDiscoveryMessage string?
         ) {
@@ -348,8 +387,8 @@ class AnalyzerAssemblyLoader : IDisposable {
             LastWriteTimeUtcTicks = lastWriteTimeUtcTicks
             LoadContext = loadContext
             Assembly = assembly
-            Analyzers = analyzers
-            CodeFixProviders = codeFixProviders
+            AnalyzerTypes = analyzerTypes
+            CodeFixProviderTypes = codeFixProviderTypes
             CoreVersionDiagnostics = coreVersionDiagnostics
             ZeroDiscoveryMessage = zeroDiscoveryMessage
         }
@@ -374,11 +413,11 @@ class AnalyzerAssemblyLoader : IDisposable {
             get;
         }
 
-        prop Analyzers ImmutableArray[GSharpDiagnosticAnalyzer] {
+        prop AnalyzerTypes ImmutableArray[Type] {
             get;
         }
 
-        prop CodeFixProviders ImmutableArray[GSharpCodeFixProvider] {
+        prop CodeFixProviderTypes ImmutableArray[Type] {
             get;
         }
 

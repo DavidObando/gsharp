@@ -98,7 +98,7 @@ let allDiagnostics = withAnalyzers.GetAllDiagnostics(cancellationToken)
 
 Hosts without a `.rsp` file can build severity options directly with `DiagnosticSeverityOptions.FromEditorConfig(projectDir)` and `.WithTreatWarningsAsErrors(...)`, `.WithNoWarn(...)`, `.WithWarningsAsErrors(...)`, `.WithWarningsNotAsErrors(...)`, and `.WithDiagnosticOption(...)`, then bind analyzers with `compilation.WithAnalyzers(analyzers, CompilationWithAnalyzersOptions(severityOptions: severity))`.
 
-`AnalyzerAssemblyLoader` caches each loaded analyzer assembly's collectible `AssemblyLoadContext` and discovered analyzer instances by canonical path, file size, and UTC last-write timestamp. Repeated in-process runs reuse the warm load context without locking the on-disk DLL; when an analyzer assembly is rebuilt, the stale context is unloaded automatically. Call `Clear()` or `Dispose()` to unload cached contexts.
+`AnalyzerAssemblyLoader` caches each loaded analyzer assembly's collectible `AssemblyLoadContext` and discovered type metadata by canonical path, file size, and UTC last-write timestamp, while creating isolated analyzer instances per load. Repeated in-process runs reuse the warm load context without locking the on-disk DLL; when an analyzer assembly is rebuilt, the stale context is unloaded automatically. Call `Clear()` or `Dispose()` to unload cached contexts.
 
 ### When an analyzer misbehaves
 

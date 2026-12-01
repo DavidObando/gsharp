@@ -15,6 +15,7 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics
 import System.Linq
+import System.Runtime.CompilerServices
 import System.Threading
 
 /// Runs (cref:GSharpDiagnosticAnalyzer)s over a bound compilation
@@ -66,22 +67,31 @@ class GSharpAnalyzerDriver {
     }
 
     private func RunCore(analyzers ImmutableArray[GSharpDiagnosticAnalyzer]) {
-        InitializeAnalyzers(analyzers)
-        for entry in registry.CompilationStartActions.ToArray() {
-            let context = CompilationStartAnalysisContext(registry, entry.Owner, compilation, cancellationToken)
-            Guarded(entry.Owner, () -> entry.Action(context))
-        }
-        // Force binding once; everything below reads the cached results.
-        let _ = compilation.GlobalScope
-        let program = compilation.BoundProgram
-        DispatchSyntax()
-        DispatchSymbols(program)
-        DispatchBoundNodes(program)
-        DispatchBoundBodies(program)
-        DispatchSemanticModels()
-        for entry in registry.CompilationEndActions.Concat(registry.CompilationActions) {
-            let context = CompilationAnalysisContext(compilation, Sink(entry.Owner), cancellationToken)
-            Guarded(entry.Owner, () -> entry.Action(context))
+        // Serialize runs that share the same analyzer instance so stateful analyzers cannot race across compilations.
+        let locks = AcquireAnalyzerLocks(analyzers)
+        try {
+            InitializeAnalyzers(analyzers)
+            for entry in registry.CompilationStartActions.ToArray() {
+                cancellationToken.ThrowIfCancellationRequested()
+                let context = CompilationStartAnalysisContext(registry, entry.Owner, compilation, cancellationToken)
+                Guarded(entry.Owner, () -> entry.Action(context))
+            }
+            // Force binding once; everything below reads the cached results.
+            let _ = compilation.GlobalScope
+            let program = compilation.BoundProgram
+            DispatchSyntax()
+            DispatchSymbols(program)
+            DispatchBoundNodes(program)
+            DispatchBoundBodies(program)
+            DispatchSemanticModels()
+            for entry in registry.CompilationEndActions.Concat(registry.CompilationActions) {
+                cancellationToken.ThrowIfCancellationRequested()
+                let context = CompilationAnalysisContext(compilation, Sink(entry.Owner), cancellationToken)
+                Guarded(entry.Owner, () -> entry.Action(context))
+            }
+            cancellationToken.ThrowIfCancellationRequested()
+        } finally {
+            ReleaseAnalyzerLocks(locks)
         }
     }
 
@@ -91,20 +101,26 @@ class GSharpAnalyzerDriver {
         function FunctionSymbol,
         body BoundBlockStatement
     ) bool {
-        InitializeAnalyzers(analyzers)
-        if !registry.IsBodyLocal(analyzers) {
-            return false
+        let locks = AcquireAnalyzerLocks(analyzers)
+        try {
+            InitializeAnalyzers(analyzers)
+            if !registry.IsBodyLocal(analyzers) {
+                return false
+            }
+            let provenance = ProvenanceTree(function, body)
+            if registry.BoundNodeActions.Count > 0 {
+                origin = function
+                DispatchingBoundTreeWalker(this, function, provenance is {} tree && IsGeneratedTree(tree)).Visit(body)
+                origin = nil
+            }
+            if registry.BoundBodyActions.Count > 0 {
+                DispatchBoundBody(function, body, provenance)
+            }
+            cancellationToken.ThrowIfCancellationRequested()
+            return true
+        } finally {
+            ReleaseAnalyzerLocks(locks)
         }
-        let provenance = ProvenanceTree(function, body)
-        if registry.BoundNodeActions.Count > 0 {
-            origin = function
-            DispatchingBoundTreeWalker(this, function, provenance is {} tree && IsGeneratedTree(tree)).Visit(body)
-            origin = nil
-        }
-        if registry.BoundBodyActions.Count > 0 {
-            DispatchBoundBody(function, body, provenance)
-        }
-        return true
     }
 
     private func InitializeAnalyzers(analyzers ImmutableArray[GSharpDiagnosticAnalyzer]) {
@@ -468,7 +484,64 @@ class GSharpAnalyzerDriver {
         }
     }
 
+    private class AnalyzerRunLock {
+        init() {
+            Id = Interlocked.Increment(&nextId)
+        }
+
+        internal prop Id int64 {
+            get;
+        }
+
+        shared {
+            private var nextId int64 = 0
+        }
+    }
+
     shared {
+        private let analyzerLocks ConditionalWeakTable[
+            GSharpDiagnosticAnalyzer,
+            AnalyzerRunLock
+        ] = ConditionalWeakTable[GSharpDiagnosticAnalyzer, AnalyzerRunLock]()
+
+        // Acquires per-instance analyzer locks in strict monotonic Id order so concurrent runs
+        // sharing stateful analyzers serialize without deadlocking or leaking memory.
+        private func AcquireAnalyzerLocks(analyzers ImmutableArray[GSharpDiagnosticAnalyzer])[]AnalyzerRunLock {
+            if analyzers.IsDefaultOrEmpty {
+                return Array.Empty[AnalyzerRunLock]()
+            }
+            let distinct = List[AnalyzerRunLock](analyzers.Length)
+            let seen = HashSet[GSharpDiagnosticAnalyzer](ReferenceEqualityComparer.Instance)
+            for analyzer in analyzers {
+                if seen.Add(analyzer) {
+                    distinct.Add(analyzerLocks.GetValue(analyzer, (_ GSharpDiagnosticAnalyzer) -> AnalyzerRunLock()))
+                }
+            }
+            if distinct.Count > 1 {
+                distinct.Sort((a AnalyzerRunLock, b AnalyzerRunLock) -> a.Id.CompareTo(b.Id))
+            }
+            let ordered = distinct.ToArray()
+            var acquired = 0
+            try {
+                for var i = 0; i < ordered.Length; i++ {
+                    Monitor.Enter(ordered[i])
+                    acquired++
+                }
+                return ordered
+            } catch {
+                for var i = acquired - 1; i >= 0; i-- {
+                    Monitor.Exit(ordered[i])
+                }
+                rethrow
+            }
+        }
+
+        private func ReleaseAnalyzerLocks(locks[]AnalyzerRunLock) {
+            for var i = locks.Length - 1; i >= 0; i-- {
+                Monitor.Exit(locks[i])
+            }
+        }
+
         /// Runs the given analyzers over the compilation and returns the
         /// diagnostics they produced (plus any GS93xx host diagnostics). The
         /// compilation's cached (cref:Compilation.Compilation.BoundProgram)
