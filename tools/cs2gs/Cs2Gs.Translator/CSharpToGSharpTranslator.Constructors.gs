@@ -698,7 +698,8 @@ partial class CSharpToGSharpTranslator {
                 if ObliviousNullabilityAnalyzer.GetPromotedImplementedInterfacePositions(
                     this.context.Compilation,
                     symbol,
-                    iface
+                    iface,
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
                 ) is {} promotedPositions {
                     mappedIface = PromoteNestedPositions(mappedIface, iface, promotedPositions, "")
                 }

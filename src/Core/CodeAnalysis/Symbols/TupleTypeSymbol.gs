@@ -577,13 +577,19 @@ class TupleTypeSymbol : TypeSymbol {
                 current = annotated.BaseType
             }
             if current is TupleTypeSymbol tuple {
-                elements.AddRange(
-                    if !annotatedArguments.IsDefaultOrEmpty && annotatedArguments.Length == tuple.ElementTypes.Length {
-                        annotatedArguments
-                    } else {
-                        tuple.ElementTypes
+                if !annotatedArguments.IsDefaultOrEmpty {
+                    if tuple.ElementTypes.Length <= 7 && annotatedArguments.Length == tuple.ElementTypes.Length {
+                        elements.AddRange(annotatedArguments)
+                        return true
                     }
-                )
+                    if tuple.ElementTypes.Length >= 8 && annotatedArguments.Length == 8 {
+                        for var i = 0; i < 7; i++ {
+                            elements.Add(annotatedArguments[i])
+                        }
+                        return TryFlattenTupleShape(annotatedArguments[7], elements)
+                    }
+                }
+                elements.AddRange(tuple.ElementTypes)
                 return true
             }
             if current is not ImportedTypeSymbol imported {
@@ -596,11 +602,11 @@ class TupleTypeSymbol : TypeSymbol {
             if open_?.FullName?.StartsWith(ValueTupleDefinitionPrefix, StringComparison.Ordinal) != true {
                 return false
             }
-            if !annotatedArguments.IsDefaultOrEmpty {
-                elements.AddRange(annotatedArguments)
-                return true
+            var arguments = if !annotatedArguments.IsDefaultOrEmpty {
+                annotatedArguments
+            } else {
+                imported.TypeArguments
             }
-            var arguments = imported.TypeArguments
             if arguments.IsDefaultOrEmpty {
                 if imported.ClrType is not{IsGenericType: true} closedShape {
                     return false

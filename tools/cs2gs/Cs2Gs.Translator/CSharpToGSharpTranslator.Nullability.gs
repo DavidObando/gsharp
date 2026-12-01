@@ -2390,7 +2390,8 @@ partial class CSharpToGSharpTranslator {
             }
             if ObliviousNullabilityAnalyzer.IsImplementedInterfacePromotedMemberOrParameter(
                 this.context.Compilation,
-                symbol
+                symbol,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
             ) {
                 return true
             }

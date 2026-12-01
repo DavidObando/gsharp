@@ -662,6 +662,173 @@ func Main() {
         }
     }
 
+    /// PR #6265 PRRT_kwDOCzQNb869zdHw: annotated ValueTuple<T1..T7, TRest> with non-tuple TRest
+    /// (`int`) must be rejected by tuple-shape flattening just like unannotated shapes, while
+    /// genuine 8- and 9-element annotated tuples flatten and preserve nested TRest nullability.
+    @Fact
+    func AnnotatedValueTupleWithNonTupleTRest_RejectsInvalidLayoutAndPreservesValidEightPlusTuples() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        const contractSource = `#nullable enable
+using System;
+
+namespace TupleTRest4321
+{
+    public static class TupleApi
+    {
+        public static ValueTuple<string?, int, int, int, int, int, int, int> BadRest() =>
+            new ValueTuple<string?, int, int, int, int, int, int, int>("a", 1, 2, 3, 4, 5, 6, 7);
+
+        public static (string?, int, int, int, int, int, int, int) GoodEight() =>
+            ("ok", 1, 2, 3, 4, 5, 6, 8);
+
+        public static (string?, int, int, int, int, int, int, string?, string?) GoodNine() =>
+            ("nine", 1, 2, 3, 4, 5, 6, null, "tail");
+
+        public static int AcceptEight((string?, int, int, int, int, int, int, int) t) =>
+            (t.Item1?.Length ?? 0) + t.Item8;
+
+        public static int AcceptNine((string?, int, int, int, int, int, int, string?, string?) t) =>
+            (t.Item1?.Length ?? 0) + (t.Item8 == null ? 10 : 0) + (t.Item9?.Length ?? 0);
+    }
+}
+`
+        let contract = fixture.CompileCSharp(contractSource, "TupleTRest4321")
+        let refArgs = []string{"/r:" + contract}.Concat(runtimeReferences.Select((path string) -> "/r:" + path))
+            .ToArray()
+
+        const validSource = `import System
+import TupleTRest4321
+
+func Main() {
+    let e (string?, int32, int32, int32, int32, int32, int32, int32) = TupleApi.GoodEight()
+    let n (string?, int32, int32, int32, int32, int32, int32, string?, string?) = TupleApi.GoodNine()
+    Console.Write("${TupleApi.AcceptEight(e)}|${TupleApi.AcceptNine(n)}")
+}
+`
+        let dll = fixture.Compile(validSource, "TupleTRestValid4321", executable: true, refArgs)
+        IlVerifier.Verify(dll, runtimeReferences.Concat([]string{contract}))
+        Assert.Equal(Encoding.UTF8.GetBytes("10|18"), fixture.RunBytes(dll))
+
+        let rejectedCases = [](Name string, Body string, ExpectedId string){
+            (
+                "annotated-non-tuple-trest-assignment-rejected",
+                "    let bad (string?, int32, int32, int32, int32, int32, int32, int32) = TupleApi.BadRest()",
+                "GS0155"
+            ),
+            (
+                "annotated-non-tuple-trest-argument-rejected",
+                "    let bad = TupleApi.AcceptEight(TupleApi.BadRest())",
+                "GS0159"
+            ),
+            (
+                "annotated-nine-tuple-trest-nullability-preserved",
+                "    let bad (string, int32, int32, int32, int32, int32, int32, string, string) = TupleApi.GoodNine()",
+                "GS0155"
+            )
+        }
+        for (name, body, expectedId) in rejectedCases {
+            let source = "import System\nimport TupleTRest4321\n\nfunc Check() {\n" + body + "\n}\n"
+            let (code, output) = fixture.TryCompile(
+                source,
+                "TupleTRestRejected4321_" + name,
+                executable: false,
+                refArgs
+            )
+            Assert.True(code != 0, name + ": expected " + expectedId + ", got exit 0:\n" + output)
+            Assert.True(
+                output.Contains("error " + expectedId + ":", StringComparison.Ordinal),
+                name + ": expected error " + expectedId + ":\n" + output
+            )
+            Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+            Assert.False(File.Exists(Path.Combine(fixture.Directory, "TupleTRestRejected4321_" + name + ".dll")))
+        }
+    }
+
+    /// PR #6265 DUCK blocker: TypeSymbolShapeTree must never truncate finite nested
+    /// generic types at an arbitrary depth (e.g. 128), so sound 132-deep covariant
+    /// conversions (`Out^132[Leaf] -> Out^132[object]`) compile, verify, and execute
+    /// without false homeomorphic-embedding rejection while invalid narrowing still fails.
+    @Fact
+    func DeepCovariantSourceInterfaceBeyondDepth128_CompilesVerifiesAndRejectsInvalidNarrowing() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        let refArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
+        let Wrap = func (inner string, depth int32) string {
+            let sb = StringBuilder()
+            for var i = 0; i < depth; i++ {
+                sb.Append("Out[")
+            }
+            sb.Append(inner)
+            for var i = 0; i < depth; i++ {
+                sb.Append(']')
+            }
+            return sb.ToString()
+        }
+        let shallowLeaf = Wrap("Leaf", 4)
+        let shallowObj = Wrap("object", 4)
+        let deepLeaf = Wrap("Leaf", 132)
+        let deepObj = Wrap("object", 132)
+        let deepNullLeaf = Wrap("Leaf?", 132)
+        let validSource = "import System\n\n" +
+            "interface Out[out T] {}\n" +
+            "class Leaf {}\n" +
+            "class Box[T] : Out[T] {}\n\n" +
+            "func WidenShallow(x " +
+            shallowLeaf +
+            ") " +
+            shallowObj +
+            " -> x\n" +
+            "func WidenDeep(x " +
+            deepLeaf +
+            ") " +
+            deepObj +
+            " -> x\n" +
+            "func WidenDeepNullable(x " +
+            deepLeaf +
+            ") " +
+            deepNullLeaf +
+            " -> x\n\n" +
+            "func Main() {\n" +
+            "    let s " +
+            shallowLeaf +
+            " = Box[" +
+            Wrap("Leaf", 3) +
+            "]()\n" +
+            "    let sw = WidenShallow(s)\n" +
+            "    let d " +
+            deepLeaf +
+            " = Box[" +
+            Wrap("Leaf", 131) +
+            "]()\n" +
+            "    let dw = WidenDeep(d)\n" +
+            "    let dn = WidenDeepNullable(d)\n" +
+            "    Console.Write(object.ReferenceEquals(s, sw).ToString() + \"|\" + object.ReferenceEquals(d, dw).ToString() + \"|\" + object.ReferenceEquals(d, dn).ToString())\n" +
+            "}\n"
+        let dll = fixture.Compile(validSource, "DeepCovariant132Valid4321", executable: true, refArgs)
+        IlVerifier.Verify(dll, runtimeReferences)
+        Assert.Equal(Encoding.UTF8.GetBytes("True|True|True"), fixture.RunBytes(dll))
+
+        let badNarrowingSource = "import System\n\n" +
+            "interface Out[out T] {}\n" +
+            "class Leaf {}\n\n" +
+            "func BadNarrow(x " +
+            deepNullLeaf +
+            ") " +
+            deepLeaf +
+            " -> x\n"
+        let (code, output) = fixture.TryCompile(
+            badNarrowingSource,
+            "DeepCovariant132Rejected4321",
+            executable: false,
+            refArgs
+        )
+        Assert.True(code != 0, "expected GS0155 on deep nullable->nonnull narrowing, got exit 0:\n" + output)
+        Assert.Contains("error GS0155:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "DeepCovariant132Rejected4321.dll")))
+    }
+
     shared {
         private const ContractSource string = `#nullable enable
 using System;

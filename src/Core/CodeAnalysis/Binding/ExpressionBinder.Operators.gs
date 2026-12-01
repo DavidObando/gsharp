@@ -5185,8 +5185,14 @@ internal partial class ExpressionBinder {
             // is produced and the raw value is pushed. Treating "a projection would
             // have been possible" as acceptance here would therefore accept exactly
             // the pairs that emit the invalid IL this check exists to stop.
+            // `targetType` was built via `FromClrTypeWithoutNullability`, which strips
+            // inner reference annotations (e.g. `IProvider[string, object?]` -> `IProvider[string, object]`).
+            // Do not mistake an inner-nullability-only difference for a runtime erasure mismatch;
+            // `symbolicArgumentConversionClassifier` and `BindClrParameterConversions` validate
+            // inner nullability against the real explicit/inferred type arguments.
             return !Conversion.Classify(sourceType, targetType).Exists &&
-                !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType)
+                !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType) &&
+                !Conversion.TryRelatePlatformContainer(sourceType, targetType, out _, out _)
         }
 
         /// Issue #3989 / #4006: whether [`type`](paramref) carries one of
