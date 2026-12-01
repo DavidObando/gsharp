@@ -564,7 +564,8 @@ func Main() {
     /// PR #6265 (PRRT_kwDOCzQNb86-N3Ts): a user-defined implicit operator to the
     /// nullability-aware parameter type keeps an imported argument applicable, as
     /// for a source parameter, and the operator executes. Without the operator the
-    /// imported call still reports GS0154 for the inner nullability.
+    /// imported call still reports GS0154 for the inner nullability. A CLR operator
+    /// matched on erased types does not prove its result and does not lift GS0154.
     @Fact
     func UserImplicitOperatorToNullableContainer_SatisfiesImportedParameter_CompileVerifyAndRejectWithout() {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -577,6 +578,12 @@ namespace OpSink4321
     public static class Sink
     {
         public static int Take(List<string?> xs) => xs.Count;
+        public static int TakeW(W<string?> xs) { xs.Add(null); return xs.Count; }
+    }
+
+    public class W<T> : List<T>
+    {
+        public static implicit operator W<T>(W<string> w) => (W<T>)(object)w;
     }
 }
 `
@@ -621,6 +628,12 @@ func Main() {
                 "(8,39,8,40): error GS0154:"
             ),
             ("no-operator-storage-alias", "", "func Check(r Rows) List[string?] -> r", "(7,37,7,38): error GS0155:"),
+            (
+                "clr-operator-result-is-unproven",
+                "",
+                "func Check(w W[string]) int32 -> Sink.TakeW(w)",
+                "(7,45,7,46): error GS0154:"
+            ),
             (
                 "operator-does-not-license-as-alias",
                 "func operator implicit(value Rows) List[string?] -> List[string?]()\n",

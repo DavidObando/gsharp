@@ -6017,8 +6017,12 @@ internal class ConversionClassifier {
         }
 
         /// Issue #4321: whether only inner container nullability rejects a CLR argument.
-        /// No built-in conversion exists, and no implicit operator converts to the
-        /// nullability-aware parameter type. Overload ranking and argument lowering share it.
+        /// No built-in conversion exists, and no G# source implicit operator converts to
+        /// the nullability-aware parameter type. Overload ranking and argument lowering share it.
+        ///
+        /// Only source operators count, plain or lifted. Their result is checked against the
+        /// full target. A CLR operator is matched on erased types, so it does not prove the
+        /// result nullability and does not lift the rejection (#6311 tracks that resolver).
         /// @param sourceType The argument type.
         /// @param targetType The nullability-aware parameter type.
         /// @param classifiedConversion The built-in conversion, when the caller has it.
@@ -6039,7 +6043,17 @@ internal class ConversionClassifier {
                 !rejectsImportedParameter {
                 return false
             }
-            return !HasUserDefinedImplicitConversionForTypes(sourceType, targetType)
+            if sourceType is NullableTypeSymbol liftedSource &&
+                TryResolveLiftedUserDefinedSymbolConversion(
+                liftedSource,
+                targetType,
+                allowExplicit: false,
+                out _,
+                out _
+            ) {
+                return false
+            }
+            return !TryResolveUserDefinedSymbolConversion(sourceType, targetType, allowExplicit: false, out _)
         }
 
         /// Checks the symbolic and CLR implicit conversion operators for a type pair.
