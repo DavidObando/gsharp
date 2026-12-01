@@ -29,10 +29,12 @@ class TypeAliasSymbol : Symbol {
         get;
     }
 
+    private var _declaration TypeAliasDeclarationSyntax?
+
     /// Gets the declaration of the type alias, or `null` for synthesized aliases.
     prop Declaration TypeAliasDeclarationSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
     }
 
     /// Gets or sets the declaring package name.
@@ -118,10 +120,12 @@ class ImportSymbol : Symbol {
     /// the user.
     prop IsImplicit bool -> Declaration == nil
 
+    private var _declaration ImportSyntax?
+
     /// Gets the declaration of the import, or `null` for compiler-synthesized imports.
     prop Declaration ImportSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
     }
 
     /// Re-points this reused import at the matching declaration in the edited tree, preserving per-file visibility.

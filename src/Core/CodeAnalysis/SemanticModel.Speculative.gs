@@ -56,6 +56,7 @@ partial class SemanticModel {
             // that context: instance access is rejected, the static members stay reachable.
             inConstructorInitializer = enclosing.ThisParameter != nil && !locals.Contains(enclosing.ThisParameter)
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let globalScope = compilation.GlobalScope
         let type = Binder.BindSpeculativeExpressionType(

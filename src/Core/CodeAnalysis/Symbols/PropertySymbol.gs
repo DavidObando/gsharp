@@ -175,10 +175,12 @@ class PropertySymbol : Symbol {
         get;
     }
 
+    private var _declaration PropertyDeclarationSyntax?
+
     /// Gets the declaring syntax node, or `null` for synthesized properties.
     prop Declaration PropertyDeclarationSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
     }
 
     /// Gets the declaring syntax — the property's IDENTIFIER, matching what
@@ -342,11 +344,36 @@ class PropertySymbol : Symbol {
         }
     }
 
+    private var _getterBodySyntax BlockStatementSyntax?
+    private var _setterBodySyntax BlockStatementSyntax?
+
     /// Gets or sets the getter accessor body syntax (for computed properties). Null for auto-properties.
-    prop GetterBodySyntax BlockStatementSyntax?
+    prop GetterBodySyntax BlockStatementSyntax? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let accessors = overlay.TryGetPropertyAccessors(this)
+                if accessors.HasValue {
+                    return accessors.Getter
+                }
+            }
+            return _getterBodySyntax
+        }
+        set -> _getterBodySyntax = value
+    }
 
     /// Gets or sets the setter accessor body syntax (for computed properties). Null for auto-properties.
-    prop SetterBodySyntax BlockStatementSyntax?
+    prop SetterBodySyntax BlockStatementSyntax? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let accessors = overlay.TryGetPropertyAccessors(this)
+                if accessors.HasValue {
+                    return accessors.Setter
+                }
+            }
+            return _setterBodySyntax
+        }
+        set -> _setterBodySyntax = value
+    }
 
     /// Gets or sets the in-compilation (G#) interface member this property
     /// explicitly implements (issue #2362, extending the #2010 convention

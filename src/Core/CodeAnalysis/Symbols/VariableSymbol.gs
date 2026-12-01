@@ -55,7 +55,7 @@ abstract class VariableSymbol : Symbol {
     /// has no source-level declaration. Consumed by the Portable PDB emitter
     /// to anchor `LocalVariable` rows and (for hoisted async/iterator
     /// state-machine locals) the hoisted-local-scope `CustomDebugInformation`.
-    prop DeclaringSyntax SyntaxNode? -> declaringSyntax
+    prop DeclaringSyntax SyntaxNode? -> SymbolMemberOverlayContext.ResolveSyntax(declaringSyntax)
 
     /// Re-points this variable symbol at the corresponding declaration syntax in a re-parsed tree (#5904).
     /// @param declaringSyntax The declaration syntax in the re-parsed tree.

@@ -39,6 +39,7 @@ partial class SemanticModel {
         if !compilation.IsActive(expression) {
             return TypeInfo.None
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if !object.ReferenceEquals(expression.SyntaxTree, syntaxTree) {
             return TypeInfo.None
@@ -78,6 +79,7 @@ partial class SemanticModel {
         if !compilation.IsActive(token) {
             return nil
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if token.Kind != SyntaxKind.IdentifierToken || token.IsMissing || !object.ReferenceEquals(
             token.SyntaxTree,

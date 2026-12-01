@@ -551,4 +551,61 @@ class BoundGlobalScope {
     /// to one synthesized type, and the two passes cannot both emit
     /// `<>AnonymousType0`.
     internal prop AnonymousTypeCache AnonymousTypeCache?
+
+    /// Creates a shallow fork copy that shares immutable declaration tables with this scope
+    /// while isolating mutable caches and replacing functions and diagnostics (#6269, #6270).
+    internal func CreateForkCopy(
+        diagnostics ImmutableArray[Diagnostic],
+        functions ImmutableArray[FunctionSymbol],
+        failedCalls ImmutableArray[BoundErrorExpression]
+    ) BoundGlobalScope {
+        let copy = BoundGlobalScope(
+            previous: nil,
+            Package,
+            Packages,
+            diagnostics,
+            Imports,
+            functions,
+            Variables,
+            TypeAliases,
+            Structs,
+            Interfaces,
+            Enums,
+            Delegates,
+            EntryPoint,
+            Statements
+        )
+        copy.DeclaredTypeAliases = DeclaredTypeAliases
+        copy.AliasDeclaringPackages = AliasDeclaringPackages
+        copy.FailedCalls = failedCalls
+        copy.References = References
+        copy.SourceNullableAnnotationErrors = SourceNullableAnnotationErrors
+        copy.PreprocessorSymbols = PreprocessorSymbols
+        copy.ConditionalCompilation = ConditionalCompilation
+        copy.FriendAssemblies = FriendAssemblies
+        copy.AssemblyAttributes = AssemblyAttributes
+        copy.ModuleAttributes = ModuleAttributes
+        copy.ConsumerAssemblyName = ConsumerAssemblyName
+        copy.HasExplicitConsumerAssemblyName = HasExplicitConsumerAssemblyName
+        copy.SubmissionImports = SubmissionImports
+        copy.AnonymousTypes = AnonymousTypes
+        if RichAnonymousClassMap.Count > 0 {
+            for kv in RichAnonymousClassMap {
+                copy.RichAnonymousClassMap[kv.Key] = kv.Value
+            }
+        }
+        if RichAnonymousObjectPlans.Count > 0 {
+            for kv in RichAnonymousObjectPlans {
+                copy.RichAnonymousObjectPlans[kv.Key] = kv.Value
+            }
+        }
+        if LatestRichAnonymousObjectPlans.Count > 0 {
+            for kv in LatestRichAnonymousObjectPlans {
+                copy.LatestRichAnonymousObjectPlans[kv.Key] = kv.Value
+            }
+        }
+        copy.RefDelegateCache = RefDelegateCache?.CreateSpeculativeCopy()
+        copy.AnonymousTypeCache = AnonymousTypeCache?.CreateBodyPassCopy()
+        return copy
+    }
 }

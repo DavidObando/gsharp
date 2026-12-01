@@ -79,6 +79,7 @@ partial class SemanticModel {
             return nil
         }
         cancellationToken.ThrowIfCancellationRequested()
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if GetDirectBoundNode(node) is {} direct {
             return direct
@@ -181,6 +182,7 @@ partial class SemanticModel {
             return nil
         }
         cancellationToken.ThrowIfCancellationRequested()
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if index.Value.DeclaredBySyntax.TryGetValue(node, out var symbol) {
             return symbol
@@ -248,6 +250,7 @@ partial class SemanticModel {
             return SymbolInfo.None
         }
         cancellationToken.ThrowIfCancellationRequested()
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if node is SyntaxToken{Kind: SyntaxKind.IdentifierToken} token {
             return SymbolInfo(GetTokenSymbol(token))
@@ -432,6 +435,7 @@ partial class SemanticModel {
         if !compilation.IsActive(node) {
             return TypeInfo.None
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         if GetBoundNode(node, cancellationToken) is BoundExpression expression {
             return TypeInfo((CapturedIndexArgument(expression, expectedBlockSyntax: node) ?? expression).Type)
         }
@@ -870,6 +874,7 @@ partial class SemanticModel {
             // The walk reads symbols that ReplaceSyntaxTree re-points, so it holds the gate (ADR-0212 §8).
             compilation.EnterBuildGate(cancellationToken)
             try {
+                using let overlayScope = compilation.EnterSymbolOverlay()
                 return BuildIndex_Locked(
                     compilation,
                     tree,

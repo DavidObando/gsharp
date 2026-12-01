@@ -88,7 +88,7 @@ class InterfaceSymbol : TypeSymbol {
         name
     ) {
         Accessibility = accessibility
-        Declaration = declaration
+        _declaration = declaration
         PackageName = packageName
         Methods = ImmutableArray[FunctionSymbol].Empty
         Definition = this
@@ -102,7 +102,7 @@ class InterfaceSymbol : TypeSymbol {
         enclosingTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) : base(constructedName) {
         Accessibility = definition.Accessibility
-        Declaration = definition.Declaration
+        _declaration = definition._declaration
         PackageName = definition.PackageName
         Methods = ImmutableArray[FunctionSymbol].Empty
         TypeParameters = if typeArguments.IsDefaultOrEmpty {
@@ -126,10 +126,16 @@ class InterfaceSymbol : TypeSymbol {
         get;
     }
 
+    private var _declaration InterfaceDeclarationSyntax
+
     /// Gets the declaring syntax node.
     prop Declaration InterfaceDeclarationSyntax {
-        get;
-        private set;
+        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
+            Definition.Declaration
+        } else {
+            SymbolMemberOverlayContext.ResolveSyntax(_declaration)!!
+        }
+        private set -> _declaration = value
     }
 
     /// ```xmldoc

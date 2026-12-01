@@ -8513,8 +8513,10 @@ partial class Binder {
             // in globalScope.Functions (they're addressed via the dot operator),
             // so we walk Structs explicitly here. globalScope is this method's
             // own non-nullable parameter, never reassigned above.
-            for kv in parentScope.GetLatestRichAnonymousObjectPlans() {
-                globalScope.LatestRichAnonymousObjectPlans[kv.Key] = kv.Value
+            if !bodyOptions.IsFork {
+                for kv in parentScope.GetLatestRichAnonymousObjectPlans() {
+                    globalScope.LatestRichAnonymousObjectPlans[kv.Key] = kv.Value
+                }
             }
             for structSym in globalScope.Structs {
                 if structSym.Methods.IsDefaultOrEmpty {
@@ -8922,9 +8924,11 @@ partial class Binder {
                 .Where((g GlobalVariableSymbol) -> !g.Name.StartsWith("<>"))
                 .ToImmutableArray()
             NativeProtocolOperations.Complete(parentScope, nativeBinder.Diagnostics)
-            globalScope.StructuralAdapters.CollectedProtocolCoverage = NativeProtocolOperations.CaptureCoverage(
-                parentScope.GetStructuralAdapterRegistry()
-            )
+            if !bodyOptions.IsFork {
+                globalScope.StructuralAdapters.CollectedProtocolCoverage = NativeProtocolOperations.CaptureCoverage(
+                    parentScope.GetStructuralAdapterRegistry()
+                )
+            }
             if parentScope.GetStructuralAdapterRegistry().ProtocolCoverageFailed {
                 nativeBinder.Diagnostics.ReportNativeProtocol(
                     globalScope.Interfaces.FirstOrDefault()?.Declaration.Location ?? default(TextLocation),
@@ -8966,6 +8970,13 @@ partial class Binder {
             // anchor most nodes precisely; nodes synthesized during binding or
             // per-member lowering inherit the nearest anchored ancestor here.
             for (function, body) in functionBodies {
+                if bodyOptions.BaseProgram is {} baseProgram && baseProgram.Functions.TryGetValue(
+                    function,
+                    out var baseBody
+                ) &&
+                    object.ReferenceEquals(baseBody, body) {
+                    continue
+                }
                 SyntaxAnchoringWalker.Anchor(body, function.Declaration)
             }
             // The synthesized top-level block has no syntax of its own; anchor it
@@ -9078,7 +9089,9 @@ partial class Binder {
                 NativeProtocols = NativeProtocolCompilationPlan(
                     parentScope.GetStructuralAdapterRegistry().ProtocolOperations.ToImmutableDictionary(),
                     parentScope.GetStructuralAdapterRegistry().ImportedProtocolEntries.ToImmutableArray()
-                )
+                ),
+                PostBodyAnonymousTypeCache = parentScope.GetAnonymousTypeCache(),
+                PostBodyRefDelegateCache = parentScope.GetSynthesizedRefDelegateCache()
             }
         }
 
@@ -9110,19 +9123,23 @@ partial class Binder {
             // declaration's type clause and the same shape appearing inside a
             // method body resolve to ONE synthesized delegate symbol.
             // A speculative pass binds against a compilation that keeps its cache, so it gets a copy.
-            if globalScope?.RefDelegateCache != nil {
+            let seedRefDelegateCache = bodyOptions.BaseProgram?.PostBodyRefDelegateCache ??
+                globalScope?.RefDelegateCache
+            if seedRefDelegateCache != nil {
                 parentScope.InstallSynthesizedRefDelegateCache(
-                    if speculative {
-                        globalScope.RefDelegateCache!!.CreateSpeculativeCopy()
+                    if speculative || bodyOptions.IsFork {
+                        seedRefDelegateCache.CreateSpeculativeCopy()
                     } else {
-                        globalScope.RefDelegateCache!!
+                        seedRefDelegateCache
                     }
                 )
             }
             // Issue #5281: continue the declaration pass's anonymous-type cache so a shape
             // used at top level and in a body is ONE type and no two types share a name.
-            if globalScope?.AnonymousTypeCache != nil {
-                parentScope.InstallAnonymousTypeCache(globalScope.AnonymousTypeCache!!.CreateBodyPassCopy())
+            let seedAnonymousTypeCache = bodyOptions.BaseProgram?.PostBodyAnonymousTypeCache ??
+                globalScope?.AnonymousTypeCache
+            if seedAnonymousTypeCache != nil {
+                parentScope.InstallAnonymousTypeCache(seedAnonymousTypeCache.CreateBodyPassCopy())
             }
             // ADR-0146 / issue #2243: rehydrate the rich anonymous-object literal →
             // synthesized-class map onto this pass's scope chain so a literal
@@ -9236,6 +9253,22 @@ partial class Binder {
             let previousTree = parentScope.SetCurrentReferencingSyntaxTree(bodySyntax.SyntaxTree)
             try {
                 let bodyOptions = parentScope.GetBindingServices().BodyBindingOptions
+                let isDirty = bodyOptions.IsDirty(bodySyntax.SyntaxTree, member)
+                // Direct read-only reuse from an immutable base BoundProgram avoids SHA-256 hashing (#6269).
+                if !isDirty &&
+                    bodyOptions.BaseProgram is {} baseProgram &&
+                    baseProgram.BodyDiagnostics is {} baseBodyDiags &&
+                    baseProgram.Functions.TryGetValue(member, out var baseBody) && baseBodyDiags.TryGetValue(
+                    member,
+                    out var baseDiags
+                ) &&
+                    !baseDiags.IsDefault {
+                    RecordBodyDiagnostics(parentScope, member, baseDiags)
+                    AppendBodyDiagnostics(diagnostics, baseDiags, member)
+                    bodyOptions.ReuseCounter?.IncrementReused()
+                    CompilationMeasurements.Count("bodies.cache-hits")
+                    return baseBody
+                }
                 let cache = bodyOptions.Cache
                 // Without a body cache there is nothing to reuse or store, so the
                 // syntax walk that decides cacheability is skipped (the `gsc` path).
@@ -9251,9 +9284,9 @@ partial class Binder {
                     )
                     RecordBodyDiagnostics(parentScope, member, uncachedResult.Diagnostics)
                     AppendBodyDiagnostics(diagnostics, uncachedResult.Diagnostics, member)
+                    bodyOptions.ReuseCounter?.IncrementRebound()
                     return uncachedResult.Body
                 }
-                let isDirty = bodyOptions.IsDirty(bodySyntax.SyntaxTree)
                 let cacheable = !ContainsSyntheticBodySideEffects(bodySyntax)
                 if !isDirty && cacheable && cache.TryReuse(
                     member,
@@ -9263,6 +9296,7 @@ partial class Binder {
                 ) {
                     RecordBodyDiagnostics(parentScope, member, reusedDiagnostics)
                     AppendBodyDiagnostics(diagnostics, reusedDiagnostics, member)
+                    bodyOptions.ReuseCounter?.IncrementReused()
                     return reusedBody!!
                 }
                 let bodyFailedCalls = CallCandidateRecorder.BeginBody()
@@ -9283,7 +9317,8 @@ partial class Binder {
                 }
                 RecordBodyDiagnostics(parentScope, member, result.Diagnostics)
                 AppendBodyDiagnostics(diagnostics, result.Diagnostics, member)
-                if cacheable {
+                bodyOptions.ReuseCounter?.IncrementRebound()
+                if cacheable && !bodyOptions.IsFork {
                     cache.Store(member, bodySyntax, result.Body, result.Diagnostics, recordedFailedCalls)
                 }
                 return result.Body
@@ -9468,6 +9503,7 @@ partial class Binder {
                 parentScope.GetStructuralAdapterRegistry().ProtocolOperations.Count > 0 {
                 return results
             }
+            let bodyOptions = parentScope.GetBindingServices().BodyBindingOptions
             let jobs = List[(Function FunctionSymbol, Owner StructSymbol?)]()
             let seen = HashSet[FunctionSymbol]()
             var largestBody int64 = 0
@@ -9476,9 +9512,14 @@ partial class Binder {
                     plan.MethodBodies.ContainsKey(function) {
                     return
                 }
-                if !boundBodies.ContainsKey(function) && seen.Add(function) && function.Declaration?.Body != nil {
+                if !boundBodies.ContainsKey(function) && seen.Add(function) && function.Declaration?.Body is {} body {
+                    if !bodyOptions.IsDirty(body.SyntaxTree, function) &&
+                        bodyOptions.BaseProgram is {} baseProgram &&
+                        baseProgram.Functions.ContainsKey(function) {
+                        return
+                    }
                     jobs.Add((function, owner))
-                    largestBody = Math.Max(largestBody, function.Declaration!!.Body!!.Span.Length)
+                    largestBody = Math.Max(largestBody, body.Span.Length)
                 }
             }
             for function in globalScope.Functions {
@@ -9524,10 +9565,12 @@ partial class Binder {
             let outputs = [jobs.Count]BodyBindResult
             let mode = NullabilityOptions.Mode
             let checks = NullabilityOptions.PlatformNilChecksEnabled
+            let activeOverlay = SymbolMemberOverlayContext.Active
             budget.Run(
                 jobs.Count,
                 (index int32) -> {
                     using let nullabilityScope = NullabilityOptions.Enter(mode, checks)
+                    using let overlayScope = SymbolMemberOverlayContext.Enter(activeOverlay)
                     let job = jobs[index]
                     let bodyDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
                     let body = BindDeclaredFunctionBody(
@@ -9782,7 +9825,12 @@ partial class Binder {
                 let lowered = Lowerer.Lower(combined, structSym)
                 MethodGroupDiagnostics.ReportUnresolved(lowered, binder.Diagnostics)
                 diagnostics.AddRange(binder.Diagnostics.ToImmutableArray())
-                structSym.SetStaticInitializerStatements(lowered.Statements)
+                if parentScope.GetBindingServices().BodyBindingOptions.IsFork &&
+                    SymbolMemberOverlayContext.Active is {} activeOverlay {
+                    activeOverlay.SetStaticInitializerStatements(structSym, lowered.Statements)
+                } else {
+                    structSym.SetStaticInitializerStatements(lowered.Statements)
+                }
             } finally {
                 parentScope.SetCurrentDeclaringPackage(previousPackage)
                 parentScope.SetCurrentReferencingSyntaxTree(previousTree)

@@ -119,7 +119,7 @@ class DelegateTypeSymbol : TypeSymbol {
     ) {
         definition.Declaration
     } else {
-        declarationSyntax
+        SymbolMemberOverlayContext.ResolveSyntax(declarationSyntax)
     }
 
     /// Re-points this reused delegate at the matching declaration in the edited tree (issue #5324).

@@ -420,4 +420,14 @@ class BoundProgram {
             _initializers = value
         }
     }
+
+    internal prop PostBodyAnonymousTypeCache AnonymousTypeCache? {
+        get;
+        init;
+    }
+
+    internal prop PostBodyRefDelegateCache SynthesizedRefDelegateCache? {
+        get;
+        init;
+    }
 }

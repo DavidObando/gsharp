@@ -32,11 +32,13 @@ class ConstructorSymbol {
         get;
     }
 
+    private var _declaration ConstructorDeclarationSyntax?
+
     /// Gets the declaring syntax node, or `null` when this is a compiler-synthesized constructor (ADR-0065
     /// §5).
     prop Declaration ConstructorDeclarationSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
     }
 
     /// Gets the constructor parameters (excluding the implicit `this`).

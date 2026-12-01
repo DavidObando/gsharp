@@ -80,10 +80,12 @@ class EventSymbol : Symbol {
         get;
     }
 
+    private var _declaration EventDeclarationSyntax?
+
     /// Gets the declaring syntax node, or `null` for synthesized events.
     prop Declaration EventDeclarationSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
     }
 
     /// Gets or sets the synthesized backing delegate field (null for explicit accessors).
@@ -126,14 +128,51 @@ class EventSymbol : Symbol {
     /// Gets or sets the imported constructed base type that owns the overridden event accessors.
     prop ExternalOverrideContainingType TypeSymbol?
 
+    private var _addBodySyntax BlockStatementSyntax?
+    private var _removeBodySyntax BlockStatementSyntax?
+    private var _raiseBodySyntax BlockStatementSyntax?
+
     /// Gets or sets the explicit add body syntax (null for field-like events).
-    prop AddBodySyntax BlockStatementSyntax?
+    prop AddBodySyntax BlockStatementSyntax? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let accessors = overlay.TryGetEventAccessors(this)
+                if accessors.HasValue {
+                    return accessors.Add
+                }
+            }
+            return _addBodySyntax
+        }
+        set -> _addBodySyntax = value
+    }
 
     /// Gets or sets the explicit remove body syntax (null for field-like events).
-    prop RemoveBodySyntax BlockStatementSyntax?
+    prop RemoveBodySyntax BlockStatementSyntax? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let accessors = overlay.TryGetEventAccessors(this)
+                if accessors.HasValue {
+                    return accessors.Remove
+                }
+            }
+            return _removeBodySyntax
+        }
+        set -> _removeBodySyntax = value
+    }
 
     /// Gets or sets the explicit raise body syntax (issue #257). Null when no `raise` accessor is declared.
-    prop RaiseBodySyntax BlockStatementSyntax?
+    prop RaiseBodySyntax BlockStatementSyntax? {
+        get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let accessors = overlay.TryGetEventAccessors(this)
+                if accessors.HasValue {
+                    return accessors.Raise
+                }
+            }
+            return _raiseBodySyntax
+        }
+        set -> _raiseBodySyntax = value
+    }
 
     /// Gets or sets the in-compilation (G#) interface member this event
     /// explicitly implements (ADR-0149, generalizing the #2010/#2362

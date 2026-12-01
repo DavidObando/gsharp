@@ -335,10 +335,16 @@ class StructSymbol : TypeSymbol {
         get;
     }
 
+    private var _declaration StructDeclarationSyntax?
+
     /// Gets the declaring syntax node.
     prop Declaration StructDeclarationSyntax? {
-        get;
-        private set;
+        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
+            Definition!!.Declaration
+        } else {
+            SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        }
+        private set -> _declaration = value
     }
 
     /// ```xmldoc
@@ -500,10 +506,14 @@ class StructSymbol : TypeSymbol {
     /// bound, reads observe the methods once they are populated rather than an
     /// empty snapshot captured at construction time.
     prop Methods ImmutableArray[FunctionSymbol] {
-        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
-            Definition!!.Methods
-        } else {
-            methods
+        get {
+            if Definition != nil && !object.ReferenceEquals(Definition, this) {
+                return Definition!!.Methods
+            }
+            if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+                return methodOverlay.InstanceMethods
+            }
+            return methods
         }
         private set -> methods = value
     }
@@ -571,10 +581,14 @@ class StructSymbol : TypeSymbol {
     /// @remarks Issue #1341: forwarded from (cref:Definition) on a constructed instance (static members are
     /// shared by identity per issue #1209) so reads are order-independent.
     prop StaticMethods ImmutableArray[FunctionSymbol] {
-        get -> if Definition != nil && !object.ReferenceEquals(Definition, this) {
-            Definition!!.StaticMethods
-        } else {
-            staticMethods
+        get {
+            if Definition != nil && !object.ReferenceEquals(Definition, this) {
+                return Definition!!.StaticMethods
+            }
+            if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+                return methodOverlay.StaticMethods
+            }
+            return staticMethods
         }
         private set -> staticMethods = value
     }
@@ -643,6 +657,12 @@ class StructSymbol : TypeSymbol {
 
     prop StaticInitializerStatements ImmutableArray[BoundStatement] {
         get {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                let overlaid = overlay.TryGetStaticInitializerStatements(this)
+                if overlaid.HasValue {
+                    return overlaid.Statements
+                }
+            }
             return _staticInitializerStatements
         }
         private set {
@@ -1859,6 +1879,13 @@ class StructSymbol : TypeSymbol {
     /// @returns The overload set; empty if none.
     func GetMethods(name string) ImmutableArray[FunctionSymbol] {
         if (!IsData && !IsInline) || ClrType != nil {
+            if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+                return if methodOverlay.InstanceByName.TryGetValue(name, out var found) {
+                    found
+                } else {
+                    ImmutableArray[FunctionSymbol].Empty
+                }
+            }
             return LookupMethodsByName(Methods, &instanceMethodsIndex, name)
         }
         let declared = GetDeclaredInstanceMethods()
@@ -2042,11 +2069,16 @@ class StructSymbol : TypeSymbol {
     /// set).
     /// @param name The method name.
     /// @returns The overload set; empty if none.
-    func GetStaticMethods(name string) ImmutableArray[FunctionSymbol] -> LookupMethodsByName(
-        StaticMethods,
-        &staticMethodsIndex,
-        name
-    )
+    func GetStaticMethods(name string) ImmutableArray[FunctionSymbol] {
+        if SymbolMemberOverlayContext.Active?.GetStructMethodOverlay(this) is {} methodOverlay {
+            return if methodOverlay.StaticByName.TryGetValue(name, out var found) {
+                found
+            } else {
+                ImmutableArray[FunctionSymbol].Empty
+            }
+        }
+        return LookupMethodsByName(StaticMethods, &staticMethodsIndex, name)
+    }
 
     /// Tries to find a field by name.
     /// @param name The field name.

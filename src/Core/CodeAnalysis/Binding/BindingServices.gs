@@ -265,9 +265,41 @@ internal sealed class CallEffectSummary {
     }
 }
 
+/// Tracks reused and rebound member body counts for an incremental bind (#6269, #6270).
+internal class ForkBodyReuseCounter {
+    private var reused int32
+    private var rebound int32
+
+    internal prop ReusedCount int32 -> System.Threading.Volatile.Read(&reused)
+
+    internal prop ReboundCount int32 -> System.Threading.Volatile.Read(&rebound)
+
+    internal func IncrementReused() {
+        System.Threading.Interlocked.Increment(&reused)
+    }
+
+    internal func IncrementRebound() {
+        System.Threading.Interlocked.Increment(&rebound)
+    }
+}
+
 /// Options for incremental member-body binding in (cref:Binder.BindProgram) (ADR-0212 slice S8, issue #5312).
 /// @param Cache The optional per-project bound-body cache.
 /// @param DirtyTrees The freshly-parsed syntax trees whose member bodies must be re-bound from scratch.
-internal data struct BodyBindingOptions(Cache BoundBodyCache?, DirtyTrees ImmutableHashSet[SyntaxTree]?) {
+/// @param BaseProgram The immutable bound program of the base compilation for read-only fork reuse (#6269).
+/// @param DirtyMembers Specific member symbols outside dirty trees that must be re-bound (#6270).
+/// @param IsFork True when binding a non-retiring fork that must not mutate base symbols or caches.
+/// @param ReuseCounter Optional counter tracking reused and rebound member bodies.
+internal data struct BodyBindingOptions(
+    Cache BoundBodyCache?,
+    DirtyTrees ImmutableHashSet[SyntaxTree]?,
+    BaseProgram BoundProgram? = nil,
+    DirtyMembers ImmutableHashSet[FunctionSymbol]? = nil,
+    IsFork bool = false,
+    ReuseCounter ForkBodyReuseCounter? = nil
+) {
     func IsDirty(tree SyntaxTree?) bool -> DirtyTrees != nil && tree != nil && DirtyTrees.Contains(tree)
+
+    func IsDirty(tree SyntaxTree?, member FunctionSymbol?) bool -> IsDirty(tree) ||
+        (DirtyMembers != nil && member != nil && DirtyMembers.Contains(member))
 }

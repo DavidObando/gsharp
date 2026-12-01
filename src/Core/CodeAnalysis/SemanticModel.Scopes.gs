@@ -45,6 +45,7 @@ partial class SemanticModel {
         if !compilation.ConditionalCompilation.IsActiveAt(syntaxTree, position) {
             return nil
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         return EnclosingSymbolOf(FindInnermostNode(position), cancellationToken)
     }
@@ -112,6 +113,7 @@ partial class SemanticModel {
         if !compilation.ConditionalCompilation.IsActiveAt(syntaxTree, position) {
             return ImmutableArray[Symbol].Empty
         }
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         let result = ImmutableArray.CreateBuilder[Symbol]()
         let seen = HashSet[string](StringComparer.Ordinal)

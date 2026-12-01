@@ -26,7 +26,7 @@ class DeinitSymbol {
     /// @param declaration The declaring syntax.
     init(function FunctionSymbol, declaration DeinitDeclarationSyntax) {
         Function = function
-        Declaration = declaration
+        _declaration = declaration
     }
 
     /// Gets the synthesized `Finalize` function symbol (receiver = the owning class) keyed in
@@ -35,10 +35,12 @@ class DeinitSymbol {
         get;
     }
 
+    private var _declaration DeinitDeclarationSyntax
+
     /// Gets the declaring syntax node.
     prop Declaration DeinitDeclarationSyntax {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)!!
+        private set -> _declaration = value
     }
 
     /// Gets the owning class.

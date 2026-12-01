@@ -266,10 +266,12 @@ class FunctionSymbol : Symbol {
         private set;
     }
 
+    private var _declaration FunctionDeclarationSyntax?
+
     /// Gets the declaration of the function.
     prop Declaration FunctionDeclarationSyntax? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
     }
 
     /// Gets the source declaration of a directly callable generic local function.

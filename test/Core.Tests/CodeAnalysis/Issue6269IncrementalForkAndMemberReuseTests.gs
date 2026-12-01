@@ -1,0 +1,797 @@
+// <copyright file="Issue6269IncrementalForkAndMemberReuseTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.IO
+import System.Linq
+import System.Threading.Tasks
+import Xunit
+
+/// Behavioral tests for non-retiring incremental forks (#6269) and member-level incremental reuse (#6270).
+open class Issue6269IncrementalForkAndMemberReuseTests {
+    @Fact
+    func Fork_BodyOnlyEdits_SequentialAndConcurrent_KeepBaseUnmutatedAndByteIdentical() {
+        let aSource = `package P
+class MathOps {
+    func Add(x int32, y int32) int32 {
+        return x + y
+    }
+
+    func Mul(x int32, y int32) int32 {
+        return x * y
+    }
+}
+`
+        let bSource = `package P
+class Consumer {
+    func Compute(m MathOps) int32 {
+        return m.Add(2, 3) + m.Mul(4, 5)
+    }
+}
+`
+        let cSource = `package P
+class Unrelated {
+    func Constant() int32 {
+        return 42
+    }
+}
+`
+        let treeA = Parse("A.gs", aSource)
+        let treeB = Parse("B.gs", bSource)
+        let treeC = Parse("C.gs", cSource)
+        let baseComp = Compilation(treeA, treeB, treeC){IsLibrary = true}
+
+        let baseDiagBefore = FormatDiagnostics(baseComp.GetDiagnostics())
+        let basePeBefore = EmitBytes(baseComp)
+        let baseAddDecl = treeA
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Add")
+        let baseAddSymbolBefore = baseComp.GetSemanticModel(treeA).GetDeclaredSymbol(baseAddDecl)
+        Assert.NotNull(baseAddSymbolBefore)
+
+        // Sequential forks from the same base (valid and error-introducing candidates).
+        for var i = 1; i <= 5; i++ {
+            let editedSource = if i % 2 == 0 {
+                aSource.Replace("return x + y", "return \"wrong\"")
+            } else {
+                aSource.Replace("return x + y", "let delta = ${i}\n        return x + y + delta")
+            }
+            let editedA = Parse("A.gs", editedSource)
+            let fork = baseComp.Fork(treeA, editedA)
+            let forkDiags = fork.GetDiagnostics()
+            let fresh = Compilation(editedA, treeB, treeC){IsLibrary = true}
+            let freshDiags = fresh.GetDiagnostics()
+
+            let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
+            Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+            Assert.True(report.Reused)
+            Assert.Equal(IncrementalReuseMissReason.None, report.MissReason)
+            Assert.Equal(1, report.ChangedTreeCount)
+            Assert.True(report.ReusedBodyCount >= 2)
+            Assert.True(report.ReboundBodyCount >= 2)
+            Assert.Equal(FormatDiagnostics(freshDiags), FormatDiagnostics(forkDiags))
+            if i % 2 != 0 {
+                Assert.Equal(EmitBytes(fresh), EmitBytes(fork))
+            }
+            let forkAddDecl = editedA
+                .Root
+                .DescendantNodes()
+                .OfType[FunctionDeclarationSyntax]()
+                .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Add")
+            let forkAddSymbol = fork.GetSemanticModel(editedA).GetDeclaredSymbol(forkAddDecl)
+            Assert.NotNull(forkAddSymbol)
+            Assert.Equal("Add", forkAddSymbol!!.Name)
+        }
+
+        // Concurrent forks from the same base across 8 parallel tasks.
+        let tasks = Enumerable
+            .Range(10, 8)
+            .Select(
+            (n int32) -> Task.Run(
+                () -> {
+                    let editedA = Parse("A.gs", aSource.Replace("return x * y", "return x * y + ${n}"))
+                    let fork = baseComp.Fork(treeA, editedA)
+                    let forkDiags = FormatDiagnostics(fork.GetDiagnostics())
+                    let forkPe = EmitBytes(fork)
+                    let fresh = Compilation(editedA, treeB, treeC){IsLibrary = true}
+                    Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+                    Assert.Equal(FormatDiagnostics(fresh.GetDiagnostics()), forkDiags)
+                    Assert.Equal(EmitBytes(fresh), forkPe)
+                    return true
+                }
+            )
+        )
+            .ToArray()
+        Task.WaitAll(tasks.Cast[Task]().ToArray())
+        Assert.All(tasks, (t Task[bool]) -> Assert.True(t.Result))
+
+        // Base must remain unretired, unmutated, and byte-identical.
+        Assert.Equal(baseDiagBefore, FormatDiagnostics(baseComp.GetDiagnostics()))
+        Assert.Equal(basePeBefore, EmitBytes(baseComp))
+        let baseAddSymbolAfter = baseComp.GetSemanticModel(treeA).GetDeclaredSymbol(baseAddDecl)
+        Assert.Same(baseAddSymbolBefore, baseAddSymbolAfter)
+        let baseFn = Assert.IsType[FunctionSymbol](baseAddSymbolAfter)
+        Assert.Same(treeA, baseFn.Declaration!!.SyntaxTree)
+    }
+
+    @Fact
+    func Fork_MultiFileBodyOnlyEdit_ReusesUntouchedFilesAndMatchesFreshBind() {
+        let a = Parse("A.gs", "package P\nfunc A() int32 {\n    return 1\n}\n")
+        let b = Parse("B.gs", "package P\nfunc B() int32 {\n    return 2\n}\n")
+        let c = Parse("C.gs", "package P\nfunc C() int32 {\n    return A() + B()\n}\n")
+        let d = Parse("D.gs", "package P\nfunc D() int32 {\n    return 4\n}\n")
+        let baseComp = Compilation(a, b, c, d){IsLibrary = true}
+        let basePe = EmitBytes(baseComp)
+
+        let a2 = Parse("A.gs", "package P\nfunc A() int32 {\n    return 10\n}\n")
+        let b2 = Parse("B.gs", "package P\nfunc B() int32 {\n    return 20\n}\n")
+        let fork = baseComp.Fork(ImmutableArray.Create(a, b), ImmutableArray.Create(a2, b2))
+        let forkDiags = fork.GetDiagnostics()
+        let fresh = Compilation(a2, b2, c, d){IsLibrary = true}
+
+        let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+        Assert.Equal(2, report.ChangedTreeCount)
+        Assert.Equal(2, report.ReusedBodyCount)
+        Assert.Equal(2, report.ReboundBodyCount)
+        Assert.Equal(FormatDiagnostics(fresh.GetDiagnostics()), FormatDiagnostics(forkDiags))
+        Assert.Equal(EmitBytes(fresh), EmitBytes(fork))
+        Assert.Equal(basePe, EmitBytes(baseComp))
+    }
+
+    @Fact
+    func Fork_PartialClass_BodyOnlyEdit_ReusesAcrossPartialFiles() {
+        let part1 = Parse("Engine.Part1.gs", `package P
+partial class Engine {
+    func First() int32 {
+        return 1
+    }
+}
+`)
+        let part2 = Parse("Engine.Part2.gs", `package P
+partial class Engine {
+    func Second() int32 {
+        return First() + 2
+    }
+}
+`)
+        let other = Parse("Other.gs", `package P
+class Other {
+    func Use(e Engine) int32 {
+        return e.Second()
+    }
+}
+`)
+        let baseComp = Compilation(part1, part2, other){IsLibrary = true}
+        let basePe = EmitBytes(baseComp)
+
+        let editedPart2 = Parse("Engine.Part2.gs", `package P
+partial class Engine {
+    func Second() int32 {
+        let bonus = 100
+        return First() + bonus
+    }
+}
+`)
+        let fork = baseComp.Fork(part2, editedPart2)
+        let forkDiags = fork.GetDiagnostics()
+        let fresh = Compilation(part1, editedPart2, other){IsLibrary = true}
+
+        let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+        Assert.Equal(2, report.ReusedBodyCount)
+        Assert.Equal(1, report.ReboundBodyCount)
+        Assert.Equal(FormatDiagnostics(fresh.GetDiagnostics()), FormatDiagnostics(forkDiags))
+        Assert.Equal(EmitBytes(fresh), EmitBytes(fork))
+        Assert.Equal(basePe, EmitBytes(baseComp))
+
+        let partStructNode = editedPart2.Root.DescendantNodes().OfType[StructDeclarationSyntax]().Single()
+        let partSymbol = fork.GetSemanticModel(editedPart2).GetDeclaredSymbol(partStructNode)
+        Assert.NotNull(partSymbol)
+        Assert.Equal("Engine", partSymbol!!.Name)
+    }
+
+    @Fact
+    func Fork_DeclarationLevelWarning_DoesNotDisqualifyBodyOnlyOrMemberReuse() {
+        let sourceA = `package P
+import System
+
+@Obsolete("Use NewWidget")
+class OldWidget {
+}
+
+class Holder {
+    func First() int32 {
+        return 1
+    }
+
+    func Make() OldWidget {
+        return OldWidget()
+    }
+}
+`
+        let sourceB = `package P
+class Unrelated {
+    func Value() int32 {
+        return 7
+    }
+}
+`
+        let treeA = Parse("Warn.gs", sourceA)
+        let treeB = Parse("Other.gs", sourceB)
+        let baseComp = Compilation(treeA, treeB){IsLibrary = true}
+        let baseDeclWarnings = baseComp
+            .GlobalScope
+            .Diagnostics
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Warning)
+            .ToArray()
+        Assert.NotEmpty(baseDeclWarnings)
+        Assert.DoesNotContain(baseComp.GlobalScope.Diagnostics, (d Diagnostic) -> d.IsError)
+        let baseDiagsBefore = FormatDiagnostics(baseComp.GetDiagnostics())
+
+        // 1. Body-only edit that shifts the declaration warning downward.
+        let bodyEditedA = Parse(
+            "Warn.gs",
+            sourceA.Replace("return 1", "let a = 10\n        let b = 20\n        return a + b")
+        )
+        let bodyFork = baseComp.Fork(treeA, bodyEditedA)
+        let bodyForkDiags = bodyFork.GetDiagnostics()
+        let bodyFreshDiags = Compilation(bodyEditedA, treeB){IsLibrary = true}.GetDiagnostics()
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, bodyFork.IncrementalReuse!!.Kind)
+        Assert.Equal(FormatDiagnostics(bodyFreshDiags), FormatDiagnostics(bodyForkDiags))
+
+        // 2. Member-level edit adding a private helper above the warned declaration.
+        let memberEditedA = Parse(
+            "Warn.gs",
+            sourceA.Replace(
+                "    func First() int32 {",
+                "    private func Helper(n int32) int32 {\n        return n + 1\n    }\n\n    func First() int32 {"
+            )
+        )
+        let memberFork = baseComp.Fork(treeA, memberEditedA)
+        let memberForkDiags = memberFork.GetDiagnostics()
+        let memberFreshDiags = Compilation(memberEditedA, treeB){IsLibrary = true}.GetDiagnostics()
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, memberFork.IncrementalReuse!!.Kind)
+        Assert.Equal(FormatDiagnostics(memberFreshDiags), FormatDiagnostics(memberForkDiags))
+
+        // 3. ReplaceSyntaxTree on a file carrying a declaration warning also reuses instead of full rebind.
+        let replaced = baseComp.ReplaceSyntaxTree(treeA, bodyEditedA)
+        let replacedDiags = replaced.GetDiagnostics()
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, replaced.IncrementalReuse!!.Kind)
+        Assert.Equal(FormatDiagnostics(bodyFreshDiags), FormatDiagnostics(replacedDiags))
+
+        // Base stays untouched.
+        Assert.Equal(baseDiagsBefore, FormatDiagnostics(baseComp.GetDiagnostics()))
+    }
+
+    @Fact
+    func Fork_MissedFastPath_ReportsExactMissReasonAndMatchesFreshDiagnostics() {
+        let aSource = `package P
+import System
+
+struct Point {
+    var X int32
+
+    func Read() int32 {
+        return X
+    }
+}
+`
+        let bSource = `package P
+func Use(p Point) int32 {
+    return p.Read()
+}
+`
+        let treeA = Parse("A.gs", aSource)
+        let treeB = Parse("B.gs", bSource)
+        let baseComp = Compilation(treeA, treeB){IsLibrary = true}
+        let _ = baseComp.GetDiagnostics()
+
+        // Package change.
+        let pkgChanged = Parse("A.gs", aSource.Replace("package P", "package Q"))
+        let pkgFork = baseComp.Fork(treeA, pkgChanged)
+        Assert.Equal(IncrementalReuseKind.FullRebind, pkgFork.IncrementalReuse!!.Kind)
+        Assert.Equal(IncrementalReuseMissReason.PackageOrImportChanged, pkgFork.IncrementalReuse!!.MissReason)
+        Assert.False(string.IsNullOrWhiteSpace(pkgFork.IncrementalReuse!!.MissDetail))
+        Assert.Equal(
+            FormatDiagnostics(Compilation(pkgChanged, treeB){IsLibrary = true}.GetDiagnostics()),
+            FormatDiagnostics(pkgFork.GetDiagnostics())
+        )
+
+        // Import change.
+        let importChanged = Parse("A.gs", aSource.Replace("import System", "import System\nimport System.Text"))
+        let importFork = baseComp.Fork(treeA, importChanged)
+        Assert.Equal(IncrementalReuseKind.FullRebind, importFork.IncrementalReuse!!.Kind)
+        Assert.Equal(IncrementalReuseMissReason.PackageOrImportChanged, importFork.IncrementalReuse!!.MissReason)
+
+        // Added top-level type.
+        let typeAdded = Parse("A.gs", aSource + "\nclass Extra {}\n")
+        let typeFork = baseComp.Fork(treeA, typeAdded)
+        Assert.Equal(IncrementalReuseKind.FullRebind, typeFork.IncrementalReuse!!.Kind)
+        Assert.Equal(
+            IncrementalReuseMissReason.TypeHierarchyOrTopLevelTypeChanged,
+            typeFork.IncrementalReuse!!.MissReason
+        )
+
+        // Added struct field (layout/ABI change).
+        let fieldAdded = Parse("A.gs", aSource.Replace("var X int32", "var X int32\n    var Y int32"))
+        let fieldFork = baseComp.Fork(treeA, fieldAdded)
+        Assert.Equal(IncrementalReuseKind.FullRebind, fieldFork.IncrementalReuse!!.Kind)
+        Assert.Equal(IncrementalReuseMissReason.MemberChangeRequiresFullRebind, fieldFork.IncrementalReuse!!.MissReason)
+        Assert.Equal(
+            FormatDiagnostics(Compilation(fieldAdded, treeB){IsLibrary = true}.GetDiagnostics()),
+            FormatDiagnostics(fieldFork.GetDiagnostics())
+        )
+
+        // Declaration error in base tree.
+        let errorTree = Parse("Bad.gs", "package P\nfunc Bad() UnknownType {\n    return nil\n}\n")
+        let errorBase = Compilation(errorTree){IsLibrary = true}
+        let _ = errorBase.GetDiagnostics()
+        let errorEdited = Parse("Bad.gs", "package P\nfunc Bad() UnknownType {\n    let x = 1\n    return nil\n}\n")
+        let errorFork = errorBase.Fork(errorTree, errorEdited)
+        Assert.Equal(IncrementalReuseKind.FullRebind, errorFork.IncrementalReuse!!.Kind)
+        Assert.Equal(IncrementalReuseMissReason.DeclarationErrorInEditedTree, errorFork.IncrementalReuse!!.MissReason)
+        Assert.Equal(
+            FormatDiagnostics(Compilation(errorEdited){IsLibrary = true}.GetDiagnostics()),
+            FormatDiagnostics(errorFork.GetDiagnostics())
+        )
+    }
+
+    @Fact
+    func Fork_MemberLevelReuse_AddPrivateHelperMethod_ValidInvalidShadowingAndStatic() {
+        let aSource = `package P
+class Service {
+    func Run(x int32) int32 {
+        return x + 1
+    }
+
+    shared {
+        func StaticRun(x int32) int32 {
+            return x + 2
+        }
+    }
+}
+`
+        let outerSource = `package P
+func Helper() string {
+    return "outer"
+}
+`
+        let otherSource = `package P
+class Unrelated {
+    func Keep() int32 {
+        return 99
+    }
+}
+`
+        let treeA = Parse("Service.gs", aSource)
+        let treeOuter = Parse("Outer.gs", outerSource)
+        let treeOther = Parse("Unrelated.gs", otherSource)
+        let baseComp = Compilation(treeA, treeOuter, treeOther){IsLibrary = true}
+        let baseDiagsBefore = FormatDiagnostics(baseComp.GetDiagnostics())
+        let basePeBefore = EmitBytes(baseComp)
+
+        // 1. Add private instance helper and call it from existing method.
+        let addedValid = Parse(
+            "Service.gs",
+            aSource.Replace("return x + 1", "return Double(x) + 1").Replace(
+                "    shared {",
+                "    private func Double(v int32) int32 {\n        return v * 2\n    }\n\n    shared {"
+            )
+        )
+        let validFork = baseComp.Fork(treeA, addedValid)
+        let validDiags = validFork.GetDiagnostics()
+        let validFresh = Compilation(addedValid, treeOuter, treeOther){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, validFork.IncrementalReuse!!.Kind)
+        Assert.Equal(1, validFork.IncrementalReuse!!.ChangedMemberCount)
+        Assert.Equal(0, validFork.IncrementalReuse!!.DependentBodyCount)
+        Assert.Equal(2, validFork.IncrementalReuse!!.ReusedBodyCount)
+        Assert.Equal(FormatDiagnostics(validFresh.GetDiagnostics()), FormatDiagnostics(validDiags))
+        Assert.Equal(EmitBytes(validFresh), EmitBytes(validFork))
+
+        let newDecl = addedValid
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Double")
+        let declared = validFork.GetSemanticModel(addedValid).GetDeclaredSymbol(newDecl)
+        Assert.NotNull(declared)
+        Assert.Equal("Double", declared!!.Name)
+
+        // 2. Add private helper with a body error.
+        let addedError = Parse(
+            "Service.gs",
+            aSource.Replace(
+                "    shared {",
+                "    private func Broken() int32 {\n        return \"not-an-int\"\n    }\n\n    shared {"
+            )
+        )
+        let errFork = baseComp.Fork(treeA, addedError)
+        let errDiags = errFork.GetDiagnostics()
+        let errFresh = Compilation(addedError, treeOuter, treeOther){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, errFork.IncrementalReuse!!.Kind)
+        Assert.Equal(FormatDiagnostics(errFresh.GetDiagnostics()), FormatDiagnostics(errDiags))
+        Assert.Contains(errDiags, (d Diagnostic) -> d.Id == "GS0155")
+
+        // 3. Add private helper that shadows an outer package function of the same name.
+        let shadowBaseTree = Parse(
+            "Service.gs",
+            aSource.Replace("return x + 1", "let s = Helper()\n        return s.Length + x")
+        )
+        let shadowBase = Compilation(shadowBaseTree, treeOuter, treeOther){IsLibrary = true}
+        Assert.Empty(shadowBase.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        let shadowAdded = Parse(
+            "Service.gs",
+            shadowBaseTree
+                .Text
+                .ToString()
+                .Replace("    shared {", "    private func Helper() int32 {\n        return 5\n    }\n\n    shared {")
+        )
+        let shadowFork = shadowBase.Fork(shadowBaseTree, shadowAdded)
+        let shadowFresh = Compilation(shadowAdded, treeOuter, treeOther){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, shadowFork.IncrementalReuse!!.Kind)
+        Assert.Equal(FormatDiagnostics(shadowFresh.GetDiagnostics()), FormatDiagnostics(shadowFork.GetDiagnostics()))
+        Assert.NotEmpty(shadowFork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        // 4. Add private static helper inside `shared { ... }`.
+        let staticAdded = Parse(
+            "Service.gs",
+            aSource.Replace("return x + 2", "return StaticHelper(x) + 2").Replace(
+                "        func StaticRun",
+                "        private func StaticHelper(v int32) int32 {\n            return v * 3\n        }\n\n        func StaticRun"
+            )
+        )
+        let staticFork = baseComp.Fork(treeA, staticAdded)
+        let staticFresh = Compilation(staticAdded, treeOuter, treeOther){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, staticFork.IncrementalReuse!!.Kind)
+        Assert.Equal(FormatDiagnostics(staticFresh.GetDiagnostics()), FormatDiagnostics(staticFork.GetDiagnostics()))
+        Assert.Equal(EmitBytes(staticFresh), EmitBytes(staticFork))
+
+        // Base stays untouched and byte-identical.
+        Assert.Equal(baseDiagsBefore, FormatDiagnostics(baseComp.GetDiagnostics()))
+        Assert.Equal(basePeBefore, EmitBytes(baseComp))
+    }
+
+    @Fact
+    func Fork_MemberLevelReuse_PartialClassPrivateHelper_InvalidatesSiblingPartCallingIt() {
+        let part1 = Parse("Worker.Part1.gs", `package P
+partial class Worker {
+    private func Step(x int32) int32 {
+        return x + 1
+    }
+}
+`)
+        let part2 = Parse("Worker.Part2.gs", `package P
+partial class Worker {
+    func Run(x int32) int32 {
+        return Step(x)
+    }
+}
+`)
+        let unrelated = Parse("Unrelated.gs", `package P
+class Unrelated {
+    func Value() int32 {
+        return 10
+    }
+}
+`)
+        let baseComp = Compilation(part1, part2, unrelated){IsLibrary = true}
+        let _ = baseComp.GetDiagnostics()
+
+        // Change signature of private Step in Part1 -> Part2 calls Step(x) so Part2 must be invalidated and report GS0154.
+        let editedPart1 = Parse("Worker.Part1.gs", `package P
+partial class Worker {
+    private func Step(x string) int32 {
+        return x.Length
+    }
+}
+`)
+        let fork = baseComp.Fork(part1, editedPart1)
+        let forkDiags = fork.GetDiagnostics()
+        let fresh = Compilation(editedPart1, part2, unrelated){IsLibrary = true}
+
+        let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, report.Kind)
+        Assert.Equal(1, report.DependentBodyCount)
+        Assert.Equal(1, report.ReusedBodyCount)
+        Assert.Equal(FormatDiagnostics(fresh.GetDiagnostics()), FormatDiagnostics(forkDiags))
+        Assert.Contains(forkDiags, (d Diagnostic) -> d.Id == "GS0154")
+
+        // Base still has zero errors.
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+    }
+
+    @Fact
+    func Fork_MemberLevelReuse_RemoveAndChangePrivateMethodSignature_ReportsCallerErrors() {
+        let source = `package P
+class Calc {
+    private func Helper(x int32) int32 {
+        return x + 1
+    }
+
+    func Use(n int32) int32 {
+        return Helper(n)
+    }
+}
+`
+        let other = Parse("Other.gs", "package P\nfunc Keep() int32 {\n    return 5\n}\n")
+        let tree = Parse("Calc.gs", source)
+        let baseComp = Compilation(tree, other){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        // Remove Helper -> Use(n) reports GS0130.
+        let removedTree = Parse("Calc.gs", `package P
+class Calc {
+    func Use(n int32) int32 {
+        return Helper(n)
+    }
+}
+`)
+        let removedFork = baseComp.Fork(tree, removedTree)
+        let removedFresh = Compilation(removedTree, other){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, removedFork.IncrementalReuse!!.Kind)
+        Assert.Equal(FormatDiagnostics(removedFresh.GetDiagnostics()), FormatDiagnostics(removedFork.GetDiagnostics()))
+        Assert.Contains(removedFork.GetDiagnostics(), (d Diagnostic) -> d.IsError)
+
+        // Change parameter type -> Use(n) reports GS0154.
+        let paramChanged = Parse(
+            "Calc.gs",
+            source.Replace("Helper(x int32) int32", "Helper(x string) int32").Replace("return x + 1", "return x.Length")
+        )
+        let paramFork = baseComp.Fork(tree, paramChanged)
+        let paramFresh = Compilation(paramChanged, other){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, paramFork.IncrementalReuse!!.Kind)
+        Assert.Equal(FormatDiagnostics(paramFresh.GetDiagnostics()), FormatDiagnostics(paramFork.GetDiagnostics()))
+        Assert.Contains(paramFork.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0154")
+
+        // Change return type -> Use(n) reports GS0155.
+        let retChanged = Parse(
+            "Calc.gs",
+            source.Replace("Helper(x int32) int32", "Helper(x int32) string").Replace("return x + 1", "return \"ok\"")
+        )
+        let retFork = baseComp.Fork(tree, retChanged)
+        let retFresh = Compilation(retChanged, other){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, retFork.IncrementalReuse!!.Kind)
+        Assert.Equal(FormatDiagnostics(retFresh.GetDiagnostics()), FormatDiagnostics(retFork.GetDiagnostics()))
+        Assert.Contains(retFork.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0155")
+
+        // Base still clean.
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+    }
+
+    @Fact
+    func Fork_MemberLevelReuse_NonPrivateMethodAndTopLevelFunction_InvalidatesDependentFilesOnly() {
+        let provider = Parse("Provider.gs", `package P
+class Provider {
+    public func Calc(x int32) int32 {
+        return x * 2
+    }
+}
+func TopCalc(x int32) int32 {
+    return x + 1
+}
+`)
+        let consumer = Parse("Consumer.gs", `package P
+class Consumer {
+    func UseMethod(p Provider) int32 {
+        return p.Calc(5)
+    }
+    func UseTop() int32 {
+        return TopCalc(5)
+    }
+}
+`)
+        let unrelated = Parse("Unrelated.gs", `package P
+class Unrelated {
+    func Constant() int32 {
+        return 123
+    }
+}
+`)
+        let baseComp = Compilation(provider, consumer, unrelated){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        // Change public method Calc(x int32) -> Calc(x string): invalidates UseMethod, reuses UseTop and Constant.
+        let editedMethod = Parse(
+            "Provider.gs",
+            provider
+                .Text
+                .ToString()
+                .Replace(
+                "public func Calc(x int32) int32 {\n        return x * 2",
+                "public func Calc(x string) int32 {\n        return x.Length"
+            )
+        )
+        let methodFork = baseComp.Fork(provider, editedMethod)
+        let methodDiags = methodFork.GetDiagnostics()
+        let methodFresh = Compilation(editedMethod, consumer, unrelated){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, methodFork.IncrementalReuse!!.Kind)
+        Assert.Equal(1, methodFork.IncrementalReuse!!.DependentBodyCount)
+        Assert.Equal(2, methodFork.IncrementalReuse!!.ReusedBodyCount)
+        Assert.Equal(FormatDiagnostics(methodFresh.GetDiagnostics()), FormatDiagnostics(methodDiags))
+        Assert.Contains(methodDiags, (d Diagnostic) -> d.Id == "GS0154")
+
+        // Change top-level function TopCalc(x int32) -> TopCalc(x string): invalidates UseTop, reuses UseMethod and Constant.
+        let editedTop = Parse(
+            "Provider.gs",
+            provider
+                .Text
+                .ToString()
+                .Replace(
+                "func TopCalc(x int32) int32 {\n    return x + 1",
+                "func TopCalc(x string) int32 {\n    return x.Length"
+            )
+        )
+        let topFork = baseComp.Fork(provider, editedTop)
+        let topDiags = topFork.GetDiagnostics()
+        let topFresh = Compilation(editedTop, consumer, unrelated){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, topFork.IncrementalReuse!!.Kind)
+        Assert.Equal(1, topFork.IncrementalReuse!!.DependentBodyCount)
+        Assert.Equal(2, topFork.IncrementalReuse!!.ReusedBodyCount)
+        Assert.Equal(FormatDiagnostics(topFresh.GetDiagnostics()), FormatDiagnostics(topDiags))
+        Assert.Contains(topDiags, (d Diagnostic) -> d.Id == "GS0154")
+
+        // Base remains clean.
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+    }
+
+    @Fact
+    func Fork_MemberLevelReuse_DeclarationDiagnosticsAndSoundnessGuards_MatchFreshBind() {
+        let aSource = `package P
+class Host {
+    public func Value() int32 {
+        return 1
+    }
+}
+`
+        let bSource = `package P
+class FieldInitConsumer {
+    var cached int32 = Host().Value()
+}
+`
+        let treeA = Parse("Host.gs", aSource)
+        let treeB = Parse("FieldInitConsumer.gs", bSource)
+        let baseComp = Compilation(treeA, treeB){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        // Changing a non-private method referenced in another file's field initializer falls back cleanly.
+        let changedValue = Parse(
+            "Host.gs",
+            aSource.Replace("Value() int32", "Value() string").Replace("return 1", "return \"x\"")
+        )
+        let fieldInitFork = baseComp.Fork(treeA, changedValue)
+        Assert.Equal(IncrementalReuseKind.FullRebind, fieldInitFork.IncrementalReuse!!.Kind)
+        Assert.Equal(
+            IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+            fieldInitFork.IncrementalReuse!!.MissReason
+        )
+        Assert.Equal(
+            FormatDiagnostics(Compilation(changedValue, treeB){IsLibrary = true}.GetDiagnostics()),
+            FormatDiagnostics(fieldInitFork.GetDiagnostics())
+        )
+
+        // Adding a duplicate overload signature reports GS0124 identically to a fresh bind.
+        let dupTree = Parse(
+            "Host.gs",
+            aSource.Replace(
+                "    public func Value() int32 {",
+                "    public func Value() int32 {\n        return 2\n    }\n    public func Value() int32 {"
+            )
+        )
+        let dupFork = baseComp.Fork(treeA, dupTree)
+        let dupFresh = Compilation(dupTree, treeB){IsLibrary = true}
+        Assert.Equal(FormatDiagnostics(dupFresh.GetDiagnostics()), FormatDiagnostics(dupFork.GetDiagnostics()))
+
+        // Adding a private method with an unknown parameter type reports GS0113 identically to a fresh bind.
+        let unknownTypeTree = Parse(
+            "Host.gs",
+            aSource.Replace(
+                "    public func Value() int32 {",
+                "    private func Bad(x NoSuchType) int32 {\n        return 0\n    }\n    public func Value() int32 {"
+            )
+        )
+        let unknownFork = baseComp.Fork(treeA, unknownTypeTree)
+        let unknownFresh = Compilation(unknownTypeTree, treeB){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, unknownFork.IncrementalReuse!!.Kind)
+        Assert.Equal(FormatDiagnostics(unknownFresh.GetDiagnostics()), FormatDiagnostics(unknownFork.GetDiagnostics()))
+        Assert.Contains(unknownFork.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0113")
+    }
+
+    @Fact
+    func ReplaceSyntaxTree_AddPrivateHelper_TakesMemberLevelReuse() {
+        let a = Parse("A.gs", `package P
+class Worker {
+    func Run() int32 {
+        return 1
+    }
+}
+`)
+        let b = Parse("B.gs", `package P
+class Other {
+    func Keep() int32 {
+        return 2
+    }
+}
+`)
+        let baseComp = Compilation(a, b){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = baseComp.GetDiagnostics()
+        let editedA = Parse("A.gs", `package P
+class Worker {
+    private func Helper() int32 {
+        return 41
+    }
+    func Run() int32 {
+        return Helper() + 1
+    }
+}
+`)
+        let successor = baseComp.ReplaceSyntaxTree(a, editedA)
+        let successorDiags = successor.GetDiagnostics()
+        let fresh = Compilation(editedA, b){IsLibrary = true}
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, successor.IncrementalReuse!!.Kind)
+        Assert.Equal(1, successor.IncrementalReuse!!.ReusedBodyCount)
+        Assert.Equal(FormatDiagnostics(fresh.GetDiagnostics()), FormatDiagnostics(successorDiags))
+        Assert.Equal(EmitBytes(fresh), EmitBytes(successor))
+    }
+
+    @Fact
+    func Fork_Dispose_DoesNotBreakBaseOrSharedReferenceResolver() {
+        using let refs = ReferenceResolver.Default()
+        let a = Parse("A.gs", "package P\nfunc A() int32 {\n    return 1\n}\n")
+        let b = Parse("B.gs", "package P\nfunc B() int32 {\n    return A() + 1\n}\n")
+        let baseComp = Compilation(refs, a, b){IsLibrary = true}
+        let basePeBefore = EmitBytes(baseComp)
+
+        for var i = 0; i < 4; i++ {
+            let editedA = Parse("A.gs", "package P\nfunc A() int32 {\n    return ${i + 10}\n}\n")
+            let fork = baseComp.Fork(a, editedA)
+            Assert.Empty(fork.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+            Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, fork.IncrementalReuse!!.Kind)
+            fork.Dispose()
+            Assert.Throws[ObjectDisposedException](
+                () -> {
+                    let _ = fork.GetDiagnostics()
+                }
+            )
+        }
+
+        // Base and shared ReferenceResolver stay completely usable.
+        Assert.Equal(basePeBefore, EmitBytes(baseComp))
+        let freshAfter = Compilation(refs, a, b){IsLibrary = true}
+        Assert.Equal(basePeBefore, EmitBytes(freshAfter))
+    }
+
+    private func Parse(name string, text string) SyntaxTree -> SyntaxTree.Parse(SourceText.From(text, name))
+
+    private func FormatDiagnostics(diagnostics ImmutableArray[Diagnostic])[]string -> diagnostics
+        .OrderBy((d Diagnostic) -> d.Location.FileName ?? string.Empty, StringComparer.Ordinal)
+        .ThenBy((d Diagnostic) -> d.Location.Span.Start)
+        .ThenBy((d Diagnostic) -> d.Location.Span.Length)
+        .ThenBy((d Diagnostic) -> d.Id, StringComparer.Ordinal)
+        .ThenBy((d Diagnostic) -> d.Message, StringComparer.Ordinal)
+        .Select(
+        (
+            d Diagnostic
+        ) -> "${d.Location.FileName ?? ""}:${d.Location.Span.Start}:${d.Location.Span.Length}:${d.Severity}:${d.Id}:${d.Message}"
+    )
+        .ToArray()
+
+    private func EmitBytes(compilation Compilation)[]uint8 {
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString())))
+        return stream.ToArray()
+    }
+}

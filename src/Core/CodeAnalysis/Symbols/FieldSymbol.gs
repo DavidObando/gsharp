@@ -63,11 +63,13 @@ class FieldSymbol : Symbol {
 
     override prop Kind SymbolKind -> SymbolKind.Field
 
+    private var _declaration SyntaxNode?
+
     /// Gets the declaring field or primary-constructor parameter syntax, or `null` for imported and
     /// synthesized fields.
     prop Declaration SyntaxNode? {
-        get;
-        private set;
+        get -> SymbolMemberOverlayContext.ResolveSyntax(_declaration)
+        private set -> _declaration = value
     }
 
     /// ```xmldoc
