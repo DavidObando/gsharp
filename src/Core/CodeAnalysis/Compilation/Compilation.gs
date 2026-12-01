@@ -143,10 +143,23 @@ open class Compilation : IDisposable {
         }
     }
 
-    private func ThrowIfDisposed() {
+    internal func ThrowIfDisposed() {
         if Volatile.Read(&disposed) {
             throw ObjectDisposedException("Compilation")
         }
+    }
+
+    /// Creates a (cref:CompilationWithAnalyzers) that runs [`analyzers`](paramref) against this
+    /// compilation with optional driver and build-equivalent severity settings (issue #6277).
+    /// @param analyzers The analyzers to run.
+    /// @param options Optional driver and severity options; `null` uses defaults.
+    /// @returns A (cref:CompilationWithAnalyzers) bound to this compilation.
+    func WithAnalyzers(
+        analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
+        options CompilationWithAnalyzersOptions? = nil
+    ) CompilationWithAnalyzers {
+        ThrowIfDisposed()
+        return CompilationWithAnalyzers(this, analyzers, options)
     }
 
     /// Gets the syntax trees.
