@@ -4802,7 +4802,7 @@ internal class MemberLookup {
                 let clrParamType = clrParams[i].ParameterType
                 let gsParam = callable[i]
                 if clrParamType.IsByRef {
-                    if gsParam.RefKind == RefKind.None ||
+                    if gsParam.RefKind != RefCapabilities.GetParameterRefKind(clrParams[i]) ||
                         !ParameterTypeMatchesSubstituted(
                         gsParam.Type,
                         clrParamType.GetElementType(),

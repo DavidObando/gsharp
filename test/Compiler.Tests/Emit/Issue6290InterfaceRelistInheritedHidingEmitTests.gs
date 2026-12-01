@@ -1515,6 +1515,202 @@ Console.WriteLine("${m.Pick[Animal, List[Animal]](aList, bList)[0].Id},${d.Pick[
         Assert.Equal("1,2", output.Trim())
     }
 
+    @Fact
+    func NestedNullabilityInGenericConstraint_RejectsInvariantTighteningAcceptsCovariantWidening() {
+        let rejectedCases = [](string, string){("NestedInvariantNull", `package NestedInvNull6290
+interface IBound[A] { func Read() A; }
+interface I { func Pick[T IBound[string?]](x T) T; }
+open class Base : I { func Pick[T IBound[string?]](x T) T -> x }
+open class Mid : Base { func Pick[U IBound[string]](x U) U -> x }
+class Derived : Mid, I { }`), ("NestedCovTighten", `package NestedCovTighten6290
+interface IOut[out A] { func Read() A; }
+interface I { func Pick[T IOut[string?]](x T) T; }
+open class Base : I { func Pick[T IOut[string?]](x T) T -> x }
+open class Mid : Base { func Pick[U IOut[string]](x U) U -> x }
+class Derived : Mid, I { }`)}
+        for (name, src) in rejectedCases {
+            let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName
+            try {
+                let srcPath = Path.Combine(tempDir, "$name.gs")
+                let dllPath = Path.Combine(tempDir, "$name.dll")
+                File.WriteAllText(srcPath, src)
+                let (exitCode, diagOutput) = RunCompilerRaw(
+                    []string{"/out:" + dllPath, "/target:library", "/targetframework:net10.0", srcPath}
+                )
+                Assert.True(exitCode != 0, "$name should fail with GS0580")
+                Assert.Contains("GS0580", diagOutput, StringComparison.Ordinal)
+            } finally {
+                try {
+                    Directory.Delete(tempDir, recursive: true)
+                } catch { }
+            }
+        }
+
+        let okSource = `package NestedCovWiden6290
+import System
+
+interface IOut[out A] {
+    func Read() A;
+}
+
+class TextBox : IOut[string] {
+    let text string
+    init(text string) { this.text = text }
+    func Read() string -> text
+}
+
+interface I {
+    func Pick[T IOut[string]](a T, b T) T;
+}
+
+open class Base : I {
+    func Pick[T IOut[string]](a T, b T) T -> a
+}
+
+open class Mid : Base {
+    func Pick[U IOut[string?]](a U, b U) U -> b
+}
+
+class Derived : Mid, I {
+}
+
+let a = TextBox("a")
+let b = TextBox("b")
+let m I = Mid()
+let d I = Derived()
+Console.WriteLine("${m.Pick[TextBox](a, b).Read()},${d.Pick[TextBox](a, b).Read()}")`
+        let output = CompileVerifyAndRun(okSource, "NestedCovWiden6290")
+        Assert.Equal("a,b", output.Trim())
+    }
+
+    @Fact
+    func ImportedRefParameterMethod_SkipsSourceOutHidingMethodAndPreservesBase() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`namespace ExtRefOut6290 {
+    public interface IRefParam {
+        int Change(ref int x);
+    }
+
+    public class ExtBase : IRefParam {
+        public int Change(ref int x) {
+            x += 10;
+            return x;
+        }
+    }
+}`, "ExtRefOut6290")
+        let source = `package RefOutMismatch6290
+import System
+import ExtRefOut6290
+
+open class SourceOutMid : ExtBase {
+    func Change(out x int32) int32 {
+        x = 99
+        return 99
+    }
+}
+
+class Derived : SourceOutMid, IRefParam {
+}
+
+let d IRefParam = Derived()
+var value = 5
+let ret = d.Change(ref value)
+Console.WriteLine("${value},${ret}")`
+        let output = CompileVerifyAndRun(source, "RefOutMismatch6290", additionalReferences: []string{extDll})
+        Assert.Equal("15,15", output.Trim())
+    }
+
+    @Fact
+    func SourceClassBoundToObjectConstraint_RebindsWithoutGs0580() {
+        let source = `package ObjectAncestry6290
+import System
+
+class Dog {
+    let id int32
+    init(id int32) { this.id = id }
+    prop Id int32 -> id
+}
+
+interface I {
+    func Pick[T Dog](a T, b T) T;
+}
+
+open class Base : I {
+    func Pick[T Dog](a T, b T) T -> a
+}
+
+open class Mid : Base {
+    func Pick[U object](a U, b U) U -> b
+}
+
+class Derived : Mid, I {
+}
+
+let a = Dog(1)
+let b = Dog(2)
+let m I = Mid()
+let d I = Derived()
+Console.WriteLine("${m.Pick[Dog](a, b).Id},${d.Pick[Dog](a, b).Id}")`
+        let output = CompileVerifyAndRun(source, "ObjectAncestry6290")
+        Assert.Equal("1,2", output.Trim())
+    }
+
+    @Fact
+    func TransitiveProjectedDependentConstraint_RebindsWithoutGs0580() {
+        let source = `package TransitiveProjected6290
+import System
+
+open class Animal {
+    let id int32
+    init(id int32) { this.id = id }
+    prop Id int32 -> id
+}
+
+class Dog : Animal {
+    init(id int32) : base(id) { }
+}
+
+interface I[X] {
+    func Pick[T X, U T](a U, b U) U;
+}
+
+open class Base : I[Animal] {
+    func Pick[T Animal, U](a U, b U) U -> a
+}
+
+open class Mid : Base {
+    func Pick[T Animal, U Animal](a U, b U) U -> b
+}
+
+class Derived : Mid, I[Animal] {
+}
+
+interface IConstrained[X Animal] {
+    func PickClass[T X, U T](a U, b U) U;
+}
+
+open class BaseConstrained : IConstrained[Dog] {
+    func PickClass[T Dog, U T](a U, b U) U -> a
+}
+
+open class MidConstrained : BaseConstrained {
+    func PickClass[T Dog, U class](a U, b U) U -> b
+}
+
+class DerivedConstrained : MidConstrained, IConstrained[Dog] {
+}
+
+let a = Dog(1)
+let b = Dog(2)
+let m I[Animal] = Mid()
+let d I[Animal] = Derived()
+let mc IConstrained[Dog] = MidConstrained()
+let dc IConstrained[Dog] = DerivedConstrained()
+Console.WriteLine("${m.Pick[Animal, Dog](a, b).Id},${d.Pick[Animal, Dog](a, b).Id}|${mc.PickClass[Dog, Dog](a, b).Id},${dc.PickClass[Dog, Dog](a, b).Id}")`
+        let output = CompileVerifyAndRun(source, "TransitiveProjected6290")
+        Assert.Equal("1,2|1,2", output.Trim())
+    }
+
     shared {
         private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName

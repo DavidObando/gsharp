@@ -3709,7 +3709,27 @@ internal partial class DeclarationBinder {
             return true
         }
 
-        private func ConstraintTypesEquivalent(first TypeSymbol, second TypeSymbol) bool {
+        private func ConstraintNullabilityEquivalent(first TypeSymbol, second TypeSymbol) bool {
+            if first is PlatformTypeSymbol || second is PlatformTypeSymbol {
+                return true
+            }
+            let firstNullable = IsExplicitlyNullableConstraintBound(first)
+            let secondNullable = IsExplicitlyNullableConstraintBound(second)
+            if firstNullable != secondNullable &&
+                (IsExplicitlyNonNullConstraintBound(first) || IsExplicitlyNonNullConstraintBound(second)) {
+                return false
+            }
+            return true
+        }
+
+        private func ConstraintTypesEquivalent(
+            first TypeSymbol,
+            second TypeSymbol,
+            ignoreTopLevelNullability bool = false
+        ) bool {
+            if !ignoreTopLevelNullability && !ConstraintNullabilityEquivalent(first, second) {
+                return false
+            }
             let a = UnwrapNullableConstraintType(first)
             let b = UnwrapNullableConstraintType(second)
             if TryGetMethodGenericPosition(a, out var posA) && TryGetMethodGenericPosition(b, out var posB) {
@@ -3765,22 +3785,9 @@ internal partial class DeclarationBinder {
             if a is TupleTypeSymbol ta && b is TupleTypeSymbol tb {
                 return ConstraintTypeListsEquivalent(ta.ElementTypes, tb.ElementTypes)
             }
-            if a is ImportedTypeSymbol ia &&
-                b is ImportedTypeSymbol ib &&
-                ia.OpenDefinition != nil &&
-                ib.OpenDefinition != nil &&
-                !ia.TypeArguments.IsDefaultOrEmpty &&
-                !ib.TypeArguments.IsDefaultOrEmpty {
-                if !ClrTypeUtilities.AreSame(ia.OpenDefinition, ib.OpenDefinition) ||
-                    ia.TypeArguments.Length != ib.TypeArguments.Length {
-                    return false
-                }
-                for var i = 0; i < ia.TypeArguments.Length; i++ {
-                    if !ConstraintTypesEquivalent(ia.TypeArguments[i], ib.TypeArguments[i]) {
-                        return false
-                    }
-                }
-                return true
+            if TryGetClrGenericConstraintShape(a, out var openA, out var argsA) &&
+                TryGetClrGenericConstraintShape(b, out var openB, out var argsB) {
+                return ClrTypeUtilities.AreSame(openA, openB) && ConstraintTypeListsEquivalent(argsA, argsB)
             }
             if a.ClrType is {} clrA && b.ClrType is {} clrB && !MemberLookup.IsSymbolicTypeArgument(a) &&
                 !MemberLookup.IsSymbolicTypeArgument(b) {
@@ -3789,11 +3796,22 @@ internal partial class DeclarationBinder {
             return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a, b)
         }
 
-        private func TypeBoundImpliesNonUniversalReferenceType(
+        private func SubstituteConstraintBound(
             bound TypeSymbol,
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]?
+        ) TypeSymbol -> if ifaceTypeParamMap != nil {
+            StructSymbol.SubstituteTypeParameters(bound, ifaceTypeParamMap) ?? bound
+        } else {
+            bound
+        }
+
+        internal func TypeBoundImpliesNonUniversalReferenceType(
+            bound TypeSymbol,
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
             visited HashSet[TypeSymbol]? = nil
         ) bool {
-            let unwrapped = UnwrapNullableConstraintType(bound)
+            let projected = SubstituteConstraintBound(bound, ifaceTypeParamMap)
+            let unwrapped = UnwrapNullableConstraintType(projected)
             if unwrapped is StructSymbol s {
                 return s.IsClass
             }
@@ -3801,18 +3819,24 @@ internal partial class DeclarationBinder {
                 // Only concrete non-universal class bounds along a dependent chain prove
                 // reference-type identity; a dependent parameter's `class` flag does not
                 // because `object` admits value types.
-                if TypeParameterSymbol.IsNonUniversalReferenceClassConstraint(tp.ClassConstraint) {
+                let projectedClassConstraint = if tp.ClassConstraint is {} cc {
+                    SubstituteConstraintBound(cc, ifaceTypeParamMap)
+                } else {
+                    default(TypeSymbol?)
+                }
+                if TypeParameterSymbol.IsNonUniversalReferenceClassConstraint(projectedClassConstraint) {
                     return true
                 }
                 let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
                 if !seen.Add(tp) {
                     return false
                 }
-                if tp.TypeParameterBound is {} depTp && TypeBoundImpliesNonUniversalReferenceType(depTp, seen) {
+                if tp.TypeParameterBound is {} depTp &&
+                    TypeBoundImpliesNonUniversalReferenceType(depTp, ifaceTypeParamMap, seen) {
                     return true
                 }
-                if tp.ClassConstraint is TypeParameterSymbol classTp &&
-                    TypeBoundImpliesNonUniversalReferenceType(classTp, seen) {
+                if projectedClassConstraint is {} nextClass &&
+                    TypeBoundImpliesNonUniversalReferenceType(nextClass, ifaceTypeParamMap, seen) {
                     return true
                 }
                 return false
@@ -3830,6 +3854,7 @@ internal partial class DeclarationBinder {
                         if nested.IsGenericParameter &&
                             TypeBoundImpliesNonUniversalReferenceType(
                             TypeSymbol.FromClrTypeWithoutNullability(nested, NullabilityFreeReason.TypeStructure),
+                            ifaceTypeParamMap,
                             seen
                         ) {
                             return true
@@ -3842,41 +3867,68 @@ internal partial class DeclarationBinder {
             return false
         }
 
-        private func SlotBoundsImplyReferenceType(slotBounds ImmutableArray[TypeSymbol]) bool {
+        private func SlotBoundsImplyReferenceType(
+            slotBounds ImmutableArray[TypeSymbol],
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+        ) bool {
             for bound in slotBounds {
-                if TypeBoundImpliesNonUniversalReferenceType(bound) {
+                if TypeBoundImpliesNonUniversalReferenceType(bound, ifaceTypeParamMap) {
                     return true
                 }
             }
             return false
         }
 
-        private func IsExplicitlyNonNullConstraintBound(bound TypeSymbol) bool {
-            if bound is PlatformTypeSymbol {
+        private func IsExplicitlyNonNullConstraintBound(
+            bound TypeSymbol,
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
+            visited HashSet[TypeSymbol]? = nil
+        ) bool {
+            let projected = SubstituteConstraintBound(bound, ifaceTypeParamMap)
+            if projected is PlatformTypeSymbol {
                 return false
             }
-            if bound is NullableTypeSymbol nullableBound && !NullableLifting.IsAnyValueTypeNullable(nullableBound) {
+            if projected is NullableTypeSymbol nullableBound && !NullableLifting.IsAnyValueTypeNullable(nullableBound) {
                 return false
             }
-            if bound is TypeParameterSymbol tp {
-                return tp.ProvesNotNullConstraint
+            if projected is TypeParameterSymbol tp {
+                if tp.ProvesNotNullConstraint {
+                    return true
+                }
+                if ifaceTypeParamMap != nil && !tp.HasNullableClassBound && tp.ConstraintReferenceType is {} inner {
+                    let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                    if seen.Add(tp) {
+                        return IsExplicitlyNonNullConstraintBound(inner, ifaceTypeParamMap, seen)
+                    }
+                }
+                return false
             }
-            return bound.ReferenceNullability == ReferenceNullabilityKind.NotNull
+            return projected.ReferenceNullability == ReferenceNullabilityKind.NotNull
         }
 
-        private func IsExplicitlyNullableConstraintBound(bound TypeSymbol) bool {
-            if bound is NullableTypeSymbol nullableBound && !NullableLifting.IsAnyValueTypeNullable(nullableBound) {
+        private func IsExplicitlyNullableConstraintBound(
+            bound TypeSymbol,
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+        ) bool {
+            let projected = SubstituteConstraintBound(bound, ifaceTypeParamMap)
+            if projected is NullableTypeSymbol nullableBound && !NullableLifting.IsAnyValueTypeNullable(nullableBound) {
                 return true
             }
-            if bound is TypeParameterSymbol tp {
+            if projected is TypeParameterSymbol tp {
+                if IsExplicitlyNonNullConstraintBound(tp, ifaceTypeParamMap) {
+                    return false
+                }
                 return tp.HasNullableConstraintWithoutNotNull
             }
-            return bound.ReferenceNullability == ReferenceNullabilityKind.Nullable
+            return projected.ReferenceNullability == ReferenceNullabilityKind.Nullable
         }
 
-        private func SlotBoundsProveNotNull(slotBounds ImmutableArray[TypeSymbol]) bool {
+        private func SlotBoundsProveNotNull(
+            slotBounds ImmutableArray[TypeSymbol],
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+        ) bool {
             for bound in slotBounds {
-                if IsExplicitlyNonNullConstraintBound(bound) {
+                if IsExplicitlyNonNullConstraintBound(bound, ifaceTypeParamMap) {
                     return true
                 }
             }
@@ -3919,8 +3971,12 @@ internal partial class DeclarationBinder {
             return false
         }
 
-        private func IsReferenceTypeForConstraintVariance(type TypeSymbol) bool {
-            let unwrapped = UnwrapNullableConstraintType(type)
+        private func IsReferenceTypeForConstraintVariance(
+            type TypeSymbol,
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+        ) bool {
+            let projected = SubstituteConstraintBound(type, ifaceTypeParamMap)
+            let unwrapped = UnwrapNullableConstraintType(projected)
             if unwrapped is StructSymbol s {
                 return s.IsClass
             }
@@ -3941,12 +3997,13 @@ internal partial class DeclarationBinder {
                 return false
             }
             if unwrapped is TypeParameterSymbol tp {
-                return tp.ProvesNonUniversalReferenceConstraint
+                return tp.ProvesNonUniversalReferenceConstraint ||
+                    TypeBoundImpliesNonUniversalReferenceType(tp, ifaceTypeParamMap)
             }
             if unwrapped.ClrType is {} clr {
                 if clr.IsGenericParameter {
                     return (clr.GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0 ||
-                        TypeBoundImpliesNonUniversalReferenceType(unwrapped)
+                        TypeBoundImpliesNonUniversalReferenceType(unwrapped, ifaceTypeParamMap)
                 }
                 return !clr.IsValueType && !clr.IsByRef && !clr.IsPointer
             }
@@ -3958,6 +4015,14 @@ internal partial class DeclarationBinder {
             @NotNullWhen(true) out openDefinition Type?,
             out typeArguments ImmutableArray[TypeSymbol]
         ) bool {
+            if type is NullabilityAnnotatedTypeSymbol && type.ClrType is {IsConstructedGenericType: true} annotatedClr {
+                let positions = type.GetElementPositions()
+                if !positions.IsDefaultOrEmpty {
+                    openDefinition = annotatedClr.GetGenericTypeDefinition()
+                    typeArguments = positions
+                    return true
+                }
+            }
             if type is ImportedTypeSymbol imported &&
                 imported.OpenDefinition != nil &&
                 !imported.TypeArguments.IsDefaultOrEmpty {
@@ -3980,24 +4045,34 @@ internal partial class DeclarationBinder {
             return false
         }
 
-        private func ConstraintTypeArgCovariantSatisfies(sourceArg TypeSymbol, targetArg TypeSymbol) bool {
-            if ConstraintTypesEquivalent(sourceArg, targetArg) {
+        private func ConstraintTypeArgCovariantSatisfies(
+            sourceArg TypeSymbol,
+            targetArg TypeSymbol,
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+        ) bool {
+            if IsExplicitlyNonNullConstraintBound(targetArg) &&
+                IsExplicitlyNullableConstraintBound(sourceArg, ifaceTypeParamMap) {
+                return false
+            }
+            if ConstraintTypesEquivalent(sourceArg, targetArg, ignoreTopLevelNullability: true) {
                 return true
             }
-            if !IsReferenceTypeForConstraintVariance(sourceArg) || !IsReferenceTypeForConstraintVariance(targetArg) {
+            if !IsReferenceTypeForConstraintVariance(sourceArg, ifaceTypeParamMap) ||
+                !IsReferenceTypeForConstraintVariance(targetArg, ifaceTypeParamMap) {
                 return false
             }
             let targetUnwrapped = UnwrapNullableConstraintType(targetArg)
             if targetUnwrapped.ClrType?.FullName == "System.Object" {
                 return true
             }
-            return ConstraintBoundSatisfies(sourceArg, targetArg)
+            return ConstraintBoundSatisfies(sourceArg, targetArg, ifaceTypeParamMap)
         }
 
         private func ClrVariantGenericConstraintSatisfies(
             sourceArgs ImmutableArray[TypeSymbol],
             targetArgs ImmutableArray[TypeSymbol],
-            openDefinition Type
+            openDefinition Type,
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
         ) bool {
             let defParams = openDefinition.GetGenericArguments()
             if sourceArgs.Length != targetArgs.Length || sourceArgs.Length != defParams.Length {
@@ -4006,11 +4081,11 @@ internal partial class DeclarationBinder {
             for var i = 0; i < defParams.Length; i++ {
                 let variance = defParams[i].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
                 if variance == GenericParameterAttributes.Covariant {
-                    if !ConstraintTypeArgCovariantSatisfies(sourceArgs[i], targetArgs[i]) {
+                    if !ConstraintTypeArgCovariantSatisfies(sourceArgs[i], targetArgs[i], ifaceTypeParamMap) {
                         return false
                     }
                 } else if variance == GenericParameterAttributes.Contravariant {
-                    if !ConstraintTypeArgCovariantSatisfies(targetArgs[i], sourceArgs[i]) {
+                    if !ConstraintTypeArgCovariantSatisfies(targetArgs[i], sourceArgs[i], ifaceTypeParamMap) {
                         return false
                     }
                 } else if !ConstraintTypesEquivalent(sourceArgs[i], targetArgs[i]) {
@@ -4023,7 +4098,8 @@ internal partial class DeclarationBinder {
         private func UserVariantGenericConstraintSatisfies(
             sourceArgs ImmutableArray[TypeSymbol],
             targetArgs ImmutableArray[TypeSymbol],
-            typeParameters ImmutableArray[TypeParameterSymbol]
+            typeParameters ImmutableArray[TypeParameterSymbol],
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
         ) bool {
             let count = if typeParameters.IsDefault {
                 0
@@ -4046,11 +4122,11 @@ internal partial class DeclarationBinder {
             for var i = 0; i < count; i++ {
                 let variance = typeParameters[i].Variance
                 if variance == TypeParameterVariance.Out {
-                    if !ConstraintTypeArgCovariantSatisfies(sourceArgs[i], targetArgs[i]) {
+                    if !ConstraintTypeArgCovariantSatisfies(sourceArgs[i], targetArgs[i], ifaceTypeParamMap) {
                         return false
                     }
                 } else if variance == TypeParameterVariance.In {
-                    if !ConstraintTypeArgCovariantSatisfies(targetArgs[i], sourceArgs[i]) {
+                    if !ConstraintTypeArgCovariantSatisfies(targetArgs[i], sourceArgs[i], ifaceTypeParamMap) {
                         return false
                     }
                 } else if !ConstraintTypesEquivalent(sourceArgs[i], targetArgs[i]) {
@@ -4060,16 +4136,28 @@ internal partial class DeclarationBinder {
             return true
         }
 
-        private func ConstraintBoundSatisfies(candidateRaw TypeSymbol, requiredRaw TypeSymbol) bool {
-            let candidate = UnwrapNullableConstraintType(candidateRaw)
+        private func ConstraintBoundSatisfies(
+            candidateRaw TypeSymbol,
+            requiredRaw TypeSymbol,
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
+        ) bool {
+            let projectedCandidate = SubstituteConstraintBound(candidateRaw, ifaceTypeParamMap)
+            let candidate = UnwrapNullableConstraintType(projectedCandidate)
             let required = UnwrapNullableConstraintType(requiredRaw)
-            if ConstraintTypesEquivalent(candidate, required) {
+            if ConstraintTypesEquivalent(candidate, required, ignoreTopLevelNullability: true) {
                 return true
             }
             if candidate is TypeParameterSymbol candTp &&
                 candTp.ConstraintReferenceType is {} innerBound &&
-                !object.ReferenceEquals(innerBound, candidate) && ConstraintBoundSatisfies(innerBound, required) {
-                return true
+                !object.ReferenceEquals(innerBound, candidate) {
+                let projectedInner = SubstituteConstraintBound(innerBound, ifaceTypeParamMap)
+                if !(
+                    IsExplicitlyNonNullConstraintBound(requiredRaw) &&
+                        IsExplicitlyNullableConstraintBound(projectedInner, ifaceTypeParamMap)
+                ) &&
+                    ConstraintBoundSatisfies(projectedInner, requiredRaw, ifaceTypeParamMap) {
+                    return true
+                }
             }
             if candidate is DelegateTypeSymbol candDel &&
                 required is DelegateTypeSymbol reqDel &&
@@ -4077,19 +4165,20 @@ internal partial class DeclarationBinder {
                 UserVariantGenericConstraintSatisfies(
                 candDel.TypeArguments,
                 reqDel.TypeArguments,
-                (reqDel.Definition ?? reqDel).TypeParameters
+                (reqDel.Definition ?? reqDel).TypeParameters,
+                ifaceTypeParamMap
             ) {
                 return true
             }
             if candidate is StructSymbol candStruct {
                 for ancestor in candStruct.GetHierarchy() {
-                    if ConstraintTypesEquivalent(ancestor, required) {
+                    if ConstraintTypesEquivalent(ancestor, required, ignoreTopLevelNullability: true) {
                         return true
                     }
                     if required is InterfaceSymbol reqIface {
                         for implIface in ancestor.Interfaces {
                             for baseIface in implIface.SelfAndAllBaseInterfaces() {
-                                if ConstraintBoundSatisfies(baseIface, reqIface) {
+                                if ConstraintBoundSatisfies(baseIface, reqIface, ifaceTypeParamMap) {
                                     return true
                                 }
                             }
@@ -4107,16 +4196,19 @@ internal partial class DeclarationBinder {
                                     )
                                 }
                             )
-                            if implSym != nil && ConstraintBoundSatisfies(implSym, required) {
+                            if implSym != nil && ConstraintBoundSatisfies(implSym, required, ifaceTypeParamMap) {
                                 return true
                             }
                         }
                     }
                 }
                 if TypeMemberModel.GetNearestImportedBase(candStruct) is {} importedBase {
-                    if ConstraintBoundSatisfies(importedBase, required) {
+                    if ConstraintBoundSatisfies(importedBase, required, ifaceTypeParamMap) {
                         return true
                     }
+                }
+                if candStruct.IsClass && required.ClrType?.FullName == "System.Object" {
+                    return true
                 }
                 return false
             }
@@ -4132,7 +4224,8 @@ internal partial class DeclarationBinder {
                             UserVariantGenericConstraintSatisfies(
                             baseIface.TypeArguments,
                             reqIface.TypeArguments,
-                            reqDef.TypeParameters
+                            reqDef.TypeParameters,
+                            ifaceTypeParamMap
                         ) {
                             return true
                         }
@@ -4140,7 +4233,7 @@ internal partial class DeclarationBinder {
                 } else if required.ClrType is {IsInterface: true} {
                     for baseIface in candIface.SelfAndAllBaseInterfaces() {
                         for clrBase in baseIface.BaseClrInterfaces {
-                            if ConstraintBoundSatisfies(clrBase, required) {
+                            if ConstraintBoundSatisfies(clrBase, required, ifaceTypeParamMap) {
                                 return true
                             }
                         }
@@ -4156,7 +4249,7 @@ internal partial class DeclarationBinder {
             ) {
                 if TryGetClrGenericConstraintShape(candidate, out var candOpenDef, out var candArgs) &&
                     ClrTypeUtilities.AreSame(candOpenDef, reqOpenDef) &&
-                    ClrVariantGenericConstraintSatisfies(candArgs, reqArgs, reqOpenDef) {
+                    ClrVariantGenericConstraintSatisfies(candArgs, reqArgs, reqOpenDef, ifaceTypeParamMap) {
                     return true
                 }
                 if reqOpenDef.IsInterface && candidate.ClrType is {} candClrForVariance {
@@ -4164,19 +4257,25 @@ internal partial class DeclarationBinder {
                         let projectedRel = MemberLookup.GetClrAncestorTypeSymbol(candidate, rel)
                         if TryGetClrGenericConstraintShape(projectedRel, out var relOpenDef, out var relArgs) &&
                             ClrTypeUtilities.AreSame(relOpenDef, reqOpenDef) &&
-                            ClrVariantGenericConstraintSatisfies(relArgs, reqArgs, reqOpenDef) {
+                            ClrVariantGenericConstraintSatisfies(relArgs, reqArgs, reqOpenDef, ifaceTypeParamMap) {
                             return true
                         }
                     }
                 }
             }
-            if required.ClrType is {IsInterface: true} && ClrTypeImplementsInterface(candidate, required) {
+            if required.ClrType is {IsInterface: true} &&
+                !TryGetClrGenericConstraintShape(required, out _, out _) &&
+                ClrTypeImplementsInterface(candidate, required) {
                 return true
             }
             if candidate.ClrType is {} candClr && required.ClrType is {IsClass: true} {
                 var walk = candClr.BaseType
                 while walk != nil {
-                    if ConstraintTypesEquivalent(MemberLookup.GetClrAncestorTypeSymbol(candidate, walk), required) {
+                    if ConstraintTypesEquivalent(
+                        MemberLookup.GetClrAncestorTypeSymbol(candidate, walk),
+                        required,
+                        ignoreTopLevelNullability: true
+                    ) {
                         return true
                     }
                     walk = walk.BaseType
@@ -4188,14 +4287,17 @@ internal partial class DeclarationBinder {
         private func SlotBoundsSatisfyBound(
             slotBounds ImmutableArray[TypeSymbol],
             requiredBound TypeSymbol,
-            slotProvesNotNull bool = false
+            slotProvesNotNull bool = false,
+            ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
         ) bool {
             let requiresNonNull = IsExplicitlyNonNullConstraintBound(requiredBound)
             for slotBound in slotBounds {
-                if requiresNonNull && IsExplicitlyNullableConstraintBound(slotBound) && !slotProvesNotNull {
+                if requiresNonNull &&
+                    IsExplicitlyNullableConstraintBound(slotBound, ifaceTypeParamMap) &&
+                    !slotProvesNotNull {
                     continue
                 }
-                if ConstraintBoundSatisfies(slotBound, requiredBound) {
+                if ConstraintBoundSatisfies(slotBound, requiredBound, ifaceTypeParamMap) {
                     return true
                 }
             }
@@ -4426,7 +4528,7 @@ internal partial class DeclarationBinder {
                     (slotTp.HasReferenceTypeConstraint && !slotTp.HasNullableReferenceTypeConstraint) ||
                     slotTp.HasValueTypeConstraint ||
                     slotTp.HasUnmanagedConstraint ||
-                    SlotBoundsProveNotNull(slotBounds)
+                    SlotBoundsProveNotNull(slotBounds, ifaceTypeParamMap)
                 if candTp.HasUnmanagedConstraint && !slotTp.HasUnmanagedConstraint {
                     slotParamName = slotTp.Name
                     candidateParamName = candTp.Name
@@ -4440,7 +4542,8 @@ internal partial class DeclarationBinder {
                     return true
                 }
                 if candTp.HasReferenceTypeConstraint {
-                    let slotHasRef = slotTp.HasReferenceTypeConstraint || SlotBoundsImplyReferenceType(slotBounds)
+                    let slotHasRef = slotTp.HasReferenceTypeConstraint ||
+                        SlotBoundsImplyReferenceType(slotBounds, ifaceTypeParamMap)
                     let candRequiresNonNullClass = !candTp.HasNullableReferenceTypeConstraint
                     if !slotHasRef || (candRequiresNonNullClass && !slotProvesNotNull) {
                         slotParamName = slotTp.Name
@@ -4465,7 +4568,7 @@ internal partial class DeclarationBinder {
                 }
                 if candTp.ConstraintReferenceType is {} rawBound {
                     let projectedBound = declaringType.SubstituteMemberType(rawBound) ?? rawBound
-                    if !SlotBoundsSatisfyBound(slotBounds, projectedBound, slotProvesNotNull) {
+                    if !SlotBoundsSatisfyBound(slotBounds, projectedBound, slotProvesNotNull, ifaceTypeParamMap) {
                         slotParamName = slotTp.Name
                         candidateParamName = candTp.Name
                         missingConstraint = SymbolDisplay.ToTypeDisplayString(projectedBound)
