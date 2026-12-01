@@ -8198,6 +8198,95 @@ public sealed class UsingDisposeNoOpClean : ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_ChecksNestedIndexersIncrementsAndMetadataAccessors() {
+        AssertEnvelopeRejected("NestedIndexerFormalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NestedIndexerFormalImpl : ITaskInt
+{
+    Task<int> this[Task<int> t] => t;
+    public Task<int> Read() => this[this[(new Task<int>[1])[0]]];
+}
+`)
+        AssertEnvelopeRejected("IncrementOperatorNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StepTask : Task<int>
+{
+    public StepTask() : base(() => 1) { }
+    public static StepTask operator ++(StepTask t) => null;
+}
+public sealed class IncrementOperatorNullImpl : ITaskInt
+{
+    StepTask _current = new StepTask();
+    public void Bump() { _current++; }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StepTask : Task<int>
+{
+    public StepTask() : base(() => 1) { }
+    public static StepTask operator ++(StepTask t) => new StepTask();
+}
+public sealed class IncrementOperatorPresentClean : ITaskInt
+{
+    StepTask _current = new StepTask();
+    public void Bump() { _current++; }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("MetadataAccessorCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class EncodingProbe : System.IO.StringWriter
+{
+    public override System.Text.Encoding Encoding
+    {
+        get { System.Console.WriteLine(new MetadataAccessorCallbackImpl().Read() == null); return base.Encoding; }
+    }
+}
+public static class EncodingHooks
+{
+    public static System.IO.TextWriter Writer = System.IO.TextWriter.Null;
+    public static void Install() { Writer = new EncodingProbe(); }
+}
+public sealed class MetadataAccessorCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static MetadataAccessorCallbackImpl() { System.Console.WriteLine(EncodingHooks.Writer.Encoding); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class QuietEncodingProbe : System.IO.StringWriter
+{
+    public override System.Text.Encoding Encoding => base.Encoding;
+}
+public static class QuietEncodingHooks
+{
+    public static System.IO.TextWriter Writer = System.IO.TextWriter.Null;
+    public static void Install() { Writer = new QuietEncodingProbe(); }
+}
+public sealed class MetadataAccessorNoOpClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static MetadataAccessorNoOpClean() { System.Console.WriteLine(QuietEncodingHooks.Writer.Encoding); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+    }
+
+    @Fact
     async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
         let compiler = LiteralConstructionRuntimeParity.FindCompiler()
         let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))

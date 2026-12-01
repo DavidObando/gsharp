@@ -4983,14 +4983,12 @@ partial class CSharpToGSharpTranslator {
                 ISymbol,
                 List[VariableDeclaratorSyntax]
             ](SymbolEqualityComparer.Default)
-            let Assignments Dictionary[ISymbol, List[AssignmentExpressionSyntax]] = Dictionary[
-                ISymbol,
-                List[AssignmentExpressionSyntax]
-            ](SymbolEqualityComparer.Default)
-            let ElementWrites Dictionary[ISymbol, List[AssignmentExpressionSyntax]] = Dictionary[
-                ISymbol,
-                List[AssignmentExpressionSyntax]
-            ](SymbolEqualityComparer.Default)
+            let Assignments Dictionary[ISymbol, List[ExpressionSyntax]] = Dictionary[ISymbol, List[ExpressionSyntax]](
+                SymbolEqualityComparer.Default
+            )
+            let ElementWrites Dictionary[ISymbol, List[ExpressionSyntax]] = Dictionary[ISymbol, List[ExpressionSyntax]](
+                SymbolEqualityComparer.Default
+            )
             let ByRefWrites HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let ByRefArrayElementWrites HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let RefAliases Dictionary[ISymbol, List[ISymbol]] = Dictionary[ISymbol, List[ISymbol]](
@@ -5004,15 +5002,12 @@ partial class CSharpToGSharpTranslator {
         private class EnvelopeCompilationWriteIndex {
             let Writes Dictionary[
                 ISymbol,
-                List[(Assignment AssignmentExpressionSyntax, TargetSymbol ISymbol, Tree SyntaxTree)]
-            ] = Dictionary[
-                ISymbol,
-                List[(Assignment AssignmentExpressionSyntax, TargetSymbol ISymbol, Tree SyntaxTree)]
-            ](SymbolEqualityComparer.Default)
-            let ElementWrites Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]] =
-            Dictionary[ISymbol, List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]](
+                List[(Assignment ExpressionSyntax, TargetSymbol ISymbol, Tree SyntaxTree)]
+            ] = Dictionary[ISymbol, List[(Assignment ExpressionSyntax, TargetSymbol ISymbol, Tree SyntaxTree)]](
                 SymbolEqualityComparer.Default
             )
+            let ElementWrites Dictionary[ISymbol, List[(Assignment ExpressionSyntax, Tree SyntaxTree)]] =
+            Dictionary[ISymbol, List[(Assignment ExpressionSyntax, Tree SyntaxTree)]](SymbolEqualityComparer.Default)
             let ArrayContentEscapes HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let CapturedOrByRefArrayVariables HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let ByRefFieldWrites HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
@@ -5541,6 +5536,14 @@ partial class CSharpToGSharpTranslator {
                         )
                     }
                     return ObliviousNullabilityAnalyzer.IsDirectlyNullable(compound, model, respectNullGuards: true)
+                }
+                // A prefix form yields the stored operator result; a postfix form yields the old value.
+                case increment is IIncrementOrDecrementOperation {
+                    return if increment.IsPostfix {
+                        this.OperationEnvelopeMayBeNull(increment.Target, model, state)
+                    } else {
+                        this.IncrementResultMayBeNull(increment, model, state)
+                    }
                 }
                 case binary is IBinaryOperation{OperatorMethod: {} binaryOperator} {
                     return this.CallResultMayBeNull(
@@ -7490,12 +7493,15 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func ArrayElementWriteToSymbolMayBeNull(
-            assignment AssignmentExpressionSyntax,
+            assignment ExpressionSyntax,
             arraySymbol ISymbol,
             model SemanticModel,
             state EnvelopeQueryState
         ) bool {
             let op = model.GetOperation(assignment)
+            if op is IIncrementOrDecrementOperation increment {
+                return this.IncrementResultMayBeNull(increment, model, state)
+            }
             if op is not IDeconstructionAssignmentOperation deconstruct {
                 return this.OperationEnvelopeMayBeNull(op, model, state)
             }
@@ -7561,13 +7567,43 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
+        // Issue #5964: the operand of an increment or decrement, which writes its operator result.
+        private func IncrementOperand(node SyntaxNode) ExpressionSyntax? -> switch node {
+            case prefix is PrefixUnaryExpressionSyntax when
+            prefix.IsKind(SyntaxKind.PreIncrementExpression) || prefix.IsKind(SyntaxKind.PreDecrementExpression):
+            prefix.Operand
+            case postfix is PostfixUnaryExpressionSyntax when
+            postfix.IsKind(SyntaxKind.PostIncrementExpression) || postfix.IsKind(SyntaxKind.PostDecrementExpression):
+            postfix.Operand
+            default: default(ExpressionSyntax?)
+        }
+
+        // The value that an increment or decrement stores is the result of its operator.
+        private func IncrementResultMayBeNull(
+            increment IIncrementOrDecrementOperation,
+            model SemanticModel,
+            state EnvelopeQueryState?
+        ) bool {
+            if increment.OperatorMethod is {} incrementOperator {
+                return this.CallResultMayBeNull(incrementOperator, []IOperation? {increment.Target}, model, state)
+            }
+            return IsNullableValueType(increment.Type) && this.OperationEnvelopeMayBeNull(
+                increment.Target,
+                model,
+                state
+            )
+        }
+
         private func AssignmentWriteToSymbolMayBeNull(
-            assignment AssignmentExpressionSyntax,
+            assignment ExpressionSyntax,
             symbol ISymbol,
             model SemanticModel,
             state EnvelopeQueryState
         ) bool {
             let op = model.GetOperation(assignment)
+            if op is IIncrementOrDecrementOperation increment {
+                return this.IncrementResultMayBeNull(increment, model, state)
+            }
             if op is IDeconstructionAssignmentOperation deconstruct {
                 return this.DeconstructionWriteToSymbolMayBeNull(
                     deconstruct.Target,
@@ -7919,13 +7955,13 @@ partial class CSharpToGSharpTranslator {
                             for entry in this.EnumerateDeconstructionTargetSymbols(deconstruct.Target) {
                                 if entry.IsArrayElement {
                                     if !index.ElementWrites.TryGetValue(entry.Symbol, out var elemList) {
-                                        elemList = List[AssignmentExpressionSyntax]()
+                                        elemList = List[ExpressionSyntax]()
                                         index.ElementWrites.Add(entry.Symbol, elemList)
                                     }
                                     elemList.Add(assignment)
                                 } else {
                                     if !index.Assignments.TryGetValue(entry.Symbol, out var list) {
-                                        list = List[AssignmentExpressionSyntax]()
+                                        list = List[ExpressionSyntax]()
                                         index.Assignments.Add(entry.Symbol, list)
                                     }
                                     list.Add(assignment)
@@ -7936,17 +7972,40 @@ partial class CSharpToGSharpTranslator {
                                 GetEnvelopeExpressionOperation(elemAccess.Expression, owningModel)
                             ) {
                                 if !index.ElementWrites.TryGetValue(arrTarget, out var elemList) {
-                                    elemList = List[AssignmentExpressionSyntax]()
+                                    elemList = List[ExpressionSyntax]()
                                     index.ElementWrites.Add(arrTarget, elemList)
                                 }
                                 elemList.Add(assignment)
                             }
                         } else if owningModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition is {} target {
                             if !index.Assignments.TryGetValue(target, out var list) {
-                                list = List[AssignmentExpressionSyntax]()
+                                list = List[ExpressionSyntax]()
                                 index.Assignments.Add(target, list)
                             }
                             list.Add(assignment)
+                        }
+                    }
+                    case increment is ExpressionSyntax when IncrementOperand(increment) is {} incremented {
+                        CompilationMeasurements.Count("translation.cross_project_envelope_scope_node_visits")
+                        if Unparenthesize(incremented) is ElementAccessExpressionSyntax incrementedElement {
+                            for arrTarget in EnumerateEnvelopeOperandSymbols(
+                                GetEnvelopeExpressionOperation(incrementedElement.Expression, owningModel)
+                            ) {
+                                if !index.ElementWrites.TryGetValue(arrTarget, out var elemList) {
+                                    elemList = List[ExpressionSyntax]()
+                                    index.ElementWrites.Add(arrTarget, elemList)
+                                }
+                                elemList.Add(increment)
+                            }
+                        } else if owningModel
+                            .GetSymbolInfo(incremented)
+                            .Symbol
+                            ?.OriginalDefinition is {} incrementedTarget {
+                            if !index.Assignments.TryGetValue(incrementedTarget, out var list) {
+                                list = List[ExpressionSyntax]()
+                                index.Assignments.Add(incrementedTarget, list)
+                            }
+                            list.Add(increment)
                         }
                     }
                     case argument is ArgumentSyntax when !argument.RefKindKeyword.IsKind(SyntaxKind.None) &&
@@ -8538,21 +8597,16 @@ partial class CSharpToGSharpTranslator {
                 (Call IInvocationOperation, Assignment AssignmentExpressionSyntax, Tree SyntaxTree)
             ]()
             CompilationMeasurements.Count("translation.cross_project_envelope_compilation_index_builds")
-            let AddWriteEntry = (
-                key ISymbol,
-                assignment AssignmentExpressionSyntax,
-                targetSymbol ISymbol,
-                tree SyntaxTree
-            ) -> {
+            let AddWriteEntry = (key ISymbol, assignment ExpressionSyntax, targetSymbol ISymbol, tree SyntaxTree) -> {
                 if !writes.TryGetValue(key, out var list) {
-                    list = List[(Assignment AssignmentExpressionSyntax, TargetSymbol ISymbol, Tree SyntaxTree)]()
+                    list = List[(Assignment ExpressionSyntax, TargetSymbol ISymbol, Tree SyntaxTree)]()
                     writes.Add(key, list)
                 }
                 list.Add((assignment, targetSymbol, tree))
             }
-            let AddElemEntry = (key ISymbol, assignment AssignmentExpressionSyntax, tree SyntaxTree) -> {
+            let AddElemEntry = (key ISymbol, assignment ExpressionSyntax, tree SyntaxTree) -> {
                 if !elementWrites.TryGetValue(key, out var list) {
-                    list = List[(Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]()
+                    list = List[(Assignment ExpressionSyntax, Tree SyntaxTree)]()
                     elementWrites.Add(key, list)
                 }
                 list.Add((assignment, tree))
@@ -8772,6 +8826,31 @@ partial class CSharpToGSharpTranslator {
                         EnqueueEscape(receiverCall.Expression, owningModel, tree)
                         if this.ByRefExtensionReceiverMayWrite(invocation, owningModel) {
                             RecordCompilationByRef(receiverCall.Expression)
+                        }
+                    }
+                    // An increment or decrement writes its operator result into its operand.
+                    if IncrementOperand(candidate) is {} incremented && candidate is ExpressionSyntax increment {
+                        if Unparenthesize(incremented) is ElementAccessExpressionSyntax incrementedElement {
+                            for arrRoot in EnumerateEnvelopeOperandSymbols(
+                                GetEnvelopeExpressionOperation(incrementedElement.Expression, owningModel)
+                            ) {
+                                if arrRoot is IPropertySymbol ||
+                                    (arrRoot is IFieldSymbol arrField && !arrField.ContainingType.IsTupleType) {
+                                    AddElemEntry(arrRoot, increment, tree)
+                                }
+                            }
+                        } else if owningModel
+                            .GetSymbolInfo(incremented)
+                            .Symbol
+                            ?.OriginalDefinition is {} incrementedTarget &&
+                            (
+                            incrementedTarget is IPropertySymbol ||
+                                (
+                                incrementedTarget is IFieldSymbol incrementedField &&
+                                    !incrementedField.ContainingType.IsTupleType
+                            )
+                        ) {
+                            AddWriteEntry(incrementedTarget, increment, incrementedTarget, tree)
                         }
                     }
                     // Every assignment form writes its target; a compound write stores its operator result.
@@ -10310,7 +10389,12 @@ partial class CSharpToGSharpTranslator {
                     writtenProp.Property.SetMethod is {} ownSetter {
                     callSummary(ownSetter) < 0
                 } else {
-                    UseMayExpose(writtenProp.Property.SetMethod, writtenProp.Instance)
+                    UseMayExpose(writtenProp.Property.SetMethod, writtenProp.Instance) ||
+                        MetadataCallbacksMayExpose(
+                        writtenProp.Property.SetMethod,
+                        writtenProp.Instance,
+                        writtenProp.Arguments
+                    )
                 }
             )
             // Phase 0 visits an operation, phase 1 completes it after its operands, and
@@ -10418,7 +10502,16 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                         case propRef is IPropertyReferenceOperation {
-                            exposes = Weak() && UseMayExpose(propRef.Property.GetMethod, propRef.Instance)
+                            // A metadata accessor can call back into its receiver or index arguments.
+                            exposes = Weak() &&
+                                (
+                                UseMayExpose(propRef.Property.GetMethod, propRef.Instance) ||
+                                    MetadataCallbacksMayExpose(
+                                    propRef.Property.GetMethod,
+                                    propRef.Instance,
+                                    propRef.Arguments
+                                )
+                            )
                         }
                         // A compound or increment write reads its target, runs its operator, and then writes.
                         case compound is ICompoundAssignmentOperation {
