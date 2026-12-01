@@ -400,6 +400,146 @@ interface IB[T] {
     }
 
     @Fact
+    func Issue6275_ClosedSourceGenericsWithDistinctNestedNullabilityFlags_NeverAliasAndCollect() {
+        using let resolver = ReferenceResolver.Default()
+        let refs = VerifyClosedSourceGenericAnnotationKeyingAndDrop(resolver)
+        ForceFullGc()
+        Assert.False(refs.Tuple.IsAlive, "TupleTypeSymbol over closed source generic was retained after drop.")
+        Assert.False(refs.Function.IsAlive, "FunctionTypeSymbol over closed source generic was retained after drop.")
+        Assert.False(refs.FunctionPointer.IsAlive, "FunctionPointerTypeSymbol over closed source generic was retained.")
+        Assert.False(refs.Map.IsAlive, "MapTypeSymbol over closed source generic was retained after drop.")
+        Assert.False(refs.Slice.IsAlive, "SliceTypeSymbol over closed source generic was retained after drop.")
+        Assert.False(refs.BoxDef.IsAlive, "Source generic StructSymbol definition was retained after drop.")
+        GC.KeepAlive(resolver)
+    }
+
+    @MethodImpl(MethodImplOptions.NoInlining)
+    private func VerifyClosedSourceGenericAnnotationKeyingAndDrop(resolver ReferenceResolver)(
+        Tuple WeakReference,
+        Function WeakReference,
+        FunctionPointer WeakReference,
+        Map WeakReference,
+        Slice WeakReference,
+        BoxDef WeakReference
+    ) {
+        let source = `package NominalAnn
+
+class Outer[T] {
+    enum Kind {
+        One,
+        Two
+    }
+}
+
+class Box[T] {
+    var Item T
+}
+
+interface IBox[T] {
+    func Get() T;
+}
+
+delegate Mapper[T](input T) T;
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "NominalAnn.gs"))
+        using let compilation = Compilation(resolver, tree)
+        Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        let globalScope = compilation.GlobalScope
+        let boxDef = globalScope.Structs.Single((s StructSymbol) -> s.Name == "Box")
+        let iBoxDef = globalScope.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IBox")
+        let mapperDef = globalScope.Delegates.Single((d DelegateTypeSymbol) -> d.Name == "Mapper")
+        let kindEnumDef = globalScope.Enums.Single((e EnumSymbol) -> e.Name == "Kind")
+
+        let clrList = ImportedTypeSymbol.GetWithoutNullability(
+            typeof(List[string]),
+            NullabilityFreeReason.TypeStructure
+        )
+        let flagsA = ImmutableArray.Create(uint8(1), uint8(1))
+        let flagsB = ImmutableArray.Create(uint8(1), uint8(2))
+        let annA1 = NullabilityAnnotatedTypeSymbol(clrList, flagsA)
+        let annA2 = NullabilityAnnotatedTypeSymbol(clrList, flagsA)
+        let annB = NullabilityAnnotatedTypeSymbol(clrList, flagsB)
+
+        // StructSymbol: Box[annA1] vs Box[annA2] (equal flags) vs Box[annB] (distinct flags)
+        let boxA1 = StructSymbol.Construct(boxDef, ImmutableArray.Create[TypeSymbol](annA1))
+        let boxA2 = StructSymbol.Construct(boxDef, ImmutableArray.Create[TypeSymbol](annA2))
+        let boxB = StructSymbol.Construct(boxDef, ImmutableArray.Create[TypeSymbol](annB))
+
+        let tupleBoxA1 = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](boxA1, TypeSymbol.Int32))
+        let tupleBoxA2 = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](boxA2, TypeSymbol.Int32))
+        let tupleBoxB = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](boxB, TypeSymbol.Int32))
+        Assert.Same(tupleBoxA1, tupleBoxA2)
+        Assert.NotSame(tupleBoxA1, tupleBoxB)
+
+        let fnBoxA1 = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](boxA1), TypeSymbol.Int32)
+        let fnBoxA2 = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](boxA2), TypeSymbol.Int32)
+        let fnBoxB = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](boxB), TypeSymbol.Int32)
+        Assert.Same(fnBoxA1, fnBoxA2)
+        Assert.NotSame(fnBoxA1, fnBoxB)
+
+        let fpBoxA1 = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](boxA1), TypeSymbol.Int32)
+        let fpBoxA2 = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](boxA2), TypeSymbol.Int32)
+        let fpBoxB = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](boxB), TypeSymbol.Int32)
+        Assert.Same(fpBoxA1, fpBoxA2)
+        Assert.NotSame(fpBoxA1, fpBoxB)
+
+        let sliceBoxA1 = SliceTypeSymbol.Get(boxA1)
+        let sliceBoxB = SliceTypeSymbol.Get(boxB)
+        Assert.NotSame(sliceBoxA1, sliceBoxB)
+        let mapBoxA1 = MapTypeSymbol.Get(boxA1, TypeSymbol.Int32)
+        let mapBoxB = MapTypeSymbol.Get(boxB, TypeSymbol.Int32)
+        Assert.NotSame(mapBoxA1, mapBoxB)
+
+        // InterfaceSymbol: IBox[annA1] vs IBox[annA2] vs IBox[annB]
+        let iBoxA1 = InterfaceSymbol.Construct(iBoxDef, ImmutableArray.Create[TypeSymbol](annA1))
+        let iBoxA2 = InterfaceSymbol.Construct(iBoxDef, ImmutableArray.Create[TypeSymbol](annA2))
+        let iBoxB = InterfaceSymbol.Construct(iBoxDef, ImmutableArray.Create[TypeSymbol](annB))
+        Assert.Same(
+            TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](iBoxA1, TypeSymbol.Int32)),
+            TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](iBoxA2, TypeSymbol.Int32))
+        )
+        Assert.NotSame(
+            TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](iBoxA1, TypeSymbol.Int32)),
+            TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](iBoxB, TypeSymbol.Int32))
+        )
+
+        // DelegateTypeSymbol: Mapper[annA1] vs Mapper[annA2] vs Mapper[annB]
+        let delA1 = DelegateTypeSymbol.Construct(mapperDef, ImmutableArray.Create[TypeSymbol](annA1))
+        let delA2 = DelegateTypeSymbol.Construct(mapperDef, ImmutableArray.Create[TypeSymbol](annA2))
+        let delB = DelegateTypeSymbol.Construct(mapperDef, ImmutableArray.Create[TypeSymbol](annB))
+        Assert.Same(
+            FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](delA1), TypeSymbol.Void),
+            FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](delA2), TypeSymbol.Void)
+        )
+        Assert.NotSame(
+            FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](delA1), TypeSymbol.Void),
+            FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](delB), TypeSymbol.Void)
+        )
+
+        // Nested EnumSymbol: Outer[annA1].Kind vs Outer[annA2].Kind vs Outer[annB].Kind
+        let enumA1 = EnumSymbol.ConstructNested(kindEnumDef, ImmutableArray.Create[TypeSymbol](annA1))
+        let enumA2 = EnumSymbol.ConstructNested(kindEnumDef, ImmutableArray.Create[TypeSymbol](annA2))
+        let enumB = EnumSymbol.ConstructNested(kindEnumDef, ImmutableArray.Create[TypeSymbol](annB))
+        Assert.Same(
+            FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](enumA1), TypeSymbol.Void),
+            FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](enumA2), TypeSymbol.Void)
+        )
+        Assert.NotSame(
+            FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](enumA1), TypeSymbol.Void),
+            FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](enumB), TypeSymbol.Void)
+        )
+
+        return (
+            WeakReference(tupleBoxA1),
+            WeakReference(fnBoxA1),
+            WeakReference(fpBoxA1),
+            WeakReference(mapBoxA1),
+            WeakReference(sliceBoxA1),
+            WeakReference(boxDef)
+        )
+    }
+
+    @Fact
     func Issue6273_ConcurrentLazyDataAndConstructedMemberReads_ReturnIdenticalSymbols() {
         let tree = SyntaxTree.Parse(SourceText.From(RichModelSource, "Demo.gs"))
         using let compilation = Compilation(tree)

@@ -293,8 +293,12 @@ class FunctionTypeSymbol : TypeSymbol {
             }
             let normalizedFlags = if hasAnyVariadic {
                 isVariadic
-            } else {
+            } else if parameterTypes.Length == 0 {
                 ImmutableArray[bool].Empty
+            } else if hasVariadicFlags {
+                isVariadic
+            } else {
+                ImmutableArray.CreateRange([parameterTypes.Length]bool)
             }
             return Cache.GetOrAddWithSuffix(
                 effectiveReturn,
@@ -405,7 +409,8 @@ class FunctionTypeSymbol : TypeSymbol {
                 case imported is ImportedTypeSymbol when !imported.TypeArguments.IsDefaultOrEmpty {
                     AppendStructuralKey(builder, imported)
                 }
-                case not nil when TypeSymbol.ContainsTypeParameter(type!!) {
+                case not nil when TypeSymbol.ContainsTypeParameter(type!!) ||
+                    WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(type!!) {
                     AppendStructuralKey(builder, type!!)
                 }
                 default {
@@ -586,7 +591,13 @@ class FunctionTypeSymbol : TypeSymbol {
                 }
                 case st is StructSymbol when !st.EnclosingTypeArguments.IsDefaultOrEmpty ||
                     !st.TypeArguments.IsDefaultOrEmpty {
-                    builder.Append("!struct:").Append(st.Definition?.Name ?? st.Name).Append('(')
+                    builder.Append("!struct:")
+                    if st.Definition is {} def && !object.ReferenceEquals(def, st) {
+                        appendComponent(builder, def)
+                    } else {
+                        builder.Append(st.Name)
+                    }
+                    builder.Append('(')
                     let effectiveArgs = GSharp.Core.CodeAnalysis.Binding.Conversion.GetEffectiveStructTypeArguments(st)
                     for var i = 0; i < effectiveArgs.Length; i++ {
                         if i > 0 {
@@ -598,7 +609,13 @@ class FunctionTypeSymbol : TypeSymbol {
                 }
                 case iface is InterfaceSymbol when !iface.EnclosingTypeArguments.IsDefaultOrEmpty ||
                     !iface.TypeArguments.IsDefaultOrEmpty {
-                    builder.Append("!iface:").Append(iface.Definition?.Name ?? iface.Name).Append('(')
+                    builder.Append("!iface:")
+                    if iface.Definition is {} def && !object.ReferenceEquals(def, iface) {
+                        appendComponent(builder, def)
+                    } else {
+                        builder.Append(iface.Name)
+                    }
+                    builder.Append('(')
                     let effectiveArgs = GSharp
                         .Core
                         .CodeAnalysis
@@ -610,6 +627,38 @@ class FunctionTypeSymbol : TypeSymbol {
                             builder.Append(',')
                         }
                         appendComponent(builder, effectiveArgs[i])
+                    }
+                    builder.Append(')')
+                }
+                case en is EnumSymbol when !en.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    builder.Append("!enum:")
+                    if en.Definition is {} def && !object.ReferenceEquals(def, en) {
+                        appendComponent(builder, def)
+                    } else {
+                        builder.Append(en.Name)
+                    }
+                    builder.Append('(')
+                    for var i = 0; i < en.EnclosingTypeArguments.Length; i++ {
+                        if i > 0 {
+                            builder.Append(',')
+                        }
+                        appendComponent(builder, en.EnclosingTypeArguments[i])
+                    }
+                    builder.Append(')')
+                }
+                case del is DelegateTypeSymbol when !del.TypeArguments.IsDefaultOrEmpty {
+                    builder.Append("!delegate:")
+                    if del.Definition is {} def && !object.ReferenceEquals(def, del) {
+                        appendComponent(builder, def)
+                    } else {
+                        builder.Append(del.Name)
+                    }
+                    builder.Append('(')
+                    for var i = 0; i < del.TypeArguments.Length; i++ {
+                        if i > 0 {
+                            builder.Append(',')
+                        }
+                        appendComponent(builder, del.TypeArguments[i])
                     }
                     builder.Append(')')
                 }
