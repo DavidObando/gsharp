@@ -31,6 +31,191 @@ open class SdkCompileRunnerTests {
         Assert.Equal("/tmp/app", SdkCompileRunner.BuildWorkingDirectory(nil, "/tmp/app"))
     }
 
+    @Fact
+    func TryReadRuntimeConfigTargetFramework_ExtractsTfmAndHandlesMissingOrMalformedFiles() {
+        let root = Path.Combine(Path.GetTempPath(), "cs2gs-6299-tfm-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(root)
+        try {
+            let validDll = Path.Combine(root, "Valid.Tests.dll")
+            File.WriteAllText(validDll, string.Empty)
+            File.WriteAllText(
+                Path.Combine(root, "Valid.Tests.runtimeconfig.json"),
+                `{"runtimeOptions":{"tfm":"net10.0"}}`
+            )
+            Assert.Equal("net10.0", SdkCompileRunner.TryReadRuntimeConfigTargetFramework(validDll))
+
+            let missingDll = Path.Combine(root, "Missing.Tests.dll")
+            File.WriteAllText(missingDll, string.Empty)
+            Assert.Null(SdkCompileRunner.TryReadRuntimeConfigTargetFramework(missingDll))
+
+            let malformedDll = Path.Combine(root, "Malformed.Tests.dll")
+            File.WriteAllText(malformedDll, string.Empty)
+            File.WriteAllText(Path.Combine(root, "Malformed.Tests.runtimeconfig.json"), "{not-json")
+            Assert.Null(SdkCompileRunner.TryReadRuntimeConfigTargetFramework(malformedDll))
+        } finally {
+            if Directory.Exists(root) {
+                Directory.Delete(root, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func CanRunMirroredAssemblyDirectly_AcceptsSingleTargetAndRejectsMultiTargetOrCustomRunSettings() {
+        let root = Path.Combine(Path.GetTempPath(), "cs2gs-6299-direct-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(root)
+        try {
+            let dll = Path.Combine(root, "Demo.Tests.dll")
+            File.WriteAllText(dll, string.Empty)
+            File.WriteAllText(
+                Path.Combine(root, "Demo.Tests.runtimeconfig.json"),
+                `{"runtimeOptions":{"tfm":"net10.0"}}`
+            )
+
+            let singleProject = Path.Combine(root, "Single.gsproj")
+            File.WriteAllText(
+                singleProject,
+                "<Project Sdk=\"Gsharp.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>"
+            )
+            Assert.True(SdkCompileRunner.CanRunMirroredAssemblyDirectly(singleProject, dll, out var singleTfm))
+            Assert.Equal("net10.0", singleTfm)
+
+            let multiProject = Path.Combine(root, "Multi.gsproj")
+            File.WriteAllText(
+                multiProject,
+                "<Project Sdk=\"Gsharp.NET.Sdk\"><PropertyGroup><TargetFrameworks>net10.0;net11.0</TargetFrameworks></PropertyGroup></Project>"
+            )
+            Assert.False(SdkCompileRunner.CanRunMirroredAssemblyDirectly(multiProject, dll, out var multiTfm))
+            Assert.Null(multiTfm)
+
+            let customSettingsProject = Path.Combine(root, "CustomSettings.gsproj")
+            File.WriteAllText(
+                customSettingsProject,
+                "<Project Sdk=\"Gsharp.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><RunSettingsFilePath>custom.runsettings</RunSettingsFilePath></PropertyGroup></Project>"
+            )
+            Assert.False(SdkCompileRunner.CanRunMirroredAssemblyDirectly(customSettingsProject, dll, out var customTfm))
+            Assert.Null(customTfm)
+
+            Assert.False(SdkCompileRunner.CanRunMirroredAssemblyDirectly(singleProject, nil, out var nilTfm))
+            Assert.Null(nilTfm)
+        } finally {
+            if Directory.Exists(root) {
+                Directory.Delete(root, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func BuildMirroredAssemblyTestArguments_PassesAssemblyFrameworkTrxAndRunSettings() {
+        let args = SdkCompileRunner.BuildMirroredAssemblyTestArguments("/out/App.Tests.dll", "net10.0", "/out/trx")
+        Assert.Equal(
+            []string{
+                "test",
+                "/out/App.Tests.dll",
+                "--framework",
+                "net10.0",
+                "--logger",
+                "trx;LogFilePrefix=parity",
+                "--results-directory",
+                "/out/trx",
+                "--",
+                CSharpTestOracle.RunSettingsArgument
+            },
+            args
+        )
+    }
+
+    @Fact
+    func TestMirroredProject_DirectAssemblyRun_DoesNotLeakMsBuildSdkEnvironmentIntoTestHost() {
+        let root = Path.Combine(AppContext.BaseDirectory, "issue-6299-" + Guid.NewGuid().ToString("N"))
+        let projectDir = Path.Combine(root, "probe")
+        let sourceDir = Path.Combine(root, "source")
+        let artifactDir = Path.Combine(root, "artifacts")
+        Directory.CreateDirectory(projectDir)
+        Directory.CreateDirectory(sourceDir)
+        Directory.CreateDirectory(artifactDir)
+        try {
+            File.WriteAllText(Path.Combine(root, "Directory.Build.props"), "<Project />\n")
+            File.WriteAllText(Path.Combine(root, "Directory.Build.targets"), "<Project />\n")
+            let csproj = Path.Combine(projectDir, "Probe.Tests.csproj")
+            File.WriteAllText(csproj, `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+</Project>`)
+            File.WriteAllText(Path.Combine(projectDir, "ProbeTests.cs"), `using System;
+using System.Linq;
+using Xunit;
+
+public sealed class ProbeTests
+{
+    private static readonly string[] ForbiddenMsBuildVariables =
+    {
+        "MSBuildSDKsPath",
+        "MSBUILD_EXE_PATH",
+        "MSBuildExtensionsPath",
+        "MSBuildExtensionsPath32",
+        "MSBuildExtensionsPath64",
+        "MSBuildUserExtensionsPath",
+        "DOTNET_MSBUILD_SDK_RESOLVER_SDKS_DIR",
+        "DOTNET_MSBUILD_SDK_RESOLVER_SDKS_VER",
+        "DOTNET_MSBUILD_SDK_RESOLVER_CLI_DIR",
+    };
+
+    [Fact]
+    public void TestHostReceivesNoMsBuildSdkPathVariables()
+    {
+        var leaked = ForbiddenMsBuildVariables
+            .Where(name => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)))
+            .ToArray();
+        Assert.Empty(leaked);
+    }
+}`)
+            let projectMap = Dictionary[string, string]{[csproj] = csproj}
+            let temporaryBuildProps = SdkCompileRunner.PrepareTemporaryBuildProps(projectMap.Values)
+            var assemblyPath string
+            try {
+                let build = ProcessRunner.Run(
+                    "dotnet",
+                    []string{"build", csproj, "-c", "Release", "-p:Cs2GsArtifactRoot=" + artifactDir},
+                    GsharpTestProjectRunner.TryFindRepoRoot() ?? projectDir,
+                    TimeSpan.FromMinutes(3)
+                )
+                Assert.True(build.ExitCode == 0, build.Output)
+                assemblyPath = Path.Combine(artifactDir, "bin", "probe", "bin", "Release", "net10.0", "Probe.Tests.dll")
+            } finally {
+                SdkCompileRunner.RestoreTemporaryBuildProps(temporaryBuildProps)
+            }
+            Assert.True(File.Exists(assemblyPath), "Expected built test assembly at " + assemblyPath)
+            let result = SdkCompileRunner.TestMirroredProject(
+                csproj,
+                artifactDir,
+                "Release",
+                projectMap,
+                sourceDir,
+                TimeSpan.FromMinutes(2),
+                assemblyPath
+            )
+            Assert.True(result.ExitCode == 0, result.Output)
+            let resultsDir = SdkCompileRunner.MirroredTestResultsDirectory(artifactDir)
+            let trxFiles = Directory.GetFiles(resultsDir, "*.trx")
+            Assert.NotEmpty(trxFiles)
+            let outcomes = TrxParser.ParseFile(trxFiles[0], requireNames: true)
+            let outcome = Assert.Single(outcomes)
+            Assert.Equal("ProbeTests.TestHostReceivesNoMsBuildSdkPathVariables", outcome.Name)
+            Assert.Equal("Passed", outcome.Outcome)
+        } finally {
+            if Directory.Exists(root) {
+                Directory.Delete(root, recursive: true)
+            }
+        }
+    }
+
     // Without absolute paths, the repository-root child resolved these relative directories under the repository.
     @Fact
     func RelativeWorkDirectories_KeepTheirMeaningWhenTheChildRunsFromTheRepoRoot() {

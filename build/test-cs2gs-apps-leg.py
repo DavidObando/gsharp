@@ -441,6 +441,7 @@ def main():
         shard_with_runner_local_oracle(d)
         single_job_with_separate_corpus(d)
         incomplete_stage_duration_maps_are_rejected(d)
+        code_exploder_baseline_honors_source_global_json(d)
     print("OK")
 
 
@@ -730,6 +731,80 @@ def incomplete_stage_duration_maps_are_rejected(d: Path) -> None:
         )
         recorded = json.loads((m_dir / "selfmig-shard-costs.json").read_text())
         assert recorded["apps"] == expected_apps, (label, recorded)
+
+
+def code_exploder_baseline_honors_source_global_json(d: Path) -> None:
+    """Issue #6298: run-cs2gs-code-exploder.sh runs its C# baseline inside the
+    cloned source checkout so dotnet resolves code-exploder's global.json SDK
+    pin rather than this repository's, and the nightly app job installs .NET 10
+    for code-exploder."""
+    manifest = json.loads((HERE.parent / "tools/cs2gs/external/code-exploder.json").read_text())
+    pinned_commit = manifest["commit"]
+    stub = d / "ce-bin"
+    stub.mkdir()
+    (stub / "git").write_text(f"""#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == "init" ]]; then
+  mkdir -p "${{@: -1}}"
+  exit 0
+fi
+if [[ "$1" == "-C" && "$3" == "rev-parse" ]]; then
+  printf '%s\\n' "{pinned_commit}"
+  exit 0
+fi
+exit 0
+""")
+    (stub / "git").chmod(0o755)
+    (stub / "dotnet").write_text("""#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  restore|build|test)
+    printf '%s|%s\\n' "$1" "$(pwd -P)" >> "$STUB_LOG"
+    exit 0 ;;
+esac
+verb=$2
+shift 2
+args=("$@")
+get() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [[ ${args[i]} == "$1" ]] && echo "${args[i+1]}"; done; }
+printf '%s|%s\\n' "$verb" "$(pwd -P)" >> "$STUB_LOG"
+mkdir -p "$(get --out)" "$(get --artifacts)/r1"
+echo '{"runId":"r1","succeeded":true,"apps":[{"appId":"src/A/A.csproj","succeeded":true,"stages":[{"stage":"translate","status":"passed"},{"stage":"compile","status":"passed"},{"stage":"ilverify","status":"passed"},{"stage":"test-parity","status":"passed"}]}]}' \
+  > "$(get --artifacts)/r1/run.json"
+""")
+    (stub / "dotnet").chmod(0o755)
+
+    gate_root = d / "ce-gate"
+    caller_cwd = d / "ce-caller"
+    caller_cwd.mkdir()
+    log_file = d / "ce-dotnet.log"
+    env = {k: v for k, v in os.environ.items() if k != "GITHUB_STEP_SUMMARY"}
+    env.update(
+        PATH=f"{stub}:{env['PATH']}",
+        CODE_EXPLODER_GATE_ROOT=str(gate_root),
+        CS2GS_VERIFIED_STAMP="stamp/verified.txt",
+        STUB_LOG=str(log_file),
+    )
+    run = subprocess.run(
+        ["bash", str(HERE / "run-cs2gs-code-exploder.sh")],
+        cwd=str(caller_cwd),
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    source_dir = str((gate_root / "source").resolve())
+    caller_real = str(caller_cwd.resolve())
+    recorded = [tuple(line.split("|", 1)) for line in log_file.read_text().splitlines()]
+    assert recorded == [
+        ("restore", source_dir),
+        ("build", source_dir),
+        ("test", source_dir),
+        ("migrate", caller_real),
+    ], recorded
+    assert (caller_cwd / "stamp" / "verified.txt").read_text().strip() == pinned_commit
+    workflow = (HERE.parent / ".github/workflows/cs2gs-apps-nightly.yml").read_text()
+    app_section = workflow.split("  csharp-migrate:", 1)[0]
+    assert "if: matrix.app == 'code-exploder'" in app_section and "dotnet-version: '10.0.x'" in app_section
 
 
 main()

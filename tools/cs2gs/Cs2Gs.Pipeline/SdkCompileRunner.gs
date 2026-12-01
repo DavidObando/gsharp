@@ -13,6 +13,7 @@ import System.Text
 import System.Text.Json
 import System.Text.RegularExpressions
 import System.Runtime.InteropServices
+import System.Xml
 import System.Xml.Linq
 
 /// Default stage-2 compile path (issue #2261): instead of invoking `gsc`
@@ -995,19 +996,151 @@ class SdkCompileRunner {
             "test-results"
         )
 
+        internal func TryReadRuntimeConfigTargetFramework(assemblyPath string?) string? {
+            if string.IsNullOrEmpty(assemblyPath) {
+                return nil
+            }
+            let runtimeConfigPath = Path.ChangeExtension(assemblyPath, ".runtimeconfig.json")
+            if !File.Exists(runtimeConfigPath) {
+                return nil
+            }
+            try {
+                using let document = JsonDocument.Parse(File.ReadAllText(runtimeConfigPath))
+                if document.RootElement.ValueKind != JsonValueKind.Object {
+                    return nil
+                }
+                if !document.RootElement.TryGetProperty("runtimeOptions", out var runtimeOptions) ||
+                    runtimeOptions.ValueKind != JsonValueKind.Object {
+                    return nil
+                }
+                if !runtimeOptions.TryGetProperty("tfm", out var tfmElement) ||
+                    tfmElement.ValueKind != JsonValueKind.String {
+                    return nil
+                }
+                let tfm = tfmElement.GetString()
+                return if string.IsNullOrWhiteSpace(tfm) {
+                    default(string?)
+                } else {
+                    tfm.Trim()
+                }
+            } catch (ex Exception) when ex is JsonException || ex is IOException || ex is UnauthorizedAccessException {
+                return nil
+            }
+        }
+
+        internal func CanRunMirroredAssemblyDirectly(
+            generatedProjectPath string,
+            emittedAssemblyPath string?,
+            out targetFramework string?
+        ) bool {
+            targetFramework = nil
+            if string.IsNullOrEmpty(emittedAssemblyPath) || !emittedAssemblyPath.EndsWith(
+                ".dll",
+                StringComparison.OrdinalIgnoreCase
+            ) ||
+                !File.Exists(emittedAssemblyPath) {
+                return false
+            }
+            let tfm string? = TryReadRuntimeConfigTargetFramework(emittedAssemblyPath)
+            if string.IsNullOrEmpty(tfm) {
+                return false
+            }
+            if !string.IsNullOrEmpty(generatedProjectPath) && File.Exists(generatedProjectPath) {
+                try {
+                    let document = XDocument.Load(generatedProjectPath)
+                    if document.Root is {} root {
+                        for element in root.Descendants() {
+                            if string.Equals(
+                                element.Name.LocalName,
+                                "TargetFrameworks",
+                                StringComparison.OrdinalIgnoreCase
+                            ) {
+                                let frameworks = element
+                                    .Value
+                                    .Split(';', StringSplitOptions.RemoveEmptyEntries)
+                                    .Select((value string) -> value.Trim())
+                                    .Where((value string) -> value.Length > 0)
+                                    .ToArray()
+                                if frameworks.Length > 1 {
+                                    return false
+                                }
+                            } else if string.Equals(
+                                element.Name.LocalName,
+                                "RunSettingsFilePath",
+                                StringComparison.OrdinalIgnoreCase
+                            ) &&
+                                !string.IsNullOrWhiteSpace(element.Value) {
+                                return false
+                            }
+                        }
+                    }
+                } catch (ex Exception) when ex is XmlException ||
+                    ex is IOException ||
+                    ex is UnauthorizedAccessException {
+                    return false
+                }
+            }
+            targetFramework = tfm
+            return true
+        }
+
+        internal func BuildMirroredAssemblyTestArguments(
+            emittedAssemblyPath string,
+            targetFramework string,
+            resultsDirectory string
+        )[]string -> []string{
+            "test",
+            emittedAssemblyPath,
+            "--framework",
+            targetFramework,
+            "--logger",
+            "trx;LogFilePrefix=parity",
+            "--results-directory",
+            resultsDirectory,
+            "--",
+            CSharpTestOracle.RunSettingsArgument
+        }
+
         internal func TestMirroredProject(
             generatedProjectPath string,
             artifactDirectory string,
             config string,
             generatedProjectPaths IReadOnlyDictionary[string, string]?,
             sourceRoot string?,
-            timeout TimeSpan
+            timeout TimeSpan,
+            emittedAssemblyPath string? = nil
         ) ProcessRunResult {
             // The child runs from the repository root (#6029), so keep relative paths' meaning.
             let generatedProjectPath = Path.GetFullPath(generatedProjectPath)
             let artifactDirectory = Path.GetFullPath(artifactDirectory)
             let projectDirectory string? = Path.GetDirectoryName(Path.GetFullPath(generatedProjectPath))
             let repoRoot string? = GsharpTestProjectRunner.TryFindRepoRoot()
+            // Issue #4633: a stale TRX from an earlier run in the same artifact
+            // directory must never stand in for this run's results. One that
+            // cannot be deleted throws here (an app-scoped pipeline crash).
+            let resultsDirectory = MirroredTestResultsDirectory(artifactDirectory)
+            Directory.CreateDirectory(resultsDirectory)
+            for stale in Directory.EnumerateFiles(resultsDirectory, "*.trx") {
+                File.Delete(stale)
+            }
+            // Issue #6299: `dotnet test <project> --no-build` launches MSBuild, which
+            // exports MSBuildSDKsPath into testhost. Nested `dotnet` calls under a
+            // different global.json SDK then load mismatched tasks and fail with MSB4216.
+            // Run the built test assembly directly via VSTest when single-targeted.
+            let resolvedAssemblyPath string? = if string.IsNullOrEmpty(emittedAssemblyPath) {
+                default(string?)
+            } else {
+                Path.GetFullPath(emittedAssemblyPath)
+            }
+            if CanRunMirroredAssemblyDirectly(generatedProjectPath, resolvedAssemblyPath, out var targetFramework) {
+                return ProcessRunner.Run(
+                    "dotnet",
+                    BuildMirroredAssemblyTestArguments(resolvedAssemblyPath!!, targetFramework!!, resultsDirectory),
+                    BuildWorkingDirectory(repoRoot, projectDirectory!!),
+                    timeout,
+                    MirroredTestEnvironment(SharedMirroredNugetRoot(artifactDirectory), sourceRoot)
+                )
+            }
             let projectNugetConfig = Directory.EnumerateFiles(projectDirectory!!).FirstOrDefault(
                 (path string) -> Path.GetFileName(path).Equals("nuget.config", StringComparison.OrdinalIgnoreCase)
             ) ??
@@ -1023,14 +1156,6 @@ class SdkCompileRunner {
             ]()
             try {
                 temporaryBuildProps = PrepareTemporaryBuildProps(generatedProjectPaths!!.Values)
-                // Issue #4633: a stale TRX from an earlier run in the same artifact
-                // directory must never stand in for this run's results. One that
-                // cannot be deleted throws here (an app-scoped pipeline crash).
-                let resultsDirectory = MirroredTestResultsDirectory(artifactDirectory)
-                Directory.CreateDirectory(resultsDirectory)
-                for stale in Directory.EnumerateFiles(resultsDirectory, "*.trx") {
-                    File.Delete(stale)
-                }
                 return ProcessRunner.Run(
                     "dotnet",
                     []string{
