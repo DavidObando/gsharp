@@ -546,6 +546,48 @@ delegate Mapper[T](input T) T;
     }
 
     @Fact
+    func Issue6275_ConstructedImportedTypeWithDistinctErasedClrShapes_ShareCanonicalFunctionAndTupleIdentity() {
+        // Constructed ImportedTypeSymbols with the same open definition and symbolic type arguments
+        // (e.g. Task[string?] with closed Task<string> vs object-erased Task<object>) must share one
+        // canonical FunctionTypeSymbol / TupleTypeSymbol / FunctionPointerTypeSymbol, matching
+        // FunctionTypeSymbol.AppendIdentityKey semantics (#5627 / #6275).
+        let openTask = typeof(Task[_])
+        let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+        let closedTask = ImportedTypeSymbol.GetConstructed(
+            typeof(Task[string]),
+            openTask,
+            ImmutableArray.Create[TypeSymbol](nullableString)
+        )
+        let erasedTask = ImportedTypeSymbol.GetConstructed(
+            typeof(Task[object]),
+            openTask,
+            ImmutableArray.Create[TypeSymbol](nullableString)
+        )
+        Assert.NotSame(closedTask, erasedTask)
+
+        let fnFromClosed = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, closedTask)
+        let fnFromErased = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, erasedTask)
+        Assert.Same(fnFromClosed, fnFromErased)
+
+        let tupleFromClosed = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](closedTask, TypeSymbol.Int32))
+        let tupleFromErased = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](erasedTask, TypeSymbol.Int32))
+        Assert.Same(tupleFromClosed, tupleFromErased)
+
+        let fpFromClosed = FunctionPointerTypeSymbol.GetManaged(ImmutableArray[TypeSymbol].Empty, closedTask)
+        let fpFromErased = FunctionPointerTypeSymbol.GetManaged(ImmutableArray[TypeSymbol].Empty, erasedTask)
+        Assert.Same(fpFromClosed, fpFromErased)
+
+        // Distinct symbolic type arguments (Task[string] vs Task[string?]) must stay distinct.
+        let nonNullTask = ImportedTypeSymbol.GetConstructed(
+            typeof(Task[string]),
+            openTask,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+        let fnNonNull = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, nonNullTask)
+        Assert.NotSame(fnFromClosed, fnNonNull)
+    }
+
+    @Fact
     func Issue6273_ConcurrentLazyDataAndConstructedMemberReads_ReturnIdenticalSymbols() {
         let tree = SyntaxTree.Parse(SourceText.From(RichModelSource, "Demo.gs"))
         using let compilation = Compilation(tree)

@@ -234,8 +234,7 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
                 return next
             }
             case imported is ImportedTypeSymbol {
-                var next = StepKey(current, imported.Type)
-                next = StepKey(next, imported.OpenDefinition ?? NullKeySentinel)
+                var next = StepKey(current, imported.OpenDefinition ?? imported.Type)
                 for arg in imported.TypeArguments {
                     next = StepType(next, arg)
                 }
@@ -377,8 +376,8 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
                 case fp is FunctionPointerTypeSymbol {
                     return NeedsStructuralSuffix(fp.ReturnType) || AnyNeedsStructuralSuffix(fp.ParameterTypes)
                 }
-                case imported is ImportedTypeSymbol {
-                    return AnyNeedsStructuralSuffix(imported.TypeArguments)
+                case imported is ImportedTypeSymbol when !imported.TypeArguments.IsDefaultOrEmpty {
+                    return true
                 }
                 case structure is StructSymbol {
                     return AnyNeedsStructuralSuffix(structure.EnclosingTypeArguments) ||
