@@ -616,7 +616,8 @@ internal partial class DeclarationBinder {
         }
         let bound = BoundAttribute(annotation, attrType, targetKind, positional.ToImmutable(), named.ToImmutable())
         if !hadArgumentError && attrType.ClrType is {} clrType {
-            CustomAttributeEncoder.TryResolveImportedAttributeConstructor(
+            let attrLocation = GetAnnotationNameLocation(annotation)
+            let resolvedCtor = CustomAttributeEncoder.TryResolveImportedAttributeConstructor(
                 clrType,
                 bound,
                 out _,
@@ -629,11 +630,62 @@ internal partial class DeclarationBinder {
                 positionalConflict == nil &&
                 unsupportedParameter is {} offendingParameter {
                 Diagnostics.ReportAttributeConstructorParameterInvalidType(
-                    GetAnnotationNameLocation(annotation),
+                    attrLocation,
                     offendingParameter.Name ?? "?",
                     ClrNullability.GetParameterTypeSymbol(offendingParameter).Name
                 )
                 return nil
+            }
+            if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
+                attrType,
+                out var unsupportedAttrType
+            ) {
+                Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                    attrLocation,
+                    unsupportedAttrType.SymbolName,
+                    unsupportedAttrType.FeatureName
+                )
+            } else if resolvedCtor != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+                resolvedCtor,
+                out var unsupportedAttrCtor,
+                checkDeclaringType: false
+            ) {
+                Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                    attrLocation,
+                    unsupportedAttrCtor.SymbolName,
+                    unsupportedAttrCtor.FeatureName
+                )
+            }
+            for namedArg in bound.NamedArguments {
+                if namedArg.Name is not{} memberName {
+                    continue
+                }
+                const PublicInstance = BindingFlags.Public | BindingFlags.Instance
+                if clrType.GetProperty(memberName, PublicInstance) is {} attrProp &&
+                    CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+                    attrProp,
+                    checkGetter: false,
+                    checkSetter: true,
+                    out var unsupportedAttrProp,
+                    checkDeclaringType: false
+                ) {
+                    Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                        namedArg.Syntax?.Location ?? attrLocation,
+                        unsupportedAttrProp.SymbolName,
+                        unsupportedAttrProp.FeatureName
+                    )
+                } else if clrType.GetField(memberName, PublicInstance) is {} attrField &&
+                    CompilerFeatureRequiredMetadata.TryGetUnsupportedFieldFeature(
+                    attrField,
+                    out var unsupportedAttrField,
+                    checkDeclaringType: false
+                ) {
+                    Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                        namedArg.Syntax?.Location ?? attrLocation,
+                        unsupportedAttrField.SymbolName,
+                        unsupportedAttrField.FeatureName
+                    )
+                }
             }
         }
         return bound

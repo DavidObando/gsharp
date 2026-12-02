@@ -167,6 +167,10 @@ internal partial class DeclarationBinder {
                         ) {
                             method.ExplicitInterfaceSlot = slot
                             method.ExplicitInterfaceSlotContainingType = target
+                            ReportUnsupportedClrInterfaceMethod(
+                                method.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                                slot
+                            )
                             break
                         }
                     }
@@ -204,6 +208,10 @@ internal partial class DeclarationBinder {
                         }
                         method.ExplicitInterfaceSlot = erasedSlot
                         method.ExplicitInterfaceSlotContainingType = target
+                        ReportUnsupportedClrInterfaceMethod(
+                            method.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                            openSlot
+                        )
                         break
                     }
                 }
@@ -221,6 +229,12 @@ internal partial class DeclarationBinder {
                         property.ExplicitInterfaceGetterSlot = slot.GetMethod
                         property.ExplicitInterfaceSetterSlot = slot.SetMethod
                         property.ExplicitInterfaceSlotContainingType = target
+                        ReportUnsupportedClrInterfaceProperty(
+                            property.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                            slot,
+                            property.HasGetter,
+                            property.HasSetter
+                        )
                         break
                     }
                     if property.ExplicitInterfaceGetterSlot != nil ||
@@ -259,6 +273,12 @@ internal partial class DeclarationBinder {
                         property.ExplicitInterfaceGetterSlot = erasedGetter
                         property.ExplicitInterfaceSetterSlot = erasedSetter
                         property.ExplicitInterfaceSlotContainingType = target
+                        ReportUnsupportedClrInterfaceProperty(
+                            property.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                            openSlot,
+                            property.HasGetter,
+                            property.HasSetter
+                        )
                         break
                     }
                 }
@@ -281,6 +301,10 @@ internal partial class DeclarationBinder {
                         eventSymbol.ExplicitInterfaceRemoveSlot = slot.RemoveMethod
                         eventSymbol.ExplicitInterfaceRaiseSlot = slot.RaiseMethod
                         eventSymbol.ExplicitInterfaceSlotContainingType = target
+                        ReportUnsupportedClrInterfaceEvent(
+                            eventSymbol.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                            slot
+                        )
                         break
                     }
                 }
@@ -317,6 +341,10 @@ internal partial class DeclarationBinder {
                         if matches {
                             method.ExplicitInterfaceSlot = slot
                             method.ExplicitInterfaceSlotContainingType = target
+                            ReportUnsupportedClrInterfaceMethod(
+                                method.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                                slot
+                            )
                             break
                         }
                     }
@@ -352,6 +380,12 @@ internal partial class DeclarationBinder {
                             default(MethodInfo?)
                         }
                         property.ExplicitInterfaceSlotContainingType = target
+                        ReportUnsupportedClrInterfaceProperty(
+                            property.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                            slot,
+                            property.HasGetter,
+                            property.HasSetter
+                        )
                         break
                     }
                 }
@@ -390,6 +424,10 @@ internal partial class DeclarationBinder {
                             default(MethodInfo?)
                         }
                         eventSymbol.ExplicitInterfaceSlotContainingType = target
+                        ReportUnsupportedClrInterfaceEvent(
+                            eventSymbol.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                            slot
+                        )
                         break
                     }
                 }
@@ -1577,6 +1615,12 @@ internal partial class DeclarationBinder {
                     out _,
                     out var hasStaticNameMatch
                 ) {
+                    if !effectiveImplementation.HasExplicitInterfaceClause {
+                        ReportUnsupportedClrInterfaceMethod(
+                            effectiveImplementation.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                            contractSlot
+                        )
+                    }
                     ValidateUnscopedRefContract(
                         effectiveImplementation,
                         enforceContract: true,
@@ -1661,6 +1705,14 @@ internal partial class DeclarationBinder {
                     }
                     continue
                 }
+                if !implProp.HasExplicitInterfaceClause {
+                    ReportUnsupportedClrInterfaceProperty(
+                        implProp.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                        slotProperty,
+                        implProp.HasGetter,
+                        implProp.HasSetter
+                    )
+                }
                 ValidateUnscopedRefPropertyContract(
                     implProp,
                     slotGetter,
@@ -1732,12 +1784,23 @@ internal partial class DeclarationBinder {
                 if !isRequired {
                     continue
                 }
-                if !TryFindClrStaticVirtualEventImplementation(structSymbol, slotOwnerSymbol, slotEvent, out _, out _) {
+                if !TryFindClrStaticVirtualEventImplementation(
+                    structSymbol,
+                    slotOwnerSymbol,
+                    slotEvent,
+                    out var implEvent,
+                    out _
+                ) {
                     Diagnostics.ReportStaticVirtualInterfaceMethodNotImplemented(
                         syntax.Identifier.Location,
                         structSymbol,
                         interfaceName,
                         slotEvent.Name
+                    )
+                } else if !implEvent.HasExplicitInterfaceClause {
+                    ReportUnsupportedClrInterfaceEvent(
+                        implEvent.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                        slotEvent
                     )
                 }
             }
@@ -1811,12 +1874,20 @@ internal partial class DeclarationBinder {
                         clrMethod,
                         () -> MemberLookup.FindMatchingMethodForClrSignature(structSymbol, clrMethod)
                     ),
-                    validateImplementation: (implementation FunctionSymbol) -> ValidateUnscopedRefContract(
-                        implementation,
-                        enforceContract: true,
-                        RefCapabilities.HasUnscopedRef(clrMethod),
-                        "implemented member '$interfaceName.${clrMethod.Name}'"
-                    ),
+                    validateImplementation: (implementation FunctionSymbol) -> {
+                        if !implementation.HasExplicitInterfaceClause {
+                            ReportUnsupportedClrInterfaceMethod(
+                                implementation.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                                clrMethod
+                            )
+                        }
+                        ValidateUnscopedRefContract(
+                            implementation,
+                            enforceContract: true,
+                            RefCapabilities.HasUnscopedRef(clrMethod),
+                            "implemented member '$interfaceName.${clrMethod.Name}'"
+                        )
+                    },
                     reportMissing: () -> Diagnostics.ReportInterfaceMethodNotImplemented(
                         syntax.Identifier.Location,
                         structSymbol,
@@ -1845,6 +1916,14 @@ internal partial class DeclarationBinder {
                         isRequired
                     ),
                     validateImplementation: (implProp PropertySymbol) -> {
+                        if !implProp.HasExplicitInterfaceClause {
+                            ReportUnsupportedClrInterfaceProperty(
+                                implProp.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                                clrProp,
+                                implProp.HasGetter,
+                                implProp.HasSetter
+                            )
+                        }
                         ValidateUnscopedRefPropertyContract(
                             implProp,
                             clrProp.GetMethod,
@@ -1938,12 +2017,20 @@ internal partial class DeclarationBinder {
                     isRequired: slot.Method.IsAbstract &&
                         !ImportedBaseImplementsClrInterface(structSymbol, slot.SlotOwner),
                     findImplementation: () -> FindClrInterfaceMethodImplementation(structSymbol, slot),
-                    validateImplementation: (implementation FunctionSymbol) -> ValidateUnscopedRefContract(
-                        implementation,
-                        enforceContract: true,
-                        RefCapabilities.HasUnscopedRef(slot.Method),
-                        "implemented member '$slotKey'"
-                    ),
+                    validateImplementation: (implementation FunctionSymbol) -> {
+                        if !implementation.HasExplicitInterfaceClause {
+                            ReportUnsupportedClrInterfaceMethod(
+                                implementation.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                                slot.Method
+                            )
+                        }
+                        ValidateUnscopedRefContract(
+                            implementation,
+                            enforceContract: true,
+                            RefCapabilities.HasUnscopedRef(slot.Method),
+                            "implemented member '$slotKey'"
+                        )
+                    },
                     reportMissing: () -> {
                         if reported.Add(slotKey) {
                             Diagnostics.ReportInterfaceMethodNotImplemented(
@@ -2002,6 +2089,14 @@ internal partial class DeclarationBinder {
                         isRequired
                     ),
                     validateImplementation: (implementation PropertySymbol) -> {
+                        if !implementation.HasExplicitInterfaceClause {
+                            ReportUnsupportedClrInterfaceProperty(
+                                implementation.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                                property,
+                                implementation.HasGetter,
+                                implementation.HasSetter
+                            )
+                        }
                         ValidateUnscopedRefPropertyContract(
                             implementation,
                             property.GetMethod,
@@ -2247,12 +2342,20 @@ internal partial class DeclarationBinder {
                     erasedSlot,
                     () -> MemberLookup.FindMatchingMethodForSymbolicClrInterface(structSymbol, openMethod, symbolicArgs)
                 ),
-                validateImplementation: (implementation FunctionSymbol) -> ValidateUnscopedRefContract(
-                    implementation,
-                    enforceContract: true,
-                    RefCapabilities.HasUnscopedRef(openMethod),
-                    "implemented member '$interfaceName.${openMethod.Name}'"
-                ),
+                validateImplementation: (implementation FunctionSymbol) -> {
+                    if !implementation.HasExplicitInterfaceClause {
+                        ReportUnsupportedClrInterfaceMethod(
+                            implementation.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                            openMethod
+                        )
+                    }
+                    ValidateUnscopedRefContract(
+                        implementation,
+                        enforceContract: true,
+                        RefCapabilities.HasUnscopedRef(openMethod),
+                        "implemented member '$interfaceName.${openMethod.Name}'"
+                    )
+                },
                 reportMissing: () -> Diagnostics.ReportInterfaceMethodNotImplemented(
                     syntax.Identifier.Location,
                     structSymbol,
@@ -2288,6 +2391,14 @@ internal partial class DeclarationBinder {
                     isRequired
                 ),
                 validateImplementation: (implProp PropertySymbol) -> {
+                    if !implProp.HasExplicitInterfaceClause {
+                        ReportUnsupportedClrInterfaceProperty(
+                            implProp.Declaration?.Identifier.Location ?? syntax.Identifier.Location,
+                            openProp,
+                            implProp.HasGetter,
+                            implProp.HasSetter
+                        )
+                    }
                     ValidateUnscopedRefPropertyContract(
                         implProp,
                         openProp.GetMethod,
@@ -2356,6 +2467,57 @@ internal partial class DeclarationBinder {
             interfaceIsInitOnly,
             implementation
         )
+    }
+
+    private func ReportUnsupportedClrInterfaceMethod(location TextLocation, slot MethodInfo) {
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+            slot,
+            out var unsupported,
+            checkDeclaringType: false
+        ) {
+            Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                location,
+                unsupported.SymbolName,
+                unsupported.FeatureName
+            )
+        }
+    }
+
+    private func ReportUnsupportedClrInterfaceProperty(
+        location TextLocation,
+        slot PropertyInfo,
+        checkGetter bool,
+        checkSetter bool
+    ) {
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+            slot,
+            checkGetter,
+            checkSetter,
+            out var unsupported,
+            checkDeclaringType: false
+        ) {
+            Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                location,
+                unsupported.SymbolName,
+                unsupported.FeatureName
+            )
+        }
+    }
+
+    private func ReportUnsupportedClrInterfaceEvent(location TextLocation, slot EventInfo) {
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedEventFeature(
+            slot,
+            checkAdd: true,
+            checkRemove: true,
+            out var unsupported,
+            checkDeclaringType: false
+        ) {
+            Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                location,
+                unsupported.SymbolName,
+                unsupported.FeatureName
+            )
+        }
     }
 
     shared {

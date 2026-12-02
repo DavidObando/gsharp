@@ -1893,6 +1893,17 @@ internal partial class DeclarationBinder {
                             if externalMatch.Member != nil {
                                 externalOverriddenMethod = externalMatch.Member
                                 externalOverrideContainingType = externalMatch.ContainingType
+                                if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+                                    externalMatch.Member,
+                                    out var unsupportedOverride,
+                                    checkDeclaringType: false
+                                ) {
+                                    Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                                        methodSyntax.Identifier.Location,
+                                        unsupportedOverride.SymbolName,
+                                        unsupportedOverride.FeatureName
+                                    )
+                                }
                             } else if externalMatch.IsSealed {
                                 Diagnostics.ReportOverrideOfSealedMethod(methodSyntax.Identifier.Location, methodName)
                             } else if externalMatch.SawName {
@@ -2581,6 +2592,19 @@ internal partial class DeclarationBinder {
                         if externalMatch.Member != nil {
                             externalOverriddenProperty = externalMatch.Member
                             externalPropertyContainingType = externalMatch.ContainingType
+                            if CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+                                externalMatch.Member,
+                                checkGetter: hasGetter,
+                                checkSetter: hasSetter,
+                                out var unsupportedPropOverride,
+                                checkDeclaringType: false
+                            ) {
+                                Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                                    propSyntax.Identifier.Location,
+                                    unsupportedPropOverride.SymbolName,
+                                    unsupportedPropOverride.FeatureName
+                                )
+                            }
                         } else if externalMatch.IsSealed {
                             Diagnostics.ReportOverrideOfSealedMethod(propSyntax.Identifier.Location, propName)
                         } else if externalMatch.SawName {
@@ -2852,6 +2876,19 @@ internal partial class DeclarationBinder {
                         if externalMatch.Member != nil {
                             externalOverriddenEvent = externalMatch.Member
                             externalEventContainingType = externalMatch.ContainingType
+                            if CompilerFeatureRequiredMetadata.TryGetUnsupportedEventFeature(
+                                externalMatch.Member,
+                                checkAdd: true,
+                                checkRemove: true,
+                                out var unsupportedEventOverride,
+                                checkDeclaringType: false
+                            ) {
+                                Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                                    eventSyntax.Identifier.Location,
+                                    unsupportedEventOverride.SymbolName,
+                                    unsupportedEventOverride.FeatureName
+                                )
+                            }
                         } else if externalMatch.IsSealed {
                             Diagnostics.ReportOverrideOfSealedMethod(eventSyntax.Identifier.Location, eventName)
                         } else if externalMatch.SawName {
