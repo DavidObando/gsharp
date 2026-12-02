@@ -1,0 +1,138 @@
+// <copyright file="CompilationLease.cs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.LanguageServer
+
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import System
+import System.Threading
+
+/// Tracks active leases for a (cref:ReferenceResolver) and disposes it after retirement
+/// once all in-flight users finish (issue #6325).
+/// @remarks `ReferenceResolver.Dispose` forbids disposal during concurrent use. This wrapper
+/// packs the retirement flag and active lease count into one 64-bit atomic word so
+/// `TryAcquire`, `Release`, and `Retire` run lock-free and dispose the resolver once on the
+/// exact transition where the resolver is retired and its active lease count reaches zero.
+internal class RetirableReferenceResolver {
+    private const RetiredFlag int64 = 1L << 60
+    private const CountMask int64 = RetiredFlag - 1L
+
+    private var resolver ReferenceResolver?
+    private var state int64 = 0
+    private var disposed int32 = 0
+
+    /// Initializes a new instance of the (cref:RetirableReferenceResolver) class.
+    /// @param resolver The resolver owned by this wrapper.
+    init(resolver ReferenceResolver) {
+        this.resolver = resolver ?? throw ArgumentNullException("resolver")
+    }
+
+    /// Gets the wrapped resolver while it has not been disposed.
+    prop Resolver ReferenceResolver? -> Volatile.Read(&resolver)
+
+    /// Gets a value indicating whether retirement has been requested.
+    prop IsRetired bool -> (Volatile.Read(&state) & RetiredFlag) != 0
+
+    /// Gets a value indicating whether the wrapped resolver has been disposed.
+    prop IsDisposed bool -> Volatile.Read(&disposed) != 0
+
+    /// Gets the number of active leases currently pinning the resolver.
+    prop ActiveLeases int64 -> Volatile.Read(&state) & CountMask
+
+    /// Acquires a lease if retirement has not started.
+    /// @returns True when a lease was acquired; false after retirement.
+    func TryAcquire() bool {
+        while true {
+            let current = Volatile.Read(&state)
+            if (current & RetiredFlag) != 0 {
+                return false
+            }
+            if Interlocked.CompareExchange(&state, current + 1L, current) == current {
+                return true
+            }
+        }
+    }
+
+    /// Releases one active lease and disposes the resolver if it was retired and no leases remain.
+    func Release() {
+        let updated = Interlocked.Decrement(&state)
+        if updated == RetiredFlag {
+            DisposeResolverOnce()
+        }
+    }
+
+    /// Marks this resolver for retirement and disposes it immediately when no leases are active.
+    func Retire() {
+        var shouldDispose = false
+        while true {
+            let current = Volatile.Read(&state)
+            if (current & RetiredFlag) != 0 {
+                return
+            }
+            let next = current | RetiredFlag
+            if Interlocked.CompareExchange(&state, next, current) == current {
+                shouldDispose = (current & CountMask) == 0
+                break
+            }
+        }
+        if shouldDispose {
+            DisposeResolverOnce()
+        }
+    }
+
+    private func DisposeResolverOnce() {
+        if Interlocked.Exchange(&disposed, 1) != 0 {
+            return
+        }
+        let target ReferenceResolver? = Interlocked.Exchange(&resolver, nil)
+        target?.Dispose()
+    }
+}
+
+/// Pins the (cref:ReferenceResolver) backing a (cref:Compilation) for the lifetime of an
+/// in-flight language-server request (issue #6325).
+class CompilationLease : IDisposable {
+    private var resolverHolder RetirableReferenceResolver?
+
+    internal init(compilation Compilation, resolverHolder RetirableReferenceResolver?) {
+        Compilation = compilation ?? throw ArgumentNullException("compilation")
+        this.resolverHolder = resolverHolder
+    }
+
+    /// Gets the leased compilation.
+    prop Compilation Compilation {
+        get;
+    }
+
+    /// Releases the resolver lease. Safe to call more than once.
+    func Dispose() {
+        let holder RetirableReferenceResolver? = Interlocked.Exchange(&resolverHolder, nil)
+        holder?.Release()
+    }
+
+    shared {
+        /// Wraps a compilation that does not borrow a project-owned resolver.
+        /// @param compilation The compilation to wrap.
+        /// @returns A lease whose disposal is a no-op.
+        internal func Unmanaged(compilation Compilation) CompilationLease -> CompilationLease(compilation, nil)
+
+        /// Acquires a lease for [`content`](paramref)'s project compilation, or wraps [`existing`](paramref)
+        /// or a standalone one-tree compilation when no project compilation is acquired.
+        /// @param content The document content.
+        /// @param existing An already-leased compilation supplied by the caller, if any.
+        /// @returns A lease pinning any project-owned resolver until disposed.
+        internal func AcquireFor(content DocumentContent, existing Compilation? = nil) CompilationLease {
+            if existing != nil {
+                return Unmanaged(existing)
+            }
+            let project ProjectState? = content.Project
+            return if project != nil {
+                project.AcquireCompilation()
+            } else {
+                Unmanaged(ServerCompilation.Create(content.SyntaxTree))
+            }
+        }
+    }
+}

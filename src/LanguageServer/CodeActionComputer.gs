@@ -194,11 +194,15 @@ shared class CodeActionComputer {
         if entry.Version != content.Version || !object.ReferenceEquals(entry.Tree, content.SyntaxTree) {
             return action
         }
-        if entry.ProjectCompilation != nil && !object.ReferenceEquals(
-            entry.ProjectCompilation,
-            content.Project?.GetCompilation()
-        ) {
-            return action
+        let projectCompilationRef WeakReference[Compilation]? = entry.ProjectCompilation
+        if projectCompilationRef != nil {
+            using let lease = content.Project?.AcquireCompilation()
+            if !projectCompilationRef.TryGetTarget(out var expectedCompilation) || !object.ReferenceEquals(
+                expectedCompilation,
+                lease?.Compilation
+            ) {
+                return action
+            }
         }
         let documentOf = client.DocumentOf
         for pair in entry.OtherVersions {
@@ -267,8 +271,10 @@ shared class CodeActionComputer {
         // The project snapshot is captured once, before the fixes are computed, and the fixes use
         // it when it holds the document's tree. The resolve entry records the same snapshot, so
         // resolve cannot accept a fix that was gated against older files.
-        let projectCompilation Compilation? = content.Project?.GetCompilation()
-        let compilation = CompilationFor(content, projectCompilation)
+        using let projectLease = content.Project?.AcquireCompilation()
+        let projectCompilation Compilation? = projectLease?.Compilation
+        using let compilationLease = AcquireCompilationFor(content, projectCompilation)
+        let compilation = compilationLease.Compilation
         let registry = registryOverride ?? content.Project?.GetCodeFixRegistry() ?? DefaultRegistry
         let service = CodeFixService(registry)
         let fixes = service.GetFixes(
@@ -666,23 +672,34 @@ shared class CodeActionComputer {
     }
 
     // The compilation that holds the document's tree: the project's, else a one-tree compilation.
-    private func CompilationFor(content DocumentContent, projectCompilation Compilation? = nil) Compilation {
+    private func AcquireCompilationFor(
+        content DocumentContent,
+        projectCompilation Compilation? = nil
+    ) CompilationLease {
         let tree = content.SyntaxTree
         let project ProjectState? = content.Project
         if project != nil {
-            let compilation = projectCompilation ?? project.GetCompilation()
-            if compilation.SyntaxTrees.Contains(tree) {
-                return compilation
+            if projectCompilation != nil {
+                if projectCompilation.SyntaxTrees.Contains(tree) {
+                    return CompilationLease.Unmanaged(projectCompilation)
+                }
+            } else {
+                let lease = project.AcquireCompilation()
+                if lease.Compilation.SyntaxTrees.Contains(tree) {
+                    return lease
+                }
+                lease.Dispose()
             }
             let path = tree.Text.FileName
             if !string.IsNullOrEmpty(path) && project.ContainsFile(path) {
-                let snapshot = project.GetCompilationForSnapshot(path, tree)
-                if snapshot.SyntaxTrees.Contains(tree) {
-                    return snapshot
+                let snapshotLease = project.AcquireCompilationForSnapshot(path, tree)
+                if snapshotLease.Compilation.SyntaxTrees.Contains(tree) {
+                    return snapshotLease
                 }
+                snapshotLease.Dispose()
             }
         }
-        return ServerCompilation.Create(tree)
+        return CompilationLease.Unmanaged(ServerCompilation.Create(tree))
     }
 
     // ADR-0227 D7: analyzer diagnostics, only when a provider fixes one of the analyzers' IDs.
@@ -800,7 +817,9 @@ shared class CodeActionComputer {
         analyzers ImmutableArray[GSharpDiagnosticAnalyzer],
         ct CancellationToken
     ) CodeAction? {
-        let compilation = CompilationFor(content, content.Project?.GetCompilation())
+        using let projectLease = content.Project?.AcquireCompilation()
+        using let compilationLease = AcquireCompilationFor(content, projectLease?.Compilation)
+        let compilation = compilationLease.Compilation
         let registry = registryOverride ?? content.Project?.GetCodeFixRegistry() ?? DefaultRegistry
         let service = CodeFixService(registry)
         // The analyzers' diagnostics take part when a provider fixes them, under the same budget.
@@ -943,7 +962,11 @@ shared class CodeActionComputer {
             Edit = edit
             Version = version
             Tree = tree
-            ProjectCompilation = projectCompilation
+            ProjectCompilation = if projectCompilation != nil {
+                WeakReference[Compilation](projectCompilation)
+            } else {
+                default(WeakReference[Compilation]?)
+            }
             OtherVersions = otherVersions
         }
 
@@ -959,7 +982,7 @@ shared class CodeActionComputer {
             get;
         }
 
-        prop ProjectCompilation Compilation? {
+        prop ProjectCompilation WeakReference[Compilation]? {
             get;
         }
 

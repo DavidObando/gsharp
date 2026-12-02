@@ -155,6 +155,44 @@ func BuildSummary(box Box[RecordItem]) string {
     }
 
     @Fact
+    func Issue6322_ReplaceSyntaxTree_RenameAndFullRebind_CollectsOldTreesAndRemovedMembers() {
+        using let resolver = ReferenceResolver.Default()
+        let (liveCompilation, liveTreeA, unchangedTreeB, dropped) = BuildRenameChainAndKeepLatest(resolver)
+        ForceFullGc()
+        Assert.False(dropped.FirstCompilation.IsAlive, "Initial compilation was retained across edits.")
+        Assert.False(dropped.FirstTree.IsAlive, "Replaced syntax tree from v1 was retained by BoundBodyCache.")
+        Assert.False(
+            dropped.FirstRemovedFunction.IsAlive,
+            "Renamed FunctionSymbol from v1 was retained by BoundBodyCache."
+        )
+        Assert.False(dropped.SecondCompilation.IsAlive, "Intermediate compilation was retained across edits.")
+        Assert.False(dropped.SecondTree.IsAlive, "Replaced syntax tree from v2 was retained by BoundBodyCache.")
+        Assert.False(
+            dropped.SecondRemovedFunction.IsAlive,
+            "Deleted FunctionSymbol from v2 was retained by BoundBodyCache."
+        )
+
+        let cache = liveCompilation.BodyCache!!
+        Assert.Equal(2, cache.Count)
+        Assert.Equal(2, cache.TrackedMemberCount)
+
+        // Unchanged sibling file still hits the shared body cache on a subsequent body-only edit.
+        let hitsBefore = cache.Hits
+        let editedA = SyntaxTree.Parse(
+            SourceText.From(liveTreeA.Text.ToString().Replace("return 10", "return 42"), "EditA.gs")
+        )
+        let afterBodyEdit = liveCompilation.ReplaceSyntaxTree(liveTreeA, editedA)
+        let _ = afterBodyEdit.BoundProgram
+        Assert.True(cache.Hits > hitsBefore, "Expected unchanged sibling tree to hit BoundBodyCache.")
+        Assert.Equal(2, cache.Count)
+        Assert.Equal(2, cache.TrackedMemberCount)
+        GC.KeepAlive(afterBodyEdit)
+        GC.KeepAlive(liveCompilation)
+        GC.KeepAlive(unchangedTreeB)
+        GC.KeepAlive(resolver)
+    }
+
+    @Fact
     func Issue6275_SharedResolver_DroppedCompilationSymbolsAndTreesAreCollected() {
         using let resolver = ReferenceResolver.Default()
         let refs = BindAndDropWithSharedResolver(resolver)
@@ -740,6 +778,71 @@ delegate Mapper[T](input T) T;
         let speculative = model1.GetSpeculativeTypeInfo(posInRunWork, speculativeExpression)
         sb.Append("spec=").Append(speculative.Type?.Name ?? "nil")
         return sb.ToString()
+    }
+
+    private data class DroppedEditChainRefs(
+        FirstCompilation WeakReference,
+        FirstTree WeakReference,
+        FirstRemovedFunction WeakReference,
+        SecondCompilation WeakReference,
+        SecondTree WeakReference,
+        SecondRemovedFunction WeakReference
+    ) : IEquatable[DroppedEditChainRefs] { }
+
+    @MethodImpl(MethodImplOptions.NoInlining)
+    private func BuildRenameChainAndKeepLatest(resolver ReferenceResolver)(
+        LiveCompilation Compilation,
+        LiveTreeA SyntaxTree,
+        UnchangedTreeB SyntaxTree,
+        Dropped DroppedEditChainRefs
+    ) {
+        let padding = "// " + String('p', 4096) + "\n"
+        let treeB = SyntaxTree.Parse(SourceText.From(`package EditLeak
+func Stable() int32 {
+    return 7
+}
+`, "EditB.gs"))
+        let treeA1 = SyntaxTree.Parse(SourceText.From(padding + `package EditLeak
+func LegacyOne(x int32) int32 {
+    return x + 1
+}
+func Keep() int32 {
+    return 10
+}
+`, "EditA.gs"))
+        let c1 = Compilation(resolver, treeA1, treeB){IncrementalBodyReuse = true}
+        Assert.Empty(c1.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        let oldFn1 = c1.GlobalScope.Functions.Single((f FunctionSymbol) -> f.Name == "LegacyOne")
+
+        let treeA2 = SyntaxTree.Parse(SourceText.From(padding + `package EditLeak
+func LegacyTwo(x string) int32 {
+    return x.Length
+}
+func Keep() int32 {
+    return 10
+}
+`, "EditA.gs"))
+        let c2 = c1.ReplaceSyntaxTree(treeA1, treeA2)
+        Assert.Empty(c2.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+        let oldFn2 = c2.GlobalScope.Functions.Single((f FunctionSymbol) -> f.Name == "LegacyTwo")
+
+        let treeA3 = SyntaxTree.Parse(SourceText.From(`package EditLeak
+func Keep() int32 {
+    return 10
+}
+`, "EditA.gs"))
+        let c3 = c2.ReplaceSyntaxTree(treeA2, treeA3)
+        Assert.Empty(c3.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
+
+        let dropped = DroppedEditChainRefs(
+            WeakReference(c1),
+            WeakReference(treeA1),
+            WeakReference(oldFn1),
+            WeakReference(c2),
+            WeakReference(treeA2),
+            WeakReference(oldFn2)
+        )
+        return (c3, treeA3, treeB, dropped)
     }
 
     private data class WeakRefs(

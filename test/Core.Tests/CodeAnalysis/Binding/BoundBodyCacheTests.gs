@@ -6,13 +6,18 @@ package GSharp.Core.Tests.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Collections.Concurrent
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.IO
 import System.Linq
+import System.Threading.Tasks
 import Xunit
 
 /// ADR-0105 (Phase 1) — tests for (cref:BoundBodyCache): the
@@ -237,6 +242,150 @@ func F(x int) int {
         Assert.Equal(1, cache.Count)
         // The current (memberId, bodyHash) still hits.
         Assert.True(cache.TryReuse(lastFunction!!, lastFunction!!.Declaration!!.Body!!, out _, out _))
+    }
+
+    /// Issue #6322 — renaming, changing signatures, deleting members, or triggering a full rebind
+    /// across `ReplaceSyntaxTree` / `RemoveSyntaxTrees` must prune unreachable entries from the
+    /// shared `BoundBodyCache` while keeping unchanged-member incremental reuse intact.
+    @Fact
+    func Issue6322_RenameSignatureChangeAndDeletion_PruneStaleEntriesAndPreserveUnchangedReuse() {
+        let treeA1 = SyntaxTree.Parse(SourceText.From(`package P
+func OldName(x int32) int32 {
+    return x + 1
+}
+func Keep() int32 {
+    return 10
+}
+`, fileName: "A.gs"))
+        let treeB = SyntaxTree.Parse(SourceText.From(`package P
+func Stable() int32 {
+    return 20
+}
+`, fileName: "B.gs"))
+        let c1 = Compilation(treeA1, treeB){IncrementalBodyReuse = true}
+        let _ = c1.BoundProgram
+        let cache = c1.BodyCache!!
+        Assert.Equal(3, cache.Count)
+        Assert.Equal(3, cache.TrackedMemberCount)
+
+        // Rename OldName -> Renamed (MemberLevelReuse fork): stale OldName is pruned while
+        // unchanged surviving members (Keep, Stable) remain cached.
+        let treeA2 = SyntaxTree.Parse(SourceText.From(`package P
+func Renamed(x int32) int32 {
+    return x + 1
+}
+func Keep() int32 {
+    return 10
+}
+`, fileName: "A.gs"))
+        let c2 = c1.ReplaceSyntaxTree(treeA1, treeA2)
+        Assert.Same(cache, c2.BodyCache)
+        let _ = c2.BoundProgram
+        Assert.Equal(2, cache.Count)
+        Assert.Equal(2, cache.TrackedMemberCount)
+
+        // Change overload signature Renamed(int32) -> Renamed(string) (full rebind after fork):
+        // old symbols are cleared and only the 3 live members remain cached.
+        let treeA3 = SyntaxTree.Parse(SourceText.From(`package P
+func Renamed(x string) int32 {
+    return x.Length
+}
+func Keep() int32 {
+    return 10
+}
+`, fileName: "A.gs"))
+        let c3 = c2.ReplaceSyntaxTree(treeA2, treeA3)
+        let _ = c3.BoundProgram
+        Assert.Equal(3, cache.Count)
+        Assert.Equal(3, cache.TrackedMemberCount)
+
+        // Delete Renamed (MemberLevelReuse fork): Renamed(string) is pruned; Keep and Stable remain.
+        let treeA4 = SyntaxTree.Parse(SourceText.From(`package P
+func Keep() int32 {
+    return 10
+}
+`, fileName: "A.gs"))
+        let c4 = c3.ReplaceSyntaxTree(treeA3, treeA4)
+        let _ = c4.BoundProgram
+        Assert.Equal(2, cache.Count)
+        Assert.Equal(2, cache.TrackedMemberCount)
+
+        // Rebind to a non-fork baseline, then perform a body-only edit on Keep and confirm
+        // unchanged Stable in B.gs still hits BoundBodyCache.
+        let treeA5 = SyntaxTree.Parse(SourceText.From(`package P
+func Keep() int32 {
+    return 99
+}
+`, fileName: "A.gs"))
+        let c5 = c4.ReplaceSyntaxTree(treeA4, treeA5)
+        let _ = c5.BoundProgram
+        Assert.Equal(2, cache.Count)
+        Assert.Equal(2, cache.TrackedMemberCount)
+
+        let treeA6 = SyntaxTree.Parse(SourceText.From(`package P
+func Keep() int32 {
+    return 100
+}
+`, fileName: "A.gs"))
+        let hitsBefore = cache.Hits
+        let c6 = c5.ReplaceSyntaxTree(treeA5, treeA6)
+        let _ = c6.BoundProgram
+        Assert.Equal(hitsBefore + int64(1), cache.Hits)
+        Assert.Equal(2, cache.Count)
+        Assert.Equal(2, cache.TrackedMemberCount)
+
+        // RemoveSyntaxTrees triggers a full declaration rebind, clearing unreachable entries immediately.
+        let c7 = c6.RemoveSyntaxTrees(treeB)
+        let _ = c7.GlobalScope
+        Assert.Equal(0, cache.Count)
+        Assert.Equal(0, cache.TrackedMemberCount)
+        let _ = c7.BoundProgram
+        Assert.Equal(1, cache.Count)
+        Assert.Equal(1, cache.TrackedMemberCount)
+    }
+
+    @Fact
+    func Issue6322_ConcurrentStoreReuseAndPrune_RemainConsistent() {
+        let cache = BoundBodyCache()
+        let scopes = Enumerable
+            .Range(0, 6)
+            .Select((i int32) -> BindGlobalScope("package P\nfunc F${i}(x int32) int32 {\n    return x + ${i}\n}\n"))
+            .ToArray()
+        let errors = ConcurrentBag[Exception]()
+        let tasks = Enumerable
+            .Range(0, 6)
+            .Select(
+            (idx int32) -> Task.Run(
+                () -> {
+                    try {
+                        let boundScope = scopes[idx]
+                        let fn = boundScope.Functions.Single()
+                        let body = BoundBlockStatement(fn.Declaration!!.Body, ImmutableArray[BoundStatement].Empty)
+                        let live = ImmutableDictionary.Create[FunctionSymbol, BoundBlockStatement]().Add(fn, body)
+                        for var round = 0; round < 30; round++ {
+                            cache.Store(fn, fn.Declaration!!.Body!!, body, ImmutableArray[Diagnostic].Empty)
+                            let _ = cache.TryReuse(fn, fn.Declaration!!.Body!!, out _, out _)
+                            cache.RetainOnlyMembers(live)
+                        }
+                    } catch (ex Exception) {
+                        errors.Add(ex)
+                    }
+                }
+            )
+        )
+            .ToArray()
+        Task.WaitAll(tasks)
+        Assert.Empty(errors)
+        Assert.Equal(cache.Count, cache.TrackedMemberCount)
+        let finalScope = scopes[0]
+        let finalFn = finalScope.Functions.Single()
+        let finalBody = BoundBlockStatement(finalFn.Declaration!!.Body, ImmutableArray[BoundStatement].Empty)
+        cache.Store(finalFn, finalFn.Declaration!!.Body!!, finalBody, ImmutableArray[Diagnostic].Empty)
+        cache.RetainOnlyMembers(
+            ImmutableDictionary.Create[FunctionSymbol, BoundBlockStatement]().Add(finalFn, finalBody)
+        )
+        Assert.Equal(1, cache.Count)
+        Assert.Equal(1, cache.TrackedMemberCount)
     }
 
     shared {

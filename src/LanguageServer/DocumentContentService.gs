@@ -4,9 +4,11 @@
 
 package GSharp.LanguageServer
 
+import GSharp.LanguageServer.Protocol
 import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Diagnostics.CodeAnalysis
+import System.Linq
 
 /// Service to maintain document content and share it across handlers.
 open class DocumentContentService {
@@ -40,5 +42,24 @@ open class DocumentContentService {
     /// @returns Whether or not the operation succeeded.
     func TryRemove(key string) bool {
         return this.documentContents.TryRemove(key, out _)
+    }
+
+    /// Re-associates or detaches open documents after a project is removed or recreated
+    /// (issue #6325).
+    /// @param workspace The workspace used to resolve each open document's current project.
+    internal func ReassociateProjects(workspace WorkspaceState) {
+        for pair in this.documentContents.ToArray() {
+            let current = pair.Value
+            let uri DocumentUri? = DocumentUri.From(pair.Key)
+            let filePath = uri?.GetFileSystemPath()
+            let resolved ProjectState? = if !string.IsNullOrEmpty(filePath) {
+                workspace.GetProjectForFile(filePath)
+            } else {
+                default(ProjectState?)
+            }
+            if !object.ReferenceEquals(current.Project, resolved) {
+                this.documentContents.TryUpdate(pair.Key, current.WithProject(resolved), current)
+            }
+        }
     }
 }

@@ -35,22 +35,50 @@ open class WorkspaceState {
     func AddProject(projectFilePath string) ProjectState {
         let normalized = Path.GetFullPath(projectFilePath)
         let project = ProjectState(normalized)
-        projects[normalized] = project
+        while true {
+            if projects.TryGetValue(normalized, out var existing) {
+                if projects.TryUpdate(normalized, project, existing) {
+                    RemoveFileMappingsForProject(existing.ProjectFilePath)
+                    existing.Retire()
+                    break
+                }
+            } else if projects.TryAdd(normalized, project) {
+                break
+            }
+        }
         return project
     }
 
-    /// Removes a project from the workspace.
+    /// Removes a project from the workspace and retires its compilation and reference resolver
+    /// (issue #6325).
     /// @param projectFilePath Absolute path to the `.gsproj` file.
     /// @returns True if the project was found and removed.
     func RemoveProject(projectFilePath string) bool {
         let normalized = Path.GetFullPath(projectFilePath)
         if projects.TryRemove(normalized, out var project) {
-            for file in project.SourceFiles {
-                fileToProject.TryRemove(Path.GetFullPath(file), out _)
-            }
+            RemoveFileMappingsForProject(project.ProjectFilePath)
+            project.Retire()
             return true
         }
         return false
+    }
+
+    /// Removes and retires every project in the workspace during server shutdown.
+    internal func RetireAllProjects() {
+        for key in projects.Keys.ToArray() {
+            if projects.TryRemove(key, out var project) {
+                RemoveFileMappingsForProject(project.ProjectFilePath)
+                project.Retire()
+            }
+        }
+    }
+
+    private func RemoveFileMappingsForProject(projectFilePath string) {
+        for pair in fileToProject.ToArray() {
+            if string.Equals(pair.Value, projectFilePath, StringComparison.OrdinalIgnoreCase) {
+                fileToProject.TryRemove(KeyValuePair[string, string](pair.Key, pair.Value))
+            }
+        }
     }
 
     /// Gets the project that owns the given file.
