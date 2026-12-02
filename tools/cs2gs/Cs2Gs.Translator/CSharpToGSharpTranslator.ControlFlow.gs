@@ -3216,6 +3216,18 @@ partial class CSharpToGSharpTranslator {
             return mutableValueReceiver && WritesStorageOf(receiver, symbol, model)
         }
 
+        internal func ExtensionMethodWritesReceiverByRef(method IMethodSymbol?) bool {
+            if method == nil || !method.IsExtensionMethod {
+                return false
+            }
+            let extensionMethod = method.ReducedFrom ?? method
+            if extensionMethod.Parameters.IsEmpty {
+                return false
+            }
+            let refKind = extensionMethod.Parameters[0].RefKind
+            return refKind == RefKind.Ref || refKind == RefKind.Out
+        }
+
         private func ExtensionReceiverWritesSymbol(
             invocation InvocationExpressionSyntax,
             receiver ExpressionSyntax,
@@ -3224,16 +3236,10 @@ partial class CSharpToGSharpTranslator {
         ) bool {
             if !WritesStorageOf(receiver, symbol, model) || model.GetOperation(
                 invocation
-            ) is not IInvocationOperation operation ||
-                !operation.TargetMethod.IsExtensionMethod {
+            ) is not IInvocationOperation operation {
                 return false
             }
-            let extensionMethod = operation.TargetMethod.ReducedFrom ?? operation.TargetMethod
-            if extensionMethod.Parameters.IsEmpty {
-                return false
-            }
-            let refKind = extensionMethod.Parameters[0].RefKind
-            return refKind == RefKind.Ref || refKind == RefKind.Out
+            return ExtensionMethodWritesReceiverByRef(operation.TargetMethod)
         }
     }
 }

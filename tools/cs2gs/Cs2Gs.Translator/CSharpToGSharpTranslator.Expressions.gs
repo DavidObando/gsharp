@@ -21235,6 +21235,25 @@ partial class CSharpToGSharpTranslator {
             if this.IsDeferredEffectFactory(method) && !enumerating {
                 return false
             }
+            // `System.Array.SetValue` writes one element of its receiver; through a jagged receiver that element
+            // holds the nested arrays. A typed receiver writes the type when an element type at any nesting
+            // level can overlap it; an erased receiver can be any array. `Initialize` runs value-type
+            // constructors only.
+            if !method.IsStatic && method.ContainingType.SpecialType == SpecialType.System_Array && method.Name ==
+            "SetValue" {
+                var level = this.EffectStorageType(receiverType) as IArrayTypeSymbol
+                if level == nil {
+                    return true
+                }
+                while level != nil {
+                    if this.StorageTypesMayOverlap(level.ElementType, rootType) ||
+                        ObliviousNullabilityAnalyzer.IsErasedArrayCarrierType(level.ElementType) {
+                        return true
+                    }
+                    level = level.ElementType as IArrayTypeSymbol
+                }
+                return false
+            }
             let dispatchType = receiverType ?? method.ContainingType
             if !method.IsStatic &&
                 !method.IsSealed &&
@@ -21513,7 +21532,12 @@ partial class CSharpToGSharpTranslator {
                         if !parameter.IsParams && element != nil && this.StorageTypesMayOverlap(element, rootType) {
                             return true
                         }
-                        if parameter.Type.SpecialType == SpecialType.System_Array && values == nil {
+                        if parameter.Type.SpecialType == SpecialType.System_Array &&
+                            (
+                            values == nil || values.Any(
+                                (value ITypeSymbol?) -> ObliviousNullabilityAnalyzer.IsErasedArrayCarrierType(value)
+                            )
+                        ) {
                             return true
                         }
                     }
