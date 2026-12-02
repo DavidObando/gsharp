@@ -38,7 +38,33 @@ import System.Runtime.CompilerServices
 /// and then run their computation off the gate on the thread pool. This keeps reads fully
 /// concurrent and ensures a slow read (e.g. the first cold workspace bind) never blocks
 /// other reads or editing.
-class LspServer {
+class LspServer : IDisposable {
+    private class WeakIdleTrimHandle {
+        private let weakServer WeakReference[LspServer]
+        private var timer Timer?
+
+        init(server LspServer) {
+            this.weakServer = WeakReference[LspServer](server)
+        }
+
+        func Start(dueTime TimeSpan, period TimeSpan) {
+            this.timer = Timer((_ object?) -> this.OnTick(), nil, dueTime, period)
+        }
+
+        func Dispose() {
+            let active Timer? = Interlocked.Exchange(&this.timer, nil)
+            active?.Dispose()
+        }
+
+        private func OnTick() {
+            if this.weakServer.TryGetTarget(out var server) {
+                server.OnIdleTrimTick()
+            } else {
+                this.Dispose()
+            }
+        }
+    }
+
     private let documentContentService DocumentContentService
     private let workspaceState WorkspaceState
     private let logger ILogger
@@ -61,10 +87,13 @@ class LspServer {
     internal var TestBeforeWorkspaceDiscoveryCompletion() -> void
     internal var TestAfterWorkspaceDiscovery() -> void
     internal var TestPushBindDelay async (CancellationToken) -> void
+    internal var TestOnIdleTrimTick(() -> void)?
     private let exitSource TaskCompletionSource[int32] = TaskCompletionSource[int32](
         TaskCreationOptions.RunContinuationsAsynchronously
     )
     private let refreshLock object = SystemObject()
+    private let idleTrimLock object = SystemObject()
+    private let idleSweepInterval TimeSpan
     private var rpc JsonRpc
     private var shutdownRequested bool
     private var clientSupportsPullDiagnostics bool
@@ -76,9 +105,10 @@ class LspServer {
     // Tests read what initialize detected.
     internal prop CodeActionOptions CodeActionClientOptions -> codeActionClientOptions
     private var refreshTimer Timer?
+    private var idleTrimHandle WeakIdleTrimHandle?
     private var initializationOptions LanguageServerInitializationOptions = LanguageServerInitializationOptions()
     private var pendingWorkspaceRootPath string?
-    private var backgroundLoadCts CancellationTokenSource
+    private var backgroundLoadCts CancellationTokenSource?
     private var workspaceDiscoveryCompletionSource TaskCompletionSource[bool]?
     private var workspaceDiscoveryCompletion Task = Task.CompletedTask
     private var workspaceDiscoveryPending bool
@@ -87,11 +117,36 @@ class LspServer {
         this.documentContentService = documentContentService
         this.workspaceState = workspaceState
         this.logger = logger ?? NullLogger.Instance
+        this.idleSweepInterval = DefaultIdleSweepInterval
         // ADR-0227 D7: an edit of another open document carries that document's client version.
         this.codeActionClientOptions.DocumentOf = (uri DocumentUri) -> LspServer.FindOpenDocument(
             documentContentService,
             uri
         )
+    }
+
+    internal init(
+        documentContentService DocumentContentService,
+        workspaceState WorkspaceState,
+        logger ILogger?,
+        idleSweepInterval TimeSpan
+    ) {
+        this.documentContentService = documentContentService
+        this.workspaceState = workspaceState
+        this.logger = logger ?? NullLogger.Instance
+        this.idleSweepInterval = idleSweepInterval
+        this.codeActionClientOptions.DocumentOf = (uri DocumentUri) -> LspServer.FindOpenDocument(
+            documentContentService,
+            uri
+        )
+    }
+
+    internal prop IsIdleTrimTimerActive bool {
+        get {
+            lock this.idleTrimLock {
+                return this.idleTrimHandle != nil
+            }
+        }
     }
 
     /// Gets a task that completes when the client sends the `exit` notification.
@@ -160,9 +215,13 @@ class LspServer {
         // over disk text. This guarantees the client's buffer always wins over disk,
         // regardless of how discovery interleaves with edits, with no torn state.
         let rootPath = this.pendingWorkspaceRootPath
-        this.backgroundLoadCts?.Dispose()
+        this.EnsureIdleTrimTimerStarted()
         let cts = CancellationTokenSource()
-        this.backgroundLoadCts = cts
+        let previousCts CancellationTokenSource? = Interlocked.Exchange(&this.backgroundLoadCts, cts)
+        previousCts?.Dispose()
+        if this.shutdownRequested {
+            cts.Cancel()
+        }
         let completion = this.workspaceDiscoveryCompletionSource
         let _ = Task.Run(
             () -> {
@@ -232,21 +291,96 @@ class LspServer {
     @JsonRpcMethod("shutdown")
     func Shutdown() object? {
         this.shutdownRequested = true
-        this.backgroundLoadCts?.Cancel()
-        this.backgroundLoadCts?.Dispose()
+        this.CleanupResources()
+        return nil
+    }
+
+    func Dispose() {
+        this.shutdownRequested = true
+        this.CleanupResources()
+    }
+
+    /// Trims idle or over-budget bound state from unopened projects in this server's workspace
+    /// (issue #6326). Projects with open documents or active compilation leases are never evicted.
+    /// @returns The number of projects whose bound state was evicted.
+    internal func TrimIdleProjects() int32 {
+        let pinned = this.CollectPinnedProjects()
+        return this.workspaceState.TrimIdleProjects(pinned)
+    }
+
+    private func EnsureIdleTrimTimerStarted() {
+        if this.idleSweepInterval == Timeout.InfiniteTimeSpan || this.idleSweepInterval <= TimeSpan.Zero {
+            return
+        }
+        lock this.idleTrimLock {
+            if this.shutdownRequested || this.idleTrimHandle != nil {
+                return
+            }
+            let handle = WeakIdleTrimHandle(this)
+            this.idleTrimHandle = handle
+            handle.Start(this.idleSweepInterval, this.idleSweepInterval)
+        }
+    }
+
+    private func OnIdleTrimTick() {
+        if this.shutdownRequested {
+            return
+        }
+        try {
+            let _ = this.TrimIdleProjects()
+            this.TestOnIdleTrimTick?()
+        } catch (ex Exception) {
+            LogHandlerException("OnIdleTrimTick", ex)
+        }
+    }
+
+    private func CollectPinnedProjects() HashSet[ProjectState] {
+        let pinned = HashSet[ProjectState](ReferenceEqualityComparer.Instance)
+        for pair in this.documentContentService.AllDocuments {
+            let project ProjectState? = pair.Value?.Project
+            if project != nil {
+                pinned.Add(project)
+            }
+            let uri DocumentUri? = DocumentUri.From(pair.Key)
+            let filePath = uri?.GetFileSystemPath()
+            if !string.IsNullOrEmpty(filePath) {
+                let mapped ProjectState? = this.workspaceState.GetProjectForFile(filePath)
+                if mapped != nil {
+                    pinned.Add(mapped)
+                }
+            }
+        }
+        return pinned
+    }
+
+    private func CleanupResources() {
+        let loadCts CancellationTokenSource? = Interlocked.Exchange(&this.backgroundLoadCts, nil)
+        if loadCts != nil {
+            try {
+                loadCts.Cancel()
+            } catch (ObjectDisposedException) { }
+            loadCts.Dispose()
+        }
         this.workspaceDiscoveryCompletionSource?.TrySetResult(true)
         lock this.refreshLock {
             this.refreshTimer?.Dispose()
             this.refreshTimer = nil
         }
+        var trimHandle WeakIdleTrimHandle? = nil
+        lock this.idleTrimLock {
+            trimHandle = this.idleTrimHandle
+            this.idleTrimHandle = nil
+        }
+        trimHandle?.Dispose()
         for key in this.pushBindCts.Keys.ToArray() {
             if this.pushBindCts.TryRemove(key, out var cts) {
-                cts.Cancel()
+                try {
+                    cts.Cancel()
+                } catch (ObjectDisposedException) { }
                 cts.Dispose()
             }
         }
         this.workspaceState.RetireAllProjects()
-        return nil
     }
 
     @JsonRpcMethod("exit")
@@ -366,13 +500,17 @@ class LspServer {
                 // retained in ProjectState after the client closes the document.
                 if !string.IsNullOrEmpty(filePath) {
                     let project ProjectState? = this.workspaceState.GetProjectForFile(filePath)
-                    if project != nil && project.ReconcileFileWithDisk(filePath, out var removed) {
-                        if removed {
-                            this.workspaceState.UnregisterFile(filePath)
+                    if project != nil {
+                        project.MarkAccessed()
+                        if project.ReconcileFileWithDisk(filePath, out var removed) {
+                            if removed {
+                                this.workspaceState.UnregisterFile(filePath)
+                            }
+                            this.RefreshRelatedDiagnosticsForProject(uri, project)
                         }
-                        this.RefreshRelatedDiagnosticsForProject(uri, project)
                     }
                 }
+                this.EnsureIdleTrimTimerStarted()
                 return 0
             },
             caller: "DidCloseAsync"
@@ -1976,6 +2114,8 @@ class LspServer {
     }
 
     shared {
+        internal prop DefaultIdleSweepInterval TimeSpan -> TimeSpan.FromMinutes(1)
+
         // The stored content of an open document. The key is the client's URI text; an equivalent URI
         // (another encoding of the same path) is matched by its file path, so an open buffer is never
         // taken for a closed one (ADR-0227 D7).
