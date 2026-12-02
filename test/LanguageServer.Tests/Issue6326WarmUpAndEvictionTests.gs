@@ -751,6 +751,138 @@ open class Issue6326WarmUpAndEvictionTests {
         workspace.RetireAllProjects()
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    async func WatchedFileCreated_ForAlreadyOpenUnmappedFile_InterleavedWithTrim_NeverEvictsOwningProject(
+        hydrationTriggered bool
+    ) {
+        let root = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6326-watcher-interleave-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(root)
+        try {
+            let clock = FakeTimeProvider()
+            let workspace = WorkspaceState(clock)
+            workspace.IdleEvictionTimeout = Timeout.InfiniteTimeSpan
+            workspace.MaxWarmUnopenedProjects = 0
+
+            let targetProj = AddDiskProject(
+                workspace,
+                root,
+                "TargetProj",
+                "package TargetProj\nfunc Existing() int32 -> 1\n",
+                out _
+            )
+            let triggerProj = AddDiskProject(
+                workspace,
+                root,
+                "TriggerProj",
+                "package TriggerProj\nfunc Other() int32 -> 2\n",
+                out _
+            )
+
+            // Warm TargetProj while unopened and retain its resolver holder to verify no eviction occurs.
+            {
+                using let _ = targetProj.AcquireCompilation()
+            }
+            Assert.True(targetProj.HasBoundState)
+            let holderBefore = targetProj.CurrentResolverHolder
+            Assert.NotNull(holderBefore)
+
+            let sweepInterval = if hydrationTriggered {
+                Timeout.InfiniteTimeSpan
+            } else {
+                TimeSpan.FromMilliseconds(20)
+            }
+            let documents = DocumentContentService()
+            using let server = LspServer(documents, workspace, logger: nil, idleSweepInterval: sweepInterval)
+
+            // Open a brand-new file inside TargetProj's directory before the watcher has registered it.
+            let newFilePath = Path.Combine(targetProj.ProjectDirectory, "NewFile.gs")
+            const newFileText = "package TargetProj\nfunc Added() int32 -> Existing() + 1\n"
+            let newFileUri = DocumentUri.FromFileSystemPath(newFilePath)!!
+            await server.DidOpenAsync(
+                DidOpenTextDocumentParams{TextDocument: TextDocumentItem{Uri: newFileUri, Text: newFileText}}
+            )
+            Assert.True(workspace.TryGetOpenBuffer(newFilePath, out _))
+            Assert.Null(workspace.GetProjectForFile(newFilePath))
+            Assert.False(targetProj.ContainsFile(newFilePath))
+
+            using let reachedPinSnapshot = ManualResetEventSlim(false)
+            using let releaseTrim = ManualResetEventSlim(false)
+            let hookArmed = ConcurrencyTracker()
+            workspace.TestAfterPinSnapshot = () -> {
+                if hookArmed.Enter() == 1 {
+                    reachedPinSnapshot.Set()
+                    let _ = releaseTrim.Wait(TimeSpan.FromSeconds(10))
+                }
+            }
+
+            let tickDone = TaskCompletionSource[bool](TaskCreationOptions.RunContinuationsAsynchronously)
+            server.TestOnIdleTrimTick = () -> tickDone.TrySetResult(true)
+
+            var trimTask Task
+            if hydrationTriggered {
+                trimTask = Task.Run(
+                    () -> {
+                        using let _ = triggerProj.AcquireCompilation()
+                    }
+                )
+            } else {
+                await server.InitializeAsync(InitializeParams{})
+                using let doc = JsonDocument.Parse("{}")
+                server.Initialized(doc.RootElement.Clone())
+                trimTask = tickDone.Task
+            }
+
+            // Wait until the trim has snapshotted pinned projects (TargetProj is not yet pinned).
+            Assert.True(reachedPinSnapshot.Wait(TimeSpan.FromSeconds(5)))
+
+            // Fire the file watcher for the already-open unmapped file while the trim holds trimLock.
+            let watcherTask = Task.Run(
+                async () -> {
+                    await server.DidChangeWatchedFilesAsync(
+                        DidChangeWatchedFilesParams{
+                            Changes: List[FileEvent]{FileEvent{Uri: newFileUri, Type: FileChangeType.Created}}
+                        }
+                    )
+                }
+            )
+
+            // Wait until HandleSourceFileChange has inserted NewFile.gs into TargetProj and reached RegisterFile.
+            let deadline = DateTime.UtcNow.AddSeconds(5)
+            while !targetProj.ContainsFile(newFilePath) && DateTime.UtcNow < deadline {
+                await Task.Delay(5)
+            }
+            Assert.True(targetProj.ContainsFile(newFilePath))
+
+            // RegisterFile must serialize on trimLock rather than completing before the trim finishes.
+            let completed = await Task.WhenAny(watcherTask, Task.Delay(100))
+            Assert.False(
+                object.ReferenceEquals(completed, watcherTask),
+                "RegisterFile must serialize on trimLock while a trim sweep holds the lock."
+            )
+
+            releaseTrim.Set()
+            await trimTask.WaitAsync(TimeSpan.FromSeconds(5))
+            await watcherTask.WaitAsync(TimeSpan.FromSeconds(5))
+            workspace.TestAfterPinSnapshot = nil
+
+            // TargetProj now owns the open file and must NOT have been evicted by the racing trim.
+            Assert.Same(targetProj, workspace.GetProjectForFile(newFilePath))
+            Assert.True(targetProj.HasBoundState)
+            Assert.False(holderBefore!!.IsRetired)
+            Assert.False(holderBefore!!.IsDisposed)
+            using let lease = targetProj.AcquireCompilation()
+            Assert.Equal(2, lease.Compilation.SyntaxTrees.Length)
+            Assert.Empty(lease.Compilation.GetDiagnostics())
+        } finally {
+            DeleteDirectoryBestEffort(root)
+        }
+    }
+
     shared {
         @MethodImpl(MethodImplOptions.NoInlining)
         private func WarmAndTrackProject(project ProjectState) TrackedEvictionLifetime {

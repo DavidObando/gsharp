@@ -476,22 +476,32 @@ open class ProjectState {
     /// Nonblocking counterpart to (cref:TryEvictBoundState) used by workspace trim sweeps so
     /// busy projects are skipped without blocking `trimLock`, and callers can run disposal
     /// outside `trimLock` (issue #6326).
+    /// @param expectedAccessOrder When supplied, cancels eviction if the project was accessed
+    /// more recently than the caller's snapshot.
+    /// @param shouldSkipEviction Optional lock-free predicate re-evaluated under `compilationLock`
+    /// before detaching bound state (for example, to detect an already-open file whose tree was
+    /// inserted concurrently before ownership registration completed).
+    /// @param compilationsToRetire Receives detached compilations to retire after releasing locks.
+    /// @param resolversToRetire Receives detached resolvers to retire after releasing locks.
     internal func TryDetachBoundStateForEvictionNonBlocking(
         expectedAccessOrder int64?,
         compilationsToRetire List[RetirableCompilation],
-        resolversToRetire List[RetirableReferenceResolver]
+        resolversToRetire List[RetirableReferenceResolver],
+        shouldSkipEviction(() -> bool)? = nil
     ) bool -> TryDetachBoundStateForEviction(
         expectedAccessOrder,
         nonBlocking: true,
         compilationsToRetire,
-        resolversToRetire
+        resolversToRetire,
+        shouldSkipEviction
     )
 
     private func TryDetachBoundStateForEviction(
         expectedAccessOrder int64?,
         nonBlocking bool,
         compilationsToRetire List[RetirableCompilation],
-        resolversToRetire List[RetirableReferenceResolver]
+        resolversToRetire List[RetirableReferenceResolver],
+        shouldSkipEviction(() -> bool)? = nil
     ) bool {
         if nonBlocking {
             if !Monitor.TryEnter(compilationLock) {
@@ -505,6 +515,9 @@ open class ProjectState {
                 return false
             }
             if expectedAccessOrder is int64 expected && Interlocked.Read(&lastAccessOrder) != expected {
+                return false
+            }
+            if shouldSkipEviction != nil && shouldSkipEviction() {
                 return false
             }
             if !HasBoundState_NoLock() {

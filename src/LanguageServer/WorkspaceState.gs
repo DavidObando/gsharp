@@ -122,9 +122,11 @@ open class WorkspaceState {
     }
 
     private func RemoveFileMappingsForProject(projectFilePath string) {
-        for pair in fileToProject.ToArray() {
-            if string.Equals(pair.Value, projectFilePath, StringComparison.OrdinalIgnoreCase) {
-                fileToProject.TryRemove(KeyValuePair[string, string](pair.Key, pair.Value))
+        lock trimLock {
+            for pair in fileToProject.ToArray() {
+                if string.Equals(pair.Value, projectFilePath, StringComparison.OrdinalIgnoreCase) {
+                    fileToProject.TryRemove(KeyValuePair[string, string](pair.Key, pair.Value))
+                }
             }
         }
     }
@@ -166,29 +168,44 @@ open class WorkspaceState {
     }
 
     /// Registers a file-to-project mapping.
+    /// Synchronized under (cref:trimLock) so a concurrent trim sweep cannot evict a project while
+    /// an already-open unmapped file is being attached to it (issue #6326).
     /// @param filePath Absolute path to the `.gs` file.
     /// @param project The owning project.
     func RegisterFile(filePath string, project ProjectState) {
         let normalized = Path.GetFullPath(filePath)
-        fileToProject.AddOrUpdate(
-            normalized,
-            project.ProjectFilePath,
-            (_ string, existing string) -> if ProjectSpecificity(
+        lock trimLock {
+            fileToProject.AddOrUpdate(
                 normalized,
-                project.ProjectFilePath
-            ) > ProjectSpecificity(normalized, existing) {
-                project.ProjectFilePath
-            } else {
-                existing
+                project.ProjectFilePath,
+                (_ string, existing string) -> if ProjectSpecificity(
+                    normalized,
+                    project.ProjectFilePath
+                ) > ProjectSpecificity(normalized, existing) {
+                    project.ProjectFilePath
+                } else {
+                    existing
+                }
+            )
+            if openBuffers.ContainsKey(normalized) {
+                project.MarkAccessed()
             }
-        )
+        }
     }
 
     /// Unregisters a file from the workspace mapping.
+    /// Synchronized under (cref:trimLock) so unmapping an open file refreshes the owning project's
+    /// access timestamp before removing ownership (issue #6326).
     /// @param filePath Absolute path to the `.gs` file.
     func UnregisterFile(filePath string) {
         let normalized = Path.GetFullPath(filePath)
-        fileToProject.TryRemove(normalized, out _)
+        lock trimLock {
+            if openBuffers.ContainsKey(normalized) && fileToProject.TryGetValue(normalized, out var existingPath) &&
+                projects.TryGetValue(existingPath, out var existingProject) {
+                existingProject.MarkAccessed()
+            }
+            fileToProject.TryRemove(normalized, out _)
+        }
     }
 
     /// Records the client's current in-memory buffer for a file (didOpen/didChange/didSave).
@@ -299,7 +316,7 @@ open class WorkspaceState {
                 let warmUnopened = List[(Project ProjectState, Timestamp int64, Order int64, Path string)]()
                 var busyWarmCount = 0
                 for project in projects.Values {
-                    if project.IsRetired || pinned.Contains(project) {
+                    if project.IsRetired || pinned.Contains(project) || OwnsAnyOpenBuffer_UnderTrimLock(project) {
                         continue
                     }
                     // Issue #6326: never block trimLock waiting on a project's compilationLock
@@ -361,7 +378,8 @@ open class WorkspaceState {
                         if project.TryDetachBoundStateForEvictionNonBlocking(
                             entry.Order,
                             retiredCompilations,
-                            retiredResolvers
+                            retiredResolvers,
+                            shouldSkipEviction: () -> OwnsAnyOpenBuffer_UnderTrimLock(project)
                         ) {
                             evictedCount++
                             remainingWarm--
@@ -378,10 +396,12 @@ open class WorkspaceState {
                         if evictedForBudget >= excess {
                             break
                         }
-                        if candidate.Project.TryDetachBoundStateForEvictionNonBlocking(
+                        let project = candidate.Project
+                        if project.TryDetachBoundStateForEvictionNonBlocking(
                             candidate.Order,
                             retiredCompilations,
-                            retiredResolvers
+                            retiredResolvers,
+                            shouldSkipEviction: () -> OwnsAnyOpenBuffer_UnderTrimLock(project)
                         ) {
                             evictedCount++
                             evictedForBudget++
@@ -398,6 +418,23 @@ open class WorkspaceState {
             }
         }
         return evictedCount
+    }
+
+    // Lock-free ownership check executed under trimLock (and re-checked under compilationLock during
+    // eviction) so a project that just received an already-open unmapped file's tree (for example
+    // from HandleSourceFileChange or HandleProjectFileChange before RegisterFile acquires trimLock)
+    // is never evicted.
+    private func OwnsAnyOpenBuffer_UnderTrimLock(project ProjectState) bool {
+        for openFile in openBuffers.Keys {
+            if fileToProject.TryGetValue(openFile, out var mappedProjectPath) {
+                if string.Equals(mappedProjectPath, project.ProjectFilePath, StringComparison.OrdinalIgnoreCase) {
+                    return true
+                }
+            } else if project.ContainsFile(openFile) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Gets the referenced projects for a given project, resolving `ProjectReference` paths.
