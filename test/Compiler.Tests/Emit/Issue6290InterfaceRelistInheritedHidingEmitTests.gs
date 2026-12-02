@@ -1969,6 +1969,123 @@ class Derived : Mid, I {
         }
     }
 
+    @Fact
+    func AsyncValueTaskHidingTaskInterface_SkipsMismatchedEnvelopeAndPreservesBase() {
+        let source = `package AsyncEnvelope6290
+import System
+import System.Threading.Tasks
+
+interface I {
+    func ReadAsync() Task[int32];
+}
+
+open class Base : I {
+    async func ReadAsync() Task[int32] {
+        await Task.Yield()
+        return 10
+    }
+}
+
+open class Mid : Base {
+    async func ReadAsync() ValueTask[int32] {
+        await Task.Yield()
+        return 11
+    }
+}
+
+class Derived : Mid, I {
+}
+
+let d I = Derived()
+Console.WriteLine(d.ReadAsync().GetAwaiter().GetResult())`
+        let output = CompileVerifyAndRun(source, "AsyncEnvelope6290")
+        Assert.Equal("10", output.Trim())
+    }
+
+    @Fact
+    func InvariantNullableTypeParameterWrapper_RejectsBareToNullableOnClassNullableConstraint() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6290_classnullbox_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "ClassNullBox.gs")
+            let dllPath = Path.Combine(tempDir, "ClassNullBox.dll")
+            File.WriteAllText(srcPath, `package ClassNullBox6290
+
+interface IBox[A] {
+    func Read() A;
+}
+
+interface I {
+    func Pick[T class?, U IBox[T]](u U) U;
+}
+
+open class Base : I {
+    func Pick[T class?, U IBox[T]](u U) U -> u
+}
+
+open class Mid : Base {
+    func Pick[T class?, U IBox[T?]](u U) U -> u
+}
+
+class Derived : Mid, I {
+}`)
+            let (exitCode, diagOutput) = RunCompilerRaw(
+                []string{"/out:" + dllPath, "/target:library", "/targetframework:net10.0", srcPath}
+            )
+            Assert.NotEqual(0, exitCode)
+            Assert.Contains("GS0580", diagOutput, StringComparison.Ordinal)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+    }
+
+    @Fact
+    func CrossAssemblyInheritedImportedInterfaceBound_RebindsWithoutGs0580() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`#nullable enable
+namespace ExtInheritedBound6290 {
+    public interface IBound<T> {
+        T Value { get; }
+    }
+
+    public class Animal : IBound<string> {
+        public string Value { get; }
+        public Animal(string value) => Value = value;
+    }
+
+    public class Dog : Animal {
+        public Dog(string value) : base(value) { }
+    }
+
+    public interface IConsumer {
+        T Pick<T>(T a, T b) where T : Dog;
+    }
+
+    public class ExtBase : IConsumer {
+        public T Pick<T>(T a, T b) where T : Dog => a;
+    }
+
+    public class ExtMid : ExtBase {
+        public new T Pick<T>(T a, T b) where T : IBound<string> => b;
+    }
+}`, "ExtInheritedBound6290")
+        let source = `package InheritedBound6290
+import System
+import ExtInheritedBound6290
+
+class Derived : ExtMid, IConsumer {
+}
+
+let a = Dog("a")
+let b = Dog("b")
+let m IConsumer = ExtMid()
+let d IConsumer = Derived()
+Console.WriteLine("${m.Pick[Dog](a, b).Value},${d.Pick[Dog](a, b).Value}")`
+        let output = CompileVerifyAndRun(source, "InheritedBound6290", additionalReferences: []string{extDll})
+        Assert.Equal("a,b", output.Trim())
+    }
+
     shared {
         private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName

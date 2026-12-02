@@ -3410,6 +3410,43 @@ internal partial class DeclarationBinder {
             return IsTypeStrictlyBelowSourceOrigin(rootOwner, structSymbol, sourceOrigin)
         }
 
+        private func IsValueTaskTypeSymbol(type TypeSymbol) bool {
+            let unwrapped = UnwrapNullableConstraintType(type)
+            if unwrapped is ImportedTypeSymbol imp && imp.OpenDefinition != nil {
+                return imp.OpenDefinition.FullName == "System.Threading.Tasks.ValueTask`1"
+            }
+            if unwrapped.ClrType is {} clr {
+                if clr.IsGenericType {
+                    return clr.GetGenericTypeDefinition().FullName == "System.Threading.Tasks.ValueTask`1"
+                }
+                return clr.FullName == "System.Threading.Tasks.ValueTask"
+            }
+            return false
+        }
+
+        private func AsyncReturnEnvelopeMatches(interfaceMethod FunctionSymbol, candidate FunctionSymbol) bool {
+            if interfaceMethod.IsAsyncVoid || candidate.IsAsyncVoid || AsyncIteratorDetection.IsAsyncIteratorReturnType(
+                interfaceMethod.Type
+            ) ||
+                AsyncIteratorDetection.IsAsyncIteratorReturnType(candidate.Type) {
+                return true
+            }
+            if !interfaceMethod.IsAsync && !candidate.IsAsync {
+                return true
+            }
+            let interfaceIsValueTask = if interfaceMethod.IsAsync {
+                interfaceMethod.AsyncReturnsValueTask
+            } else {
+                IsValueTaskTypeSymbol(interfaceMethod.Type)
+            }
+            let candidateIsValueTask = if candidate.IsAsync {
+                candidate.AsyncReturnsValueTask
+            } else {
+                IsValueTaskTypeSymbol(candidate.Type)
+            }
+            return interfaceIsValueTask == candidateIsValueTask
+        }
+
         /// Resolves a re-implemented user interface method declared strictly below
         /// [`sourceOrigin`](paramref), following ECMA-334 §18.6.6.
         internal func TryFindReimplementedInterfaceMethod(
@@ -3446,6 +3483,7 @@ internal partial class DeclarationBinder {
                         TypeSymbol
                     ]? = TryBuildMethodTypeParameterMap(interfaceMethod, effective)
                     if methodTypeParamMap != nil &&
+                        AsyncReturnEnvelopeMatches(interfaceMethod, effective) &&
                         SignaturesMatch(
                         interfaceMethod,
                         GetCallableParameters(effective),
@@ -3717,6 +3755,17 @@ internal partial class DeclarationBinder {
             return true
         }
 
+        private func IsExplicitNullableWrapperOverTypeParameter(type TypeSymbol) bool ->
+        type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) &&
+            (
+            UnwrapNullableConstraintType(nullable) is TypeParameterSymbol ||
+                TryGetMethodGenericPosition(nullable, out _)
+        )
+
+        private func IsBareTypeParameter(type TypeSymbol) bool ->
+        !(type is NullableTypeSymbol) &&
+            (UnwrapNullableConstraintType(type) is TypeParameterSymbol || TryGetMethodGenericPosition(type, out _))
+
         private func ConstraintNullabilityEquivalent(
             first TypeSymbol,
             second TypeSymbol,
@@ -3727,6 +3776,10 @@ internal partial class DeclarationBinder {
             let projectedSecond = SubstituteConstraintBound(second, secondMap)
             if projectedFirst is PlatformTypeSymbol || projectedSecond is PlatformTypeSymbol {
                 return true
+            }
+            if (IsExplicitNullableWrapperOverTypeParameter(projectedFirst) && IsBareTypeParameter(projectedSecond)) ||
+                (IsExplicitNullableWrapperOverTypeParameter(projectedSecond) && IsBareTypeParameter(projectedFirst)) {
+                return false
             }
             let firstNullable = IsExplicitlyNullableConstraintBound(projectedFirst, firstMap)
             let secondNullable = IsExplicitlyNullableConstraintBound(projectedSecond, secondMap)
@@ -4182,8 +4235,13 @@ internal partial class DeclarationBinder {
             sourceMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
             targetMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
         ) bool {
-            if IsExplicitlyNonNullConstraintBound(targetArg, targetMap) &&
-                IsExplicitlyNullableConstraintBound(sourceArg, sourceMap) {
+            let projectedSource = SubstituteConstraintBound(sourceArg, sourceMap)
+            let projectedTarget = SubstituteConstraintBound(targetArg, targetMap)
+            if IsExplicitNullableWrapperOverTypeParameter(projectedSource) && IsBareTypeParameter(projectedTarget) {
+                return false
+            }
+            if IsExplicitlyNonNullConstraintBound(projectedTarget, targetMap) &&
+                IsExplicitlyNullableConstraintBound(projectedSource, sourceMap) {
                 return false
             }
             if ConstraintTypesEquivalent(sourceArg, targetArg, ignoreTopLevelNullability: true, sourceMap, targetMap) {
@@ -4449,8 +4507,10 @@ internal partial class DeclarationBinder {
                 if reqOpenDef.IsInterface && candidate.ClrType != nil {
                     let pending = Queue[TypeSymbol]()
                     let visited = List[TypeSymbol]()
+                    // Traverse both annotated base classes and interfaces so interfaces
+                    // inherited through an imported class hierarchy are discovered with nullability intact.
                     for rel in MemberLookup.GetClrRelationshipTypeSymbols(candidate) {
-                        if rel.ClrType is {IsInterface: true} {
+                        if rel.ClrType != nil && rel.ClrType.FullName != "System.Object" {
                             pending.Enqueue(rel)
                         }
                     }
@@ -4473,7 +4533,8 @@ internal partial class DeclarationBinder {
                             continue
                         }
                         visited.Add(currentRel)
-                        if TryGetClrGenericConstraintShape(currentRel, out var relOpenDef, out var relArgs) &&
+                        if currentRel.ClrType is {IsInterface: true} &&
+                            TryGetClrGenericConstraintShape(currentRel, out var relOpenDef, out var relArgs) &&
                             ClrTypeUtilities.AreSame(relOpenDef, reqOpenDef) &&
                             ClrVariantGenericConstraintSatisfies(
                             relArgs,
@@ -4485,7 +4546,7 @@ internal partial class DeclarationBinder {
                             return true
                         }
                         for nextRel in MemberLookup.GetClrRelationshipTypeSymbols(currentRel) {
-                            if nextRel.ClrType is {IsInterface: true} {
+                            if nextRel.ClrType != nil && nextRel.ClrType.FullName != "System.Object" {
                                 pending.Enqueue(nextRel)
                             }
                         }
