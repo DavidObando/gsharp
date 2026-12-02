@@ -557,12 +557,14 @@ internal shared class InProcessBindBench {
         CompilationMeasurements.Count("input.references", referencePaths.Count)
 
         // Phase 1: Reference load.
-        let refStart = Stopwatch.GetTimestamp()
-        let refAllocStart = GC.GetTotalAllocatedBytes(precise: true)
         var references ReferenceResolver
         if reusingResolver && existingResolver != nil {
             references = existingResolver
+            result.References.WallMs = 0.0
+            result.References.AllocatedBytes = 0L
         } else {
+            let refStart = Stopwatch.GetTimestamp()
+            let refAllocStart = GC.GetTotalAllocatedBytes(precise: true)
             using let refPhase = CompilationMeasurements.BeginPhase("references.setup")
             if parsed.References.Count > 0 {
                 references = ReferenceResolver.WithReferences(referencePaths)
@@ -572,9 +574,9 @@ internal shared class InProcessBindBench {
             }
             refPhase.Dispose()
             createdResolver = references
+            result.References.WallMs = Stopwatch.GetElapsedTime(refStart).TotalMilliseconds
+            result.References.AllocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - refAllocStart
         }
-        result.References.WallMs = Stopwatch.GetElapsedTime(refStart).TotalMilliseconds
-        result.References.AllocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - refAllocStart
         watermark.Sample()
         if benchOptions.MemoryProfile {
             let probeSw = Stopwatch.GetTimestamp()
