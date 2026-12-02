@@ -1281,7 +1281,7 @@ open class CompilerWorkerTests : IDisposable {
             "import System\nimport System.Reflection\nfunc Main(args[]string) {\n" +
                 "let assembly = Assembly.LoadFrom(\"${EscapeSource(typeof(CompilerWorkerTests).Assembly.Location)}\")\n" +
                 "let method = assembly.GetType(\"GSharp.Sdk.Tests.CompilerWorkerTests\")!!.GetMethod(\"RunConsoleMutationWorker\")!!\n" +
-                "method.Invoke(nil, []object{Assembly.GetExecutingAssembly().Location, \"${EscapeSource(CompilerPath())}\", args[1]})\n}"
+                "method.Invoke(nil, []object?{Assembly.GetExecutingAssembly().Location, \"${EscapeSource(CompilerPath())}\", args[1]})\n}"
         )
         let (toolExit, diagnostics) = Standalone(
             directory,
@@ -1360,7 +1360,7 @@ open class CompilerWorkerTests : IDisposable {
                 "} else { Console.WriteLine(\"résumé\") }\nreturn\n}\n" +
                 "try {\nlet assembly = Assembly.LoadFrom(\"${EscapeSource(typeof(CompilerWorkerTests).Assembly.Location)}\")\n" +
                 "let method = assembly.GetType(\"GSharp.Sdk.Tests.CompilerWorkerTests\")!!.GetMethod(\"VerifyWindowsConsoleParity\")!!\n" +
-                "method.Invoke(nil, []object{args[0], args[1], Assembly.GetExecutingAssembly().Location})\n" +
+                "method.Invoke(nil, []object?{args[0], args[1], Assembly.GetExecutingAssembly().Location})\n" +
                 "File.WriteAllText(args[2], \"green\")\n} catch (ex Exception) {\n" +
                 "File.WriteAllText(args[2], ex.ToString())\nEnvironment.Exit(1)\n}\n}"
         )

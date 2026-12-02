@@ -697,9 +697,15 @@ shared class SymbolDisplay {
         }
     }
 
+    internal func FormatTypeWithInnerNullability(type TypeSymbol?) string -> FormatType(
+        type,
+        qualifyNames: true,
+        includeAnnotatedNullability: true
+    )
+
     private func FormatType(type TypeSymbol?) string -> FormatType(type, qualifyNames: true)
 
-    private func FormatType(type TypeSymbol?, qualifyNames bool) string {
+    private func FormatType(type TypeSymbol?, qualifyNames bool, includeAnnotatedNullability bool = false) string {
         if type == nil || IsVoid(type) {
             return "void"
         }
@@ -711,10 +717,10 @@ shared class SymbolDisplay {
             out var sliceElement,
             out var readOnlySlice
         ) {
-            return "${(if readOnlySlice { "readonly " } else { string.Empty })}slice[${FormatType(sliceElement, qualifyNames)}]"
+            return "${(if readOnlySlice { "readonly " } else { string.Empty })}slice[${FormatType(sliceElement, qualifyNames, includeAnnotatedNullability)}]"
         }
         if ManagedReferenceTypes.TryGetElement(type, out var managedElement, out var readOnlyManaged) {
-            return "${(if readOnlyManaged { "readonly " } else { string.Empty })}managed[${FormatType(managedElement, qualifyNames)}]"
+            return "${(if readOnlyManaged { "readonly " } else { string.Empty })}managed[${FormatType(managedElement, qualifyNames, includeAnnotatedNullability)}]"
         }
         // Reconstruct the display name from the type's structure rather than
         // returning the raw TypeSymbol.Name. For constructed generics backed by
@@ -733,13 +739,13 @@ shared class SymbolDisplay {
                 // element, generic arg, tuple element). Non-function nullable
                 // types are rendered unchanged.
                 if nullable.UnderlyingType is SliceTypeSymbol nullableSlice {
-                    return "[]?${FormatType(nullableSlice.ElementType, qualifyNames)}"
+                    return "[]?${FormatType(nullableSlice.ElementType, qualifyNames, includeAnnotatedNullability)}"
                 }
                 if nullable.UnderlyingType is ArrayTypeSymbol nullableArray {
-                    return "[${nullableArray.Length}]?${FormatType(nullableArray.ElementType, qualifyNames)}"
+                    return "[${nullableArray.Length}]?${FormatType(nullableArray.ElementType, qualifyNames, includeAnnotatedNullability)}"
                 }
                 if nullable.UnderlyingType is RectangularArrayTypeSymbol nullableRectangular {
-                    return "[${String(',', nullableRectangular.Rank - 1)}]?${FormatType(nullableRectangular.ElementType, qualifyNames)}"
+                    return "[${String(',', nullableRectangular.Rank - 1)}]?${FormatType(nullableRectangular.ElementType, qualifyNames, includeAnnotatedNullability)}"
                 }
                 // Issue #4361 (review): an IMPORTED nullable array — an
                 // annotated/imported CLR `T[]` under the `?`, which the
@@ -749,9 +755,9 @@ shared class SymbolDisplay {
                 // (or `[]string?`), ADR-0132's spelling of a slice of nullable
                 // ELEMENTS. The positional form is `[]?string!`.
                 if TryGetImportedArrayElement(nullable.UnderlyingType, out var nullableImportedElement) {
-                    return "[]?${FormatType(nullableImportedElement, qualifyNames)}"
+                    return "[]?${FormatType(nullableImportedElement, qualifyNames, includeAnnotatedNullability)}"
                 }
-                let underlying = FormatType(nullable.UnderlyingType, qualifyNames)
+                let underlying = FormatType(nullable.UnderlyingType, qualifyNames, includeAnnotatedNullability)
                 return if nullable.UnderlyingType is FunctionTypeSymbol or FunctionPointerTypeSymbol {
                     "($underlying)?"
                 } else {
@@ -766,13 +772,13 @@ shared class SymbolDisplay {
                 // platform function type parenthesises for issue #2160's
                 // reason: `((int32) -> void)!`, never `(int32) -> void!`.
                 if platform.UnderlyingType is SliceTypeSymbol platformSlice {
-                    return "[]!${FormatType(platformSlice.ElementType, qualifyNames)}"
+                    return "[]!${FormatType(platformSlice.ElementType, qualifyNames, includeAnnotatedNullability)}"
                 }
                 if platform.UnderlyingType is ArrayTypeSymbol platformArray {
-                    return "[${platformArray.Length}]!${FormatType(platformArray.ElementType, qualifyNames)}"
+                    return "[${platformArray.Length}]!${FormatType(platformArray.ElementType, qualifyNames, includeAnnotatedNullability)}"
                 }
                 if platform.UnderlyingType is RectangularArrayTypeSymbol platformRectangular {
-                    return "[${String(',', platformRectangular.Rank - 1)}]!${FormatType(platformRectangular.ElementType, qualifyNames)}"
+                    return "[${String(',', platformRectangular.Rank - 1)}]!${FormatType(platformRectangular.ElementType, qualifyNames, includeAnnotatedNullability)}"
                 }
                 // Issue #4361: an IMPORTED platform array (`string[]` read from
                 // oblivious metadata) is not a `SliceTypeSymbol` — it is an
@@ -781,9 +787,9 @@ shared class SymbolDisplay {
                 // ADR-0132's spelling of a slice of platform ELEMENTS: the
                 // opposite type.
                 if TryGetImportedArrayElement(platform.UnderlyingType, out var platformImportedElement) {
-                    return "[]!${FormatType(platformImportedElement, qualifyNames)}"
+                    return "[]!${FormatType(platformImportedElement, qualifyNames, includeAnnotatedNullability)}"
                 }
-                let platformUnderlying = FormatType(platform.UnderlyingType, qualifyNames)
+                let platformUnderlying = FormatType(platform.UnderlyingType, qualifyNames, includeAnnotatedNullability)
                 return if platform.UnderlyingType is FunctionTypeSymbol {
                     "($platformUnderlying)!"
                 } else {
@@ -791,26 +797,31 @@ shared class SymbolDisplay {
                 }
             }
             case annotated is NullabilityAnnotatedTypeSymbol {
-                return if TryFormatWithPlatformArguments(annotated, out var withPlatformArguments, qualifyNames) {
+                return if TryFormatWithPlatformArguments(
+                    annotated,
+                    out var withPlatformArguments,
+                    qualifyNames,
+                    includeAnnotatedNullability
+                ) {
                     withPlatformArguments
                 } else {
-                    FormatType(annotated.BaseType, qualifyNames)
+                    FormatType(annotated.BaseType, qualifyNames, includeAnnotatedNullability)
                 }
             }
             case function is FunctionTypeSymbol {
-                return FormatFunctionType(function, qualifyNames)
+                return FormatFunctionType(function, qualifyNames, includeAnnotatedNullability)
             }
             case functionPointer is FunctionPointerTypeSymbol {
-                return FormatFunctionPointerType(functionPointer, qualifyNames)
+                return FormatFunctionPointerType(functionPointer, qualifyNames, includeAnnotatedNullability)
             }
             case array is ArrayTypeSymbol {
-                return "[${array.Length}]${FormatType(array.ElementType, qualifyNames)}"
+                return "[${array.Length}]${FormatType(array.ElementType, qualifyNames, includeAnnotatedNullability)}"
             }
             case rectangular is RectangularArrayTypeSymbol {
-                return "[${String(',', rectangular.Rank - 1)}]${FormatType(rectangular.ElementType, qualifyNames)}"
+                return "[${String(',', rectangular.Rank - 1)}]${FormatType(rectangular.ElementType, qualifyNames, includeAnnotatedNullability)}"
             }
             case slice is SliceTypeSymbol {
-                return "[]${FormatType(slice.ElementType, qualifyNames)}"
+                return "[]${FormatType(slice.ElementType, qualifyNames, includeAnnotatedNullability)}"
             }
             case asyncSequence is AsyncSequenceTypeSymbol {
                 // Issue #4020: an async sequence used to display as
@@ -821,25 +832,28 @@ shared class SymbolDisplay {
                 // to the wrong one. `async sequence[T]` is the spelling the
                 // author writes for this type (ADR-0041), so it is both
                 // unambiguous and round-trippable.
-                return "async sequence[${FormatType(asyncSequence.ElementType, qualifyNames)}]"
+                return "async sequence[${FormatType(asyncSequence.ElementType, qualifyNames, includeAnnotatedNullability)}]"
             }
             case sequence_ is SequenceTypeSymbol {
-                return "sequence[${FormatType(sequence_.ElementType, qualifyNames)}]"
+                return "sequence[${FormatType(sequence_.ElementType, qualifyNames, includeAnnotatedNullability)}]"
             }
             case map_ is MapTypeSymbol {
-                return "map[${FormatType(map_.KeyType, qualifyNames)},${FormatType(map_.ValueType, qualifyNames)}]"
+                return "map[${FormatType(map_.KeyType, qualifyNames, includeAnnotatedNullability)},${FormatType(map_.ValueType, qualifyNames, includeAnnotatedNullability)}]"
             }
             case channel is ChannelTypeSymbol {
-                return ChannelTypeSymbol.FormatName(FormatType(channel.ElementType, qualifyNames), channel.Direction)
+                return ChannelTypeSymbol.FormatName(
+                    FormatType(channel.ElementType, qualifyNames, includeAnnotatedNullability),
+                    channel.Direction
+                )
             }
             case pointer is PointerTypeSymbol {
-                return "*${FormatType(pointer.PointeeType, qualifyNames)}"
+                return "*${FormatType(pointer.PointeeType, qualifyNames, includeAnnotatedNullability)}"
             }
             case byRef is ByRefTypeSymbol {
-                return "*${FormatType(byRef.PointeeType, qualifyNames)}"
+                return "*${FormatType(byRef.PointeeType, qualifyNames, includeAnnotatedNullability)}"
             }
             case pinned is PinnedTypeSymbol {
-                return "pinned ${FormatType(pinned.UnderlyingType, qualifyNames)}"
+                return "pinned ${FormatType(pinned.UnderlyingType, qualifyNames, includeAnnotatedNullability)}"
             }
             case tuple is TupleTypeSymbol {
                 // ADR-0172: render declared element names name-first,
@@ -848,9 +862,9 @@ shared class SymbolDisplay {
                     ", ",
                     tuple.ElementTypes.Select(
                         (t TypeSymbol, i int32) -> if tuple.HasNames && tuple.ElementNames[i] is {} elementName {
-                            "$elementName ${FormatType(t, qualifyNames)}"
+                            "$elementName ${FormatType(t, qualifyNames, includeAnnotatedNullability)}"
                         } else {
-                            FormatType(t, qualifyNames)
+                            FormatType(t, qualifyNames, includeAnnotatedNullability)
                         }
                     )
                 ) +
@@ -864,7 +878,7 @@ shared class SymbolDisplay {
                 // TupleTypeSymbol case above does for tuples. Rubber-duck
                 // follow-up: members are get-only auto-properties, not plain
                 // fields (see AnonymousTypeCache), so render Properties here.
-                return "{ ${string.Join(", ", aggregate.Properties.Select((p PropertySymbol) -> "${p.Name}: ${FormatType(p.Type, qualifyNames)}"))} }"
+                return "{ ${string.Join(", ", aggregate.Properties.Select((p PropertySymbol) -> "${p.Name}: ${FormatType(p.Type, qualifyNames, includeAnnotatedNullability)}"))} }"
             }
             case aggregate is StructSymbol {
                 return FormatSourceType(
@@ -872,7 +886,8 @@ shared class SymbolDisplay {
                     aggregate.ContainingType,
                     aggregate.EnclosingTypeArguments,
                     GetDisplayTypeArguments(aggregate.TypeArguments, aggregate.TypeParameters),
-                    qualifyNames
+                    qualifyNames,
+                    includeAnnotatedNullability
                 )
             }
             case enumSymbol is EnumSymbol {
@@ -881,7 +896,8 @@ shared class SymbolDisplay {
                     enumSymbol.ContainingType,
                     enumSymbol.EnclosingTypeArguments,
                     ImmutableArray[TypeSymbol].Empty,
-                    qualifyNames
+                    qualifyNames,
+                    includeAnnotatedNullability
                 )
             }
             case interface_ is InterfaceSymbol {
@@ -890,7 +906,8 @@ shared class SymbolDisplay {
                     interface_.ContainingType,
                     interface_.EnclosingTypeArguments,
                     GetDisplayTypeArguments(interface_.TypeArguments, interface_.DeclaredTypeParameters),
-                    qualifyNames
+                    qualifyNames,
+                    includeAnnotatedNullability
                 )
             }
             case delegateType is DelegateTypeSymbol {
@@ -899,11 +916,12 @@ shared class SymbolDisplay {
                     containingType: nil,
                     ImmutableArray[TypeSymbol].Empty,
                     GetDisplayTypeArguments(delegateType.TypeArguments, delegateType.TypeParameters),
-                    qualifyNames
+                    qualifyNames,
+                    includeAnnotatedNullability
                 )
             }
             case imported is ImportedTypeSymbol {
-                return FormatImportedType(imported, qualifyNames)
+                return FormatImportedType(imported, qualifyNames, includeAnnotatedNullability)
             }
             default {
                 return type.Name
@@ -931,15 +949,16 @@ shared class SymbolDisplay {
     private func TryFormatWithPlatformArguments(
         annotated NullabilityAnnotatedTypeSymbol,
         @NotNullWhen(true) out formatted string?,
-        qualifyNames bool = true
+        qualifyNames bool = true,
+        includeAnnotatedNullability bool = false
     ) bool {
         formatted = nil
         let clr = annotated.ClrType
         if TryGetImportedArrayElement(annotated, out var element) {
-            if !ContainsPlatformType(element) {
+            if !includeAnnotatedNullability && !ContainsPlatformType(element) {
                 return false
             }
-            formatted = "[]${FormatType(element, qualifyNames)}"
+            formatted = "[]${FormatType(element, qualifyNames, includeAnnotatedNullability)}"
             return true
         }
         if !(clr != nil && clr.IsGenericType == true && clr.IsGenericTypeDefinition == false) {
@@ -953,24 +972,30 @@ shared class SymbolDisplay {
             anyPlatform |= ContainsPlatformType(argument)
             arguments.Add(argument)
         }
-        if !anyPlatform {
+        if !includeAnnotatedNullability && !anyPlatform {
             return false
         }
-        // Only the platform-bearing arguments change spelling. A sibling with
-        // no platform wrapper keeps the rendering it always had — its own
-        // reference `?` stays unshown — so this path widens the display by
-        // exactly the `!` it exists for and no more (review round 3).
-        let displayArguments = arguments
-            .MoveToImmutable()
-            .Select(
-            (argument TypeSymbol) -> if ContainsPlatformType(argument) {
-                argument
-            } else {
-                StripReferenceNullable(argument)
-            }
+        // Only the platform-bearing arguments change spelling unless inner nullability is requested.
+        let displayArguments = if includeAnnotatedNullability {
+            arguments.MoveToImmutable()
+        } else {
+            arguments
+                .MoveToImmutable()
+                .Select(
+                (argument TypeSymbol) -> if ContainsPlatformType(argument) {
+                    argument
+                } else {
+                    StripReferenceNullable(argument)
+                }
+            )
+                .ToImmutableArray()
+        }
+        formatted = FormatImportedGenericTypeName(
+            clr.GetGenericTypeDefinition(),
+            displayArguments,
+            qualifyNames,
+            includeAnnotatedNullability
         )
-            .ToImmutableArray()
-        formatted = FormatImportedGenericTypeName(clr.GetGenericTypeDefinition(), displayArguments, qualifyNames)
         return true
     }
 
@@ -1083,23 +1108,25 @@ shared class SymbolDisplay {
         containingType TypeSymbol?,
         enclosingTypeArguments ImmutableArray[TypeSymbol],
         typeArguments ImmutableArray[TypeSymbol],
-        qualifyNames bool
+        qualifyNames bool,
+        includeAnnotatedNullability bool = false
     ) string {
         var prefix = string.Empty
         if containingType != nil {
             prefix = if enclosingTypeArguments.IsDefaultOrEmpty {
-                "${FormatType(containingType, qualifyNames)}."
+                "${FormatType(containingType, qualifyNames, includeAnnotatedNullability)}."
             } else {
-                "${FormatContainingSourceType(containingType, enclosingTypeArguments, qualifyNames)}."
+                "${FormatContainingSourceType(containingType, enclosingTypeArguments, qualifyNames, includeAnnotatedNullability)}."
             }
         }
-        return prefix + name + FormatTypeArguments(typeArguments, qualifyNames)
+        return prefix + name + FormatTypeArguments(typeArguments, qualifyNames, includeAnnotatedNullability)
     }
 
     private func FormatContainingSourceType(
         containingType TypeSymbol?,
         enclosingTypeArguments ImmutableArray[TypeSymbol],
-        qualifyNames bool
+        qualifyNames bool,
+        includeAnnotatedNullability bool = false
     ) string {
         if containingType is StructSymbol aggregate {
             let ownArgumentCount = Math.Min(aggregate.TypeParameters.Length, enclosingTypeArguments.Length)
@@ -1109,17 +1136,22 @@ shared class SymbolDisplay {
                 aggregate.ContainingType,
                 enclosingTypeArguments.Take(outerArgumentCount).ToImmutableArray(),
                 enclosingTypeArguments.Skip(outerArgumentCount).ToImmutableArray(),
-                qualifyNames
+                qualifyNames,
+                includeAnnotatedNullability
             )
         }
-        return FormatType(containingType, qualifyNames)
+        return FormatType(containingType, qualifyNames, includeAnnotatedNullability)
     }
 
-    private func FormatTypeArguments(typeArguments ImmutableArray[TypeSymbol], qualifyNames bool) string {
+    private func FormatTypeArguments(
+        typeArguments ImmutableArray[TypeSymbol],
+        qualifyNames bool,
+        includeAnnotatedNullability bool = false
+    ) string {
         return if typeArguments.IsDefaultOrEmpty {
             string.Empty
         } else {
-            "[${string.Join(", ", typeArguments.Select((type TypeSymbol) -> FormatType(type, qualifyNames)))}]"
+            "[${string.Join(", ", typeArguments.Select((type TypeSymbol) -> FormatType(type, qualifyNames, includeAnnotatedNullability)))}]"
         }
     }
 
@@ -1140,7 +1172,11 @@ shared class SymbolDisplay {
     /// consistently. A trailing variadic parameter is rendered with the
     /// `...` prefix and its element type (ADR-0102 follow-up / issue #818),
     /// and a void return renders as `void`.
-    private func FormatFunctionType(function FunctionTypeSymbol, qualifyNames bool = true) string {
+    private func FormatFunctionType(
+        function FunctionTypeSymbol,
+        qualifyNames bool = true,
+        includeAnnotatedNullability bool = false
+    ) string {
         let hasVariadicFlags = !function.IsVariadic.IsDefaultOrEmpty
         let sb = StringBuilder()
         sb.Append('(')
@@ -1152,26 +1188,32 @@ shared class SymbolDisplay {
                 sb.Append("...")
                 sb.Append(
                     if function.ParameterTypes[i] is SliceTypeSymbol slice {
-                        FormatType(slice.ElementType, qualifyNames)
+                        FormatType(slice.ElementType, qualifyNames, includeAnnotatedNullability)
                     } else {
-                        FormatType(function.ParameterTypes[i], qualifyNames)
+                        FormatType(function.ParameterTypes[i], qualifyNames, includeAnnotatedNullability)
                     }
                 )
             } else {
-                sb.Append(FormatType(function.ParameterTypes[i], qualifyNames))
+                sb.Append(FormatType(function.ParameterTypes[i], qualifyNames, includeAnnotatedNullability))
             }
         }
         sb.Append(") -> ")
-        sb.Append(FormatType(function.ReturnType, qualifyNames))
+        sb.Append(FormatType(function.ReturnType, qualifyNames, includeAnnotatedNullability))
         return sb.ToString()
     }
 
-    private func FormatFunctionPointerType(functionPointer FunctionPointerTypeSymbol, qualifyNames bool = true) string {
+    private func FormatFunctionPointerType(
+        functionPointer FunctionPointerTypeSymbol,
+        qualifyNames bool = true,
+        includeAnnotatedNullability bool = false
+    ) string {
         let parameters = string.Join(
             ", ",
-            functionPointer.ParameterTypes.Select((t TypeSymbol) -> FormatType(t, qualifyNames))
+            functionPointer.ParameterTypes.Select(
+                (t TypeSymbol) -> FormatType(t, qualifyNames, includeAnnotatedNullability)
+            )
         )
-        let returnType = FormatType(functionPointer.ReturnType, qualifyNames)
+        let returnType = FormatType(functionPointer.ReturnType, qualifyNames, includeAnnotatedNullability)
         if !functionPointer.IsManaged {
             // ADR-0095 v2 / issue #3611: the open model renders the source
             // spelling — bare `unmanaged (…)` for the platform default,
@@ -1199,17 +1241,26 @@ shared class SymbolDisplay {
     /// their G# spellings). A #313 symbolic construction — whose CLR form is
     /// type-erased to `object` — is rebuilt from its open definition plus
     /// the symbolic (cref:ImportedTypeSymbol.TypeArguments).
-    private func FormatImportedType(imported ImportedTypeSymbol, qualifyNames bool = true) string {
+    private func FormatImportedType(
+        imported ImportedTypeSymbol,
+        qualifyNames bool = true,
+        includeAnnotatedNullability bool = false
+    ) string {
         if !imported.TypeArguments.IsDefaultOrEmpty {
             if imported.ClrType is {IsArray: true, IsSZArray: false} nonSzClr && nonSzClr.GetArrayRank() == 1 &&
                 imported.TypeArguments.Length == 1 {
-                return "[*]${FormatType(imported.TypeArguments[0], qualifyNames)}"
+                return "[*]${FormatType(imported.TypeArguments[0], qualifyNames, includeAnnotatedNullability)}"
             }
             let definition Type? = imported.OpenDefinition
             return if definition == nil {
-                "${StripGenericArity(imported.Name)}[${string.Join(", ", imported.TypeArguments.Select((t TypeSymbol) -> FormatType(t, qualifyNames)))}]"
+                "${StripGenericArity(imported.Name)}[${string.Join(", ", imported.TypeArguments.Select((t TypeSymbol) -> FormatType(t, qualifyNames, includeAnnotatedNullability)))}]"
             } else {
-                FormatImportedGenericTypeName(definition, imported.TypeArguments, qualifyNames)
+                FormatImportedGenericTypeName(
+                    definition,
+                    imported.TypeArguments,
+                    qualifyNames,
+                    includeAnnotatedNullability
+                )
             }
         }
         return FormatClrTypeName(imported.ClrType, qualifyNames)
@@ -1313,21 +1364,22 @@ shared class SymbolDisplay {
     private func FormatImportedGenericTypeName(
         definition Type,
         typeArguments ImmutableArray[TypeSymbol],
-        qualifyNames bool = true
+        qualifyNames bool = true,
+        includeAnnotatedNullability bool = false
     ) string {
         let declaringArgumentCount = definition.DeclaringType?.GetGenericArguments().Length ?? 0
         let ownArguments = typeArguments.Skip(declaringArgumentCount).ToImmutableArray()
         var name = StripGenericArity(definition.Name)
         if definition.IsNested {
             // A nested type always has a declaring type.
-            name = "${FormatImportedGenericTypeName(definition.DeclaringType!!, typeArguments.Take(declaringArgumentCount).ToImmutableArray(), qualifyNames)}.$name"
+            name = "${FormatImportedGenericTypeName(definition.DeclaringType!!, typeArguments.Take(declaringArgumentCount).ToImmutableArray(), qualifyNames, includeAnnotatedNullability)}.$name"
         } else if qualifyNames && !string.IsNullOrEmpty(definition.Namespace) {
             name = "${definition.Namespace}.$name"
         }
         return if ownArguments.IsDefaultOrEmpty {
             name
         } else {
-            "$name[${string.Join(", ", ownArguments.Select((t TypeSymbol) -> FormatType(t, qualifyNames)))}]"
+            "$name[${string.Join(", ", ownArguments.Select((t TypeSymbol) -> FormatType(t, qualifyNames, includeAnnotatedNullability)))}]"
         }
     }
 

@@ -181,7 +181,8 @@ partial class CSharpToGSharpTranslator {
                     }
                     if IsImplicitlyTypedLocal(localTarget) && this.GetManagedReferenceArrayProjectedExpressionType(
                         initializerSyntax
-                    ) is {} projectedType {
+                    ) is {} projectedType &&
+                        !SymbolEqualityComparer.IncludeNullability.Equals(localTarget.Type, projectedType) {
                         let unparenthesizedInitializer ExpressionSyntax? = Unparenthesize(initializerSyntax)
                         let compositeInitializer = unparenthesizedInitializer is ConditionalExpressionSyntax ||
                             unparenthesizedInitializer is SwitchExpressionSyntax
@@ -323,19 +324,23 @@ partial class CSharpToGSharpTranslator {
                 } else if initializer != nil && this.context.GetDeclaredSymbol(
                     declarator
                 ) is ILocalSymbol containerLocal &&
-                    this.StoresObliviousContainerElements(containerLocal) {
+                    this.StoresObliviousContainerElements(containerLocal) &&
+                    !(
+                    Unparenthesize(declarator.Initializer!!.Value) is ArrayCreationExpressionSyntax &&
+                        !this.InferredLocalDeclarationIsNullable(containerLocal)
+                ) {
                     // Issue #5537: an inferred local that is also assigned an imported
                     // oblivious container states the nullable positions of its storage.
-                    let storedType ITypeSymbol = this.context.GetTypeInfo(declarator.Initializer!!.Value).Type ??
-                        containerLocal.Type.WithNullableAnnotation(
-                        Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-                    )
+                    let storedType ITypeSymbol = (
+                        this.context.GetTypeInfo(declarator.Initializer!!.Value).Type ?? containerLocal.Type
+                    ).WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated)
                     type = this.PromoteObliviousContainerStorage(
                         this.typeMapper.MapExplicitType(storedType, this.context, declaration!!.Type.GetLocation()),
                         containerLocal
                     )
                     // The outer nullability keeps the existing inferred-local decision.
-                    if this.InferredLocalDeclarationIsNullable(containerLocal) {
+                    if this.InferredLocalDeclarationIsNullable(containerLocal) &&
+                        !this.InferredContainerCastIsExplicitlyNonNull(containerLocal, declarator.Initializer!!.Value) {
                         type = MakeNullable(type)
                     }
                 } else if initializer != nil && this.context.GetDeclaredSymbol(
@@ -646,6 +651,14 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func MapInferredLocalDeclarationType(local ILocalSymbol, location Location) GTypeReference? {
+            if this
+                .state
+                .ManagedReferenceArrayNullable
+                .ManagedReferenceArrayProjectedLocalType
+                .TryGetValue(local, out var projectedLocalType) &&
+                projectedLocalType is INamedTypeSymbol {
+                return this.typeMapper.MapProjectedSignatureType(projectedLocalType, this.context, location)
+            }
             var mapped = this.GetDeconstructedTupleStorageType(local) ?? this.typeMapper.MapEventType(
                 local.Type,
                 this.context,
@@ -6987,16 +7000,33 @@ partial class CSharpToGSharpTranslator {
             // more than a nullable annotation, spell the upcast (`arm as T`).
             // Mirrors CoerceSwitchArmValue's reference rule for switch
             // arms; each arm is coerced independently.
+            let typing = this.MultiArmResultTyping(conditional, resultType)
+            let projectedResultType = typing.Projected
             if resultType?.IsReferenceType == true && resultType.TypeKind != TypeKind.Error {
+                let effectiveResultType = projectedResultType ?? resultType
+                let preserveProjectedNestedArrays = projectedResultType != nil
+                let armContract = typing.ArmContract
                 if trueType?.IsReferenceType == true &&
                     trueType.TypeKind != TypeKind.Error &&
                     !SymbolEqualityComparer.Default.Equals(trueType, resultType) {
-                    whenTrue = this.CoerceReferenceValueTo(conditional.WhenTrue, whenTrue, resultType)
+                    whenTrue = this.CoerceReferenceValueTo(
+                        conditional.WhenTrue,
+                        whenTrue,
+                        effectiveResultType,
+                        preserveProjectedNestedArrays,
+                        armContract
+                    )
                 }
                 if falseType?.IsReferenceType == true &&
                     falseType.TypeKind != TypeKind.Error &&
                     !SymbolEqualityComparer.Default.Equals(falseType, resultType) {
-                    whenFalse = this.CoerceReferenceValueTo(conditional.WhenFalse, whenFalse, resultType)
+                    whenFalse = this.CoerceReferenceValueTo(
+                        conditional.WhenFalse,
+                        whenFalse,
+                        effectiveResultType,
+                        preserveProjectedNestedArrays,
+                        armContract
+                    )
                 }
             }
             // A `null` arm (`cond ? value : null`) carries no type of its own, so
@@ -7008,19 +7038,94 @@ partial class CSharpToGSharpTranslator {
             // the branches into the nullable type instead of guessing the non-null
             // one. Restricted to reference-type results (a `Nullable<V>` value
             // result is handled by C#'s own lifting / numeric paths above).
-            if CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(resultType) {
-                let nullableResult GTypeReference? = MakeNullable(
-                    this.typeMapper.Map(resultType, this.context, conditional.GetLocation())
-                )
-                if !(whenTrue is DefaultValueExpression) && IsNullLiteral(conditional.WhenTrue) {
-                    whenTrue = DefaultValueExpression(nullableResult)
-                }
-                if !(whenFalse is DefaultValueExpression) && IsNullLiteral(conditional.WhenFalse) {
-                    whenFalse = DefaultValueExpression(nullableResult)
-                }
-            }
+            whenTrue = this.SharedNullArm(conditional.WhenTrue, whenTrue, typing, resultType) ?? whenTrue
+            whenFalse = this.SharedNullArm(conditional.WhenFalse, whenFalse, typing, resultType) ?? whenFalse
             return (whenTrue, whenFalse)
         }
+
+        // Issue #4321: the one null-arm decision of conditional and switch arms. A constant
+        // null arm without a user-defined conversion (`null`, `default`, `(T?)null`) takes
+        // the shared null-arm type. An arm that already translated to a default keeps it
+        // unless the shared typing adjusted the result. Nil keeps the translated arm.
+        private func SharedNullArm(
+            arm Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            translated GExpression?,
+            typing(Projected ITypeSymbol?, ArmContract GTypeReference?, NullArm GTypeReference?),
+            resultType ITypeSymbol?
+        ) GExpression? {
+            if typing.NullArm == nil {
+                return nil
+            }
+            let adjusted = typing.Projected != nil || typing.ArmContract != nil
+            if (adjusted || !(translated is DefaultValueExpression)) && this.IsNullPreservingConstantArm(
+                arm,
+                typing.Projected ?? resultType
+            ) {
+                return DefaultValueExpression(typing.NullArm)
+            }
+            return nil
+        }
+
+        // Issue #4321: the one result typing that every arm of a conditional or switch
+        // expression shares. Projected is the managed-reference array projection of the
+        // result, when it applies. ArmContract is the sink-adjusted type of a coerced
+        // reference arm, nil when the sink states no nested nullable position. NullArm is
+        // the nullable type of a null or default arm, built from the same contract.
+        private func MultiArmResultTyping(
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            resultType ITypeSymbol?
+        )(Projected ITypeSymbol?, ArmContract GTypeReference?, NullArm GTypeReference?) {
+            if resultType == nil || resultType.TypeKind == TypeKind.Error {
+                return (nil, nil, nil)
+            }
+            let isReference = resultType.IsReferenceType
+            let projected = if isReference {
+                this.GetManagedReferenceArrayProjectedExpressionType(value)
+            } else {
+                default(ITypeSymbol?)
+            }
+            let canAnnotate = CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(resultType)
+            if !isReference && !canAnnotate {
+                return (projected, nil, nil)
+            }
+            let effective = projected ?? resultType
+            var mapped GTypeReference? = if projected != nil {
+                this.typeMapper.MapProjectedSignatureType(effective, this.context, value.GetLocation())
+            } else {
+                this.typeMapper.Map(effective, this.context, value.GetLocation())
+            }
+            let sinkPositions = this.SinkNullablePositions(value, resultType)
+            var contract GTypeReference? = nil
+            if sinkPositions.Count > 0 {
+                mapped = PromoteNestedPositions(mapped, effective, sinkPositions, "")
+                contract = if isReference {
+                    mapped
+                } else {
+                    default(GTypeReference?)
+                }
+            }
+            let nullArm = if canAnnotate {
+                MakeNullable(mapped)
+            } else {
+                default(GTypeReference?)
+            }
+            return (projected, contract, nullArm)
+        }
+
+        private func IsNullPreservingConstantArm(
+            arm Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            targetType ITypeSymbol?
+        ) bool -> this.IsNullCompositeArm(arm) && !this.HasUserDefinedArmConversion(arm, targetType)
+
+        private func HasUserDefinedArmConversion(
+            arm Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            targetType ITypeSymbol?
+        ) bool -> this
+            .context
+            .SemanticModel
+            .GetConversion(arm)
+            .IsUserDefined ||
+            this.GetUserDefinedConversionInputOperator(arm, targetType, out _) != nil
 
         // Value targets need conversion calls, including lifted numeric conversions to `T?` (#5676).
         // `as T?` tests the boxed source type instead of converting its value.

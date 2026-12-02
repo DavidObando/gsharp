@@ -14596,6 +14596,32 @@ partial class Binder {
                         out currentProjection,
                         out currentFound
                     )
+                } else if (current is SliceTypeSymbol or ArrayTypeSymbol) &&
+                    IsArrayCompatibleOpenInterface(openDefinition) {
+                    let element = if current is SliceTypeSymbol slice {
+                        slice.ElementType
+                    } else {
+                        (cast[ArrayTypeSymbol](current)).ElementType
+                    }
+                    currentProjection = ImmutableArray.Create(element)
+                    currentFound = true
+                } else if current is SequenceTypeSymbol seq && openDefinition.IsSameAs(typeof(IEnumerable[_])) {
+                    currentProjection = ImmutableArray.Create(seq.ElementType)
+                    currentFound = true
+                } else if current is AsyncSequenceTypeSymbol aseq && openDefinition.IsSameAs(
+                    typeof(IAsyncEnumerable[_])
+                ) {
+                    currentProjection = ImmutableArray.Create(aseq.ElementType)
+                    currentFound = true
+                } else if current is MapTypeSymbol && MemberLookup.GetProjectionReceiverImportedType(
+                    current
+                ) is {} mapProjection {
+                    currentAgrees = MemberLookup.TryMapUniqueConstructedTypeArgumentsThroughHierarchy(
+                        mapProjection,
+                        openDefinition,
+                        out currentProjection,
+                        out currentFound
+                    )
                 } else if current.ClrType is {} clrType {
                     currentAgrees = TryFindUniqueClrGenericProjection(
                         clrType,

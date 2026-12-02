@@ -1836,6 +1836,9 @@ partial class CSharpToGSharpTranslator {
         private func ManagedReferenceArrayWidenedExpressionMayBeNull(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
         ) bool {
+            if this.IsGSharpFlowNarrowedLocal(expression) {
+                return false
+            }
             let effectiveType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(expression)
             return effectiveType != nil &&
                 effectiveType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
@@ -2122,13 +2125,17 @@ partial class CSharpToGSharpTranslator {
                         ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} {
                         if local.Type is IArrayTypeSymbol {
                             projectedLocalType = this.GetManagedReferenceArrayProjectedInitializerType(initializer)
-                            if projectedLocalType != nil {
+                            if projectedLocalType != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
+                                local.Type,
+                                projectedLocalType
+                            ) {
                                 this
                                     .state
                                     .ManagedReferenceArrayNullable
                                     .ManagedReferenceArrayProjectedLocalType[local] = projectedLocalType
+                                return projectedLocalType
                             }
-                            return projectedLocalType
+                            return nil
                         }
                         if IsImplicitlyTypedLocal(local) || Unparenthesize(initializer) is CollectionExpressionSyntax {
                             projectedLocalType = this.GetManagedReferenceArrayProjectedInitializerType(initializer)
@@ -3074,7 +3081,9 @@ partial class CSharpToGSharpTranslator {
                 this.IsGSharpNullableAnalyzerExpression(recv) ||
                 (
                 !this.IsActivePatternBinding(recv) && !this.ExpressionTreeForbidsReceiverAssertion(recv) &&
-                    !this.IsGSharpFlowNarrowedFieldOrPropertyInSameCondition(recv) &&
+                    !this.IsGSharpFlowNarrowedLocal(recv) && !this.IsGSharpFlowNarrowedFieldOrPropertyInSameCondition(
+                    recv
+                ) &&
                     (
                     composedReceiverMayBeNull || this.ReceiverNeedsNullForgiveness(recv, isDereferenceReceiver: true) ||
                         this.ReceiverIsNullableReferenceFieldOrProperty(recv) || this.NullableReferenceValueMayBeNull(
@@ -6271,7 +6280,11 @@ partial class CSharpToGSharpTranslator {
             }
             if explicitArr.Initializer is {} explicitInit {
                 for element in explicitInit.Expressions {
-                    if element != nil && (IsNullOrDefaultLiteral(element) || this.IsNullDataRowRead(element)) {
+                    if element != nil &&
+                        (
+                        this.IsNullPreservingElementExpression(element, this.context.SemanticModel) ||
+                            this.IsNullDataRowRead(element)
+                    ) {
                         return true
                     }
                 }
@@ -6585,6 +6598,34 @@ partial class CSharpToGSharpTranslator {
                     return explicitlyTypedInit || !this.InitializerLambdaReturnsNilableBeyondItsCSharpType(
                         varInitializer
                     )
+                }
+                var effectiveTuplePath = tuplePath
+                if (effectiveTuplePath == nil || effectiveTuplePath.Count == 0) && value != nil {
+                    let extracted = List[int32]()
+                    OutermostTransparentNode(value, tupleIndices: extracted)
+                    if extracted.Count > 0 {
+                        extracted.Reverse()
+                        effectiveTuplePath = extracted
+                    }
+                }
+                if effectiveTuplePath != nil && effectiveTuplePath.Count > 0 && this.UnwrapNullableValueTupleType(
+                    local.Type
+                ) is INamedTypeSymbol localTuple &&
+                    localTuple.IsTupleType {
+                    let elemType = this.GetTupleElementTypeAtPath(localTuple, effectiveTuplePath)
+                    let dotted = string.Join(
+                        ".",
+                        effectiveTuplePath.Select(
+                            (idx int32) -> idx.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        )
+                    )
+                    if elemType == nil ||
+                        elemType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                        this.ObliviousContainerPositions(local)?.Contains(dotted) == true {
+                        return false
+                    }
+                    return this.state.EmittedLocalTypeClauses.Contains(local) ||
+                        !this.InitializerLambdaReturnsNilableAtTuplePath(varInitializer, effectiveTuplePath, nil)
                 }
                 if !local.Type.IsReferenceType ||
                     (tuplePath != nil && tuplePath.Count > 0) ||
@@ -9998,55 +10039,12 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
+        // Issue #4321: array element nullability is invariant, so `cast[[]T?]([]T)` is illegal.
+        // Callers align element contracts via type arguments and container flow instead.
         private func TryBridgeAssignedToWidenedImplicitArrayLocal(
             value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translated GExpression
-        ) GExpression? {
-            let unwrapped = Unparenthesize(value)
-            if unwrapped == nil ||
-                IsNullOrDefaultLiteral(unwrapped) ||
-                IsNullOrSuppressedNull(unwrapped) ||
-                unwrapped is ImplicitArrayCreationExpressionSyntax ||
-                unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.ArrayCreationExpressionSyntax ||
-                unwrapped is CollectionExpressionSyntax ||
-                this.ExpressionYieldsWidenedImplicitArray(value, out _) {
-                return nil
-            }
-            if this.TryGetAssignedInferredArrayInitializer(value, out var lhsDepthOffset) is not{} assignedInitArray ||
-                this.ImplicitArrayDelegateSlotIsDeclared(assignedInitArray) {
-                return nil
-            }
-            let typeInfo = this.context.GetTypeInfo(value)
-            if (typeInfo.ConvertedType ?? typeInfo.Type) is not IArrayTypeSymbol assignedArrayType {
-                return nil
-            }
-            let nonNullArrayType = assignedArrayType.WithNullableAnnotation(
-                Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-            )
-            if this.typeMapper.Map(
-                nonNullArrayType,
-                this.context,
-                value.GetLocation()
-            ) is not ArrayTypeReference mappedArrayRef {
-                return nil
-            }
-            let initComponent = this.GetImplicitArrayComponent(assignedInitArray)
-            let promotedElem = this.PromoteImplicitArrayLevel(
-                mappedArrayRef.ElementType,
-                assignedArrayType.ElementType,
-                assignedInitArray,
-                initComponent.Levels,
-                initComponent.Depth + lhsDepthOffset
-            )
-            if promotedElem == nil || object.ReferenceEquals(promotedElem, mappedArrayRef.ElementType) {
-                return nil
-            }
-            return ConversionExpression(
-                ArrayTypeReference(promotedElem, mappedArrayRef.Rank),
-                translated,
-                isCheckedReferenceCast: true
-            )
-        }
+        ) GExpression? -> nil
 
         private func BridgeWidenedImplicitArrayConsumer(
             value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
@@ -10088,6 +10086,12 @@ partial class CSharpToGSharpTranslator {
                 this.AsTargetArrayType(targetType, value) ?? this.TryGetExpressionDeclaredTargetArrayType(value)
             }
             if effectiveTargetArray == nil {
+                return translated
+            }
+            if SymbolEqualityComparer.Default.Equals(
+                widenedArrayType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None),
+                effectiveTargetArray.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
+            ) {
                 return translated
             }
             let arrayDepth = this.CountArrayDimensions(widenedArrayType) - 1
@@ -11848,6 +11852,14 @@ partial class CSharpToGSharpTranslator {
                 (symbol == nil || !this.IsTranslatorWidenedDeclaration(symbol))
         }
 
+        private func InferredContainerCastIsExplicitlyNonNull(
+            local ILocalSymbol,
+            initializer Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) bool -> Unparenthesize(initializer) is CastExpressionSyntax castExpr &&
+            castExpr.Type is not NullableTypeSyntax &&
+            !IsNullOrSuppressedNull(castExpr.Expression) &&
+            !this.IsLocalReassigned(local)
+
         private func TryGetInferredLocalStaticNonNull(local ILocalSymbol, out isNonNull bool) bool {
             isNonNull = false
             if !(
@@ -11862,6 +11874,11 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if declaration.Type.IsVar {
+                if this.StoresObliviousContainerElements(local) {
+                    isNonNull = !this.InferredLocalDeclarationIsNullable(local) ||
+                        this.InferredContainerCastIsExplicitlyNonNull(local, initializer)
+                    return true
+                }
                 if this.ShouldPromoteToNullableReference(local) ||
                     (
                     IsAnnotatedNullableReference(local.Type) && this.IsUsedAsNullable(
@@ -23618,6 +23635,11 @@ partial class CSharpToGSharpTranslator {
                 } arm &&
                     arm.Expression == current {
                     current = switchExpression
+                    isBranchArm = true
+                } else if current!!.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax coalesce &&
+                    coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
+                    coalesce.Right == current {
+                    current = coalesce
                     isBranchArm = true
                 } else {
                     break

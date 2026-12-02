@@ -313,7 +313,7 @@ internal partial class OverloadResolver {
                 return BoundErrorExpression(nil)
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -417,7 +417,10 @@ internal partial class OverloadResolver {
                 ) {
                     return false
                 }
-                parameterSyntax = syntax.Arguments.ToArray()
+                parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
+                for var i = 0; i < syntax.Arguments.Count; i++ {
+                    parameterSyntax[i] = syntax.Arguments[i]
+                }
             } else {
                 let diagnosticMark = Diagnostics.Count
                 if !TryReorderUserCallArguments(
@@ -442,7 +445,7 @@ internal partial class OverloadResolver {
                 }
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -656,7 +659,7 @@ internal partial class OverloadResolver {
             ) {
                 return false
             }
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
@@ -1565,7 +1568,7 @@ internal partial class OverloadResolver {
             }
             permutedArguments = filledArguments.ToImmutable()
         } else {
-            permutedSyntax = [ce.Arguments.Count]ExpressionSyntax
+            permutedSyntax = [ce.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < ce.Arguments.Count; i++ {
                 permutedSyntax[i] = ce.Arguments[i]
             }
@@ -2053,7 +2056,7 @@ internal partial class OverloadResolver {
             }
             permutedArguments = filledArguments.MoveToImmutable()
         } else {
-            permutedSyntax = [ce.Arguments.Count]ExpressionSyntax
+            permutedSyntax = [ce.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < ce.Arguments.Count; i++ {
                 permutedSyntax[i] = ce.Arguments[i]
             }

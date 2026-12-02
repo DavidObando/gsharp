@@ -5233,7 +5233,7 @@ internal partial class ExpressionBinder {
                 }
                 arguments = filledArguments.MoveToImmutable()
             } else {
-                parameterSyntax = [ce.Arguments.Count]ExpressionSyntax
+                parameterSyntax = [ce.Arguments.Count]ExpressionSyntax?
                 for var i = 0; i < ce.Arguments.Count; i++ {
                     parameterSyntax[i] = ce.Arguments[i]
                 }

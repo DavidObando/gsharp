@@ -2682,8 +2682,18 @@ internal class MemberLookup {
                     symbolicMethodTypeArgs
                 )
             }
-            return if TypeSymbol.RequiresSymbolicProjection(mapped) || TypeSymbol.ContainsSourceArrayShape(mapped) ||
-                mapped is PlatformTypeSymbol {
+            if TypeSymbol.RequiresSymbolicProjection(mapped) || TypeSymbol.ContainsSourceArrayShape(mapped) {
+                if (openReturn.IsGenericType && !openReturn.IsGenericTypeDefinition) || openReturn.IsArray {
+                    return GetClrOpenMethodReturnTypeSymbol(
+                        openMethod,
+                        receiverOpenDef,
+                        receiverTypeArgs,
+                        symbolicMethodTypeArgs
+                    )
+                }
+                return mapped
+            }
+            return if mapped is PlatformTypeSymbol {
                 mapped
             } else {
                 default(TypeSymbol?)
@@ -6599,7 +6609,8 @@ internal class MemberLookup {
             out openDefinition Type?,
             out typeArguments ImmutableArray[TypeSymbol],
             depth int32,
-            unsuccessful HashSet[(Type, string)]? = nil
+            unsuccessful HashSet[(Type, string)]? = nil,
+            allowImplementedFallback bool = true
         ) bool {
             openDefinition = nil
             typeArguments = default(ImmutableArray[TypeSymbol])
@@ -6714,10 +6725,14 @@ internal class MemberLookup {
                 misses.Add(key)
                 return false
             }
-            if imported.OpenDefinition != nil &&
+            if allowImplementedFallback &&
+                imported.OpenDefinition != nil &&
                 !imported.TypeArguments.IsDefaultOrEmpty &&
                 TryMapThroughImplemented(imported, openDefinition!!, out typeArguments) {
                 return true
+            }
+            if !allowImplementedFallback {
+                return false
             }
             if declaringType.IsGenericType {
                 typeArguments = declaringType
@@ -7215,6 +7230,107 @@ internal class MemberLookup {
                 }
                 yield break
             }
+            let seeds = List[ImportedTypeSymbol]()
+            if source is StructSymbol userStruct {
+                for level in userStruct.GetHierarchy() {
+                    for implemented in level.ImplementedClrInterfaces {
+                        if GetProjectionReceiverImportedType(implemented) is {} importedImpl {
+                            seeds.Add(importedImpl)
+                        }
+                    }
+                    for userIface in level.Interfaces {
+                        for baseUserIface in userIface.SelfAndAllBaseInterfaces() {
+                            for baseClr in baseUserIface.BaseClrInterfaces {
+                                if GetProjectionReceiverImportedType(baseClr) is {} importedBaseIface {
+                                    seeds.Add(importedBaseIface)
+                                }
+                            }
+                        }
+                    }
+                    if level.ImportedBaseType is {} importedBase &&
+                        GetProjectionReceiverImportedType(importedBase) is {} importedBaseReceiver {
+                        seeds.Add(importedBaseReceiver)
+                    }
+                }
+            } else if source is InterfaceSymbol userInterface {
+                for baseUserIface in userInterface.SelfAndAllBaseInterfaces() {
+                    for baseClr in baseUserIface.BaseClrInterfaces {
+                        if GetProjectionReceiverImportedType(baseClr) is {} importedBaseIface {
+                            seeds.Add(importedBaseIface)
+                        }
+                    }
+                }
+            } else if GetProjectionReceiverImportedType(source) is {} rootImported {
+                seeds.Add(rootImported)
+            }
+            if seeds.Count > 0 {
+                // Each path carries the definitions above it. Valid CLR metadata has an
+                // acyclic declaration graph, so a path holds each definition at most once
+                // and every finite hierarchy is walked completely. A definition that repeats
+                // on its own path is a metadata cycle; it stops that path and is reported.
+                let pending = Queue[(Imported ImportedTypeSymbol, Ancestors ImmutableHashSet[Type])]()
+                let visitedByDef = Dictionary[Type, List[ImmutableArray[TypeSymbol]]](TypeIdentityComparer.Instance)
+                let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
+                var yieldedDeclared = false
+                var metadataFailed = false
+                for seed in seeds {
+                    pending.Enqueue((seed, noAncestors))
+                }
+                while pending.Count > 0 {
+                    let (current, ancestors) = pending.Dequeue()
+                    let currentOpen Type? = current.OpenDefinition ??
+                        (
+                        if current.ClrType is {IsGenericType: true} genericClr {
+                            genericClr.GetGenericTypeDefinition()
+                        } else {
+                            current.ClrType
+                        }
+                    )
+                    if currentOpen == nil {
+                        continue
+                    }
+                    if ancestors.Contains(currentOpen) {
+                        ClrNullability.RecordMetadataReadFailure()
+                        metadataFailed = true
+                        continue
+                    }
+                    let currentArgs = if !current.TypeArguments.IsDefaultOrEmpty {
+                        current.TypeArguments
+                    } else {
+                        current.GetElementPositions()
+                    }
+                    if !TryMarkHierarchyProjectionVisited(visitedByDef, currentOpen, currentArgs) {
+                        continue
+                    }
+                    if currentOpen.IsGenericType && ClrTypeUtilities.AreSame(currentOpen, targetOpenDefinition) {
+                        yieldedDeclared = true
+                        yield currentArgs
+                    }
+                    if currentOpen.FullName == "System.Object" {
+                        continue
+                    }
+                    var relationships = ImmutableArray[TypeSymbol].Empty
+                    try {
+                        relationships = GetClrRelationshipTypeSymbols(current)
+                    } catch (error Exception) when error is System.IO.InvalidDataException ||
+                        error is System.IO.IOException ||
+                        error is BadImageFormatException ||
+                        error is NotSupportedException {
+                        ClrNullability.RecordMetadataReadFailure()
+                        metadataFailed = true
+                        continue
+                    }
+                    let childAncestors = ancestors.Add(currentOpen)
+                    for relationship in relationships {
+                        if GetProjectionReceiverImportedType(relationship) is {} nextImported {
+                            pending.Enqueue((nextImported, childAncestors))
+                        }
+                    }
+                }
+                if !metadataFailed || yieldedDeclared {
+                    yield break
+                }
+            }
             var sourceOpenDefinition Type?
             var sourceArguments ImmutableArray[TypeSymbol]
             if source is ImportedTypeSymbol{OpenDefinition: {} importedOpen} imported {
@@ -7266,6 +7382,66 @@ internal class MemberLookup {
                 }
                 yield builder.MoveToImmutable()
             }
+        }
+
+        private func TryMarkHierarchyProjectionVisited(
+            visitedByDef Dictionary[Type, List[ImmutableArray[TypeSymbol]]],
+            openDef Type,
+            arguments ImmutableArray[TypeSymbol]
+        ) bool {
+            if !visitedByDef.TryGetValue(openDef, out var existing) {
+                existing = List[ImmutableArray[TypeSymbol]]()
+                visitedByDef[openDef] = existing
+            } else {
+                for seenArgs in existing {
+                    if AreExactHierarchyArgumentsEqual(seenArgs, arguments) {
+                        return false
+                    }
+                }
+            }
+            existing.Add(arguments)
+            return true
+        }
+
+        private func AreExactHierarchyArgumentsEqual(
+            left ImmutableArray[TypeSymbol],
+            right ImmutableArray[TypeSymbol]
+        ) bool {
+            if left.Length != right.Length {
+                return false
+            }
+            for var i = 0; i < left.Length; i++ {
+                if !AreExactHierarchyTypeEqual(left[i], right[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func AreExactHierarchyTypeEqual(left TypeSymbol?, right TypeSymbol?) bool {
+            if object.ReferenceEquals(left, right) {
+                return true
+            }
+            if left == nil || right == nil {
+                return false
+            }
+            if left.ReferenceNullability != right.ReferenceNullability || !DeclarationBinder.TypeSignaturesEquivalent(
+                left,
+                right
+            ) {
+                return false
+            }
+            let leftPositions = left.GetElementPositions()
+            let rightPositions = right.GetElementPositions()
+            if leftPositions.Length != rightPositions.Length {
+                return false
+            }
+            for var i = 0; i < leftPositions.Length; i++ {
+                if !AreExactHierarchyTypeEqual(leftPositions[i], rightPositions[i]) {
+                    return false
+                }
+            }
+            return true
         }
 
         internal func TryProjectConstructedHierarchyClrType(
@@ -7686,7 +7862,10 @@ internal class MemberLookup {
                         targetImported.TypeArguments[i]
                     ) &&
                         (
-                        SameTypeSymbol(sourceArguments[i], targetImported.TypeArguments[i]) ||
+                        Conversion.HaveIdenticalTypeArgumentContracts(
+                            sourceArguments[i],
+                            targetImported.TypeArguments[i]
+                        ) ||
                             Conversion.IsPlatformArgumentWidening(sourceArguments[i], targetImported.TypeArguments[i])
                     )
                 }
@@ -7782,6 +7961,9 @@ internal class MemberLookup {
                 if returnType == nil || returnType == TypeSymbol.Error {
                     return false
                 }
+            }
+            if returnType is ByRefTypeSymbol byRefReturn {
+                returnType = byRefReturn.PointeeType
             }
             let variadicFlags = if anyVariadic {
                 variadicBuilder.ToImmutable()
@@ -8622,7 +8804,159 @@ internal class MemberLookup {
                     )
                 }
             }
-            return FixSymbolicMethodTypeArguments(openMethod, bounds, out requiresRecoveredInference)
+            let fixedArgs = FixSymbolicMethodTypeArguments(openMethod, bounds, out requiresRecoveredInference)
+            if bounds.AmbiguousProjection.Any((flag bool) -> flag) {
+                if RefineAmbiguousProjectionContracts(
+                    openMethod,
+                    openParams,
+                    symbolicArgTypes,
+                    ArgumentBoundKind,
+                    bounds,
+                    fixedArgs
+                ) {
+                    let refinedArgs = FixSymbolicMethodTypeArguments(openMethod, bounds, out var refinedRequires)
+                    requiresRecoveredInference |= refinedRequires
+                    return refinedArgs
+                }
+            }
+            return fixedArgs
+        }
+
+        private func RefineAmbiguousProjectionContracts(
+            openMethod MethodInfo,
+            openParams[]ParameterInfo,
+            symbolicArgTypes ImmutableArray[TypeSymbol?],
+            argumentBoundKind(int32) -> SymbolicInferenceBoundKind,
+            bounds SymbolicInferenceBounds,
+            fixedArgs[]TypeSymbol?
+        ) bool {
+            let pairs = Math.Min(
+                openParams.Length,
+                if symbolicArgTypes.IsDefault {
+                    0
+                } else {
+                    symbolicArgTypes.Length
+                }
+            )
+            var addedBound = false
+            for var i = 0; i < pairs; i++ {
+                if symbolicArgTypes[i] is not{} initialActual {
+                    continue
+                }
+                var actual TypeSymbol = initialActual
+                while (
+                    actual is NullableTypeSymbol nullableActual && !NullableLifting.IsAnyValueTypeNullable(
+                        nullableActual
+                    )
+                ) ||
+                    actual is PlatformTypeSymbol {
+                    actual = if actual is PlatformTypeSymbol platformActual {
+                        platformActual.UnderlyingType
+                    } else {
+                        (cast[NullableTypeSymbol](actual)).UnderlyingType
+                    }
+                }
+                let paramType = openParams[i].ParameterType
+                let openClr = if paramType.IsByRef {
+                    paramType.GetElementType()
+                } else {
+                    paramType
+                }
+                if openClr == nil || !openClr.IsGenericType {
+                    continue
+                }
+                let openDef = openClr.GetGenericTypeDefinition()
+                let openArgs = openClr.GetGenericArguments()
+                var touchesAmbiguous = false
+                for arg in openArgs {
+                    if arg.IsGenericParameter &&
+                        arg.DeclaringMethod != nil &&
+                        arg.GenericParameterPosition < bounds.AmbiguousProjection.Length &&
+                        bounds.AmbiguousProjection[arg.GenericParameterPosition] &&
+                        fixedArgs[arg.GenericParameterPosition] != nil &&
+                        !IsSymbolicInferenceConflict(fixedArgs[arg.GenericParameterPosition]) {
+                        touchesAmbiguous = true
+                        break
+                    }
+                }
+                if !touchesAmbiguous {
+                    continue
+                }
+                var uniqueMatch ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
+                var matchCount = 0
+                for projection in EnumerateConstructedTypeArgumentsThroughHierarchy(actual, openDef) {
+                    if projection.Length != openArgs.Length {
+                        continue
+                    }
+                    var compatible = true
+                    for var a = 0; a < openArgs.Length; a++ {
+                        let openArg = openArgs[a]
+                        if openArg.IsGenericParameter &&
+                            openArg.DeclaringMethod != nil &&
+                            openArg.GenericParameterPosition < fixedArgs.Length &&
+                            fixedArgs[openArg.GenericParameterPosition] is {} fixedSlot &&
+                            !IsSymbolicInferenceConflict(fixedSlot) &&
+                            !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(projection[a], fixedSlot) {
+                            compatible = false
+                            break
+                        }
+                    }
+                    if compatible {
+                        uniqueMatch = projection
+                        matchCount++
+                        if matchCount > 1 {
+                            break
+                        }
+                    }
+                }
+                if matchCount != 1 {
+                    continue
+                }
+                let outerKind = if paramType.IsByRef {
+                    SymbolicInferenceBoundKind.Exact
+                } else {
+                    argumentBoundKind(i)
+                }
+                let layoutParameter = ClrNullability.GetOpenParameterDefinition(openParams[i])
+                let layoutClr = if layoutParameter.ParameterType.IsByRef {
+                    layoutParameter.ParameterType.GetElementType()
+                } else {
+                    layoutParameter.ParameterType
+                }
+                let layoutArgs = if layoutClr != nil &&
+                    layoutClr.IsGenericType &&
+                    !layoutClr.IsGenericTypeDefinition &&
+                    ClrTypeUtilities.AreSame(layoutClr.GetGenericTypeDefinition(), openDef) {
+                    layoutClr.GetGenericArguments()
+                } else {
+                    default([]?Type)
+                }
+                for var a = 0; a < openArgs.Length; a++ {
+                    let argLayout = if layoutArgs != nil && uint32(a) < uint32(layoutArgs.Length) {
+                        layoutArgs[a]
+                    } else {
+                        default(Type?)
+                    }
+                    let (nextLayout, nextFlagPosition, nextDelegateLayouts) = ResolveLayoutStep(
+                        argLayout,
+                        GetGenericArgumentFlagPosition(layoutClr, layoutArgs, 0, a),
+                        nil
+                    )
+                    UnifyForMethodTypeArgs(
+                        openArgs[a],
+                        uniqueMatch[a],
+                        openMethod,
+                        bounds,
+                        GetNestedInferenceBoundKind(openDef, a, outerKind),
+                        layoutParameter,
+                        nextLayout,
+                        nextFlagPosition,
+                        nextDelegateLayouts
+                    )
+                    addedBound = true
+                }
+            }
+            return addedBound
         }
 
         private func FixSymbolicMethodTypeArguments(
@@ -8745,6 +9079,11 @@ internal class MemberLookup {
             // element names, and would make which one survives depend on
             // argument order.
             let candidates = List[TypeSymbol]()
+            let lowerCount = if lower == nil {
+                0
+            } else {
+                lower.Count
+            }
             if lower != nil {
                 candidates.AddRange(lower)
             }
@@ -8752,66 +9091,37 @@ internal class MemberLookup {
                 candidates.AddRange(upper)
             }
             var best TypeSymbol? = nil
-            for candidate in candidates {
+            var bestIsUpper = false
+            for var candidateIndex = 0; candidateIndex < candidates.Count; candidateIndex++ {
+                let candidate = candidates[candidateIndex]
+                let isUpperCandidate = candidateIndex >= lowerCount
                 if !SatisfiesSymbolicInferenceBounds(candidate, lower, upper) {
                     continue
                 }
                 if best is not{} currentBest {
                     best = candidate
+                    bestIsUpper = isUpperCandidate
+                    continue
+                }
+                let strippedBest = StripReferenceNullableAnnotations(currentBest)
+                let strippedCandidate = StripReferenceNullableAnnotations(candidate)
+                if isUpperCandidate &&
+                    (
+                    !object.ReferenceEquals(strippedBest, currentBest) != !object.ReferenceEquals(
+                        strippedCandidate,
+                        candidate
+                    )
+                ) &&
+                    DeclarationBinder.TypeSignaturesEquivalent(strippedBest, strippedCandidate) {
+                    if bestIsUpper {
+                        best = strippedBest
+                    }
                     continue
                 }
                 if DeclarationBinder.TypeSignaturesEquivalent(currentBest, candidate) {
                     best = MergeRecoveredTypeArgument(currentBest, candidate, allowBaseWidening: false)
                     continue
                 }
-                // Issue #4133 (review finding, hot-core translation guard):
-                // a pure reference-nullable-annotation difference (top-level or
-                // nested inside a tuple element) is never a real type
-                // relationship — the underlying CLR shape is identical, nullable
-                // annotations are compile-time-only, and C#'s own fixing
-                // (§12.6.3.13) computes nullability separately, AFTER a
-                // candidate is picked, never as grounds to eliminate or "raise"
-                // one. This check must run BEFORE the directional widening logic
-                // below, not only when both directions of
-                // `HasImplicitSymbolicConversion` hold: e.g. `string -> string?`
-                // is a one-directional, non-structural conversion (`string? ->
-                // string` is not implicit — you cannot drop nullability for
-                // free), so without this early check an EXPLICITLY-typed lambda
-                // parameter whose tuple-element nullability differs from the
-                // receiver's element type — `xs.Select((s (Id Guid, Text
-                // string?)) -> s.Text)` against `List[(Id Guid, Text string)]`
-                // — would "win" through the ordinary one-directional widening
-                // branch below exactly the way a genuine base-class upper bound
-                // is meant to, resolving `TResult` to the nullable tuple shape.
-                // (A BARE METHOD GROUP argument's own parameter type no longer
-                // reaches this merge at all for the analogous case — see
-                // `SymbolicInferenceBoundKind.MethodGroupUpper`, which
-                // `SymbolicInferenceBounds.Add` discards outright rather than
-                // routing into any bound list, per C# §12.6.3.7: a method group
-                // is never an input inference source, not even as a fallback.
-                // Before that fix, this same branch is what
-                // let a cs2gs oblivious-nullability method-group parameter
-                // cascade a spurious `?` forward into a later call, producing a
-                // false ambiguity and a real GS0159
-                // (`tools/cs2gs/Cs2Gs.Pipeline/DeclaredProjectItem.cs`); that
-                // path no longer reaches here because the group's parameter
-                // type is demoted before bound-merging ever sees it.)
-                // Resolving to the non-nullable, stripped form deterministically
-                // keeps the pre-#4133 default (the lower bound's shape, when it
-                // is the non-nullable one) without reintroducing the
-                // true-ambiguity failure the merge branch further below exists
-                // to close for every OTHER annotation-only difference (a tuple
-                // element name, or a nullable difference the directional checks
-                // do treat as mutual — see that branch's own comment). Note this
-                // is a knowing deviation from C#: given `string` (lower) and
-                // `string?` (upper) bounds, C#'s own fixing (§12.6.3.13) would
-                // resolve to the exact/upper-compatible annotation (`string?`)
-                // and let flow analysis warn separately; gsc instead prefers the
-                // non-nullable shape here because it is deterministic without
-                // needing flow-sensitive nullable warnings on the inferred type
-                // argument itself.
-                let strippedBest = StripReferenceNullableAnnotations(currentBest)
-                let strippedCandidate = StripReferenceNullableAnnotations(candidate)
                 if (
                     !object.ReferenceEquals(strippedBest, currentBest) || !object.ReferenceEquals(
                         strippedCandidate,
@@ -8850,6 +9160,7 @@ internal class MemberLookup {
                     }
                     if candidateSatisfies && !bestSatisfies {
                         best = candidate
+                        bestIsUpper = isUpperCandidate
                         continue
                     }
                 }
@@ -8857,6 +9168,7 @@ internal class MemberLookup {
                 let bestToCandidate = CanPromoteSymbolicInferenceBound(currentBest, candidate)
                 if bestToCandidate && !candidateToBest {
                     best = candidate
+                    bestIsUpper = isUpperCandidate
                 } else if candidateToBest && !bestToCandidate {
                     // `best` already absorbs `candidate`; keep it.
 
@@ -8876,6 +9188,58 @@ internal class MemberLookup {
                     best = MergeRecoveredTypeArgument(best, candidate, allowBaseWidening: false)
                 } else {
                     return nil
+                }
+            }
+            // Issue #4321: when a nullable bound blocks every candidate, retry with
+            // each reference bound lifted to `T?`, as the C# best common type does.
+            // `List[string?]` and `Rows?` then fix at `List[string?]?`. Each bound
+            // keeps its inner nullability. A `notnull` type parameter keeps the conflict.
+            if best == nil &&
+                lower != nil &&
+                !(openTypeParameter != nil && ClrNullability.HasNotNullConstraint(openTypeParameter)) {
+                let lifted = List[TypeSymbol](lower.Count)
+                var anyNullable = false
+                var changed = false
+                for bound in lower {
+                    anyNullable |= bound.ReferenceNullability == ReferenceNullabilityKind.Nullable
+                    let core = bound.StripTopLevelReferenceNullability()
+                    if Conversion.IsReferenceLikeTarget(core) && !(bound is NullableTypeSymbol) {
+                        lifted.Add(NullableTypeSymbol.Get(core))
+                        changed = true
+                    } else {
+                        lifted.Add(bound)
+                    }
+                }
+                if anyNullable && changed {
+                    return FindSymbolicInferenceCandidate(lifted, upper, openTypeParameter)
+                }
+            }
+            if best is NullableTypeSymbol nullableUpperOnly && !NullableLifting.IsAnyValueTypeNullable(
+                nullableUpperOnly
+            ) &&
+                lowerCount == 0 &&
+                openTypeParameter != nil &&
+                ClrNullability.HasNotNullConstraint(openTypeParameter) &&
+                SatisfiesSymbolicInferenceBounds(nullableUpperOnly.UnderlyingType, lower, upper) {
+                best = nullableUpperOnly.UnderlyingType
+            }
+            if best != nil &&
+                !(best is NullableTypeSymbol) &&
+                !(best is PlatformTypeSymbol) &&
+                lower != nil &&
+                Conversion.IsReferenceLikeTarget(best) {
+                var anyLowerPlatform = false
+                for bound in lower {
+                    if bound is PlatformTypeSymbol {
+                        anyLowerPlatform = true
+                        break
+                    }
+                }
+                if anyLowerPlatform {
+                    let lifted = PlatformTypeSymbol.Get(best)
+                    if SatisfiesSymbolicInferenceBounds(lifted, lower, upper) {
+                        best = lifted
+                    }
                 }
             }
             return best
@@ -9366,7 +9730,12 @@ internal class MemberLookup {
                     )
                 }
                 var foundHierarchyProjection = false
-                if (annotatedActualForProjection != nil || actual is ImportedTypeSymbol) &&
+                if (
+                    annotatedActualForProjection != nil ||
+                        actual is ImportedTypeSymbol ||
+                        actual is StructSymbol ||
+                        actual is InterfaceSymbol
+                ) &&
                     TryMapUniqueConstructedTypeArgumentsThroughHierarchy(
                     (annotatedActualForProjection ?? actual)!!,
                     openDef,
@@ -9771,7 +10140,7 @@ internal class MemberLookup {
         /// still stripped to its underlying type, preserving the pre-existing CLR
         /// encoding expectations for value-type projections.
         private func NormalizeRecoveredNullability(t TypeSymbol) TypeSymbol {
-            if t is NullableTypeSymbol nn && nn.UnderlyingType?.ClrType is {IsValueType: true} {
+            if t is NullableTypeSymbol nn && NullableLifting.IsValueTypeNullableClr(nn.UnderlyingType?.ClrType) {
                 return nn.UnderlyingType
             }
             return t
@@ -9963,14 +10332,52 @@ internal class MemberLookup {
             // The rule at the top of this method already prefers the symbolic side
             // in the mirror-image order, and widening to `object` here would undo
             // it.
+            if allowBaseWidening && !TypeSymbol.RequiresSymbolicProjection(existing) &&
+                !TypeSymbol.RequiresSymbolicProjection(incoming) {
+                let existingIsObject = existing.StripToBareShape().ClrType?.IsSameAs(typeof(object)) == true
+                let incomingIsObject = incoming.StripToBareShape().ClrType?.IsSameAs(typeof(object)) == true
+                if existingIsObject != incomingIsObject {
+                    let widenedBase = if existingIsObject {
+                        existing
+                    } else {
+                        incoming
+                    }
+                    let other = if existingIsObject {
+                        incoming
+                    } else {
+                        existing
+                    }
+                    if Conversion.IsReferenceLikeTarget(other.StripToBareShape()) {
+                        return if existingNullable || incomingNullable {
+                            NullableTypeSymbol.Get(widenedBase.StripTopLevelReferenceNullability())
+                        } else if existing is PlatformTypeSymbol || incoming is PlatformTypeSymbol {
+                            PlatformTypeSymbol.Get(widenedBase.StripTopLevelReferenceNullability())
+                        } else {
+                            widenedBase
+                        }
+                    }
+                }
+            }
             if allowBaseWidening && existing.ClrType?.IsSameAs(typeof(object)) != true && incoming.ClrType?.IsSameAs(
                 typeof(object)
             ) != true {
-                if IsBaseTypeOf(existing, incoming) {
-                    return existing
+                if IsBaseTypeOf(existing.StripToBareShape(), incoming.StripToBareShape()) {
+                    return if existingNullable || incomingNullable {
+                        NullableTypeSymbol.Get(existing.StripTopLevelReferenceNullability())
+                    } else if existing is PlatformTypeSymbol || incoming is PlatformTypeSymbol {
+                        PlatformTypeSymbol.Get(existing.StripTopLevelReferenceNullability())
+                    } else {
+                        existing
+                    }
                 }
-                if IsBaseTypeOf(incoming, existing) {
-                    return incoming
+                if IsBaseTypeOf(incoming.StripToBareShape(), existing.StripToBareShape()) {
+                    return if existingNullable || incomingNullable {
+                        NullableTypeSymbol.Get(incoming.StripTopLevelReferenceNullability())
+                    } else if existing is PlatformTypeSymbol || incoming is PlatformTypeSymbol {
+                        PlatformTypeSymbol.Get(incoming.StripTopLevelReferenceNullability())
+                    } else {
+                        incoming
+                    }
                 }
             }
             return if !TypeSymbol.ContainsReferenceNullableAnnotation(existing) &&

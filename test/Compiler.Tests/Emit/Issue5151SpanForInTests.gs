@@ -90,7 +90,7 @@ func SpanColors(items List[Color]) int32 {
 }
 func SpanTuples(items List[(A int64, B object?)]) int64 {
     var s int64 = 0
-    let view Span[(A int64, B object)] = CollectionsMarshal.AsSpan(items)
+    let view Span[(A int64, B object?)] = CollectionsMarshal.AsSpan(items)
     for t in view {
         s += t.A
         if t.B == nil {
@@ -133,7 +133,7 @@ func ReadOnlyColors(items List[Color]) int32 {
 }
 func ReadOnlyTuples(items List[(A int64, B object?)]) int64 {
     var s int64 = 0
-    let view ReadOnlySpan[(A int64, B object)] = ReadOnlySpan[(A int64, B object)](items.ToArray())
+    let view ReadOnlySpan[(A int64, B object?)] = ReadOnlySpan[(A int64, B object?)](items.ToArray())
     for t in view {
         s += t.A
     }

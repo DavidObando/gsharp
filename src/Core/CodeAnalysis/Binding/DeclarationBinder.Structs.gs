@@ -182,9 +182,9 @@ internal partial class DeclarationBinder {
                     }
                 }
             )
-            if prerequisite != nil {
+            if prerequisite is {} next {
                 work.Push((symbol, true))
-                work.Push((prerequisite, false))
+                work.Push((next, false))
                 continue
             }
             active.Remove(symbol)
@@ -520,7 +520,7 @@ internal partial class DeclarationBinder {
             }
             var current TypeSymbol? = nil
             for var index = 0; index < segments.Length; index++ {
-                let name = string.Join(".", segments, 0, index + 1)
+                let name = string.Join(".", segments.Take(index + 1))
                 let arity = if index == 0 {
                     headArity
                 } else {

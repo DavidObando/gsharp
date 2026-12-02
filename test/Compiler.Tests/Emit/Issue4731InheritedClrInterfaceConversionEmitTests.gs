@@ -202,7 +202,7 @@ class Entity {
 }
 public func Minimum(values IEnumerable[Kind]?) Kind -> values.Min()
 public func Navigation(source IQueryRoot[Entity]) IQueryRoot[Entity] ->
-    source.IncludeChild((entity Entity) -> entity.Children)
+    source.IncludeChild((entity Entity) -> entity.Children!!)
         .ThenChild((child Child) -> child)
 public func Probe() int32 {
     let values = []Kind{Kind.Second, Kind.First}

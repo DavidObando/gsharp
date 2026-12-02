@@ -2041,14 +2041,14 @@ namespace FunctionControl {
                 "True"
             ),
             (
-                "var t = (\"x\", 0)\n            t = (NilSink.Maybe(), 1)\n            Console.Write(t.Item1 == \"x\")",
-                "var t = (\"x\", 0); t = (NilSink.Maybe(), 1); Console.Write(t.Item1 == \"x\");",
+                "var t (string?, int32) = (\"x\", 0)\n            t = (NilSink.Maybe(), 1)\n            Console.Write(t.Item1 == \"x\")",
+                "(string?, int) t = (\"x\", 0); t = (NilSink.Maybe(), 1); Console.Write(t.Item1 == \"x\");",
                 "True"
             ),
             (
-                "let t (string?, string, int32) = (s, NilSink.Maybe(), 1)\n" +
+                "let t (string?, string?, int32) = (s, NilSink.Maybe(), 1)\n" +
                     "            Console.Write(t.Item1 == nil && t.Item2 == \"x\")",
-                "(string?, string, int) t = (s, NilSink.Maybe(), 1); Console.Write(t.Item1 == null && t.Item2 == \"x\");",
+                "(string?, string?, int) t = (s, NilSink.Maybe(), 1); Console.Write(t.Item1 == null && t.Item2 == \"x\");",
                 "True"
             ),
             (

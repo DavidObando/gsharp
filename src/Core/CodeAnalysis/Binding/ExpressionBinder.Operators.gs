@@ -4631,6 +4631,14 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
+                // Issue #4321: let valid covariant overloads (such as `string.Join(string?, IEnumerable<string?>)`)
+                // beat an incompatible invariant container overload (`params string?[]`) while still resolving a
+                // sole mismatched overload so argument lowering reports GS0154.
+                if !clrParameterType.IsByRef &&
+                    sourceType != TypeSymbol.Error &&
+                    ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
+                    return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
+                }
                 // A CLR erasure can invent identity just as it can hide a valid conversion.
                 // Function arguments retain the contextual delegate classifier's return-conversion rank.
                 if !clrParameterType.IsByRef &&
@@ -4888,6 +4896,11 @@ internal partial class ExpressionBinder {
                     boundArguments[argIndex],
                     targetType
                 ) ||
+                    nativeConversions?.RequiresRuntimeDelegateReturnValidation(
+                    boundArguments[argIndex],
+                    targetType,
+                    out _
+                ) == true ||
                     (
                     sourceType is StructSymbol{IsClass: false} userStruct &&
                         clrParameterType.IsInterface &&
@@ -5162,8 +5175,14 @@ internal partial class ExpressionBinder {
             // is produced and the raw value is pushed. Treating "a projection would
             // have been possible" as acceptance here would therefore accept exactly
             // the pairs that emit the invalid IL this check exists to stop.
+            // `targetType` was built via `FromClrTypeWithoutNullability`, which strips
+            // inner reference annotations (e.g. `IProvider[string, object?]` -> `IProvider[string, object]`).
+            // Do not mistake an inner-nullability-only difference for a runtime erasure mismatch;
+            // `symbolicArgumentConversionClassifier` and `BindClrParameterConversions` validate
+            // inner nullability against the real explicit/inferred type arguments.
             return !Conversion.Classify(sourceType, targetType).Exists &&
-                !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType)
+                !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, targetType) &&
+                !Conversion.TryRelatePlatformContainer(sourceType, targetType, out _, out _)
         }
 
         /// Issue #3989 / #4006: whether [`type`](paramref) carries one of

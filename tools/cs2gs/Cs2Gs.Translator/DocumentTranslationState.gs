@@ -737,14 +737,25 @@ internal class RecursiveLocalFunctionGroup {
     func NameOf(symbol IMethodSymbol) string -> this.MemberNames[symbol]
 }
 
-internal class SymbolScopeKeyComparer : IEqualityComparer[(Symbol ISymbol, Scope SyntaxNode)] {
-    func Equals(x(Symbol ISymbol, Scope SyntaxNode), y(Symbol ISymbol, Scope SyntaxNode)) bool -> SymbolEqualityComparer
+internal class SymbolScopeKeyComparer : IEqualityComparer[(Symbol ISymbol?, Scope SyntaxNode?)] {
+    func Equals(
+        x(Symbol ISymbol?, Scope SyntaxNode?),
+        y(Symbol ISymbol?, Scope SyntaxNode?)
+    ) bool -> SymbolEqualityComparer
         .Default
         .Equals(x.Symbol, y.Symbol) && object.ReferenceEquals(x.Scope, y.Scope)
 
-    func GetHashCode(obj(Symbol ISymbol, Scope SyntaxNode)) int32 -> HashCode.Combine(
-        SymbolEqualityComparer.Default.GetHashCode(obj.Symbol),
-        RuntimeHelpers.GetHashCode(obj.Scope)
+    func GetHashCode(obj(Symbol ISymbol?, Scope SyntaxNode?)) int32 -> HashCode.Combine(
+        if obj.Symbol != nil {
+            SymbolEqualityComparer.Default.GetHashCode(obj.Symbol)
+        } else {
+            0
+        },
+        if obj.Scope != nil {
+            RuntimeHelpers.GetHashCode(obj.Scope)
+        } else {
+            0
+        }
     )
 
     shared {
