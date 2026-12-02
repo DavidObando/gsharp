@@ -1520,7 +1520,7 @@ class ReferenceResolver : IDisposable {
 
         shared {
             private const MaxSharedReferenceImageEntries int32 = 1024
-            private const SharedReferencePruneInterval int32 = 64
+            internal const SharedReferencePruneInterval int32 = 64
             private let SharedHostAssemblyBytes ConcurrentDictionary[string, []uint8] = ConcurrentDictionary[
                 string,
                 []uint8
@@ -1541,11 +1541,10 @@ class ReferenceResolver : IDisposable {
             private var sharedReferenceAccessCounter int64 = 0
             private var sharedReferenceInsertsSincePrune int32 = 0
 
-            internal prop SharedReferenceImageCacheCount int32 {
-                get {
-                    lock SharedReferenceGate {
-                        return SharedReferenceAssemblyBytes.Count
-                    }
+            internal func ContainsSharedReferenceImageEntry(path string) bool {
+                let fullPath = Path.GetFullPath(path)
+                lock SharedReferenceGate {
+                    return SharedReferenceAssemblyBytes.ContainsKey(fullPath)
                 }
             }
 
@@ -1765,7 +1764,10 @@ class ReferenceResolver : IDisposable {
         internal func TryGetLoadedAssemblyImage(assembly Assembly, @NotNullWhen(true) out bytes[]?uint8) bool ->
         AssemblyImages.TryGetValue(assembly, out bytes)
 
-        internal prop SharedReferenceImageCacheCount int32 -> FallbackMetadataAssemblyResolver.SharedReferenceImageCacheCount
+        internal prop SharedReferenceSweepInterval int32 -> FallbackMetadataAssemblyResolver.SharedReferencePruneInterval
+
+        internal func ContainsSharedReferenceImageEntry(path string) bool ->
+        FallbackMetadataAssemblyResolver.ContainsSharedReferenceImageEntry(path)
 
         internal func OpenAssemblyImage(assembly Assembly) Stream? {
             if AssemblyImages.TryGetValue(assembly, out var image) {

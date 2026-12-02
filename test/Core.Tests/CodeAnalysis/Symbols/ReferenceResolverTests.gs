@@ -835,32 +835,43 @@ public static class Probe {
             }
             Assert.False(weakImageRef.IsAlive, "Shared reference image cache pinned a disposed resolver's byte[].")
 
-            // Bounded dead-entry cleanup: many transient distinct paths do not accumulate indefinitely.
-            let tempPaths = List[string](70)
-            for var i = 0; i < 70; i++ {
-                let copyPath = Path.Combine(directory, "Transient6323_${i}.dll")
+            // Bounded dead-entry cleanup: collect dead transient entries, then force a full sweep
+            // interval of new insertions so this test's dead paths are deterministically pruned
+            // without relying on incidental GC or process-global cache counts.
+            const deadCount = 8
+            let deadPaths = [deadCount]string
+            let deadRefs = [deadCount]WeakReference
+            for var i = 0; i < deadCount; i++ {
+                let copyPath = Path.Combine(directory, "Dead6323_${i}.dll")
                 File.Copy(libPath, copyPath)
-                tempPaths.Add(copyPath)
-                using let transient = ReferenceResolver.WithReferences([]string{copyPath})
-                Assert.True(transient.TryResolveType("SharedRef6323.Marker", out _))
+                deadPaths[i] = copyPath
+                deadRefs[i] = LoadAndDropSingleReferenceImage(copyPath)
+                Assert.True(ReferenceResolver.ContainsSharedReferenceImageEntry(copyPath))
             }
             for var i = 0; i < 4; i++ {
                 GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true)
                 GC.WaitForPendingFinalizers()
                 GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true)
             }
-            let triggerPath = Path.Combine(directory, "Transient6323_Trigger.dll")
-            File.Copy(libPath, triggerPath)
-            using let trigger = ReferenceResolver.WithReferences([]string{triggerPath})
-            Assert.True(trigger.TryResolveType("SharedRef6323.Marker", out _))
-            Assert.True(
-                ReferenceResolver.SharedReferenceImageCacheCount < 70,
-                "Expected dead shared reference image entries to be pruned, got ${ReferenceResolver.SharedReferenceImageCacheCount}."
-            )
+            for var i = 0; i < deadCount; i++ {
+                Assert.False(deadRefs[i].IsAlive, "Transient reference image ${i} was still alive before sweep.")
+            }
+            let sweepInterval = ReferenceResolver.SharedReferenceSweepInterval
+            for var i = 0; i < sweepInterval; i++ {
+                let triggerPath = Path.Combine(directory, "SweepTrigger6323_${i}.dll")
+                File.Copy(libPath, triggerPath)
+                using let trigger = ReferenceResolver.WithReferences([]string{triggerPath})
+                Assert.True(trigger.TryResolveType("SharedRef6323.Marker", out _))
+            }
+            for deadPath in deadPaths {
+                Assert.False(
+                    ReferenceResolver.ContainsSharedReferenceImageEntry(deadPath),
+                    "Expected dead shared reference image entry '$deadPath' to be pruned after a full sweep interval."
+                )
+            }
             GC.KeepAlive(first)
             GC.KeepAlive(second)
             GC.KeepAlive(updated)
-            GC.KeepAlive(trigger)
         } finally {
             if Directory.Exists(directory) {
                 Directory.Delete(directory, recursive: true)

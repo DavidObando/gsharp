@@ -622,9 +622,6 @@ open class Compilation : IDisposable {
             if isForkCompilation && baseProgram == nil {
                 if Volatile.Read[Compilation?](&this.forkBaseCompilation) is {} baseComp {
                     baseProgram = baseComp.TryGetBoundProgramForFork(cancellationToken)
-                    if baseProgram != nil {
-                        Volatile.Write[BoundProgram?](&this.forkBaseProgram, baseProgram)
-                    }
                 }
             }
             buildGate.Wait(cancellationToken)
