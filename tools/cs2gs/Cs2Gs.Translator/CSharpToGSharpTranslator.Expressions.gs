@@ -21467,6 +21467,14 @@ partial class CSharpToGSharpTranslator {
                         return true
                     }
                 }
+                // `System.Array` writes its receiver's elements through `SetValue`; `Initialize` runs
+                // value-type constructors only.
+                if !constructor &&
+                    !method.IsStatic &&
+                    owner.SpecialType == SpecialType.System_Array &&
+                    method.Name == "SetValue" {
+                    return true
+                }
                 if !constructor && !CoreStorageEffects.IsPureViewOrQueryMethodOnArrayOrSpan(name, method.Name) {
                     if values != nil {
                         for value in values {

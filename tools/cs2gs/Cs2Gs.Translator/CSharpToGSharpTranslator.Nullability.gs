@@ -6528,14 +6528,7 @@ partial class CSharpToGSharpTranslator {
                     return this.ViewLocalContentsMayBeNull(viewLocal.Local, state)
                 }
                 case inv is IInvocationOperation when this.IsTrustedFrameworkArrayViewMethod(inv.TargetMethod) {
-                    let sourceOp = inv.Instance ??
-                        (
-                        if inv.Arguments.Length > 0 {
-                            inv.Arguments[0].Value
-                        } else {
-                            default(IOperation?)
-                        }
-                    )
+                    let sourceOp = this.ViewSourceOperand(inv)
                     return sourceOp == nil || this.SpreadOperandHasNullableElement(sourceOp, model, state)
                 }
                 case creation is IObjectCreationOperation {
@@ -7020,6 +7013,7 @@ partial class CSharpToGSharpTranslator {
                 let AddReturnedFormals = (returned IOperation?, body SyntaxNode, bodyModel SemanticModel) -> {
                     let pending = Queue[IOperation?]()
                     let visitedLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                    let inlinedLocalFunctions = HashSet[ISymbol](SymbolEqualityComparer.Default)
                     pending.Enqueue(returned)
                     while pending.Count != 0 {
                         for src in EnumerateEnvelopeOperandSymbols(
@@ -7027,6 +7021,15 @@ partial class CSharpToGSharpTranslator {
                             valueResult: true,
                             onInvocation: (nested IOperation) -> {
                                 if CallTarget(nested) is {} nestedCallee {
+                                    // A local function can return a captured formal of this method, so
+                                    // its returned values join this summary.
+                                    if nestedCallee.MethodKind == MethodKind.LocalFunction && inlinedLocalFunctions.Add(
+                                        nestedCallee.OriginalDefinition
+                                    ) {
+                                        for localReturned in this.LocalFunctionReturnedOperations(nestedCallee) {
+                                            pending.Enqueue(localReturned)
+                                        }
+                                    }
                                     let nestedActuals = CallActuals(nested)
                                     for nestedOrdinal in Lookup(nestedCallee).ToList() {
                                         if nestedOrdinal < nestedActuals.Length {
@@ -8730,6 +8733,52 @@ partial class CSharpToGSharpTranslator {
         private func TypeHasElementContract(type ITypeSymbol?) bool -> type is IArrayTypeSymbol ||
             GetCollectionTargetElementType(type) != nil
 
+        // Issue #5964: the values that a local function returns: its expression body, or each return
+        // statement outside nested functions.
+        private func LocalFunctionReturnedOperations(localFunction IMethodSymbol) List[IOperation] {
+            let result = List[IOperation]()
+            for reference in localFunction.OriginalDefinition.DeclaringSyntaxReferences {
+                if reference.GetSyntax() is not LocalFunctionStatementSyntax declaration {
+                    continue
+                }
+                using let localScope = this.context.UseSemanticModelForSymbol(declaration.SyntaxTree, localFunction)
+                if localScope == nil {
+                    continue
+                }
+                let localModel = this.context.SemanticModel
+                if declaration.ExpressionBody is {} arrow {
+                    if GetEnvelopeExpressionOperation(arrow.Expression, localModel) is {} arrowValue {
+                        result.Add(arrowValue)
+                    }
+                } else if declaration.Body is {} block {
+                    for node in block.DescendantNodes(
+                        (n SyntaxNode) -> n is not(AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
+                    ) {
+                        if node is ReturnStatementSyntax{Expression: {} returnedExpr} &&
+                            GetEnvelopeExpressionOperation(returnedExpr, localModel) is {} returnedValue {
+                            result.Add(returnedValue)
+                        }
+                    }
+                }
+            }
+            return result
+        }
+
+        // Issue #5964: the array that a view factory or view constructor views: its receiver, or the
+        // argument for its first formal.
+        private func ViewSourceOperand(view IOperation) IOperation? -> switch view {
+            case factory is IInvocationOperation: factory.Instance ??
+                factory
+                .Arguments
+                .FirstOrDefault((argument IArgumentOperation) -> argument.Parameter?.Ordinal == 0)
+                ?.Value
+            case creation is IObjectCreationOperation: creation
+                .Arguments
+                .FirstOrDefault((argument IArgumentOperation) -> argument.Parameter?.Ordinal == 0)
+                ?.Value
+            default: default(IOperation?)
+        }
+
         // Issue #5964: the element values of an array initializer. A rectangular array nests one
         // initializer for each dimension, so its elements are the leaves.
         private func ArrayInitializerLeaves(initializer IArrayInitializerOperation) sequence[IOperation] {
@@ -9088,10 +9137,10 @@ partial class CSharpToGSharpTranslator {
                     case factory is IInvocationOperation when this.IsTrustedFrameworkArrayViewMethod(
                         factory.TargetMethod
                     ) {
-                        current = factory.Instance ?? factory.Arguments.FirstOrDefault()?.Value
+                        current = this.ViewSourceOperand(factory)
                     }
                     case creation is IObjectCreationOperation when this.IsTrustedArrayViewType(creation.Type) {
-                        current = creation.Arguments.FirstOrDefault()?.Value
+                        current = this.ViewSourceOperand(creation)
                     }
                     case spanProperty is IPropertyReferenceOperation when spanProperty.Property.Name == "Span" &&
                         this.IsTrustedArrayViewType(spanProperty.Instance?.Type) {
@@ -9110,11 +9159,16 @@ partial class CSharpToGSharpTranslator {
         }
 
         // Issue #5964: a view-typed local whose uses are all reads.
-        private func ViewLocalIsOnlyRead(declarator VariableDeclaratorSyntax, model SemanticModel) bool {
-            if model.GetDeclaredSymbol(declarator) is not ILocalSymbol viewLocal || !this.IsTrustedArrayViewType(
-                viewLocal.Type
-            ) ||
-                this.GetNullabilityScope(viewLocal) is not{} viewScope {
+        private func ViewLocalIsOnlyRead(
+            declarator VariableDeclaratorSyntax,
+            model SemanticModel
+        ) bool -> model.GetDeclaredSymbol(declarator) is ILocalSymbol viewLocal && this.ViewLocalSymbolIsOnlyRead(
+            viewLocal,
+            model
+        )
+
+        private func ViewLocalSymbolIsOnlyRead(viewLocal ILocalSymbol, model SemanticModel) bool {
+            if !this.IsTrustedArrayViewType(viewLocal.Type) || this.GetNullabilityScope(viewLocal) is not{} viewScope {
                 return false
             }
             let index = this.GetOrBuildScopeWriteIndex(viewScope, this.context.Compilation, nil)
@@ -9504,14 +9558,27 @@ partial class CSharpToGSharpTranslator {
                             index.CapturedOrByRefArrayVariables.Add(capturedLocal.OriginalDefinition)
                         }
                     }
-                    // A view local that is not only read can write the arrays it views.
-                    if candidate is VariableDeclaratorSyntax{Initializer: {Value: {} viewInit}} viewDeclarator &&
-                        owningModel.GetDeclaredSymbol(viewDeclarator) is ILocalSymbol declaredView &&
-                        this.IsTrustedArrayViewType(declaredView.Type) && !this.ViewLocalIsOnlyRead(
-                        viewDeclarator,
-                        owningModel
-                    ) {
-                        for viewed in this.ViewSourceArrays(GetEnvelopeExpressionOperation(viewInit, owningModel)) {
+                    // A view local that is not only read can write the arrays of every view written to it.
+                    let writtenView ILocalSymbol? = switch candidate {
+                        case viewDeclarator is VariableDeclaratorSyntax: owningModel.GetDeclaredSymbol(
+                            viewDeclarator
+                        ) as ILocalSymbol
+                        case viewWrite is AssignmentExpressionSyntax when viewWrite.IsKind(
+                            SyntaxKind.SimpleAssignmentExpression
+                        ): owningModel
+                            .GetSymbolInfo(viewWrite.Left).Symbol as ILocalSymbol
+                        default: default(ILocalSymbol?)
+                    }
+                    let writtenViewValue ExpressionSyntax? = switch candidate {
+                        case viewDeclarator is VariableDeclaratorSyntax: viewDeclarator.Initializer?.Value
+                        case viewWrite is AssignmentExpressionSyntax: viewWrite.Right
+                        default: default(ExpressionSyntax?)
+                    }
+                    if writtenView != nil && writtenViewValue != nil && this.IsTrustedArrayViewType(writtenView.Type) &&
+                        !this.ViewLocalSymbolIsOnlyRead(writtenView, owningModel) {
+                        for viewed in this.ViewSourceArrays(
+                            GetEnvelopeExpressionOperation(writtenViewValue, owningModel)
+                        ) {
                             pendingEscapes.Add((viewed, default(SyntaxNode?), tree))
                         }
                     }
@@ -11577,6 +11644,12 @@ partial class CSharpToGSharpTranslator {
                 if !member.IsStatic || callee == nil || !callee.DeclaringSyntaxReferences.IsDefaultOrEmpty {
                     return false
                 }
+                // Identity comparison runs no member of its arguments.
+                if this.IsTrustedFrameworkMember(callee) &&
+                    callee.ContainingType.SpecialType == SpecialType.System_Object &&
+                    callee.Name == "ReferenceEquals" {
+                    return false
+                }
                 let frameworkCaller = this.IsTrustedFrameworkMember(callee)
                 let modeledCaller = this.FrameworkCalleeHasEffectContract(callee)
                 if ValueCallbacksMayExpose(instance, frameworkCaller, this.ReceiverCallMayInvokeDelegate(callee)) {
@@ -12224,9 +12297,12 @@ partial class CSharpToGSharpTranslator {
             visiting HashSet[ISymbol]
         ) bool {
             let canonical = type.OriginalDefinition
-            if SymbolEqualityComparer.Default.Equals(canonical, member.ContainingType?.OriginalDefinition) ||
-                canonical.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
-                !visiting.Add(canonical) {
+            if SymbolEqualityComparer.Default.Equals(canonical, member.ContainingType?.OriginalDefinition) {
+                // Another closed construction of the member's own type has separate static storage, and
+                // its initializer can read this construction's member before it is set.
+                return !SymbolEqualityComparer.Default.Equals(type, member.ContainingType)
+            }
+            if canonical.DeclaringSyntaxReferences.IsDefaultOrEmpty || !visiting.Add(canonical) {
                 return false
             }
             for typeMember in canonical.GetMembers() {

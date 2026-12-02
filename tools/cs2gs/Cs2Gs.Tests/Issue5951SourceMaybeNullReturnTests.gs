@@ -9220,6 +9220,169 @@ public sealed class WideFrameworkOriginPatternImpl : ITaskInt
     public Task<int> Read() => First(new List<object> { new Task<int>[1] });
 }
 `)
+        AssertEnvelopeRejected("ViewLocalLaterAssignmentClearImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ViewLocalLaterAssignmentClearImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        Span<Task<int>> view = default;
+        view = items;
+        view.Clear();
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class IdentityReader
+{
+    public override string ToString() { Console.WriteLine(new ReferenceEqualsNoCallbackClean().Read() == null); return "r"; }
+}
+public sealed class ReferenceEqualsNoCallbackClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static ReferenceEqualsNoCallbackClean() { Console.WriteLine(object.ReferenceEquals(new IdentityReader(), null)); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("ReferenceEqualsArgumentCtorReadsImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ReadingIdentity
+{
+    public ReadingIdentity() { Console.WriteLine(new ReferenceEqualsArgumentCtorReadsImpl().Read() == null); }
+}
+public sealed class ReferenceEqualsArgumentCtorReadsImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static ReferenceEqualsArgumentCtorReadsImpl() { Console.WriteLine(object.ReferenceEquals(new ReadingIdentity(), null)); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("GenericCycleImpl<T>", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class GenericCycleImpl<T> : ITaskInt
+{
+    static Task<int> current = typeof(T) == typeof(int) ? GenericCycleImpl<string>.current : GenericCycleImpl<int>.current;
+    public Task<int> Read() => current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class GenericOwnConstructionClean<T> : ITaskInt
+{
+    static Task<int> current = Task.FromResult(1);
+    static Task<int> copy = GenericOwnConstructionClean<T>.current;
+    public Task<int> Read() => current;
+}
+`)
+        AssertEnvelopeRejected("ArrayReceiverSetValueImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ArrayReceiverSetValueImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new[] { Task.FromResult(1) };
+        Array alias = tasks;
+        alias.SetValue(null, 0);
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ArrayReceiverGetLengthClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var tasks = new[] { Task.FromResult(1) };
+        Array alias = tasks;
+        var length = alias.GetLength(0);
+        return tasks[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("LocalFunctionCapturedFormalImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class LocalFunctionCapturedFormalImpl : ITaskInt
+{
+    static Task<int> Pass(Task<int> t)
+    {
+        Task<int> Local() => t;
+        return Local();
+    }
+    public Task<int> Read() => Pass((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class LocalFunctionCapturedFormalPresentClean : ITaskInt
+{
+    static Task<int> Pass(Task<int> t)
+    {
+        Task<int> Local() => t;
+        return Local();
+    }
+    public Task<int> Read() => Pass(Task.FromResult(1));
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class LocalFunctionIgnoresFormalClean : ITaskInt
+{
+    static Task<int> Pass(Task<int> t)
+    {
+        Task<int> Local() => Task.FromResult(1);
+        return Local();
+    }
+    public Task<int> Read() => Pass((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeRejected("ArraySegmentNamedArgumentsImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ArraySegmentNamedArgumentsImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        var segment = new ArraySegment<Task<int>>(offset: 0, array: items, count: 1);
+        segment[0] = null;
+        return items[0];
+    }
+}
+`)
         AssertEnvelopeRejected("PatternAliasClearImpl", `
 #nullable disable
 using System;
@@ -11053,6 +11216,28 @@ class WideFrameworkOriginDriverValue : I
     static Task<int> Pick(System.Collections.Generic.List<object> items) { object o = items[0]; return o is Task<int>[] arr ? arr[0] : Task.FromResult(0); }
     public Task<int> Read() => Pick(new System.Collections.Generic.List<object> { new Task<int>[1] });
 }
+class ViewLaterAssignmentDriverValue : I
+{
+    public Task<int> Read() { var items = new[] { Task.FromResult(1) }; Span<Task<int>> view = default; view = items; view.Clear(); return items[0]; }
+}
+class GenericCycleDriverValue<T> : I
+{
+    static Task<int> current = typeof(T) == typeof(int) ? GenericCycleDriverValue<string>.current : GenericCycleDriverValue<int>.current;
+    public Task<int> Read() => current ?? current;
+}
+class ArraySetValueDriverValue : I
+{
+    public Task<int> Read() { var tasks = new[] { Task.FromResult(1) }; Array alias = tasks; alias.SetValue(null, 0); return tasks[0]; }
+}
+class LocalFunctionFormalDriverValue : I
+{
+    static Task<int> Forward(Task<int> t, int unused) { Task<int> Local() => t; return Local(); }
+    public Task<int> Read() => Forward((new Task<int>[1])[0], 0);
+}
+class SegmentNamedArgumentsDriverValue : I
+{
+    public Task<int> Read() { var items = new[] { Task.FromResult(1) }; var segment = new ArraySegment<Task<int>>(offset: 0, array: items, count: 1); segment[0] = null; return items[0]; }
+}
 class P
 {
     static void Main()
@@ -11087,6 +11272,11 @@ class P
         Console.WriteLine(new ConditionalMutateDriverValue().Read() == null);
         Console.WriteLine(new SpanDeconstructWriteDriverValue().Read() == null);
         Console.WriteLine(new WideFrameworkOriginDriverValue().Read() == null);
+        Console.WriteLine(new ViewLaterAssignmentDriverValue().Read() == null);
+        Console.WriteLine(new GenericCycleDriverValue<int>().Read() == null);
+        Console.WriteLine(new ArraySetValueDriverValue().Read() == null);
+        Console.WriteLine(new LocalFunctionFormalDriverValue().Read() == null);
+        Console.WriteLine(new SegmentNamedArgumentsDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -11111,7 +11301,12 @@ class P
                     "SpanLocalClearedDriverValue.Read",
                     "ConditionalMutateDriverValue.Read",
                     "SpanDeconstructWriteDriverValue.Read",
-                    "WideFrameworkOriginDriverValue.Read"
+                    "WideFrameworkOriginDriverValue.Read",
+                    "ViewLaterAssignmentDriverValue.Read",
+                    "GenericCycleDriverValue<T>.Read",
+                    "ArraySetValueDriverValue.Read",
+                    "LocalFunctionFormalDriverValue.Read",
+                    "SegmentNamedArgumentsDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -11137,6 +11332,11 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
+                            "True",
+                            "True",
+                            "True",
+                            "True",
                             "True",
                             "True",
                             "True",
