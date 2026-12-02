@@ -9536,6 +9536,60 @@ public sealed class TypedReceiverSetValueImpl : ITaskInt
 using System;
 using System.Threading.Tasks;
 using Library;
+public sealed class JaggedScratchSetValueClean : ITaskInt
+{
+    static void Touch(Task<int>[] tasks)
+    {
+        var scratch = new int[1][];
+        scratch.SetValue(new int[0], 0);
+        var deeper = new int[1][][];
+        deeper.SetValue(new int[0][], 0);
+    }
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        Touch(items);
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("JaggedTaskSetValueImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class JaggedTaskSetValueImpl : ITaskInt
+{
+    static Task<int>[][] Make() => new[] { new[] { Task.FromResult(1) } };
+    public Task<int> Read()
+    {
+        var outer = Make();
+        outer.SetValue(new Task<int>[1], 0);
+        return outer[0][0];
+    }
+}
+`)
+        AssertEnvelopeRejected("JaggedObjectSetValueImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class JaggedObjectSetValueImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        var outer = new object[][] { items };
+        outer[0].SetValue(null, 0);
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
 public sealed class IdentityReader
 {
     public override string ToString() { Console.WriteLine(new ReferenceEqualsNoCallbackClean().Read() == null); return "r"; }

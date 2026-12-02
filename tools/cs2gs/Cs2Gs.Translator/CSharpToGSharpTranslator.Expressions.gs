@@ -21218,14 +21218,24 @@ partial class CSharpToGSharpTranslator {
             if this.IsDeferredEffectFactory(method) && !enumerating {
                 return false
             }
-            // `System.Array.SetValue` writes only its receiver's elements; an erased receiver can be any array.
-            // `Initialize` runs value-type constructors only.
+            // `System.Array.SetValue` writes one element of its receiver; through a jagged receiver that element
+            // holds the nested arrays. A typed receiver writes the type when an element type at any nesting
+            // level can overlap it; an erased receiver can be any array. `Initialize` runs value-type
+            // constructors only.
             if !method.IsStatic && method.ContainingType.SpecialType == SpecialType.System_Array && method.Name ==
             "SetValue" {
-                let receiverArray = this.EffectStorageType(receiverType) as IArrayTypeSymbol
-                return receiverArray == nil ||
-                    receiverArray.ElementType is IArrayTypeSymbol ||
-                    this.StorageTypesMayOverlap(receiverArray.ElementType, rootType)
+                var level = this.EffectStorageType(receiverType) as IArrayTypeSymbol
+                if level == nil {
+                    return true
+                }
+                while level != nil {
+                    if this.StorageTypesMayOverlap(level.ElementType, rootType) ||
+                        ObliviousNullabilityAnalyzer.IsErasedArrayCarrierType(level.ElementType) {
+                        return true
+                    }
+                    level = level.ElementType as IArrayTypeSymbol
+                }
+                return false
             }
             let dispatchType = receiverType ?? method.ContainingType
             if !method.IsStatic &&
