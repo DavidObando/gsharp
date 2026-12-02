@@ -8538,16 +8538,31 @@ public sealed class ExplicitEventArgsBaseClean : System.EventArgs, ITaskInt
     public Task<int> Read() => _current;
 }
 `)
-        AssertEnvelopeRejected("EventArgsOverrideImpl", `
+        // `EventArgs()` runs no member of the new instance, so an override that reads stays clean.
+        AssertEnvelopeClean(`
 #nullable disable
 using System.Threading.Tasks;
 using Library;
-public sealed class EventArgsOverrideImpl : System.EventArgs, ITaskInt
+public sealed class EventArgsOverrideClean : System.EventArgs, ITaskInt
 {
     public required Task<int> Current { get; init; }
     public Task<int> Read() => Current;
     public override string ToString() => Read().ToString();
-    public static EventArgsOverrideImpl Make() => new EventArgsOverrideImpl { Current = Task.FromResult(1) };
+    public static EventArgsOverrideClean Make() => new EventArgsOverrideClean { Current = Task.FromResult(1) };
+}
+`)
+        // Conservative coverage, not a runtime witness: another framework constructor can run a
+        // framework slot that the source type overrides.
+        AssertEnvelopeRejected("OpaqueFrameworkBaseOverrideImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class OpaqueFrameworkBaseOverrideImpl : System.IO.StringWriter, ITaskInt
+{
+    public required Task<int> Current { get; init; }
+    public Task<int> Read() => Current;
+    public override System.Text.Encoding Encoding { get { System.GC.KeepAlive(Read()); return base.Encoding; } }
+    public static OpaqueFrameworkBaseOverrideImpl Make() => new OpaqueFrameworkBaseOverrideImpl { Current = Task.FromResult(1) };
 }
 `)
         AssertEnvelopeRejected("RefAliasIncrementImpl", `
@@ -8599,6 +8614,7 @@ public sealed class ReturnedArrayIncrementImpl : ITaskInt
     public Task<int> Read() => _items[0];
 }
 `)
+        // Translator-level only: the migrate -> gsc witness needs G# `operator ++` declarations (#6318).
         AssertEnvelopeClean(`
 #nullable disable
 using System.Threading.Tasks;
@@ -8629,6 +8645,102 @@ public sealed class StoredDelegateCallbackImpl : ITaskInt
 {
     static readonly Task<int> T;
     static StoredDelegateCallbackImpl() { System.Array.ForEach(new[] { 0 }, Hooks.Hook); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class ListAddStoredHookClean : ITaskInt
+{
+    static readonly List<Action> s_hooks = new();
+    static readonly Action s_default = () => { };
+    static readonly Task<int> T;
+    static ListAddStoredHookClean() { s_hooks.Add(s_default); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class ListAddReadingHookClean : ITaskInt
+{
+    static readonly List<Action> s_hooks = new();
+    static readonly Action s_reader = () => Console.WriteLine(new ListAddReadingHookClean().Read() == null);
+    static readonly Task<int> T;
+    static ListAddReadingHookClean()
+    {
+        s_hooks.Add(s_reader);
+        s_hooks.Add(() => Console.WriteLine(new ListAddReadingHookClean().Read() == null));
+        GC.KeepAlive(object.ReferenceEquals(s_reader, null));
+        T = Task.FromResult(1);
+    }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("ForEachStoredReaderImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ForEachStoredReaderImpl : ITaskInt
+{
+    static readonly Action<int> s_reader = _ => Console.WriteLine(new ForEachStoredReaderImpl().Read() == null);
+    static readonly Task<int> T;
+    static ForEachStoredReaderImpl() { Array.ForEach(new[] { 0 }, s_reader); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("ListHookInvokedImpl", `
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class ListHookInvokedImpl : ITaskInt
+{
+    static readonly List<Action> s_hooks = new();
+    static readonly Task<int> T;
+    static ListHookInvokedImpl()
+    {
+        s_hooks.Add(() => Console.WriteLine(new ListHookInvokedImpl().Read() == null));
+        s_hooks[0]();
+        T = Task.FromResult(1);
+    }
+    public Task<int> Read() => T;
+}
+`)
+        // Conservative coverage: the effect model has no contract for `GC.KeepAlive(object)`, so the
+        // stored reader may run there.
+        AssertEnvelopeRejected("UnmodeledObjectParameterImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class UnmodeledObjectParameterImpl : ITaskInt
+{
+    static readonly Action s_reader = () => Console.WriteLine(new UnmodeledObjectParameterImpl().Read() == null);
+    static readonly Task<int> T;
+    static UnmodeledObjectParameterImpl() { GC.KeepAlive(s_reader); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ForEachStoredNoOpClean : ITaskInt
+{
+    static readonly Action<int> s_noop = _ => { };
+    static readonly Task<int> T;
+    static ForEachStoredNoOpClean() { Array.ForEach(new[] { 0 }, s_noop); T = Task.FromResult(1); }
     public Task<int> Read() => T;
 }
 `)
@@ -9266,7 +9378,8 @@ class P
                 consumerSource string,
                 expectedMembers[]string,
                 extraName string? = nil,
-                extraSource string? = nil
+                extraSource string? = nil,
+                otherDiagnosticId string? = nil
             ) -> {
                 let fixture = BuildWithCustomLibAndConsumer(
                     fixtureName,
@@ -9287,7 +9400,7 @@ class P
                     []string{"translate=failed", "compile=skipped"},
                     app.Stages.Select((s StageResult) -> s.Stage + "=" + s.Status).ToArray()
                 )
-                let diags = Directory
+                let artifacts = Directory
                     .GetFiles(
                     Path.Combine(run.RunDir, MigrationPipeline.SanitizeAppId(app.AppId)),
                     "translate-*.json",
@@ -9299,13 +9412,20 @@ class P
                         TriageSerialization.Options
                     )
                 )
-                    .Where(
+                    .ToList()
+                if otherDiagnosticId != nil {
+                    Assert.Contains(artifacts, (a TriageArtifact) -> a.Diagnostic?.Id == otherDiagnosticId)
+                }
+                let diags = artifacts.Where(
                     (a TriageArtifact) -> a
                         .Diagnostic
                         ?.Id == CSharpToGSharpTranslator.CrossProjectReturnContractDiagnosticId
                 )
                     .ToList()
-                Assert.Equal(expectedMembers.Length, diags.Count)
+                Assert.True(
+                    expectedMembers.Length == diags.Count,
+                    string.Join(Environment.NewLine, diags.Select((d TriageArtifact) -> d.Diagnostic!!.Message))
+                )
                 for expectedMember in expectedMembers {
                     Assert.Contains(
                         diags,
@@ -9819,6 +9939,147 @@ partial class PartialFieldValue
 }
 `)
 
+            // Round 13 negatives: the native program observes each null, and the operator counters show
+            // the lifted operator never runs and each increment runs once. Each `Read` body has a
+            // different shape, because triage fingerprints merge snippets that differ only in names.
+            await AssertDriverFailsAtTranslateBatch("round13-negatives", extendedLib, `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public struct LiftS
+{
+    public static int Calls;
+    public static LiftS operator +(LiftS a, LiftS b) { Calls++; return new LiftS(); }
+}
+class LiftedOperatorDriverValue : I
+{
+    public Task<int> Read() => (Task<int>)(object)((LiftS?)null + (LiftS?)null);
+}
+public sealed class StepDriverTask : Task<int>
+{
+    public static int Calls;
+    public StepDriverTask() : base(() => 1) { }
+    public static StepDriverTask operator ++(StepDriverTask t) { Calls++; return null; }
+}
+class RefAliasIncrementDriverValue : I
+{
+    StepDriverTask _current = new StepDriverTask();
+    public void Bump() { ref StepDriverTask r = ref _current; r++; }
+    public Task<int> Read() => _current;
+}
+class ArrayAliasIncrementDriverValue : I
+{
+    readonly StepDriverTask[] _items = { new StepDriverTask() };
+    public void Bump() { var alias = _items; alias[0]++; }
+    public Task<int> Read() => _items[0];
+}
+public sealed class ForwardToken { public static Task<int> operator +(ForwardToken a, Task<int> t) => t; }
+class OperatorForwardDriverValue : I
+{
+    static Task<int> Pass(Task<int> t) => new ForwardToken() + t;
+    public Task<int> Read() => Pass((new Task<int>[1])[0]);
+}
+public static class DriverHooks
+{
+    public static Action<int> Hook = _ => { };
+    public static void Install() { Hook = _ => Console.WriteLine(new StoredDelegateDriverValue().Read() == null); }
+}
+class StoredDelegateDriverValue : I
+{
+    static readonly Task<int> StoredHookTask;
+    static StoredDelegateDriverValue() { Array.ForEach(new[] { 0 }, DriverHooks.Hook); StoredHookTask = Task.FromResult(1); }
+    public Task<int> Read() { return StoredHookTask; }
+}
+public class QuietDriverBase { }
+public sealed class LoudDriverDerived : QuietDriverBase
+{
+    public override string ToString() { Console.WriteLine(new ExactCreationOverrideDriverValue().Read() == null); return "loud"; }
+}
+class ExactCreationOverrideDriverValue : I
+{
+    static readonly Task<int> ExactCreationTask;
+    static ExactCreationOverrideDriverValue() { Console.WriteLine(new LoudDriverDerived()); ExactCreationTask = Task.FromResult(1); }
+    public Task<int> Read() => (ExactCreationTask);
+}
+class NullTestOperandSetterDriverValue : I
+{
+    static readonly Task<int> NullTestTask;
+    static Task<int> Other { get => null; set { Console.WriteLine(new NullTestOperandSetterDriverValue().Read() == null); } }
+    static bool Test() => NullTestTask == (Other = null);
+    static NullTestOperandSetterDriverValue() { Console.WriteLine(Test()); NullTestTask = Task.FromResult(1); }
+    public Task<int> Read() => (Task<int>)NullTestTask;
+}
+class P
+{
+    static void Main()
+    {
+        Console.WriteLine(new LiftedOperatorDriverValue().Read() == null);
+        Console.WriteLine(LiftS.Calls);
+        var refAlias = new RefAliasIncrementDriverValue();
+        refAlias.Bump();
+        Console.WriteLine(refAlias.Read() == null);
+        Console.WriteLine(StepDriverTask.Calls);
+        var arrayAlias = new ArrayAliasIncrementDriverValue();
+        arrayAlias.Bump();
+        Console.WriteLine(arrayAlias.Read() == null);
+        Console.WriteLine(StepDriverTask.Calls);
+        Console.WriteLine(new OperatorForwardDriverValue().Read() == null);
+        DriverHooks.Install();
+        Console.WriteLine(new StoredDelegateDriverValue().Read().Result);
+        Console.WriteLine(new ExactCreationOverrideDriverValue().Read().Result);
+        Console.WriteLine(new NullTestOperandSetterDriverValue().Read().Result);
+    }
+}
+`, []string{
+                    "LiftedOperatorDriverValue.Read",
+                    "RefAliasIncrementDriverValue.Read",
+                    "ArrayAliasIncrementDriverValue.Read",
+                    "OperatorForwardDriverValue.Read",
+                    "StoredDelegateDriverValue.Read",
+                    "ExactCreationOverrideDriverValue.Read",
+                    "NullTestOperandSetterDriverValue.Read"
+                })
+            Assert.Equal(
+                Encoding.UTF8.GetBytes(
+                    string.Join(
+                        Environment.NewLine,
+                        []string{
+                            "True",
+                            "0",
+                            "True",
+                            "1",
+                            "True",
+                            "2",
+                            "True",
+                            "True",
+                            "1",
+                            "True",
+                            "loud",
+                            "1",
+                            "True",
+                            "True",
+                            "1"
+                        }
+                    ) +
+                        Environment.NewLine
+                ),
+                LiteralConstructionRuntimeParity.RunDotnet(
+                    []string{
+                        Path.Combine(
+                            root,
+                            "round13-negatives",
+                            "src",
+                            "Consumer",
+                            "bin",
+                            "Debug",
+                            "net10.0",
+                            "Consumer.dll"
+                        )
+                    }
+                )
+            )
+
             let round6Clean = BuildWithCustomLibAndConsumer("round6-clean", extendedLib, `
 #nullable disable
 using System;
@@ -10236,6 +10497,67 @@ class CtorPlainSourceBaseDriverClean : PlainSourceBase, I
     public CtorPlainSourceBaseDriverClean() { _current = Task.FromResult(57); }
     public Task<int> Read() => _current;
 }
+class RequiredEventArgsDriverClean : EventArgs, I
+{
+    public required Task<int> Current { get; init; }
+    public Task<int> Read() => Current;
+}
+class ExplicitEventArgsBaseDriverClean : EventArgs, I
+{
+    readonly Task<int> _current;
+    public ExplicitEventArgsBaseDriverClean() : base() { _current = Task.FromResult(59); }
+    public Task<int> Read() => _current;
+}
+public class QuietCleanBase { }
+public sealed class LoudCleanDerived : QuietCleanBase
+{
+    public override string ToString() => new ExactCreationMutableStaticDriverClean().Read().Result.ToString();
+}
+class ExactCreationMutableStaticDriverClean : I
+{
+    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    static Task<int> T;
+    static ExactCreationMutableStaticDriverClean() { GC.KeepAlive(new QuietCleanBase()); T = Task.FromResult(60); }
+    public Task<int> Read() => T;
+}
+public sealed class CleanForwardToken { public static Task<int> operator +(CleanForwardToken a, Task<int> t) => t; }
+class OperatorForwardDriverClean : I
+{
+    static Task<int> Pass(Task<int> t) => new CleanForwardToken() + t;
+    public Task<int> Read() => Pass(Task.FromResult(61));
+}
+class NewDelegateMutableStaticDriverClean : I
+{
+    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    static Task<int> T;
+    static NewDelegateMutableStaticDriverClean() { Array.ForEach(new[] { 0 }, (int _) => { }); T = Task.FromResult(62); }
+    public Task<int> Read() => T;
+}
+class EventArgsOverrideDriverClean : EventArgs, I
+{
+    public static int ToStringCalls;
+    public required Task<int> Current { get; init; }
+    public Task<int> Read() => Current;
+    public override string ToString() { ToStringCalls++; return Read().Result.ToString(); }
+}
+class ListAddReadingHookMutableStaticDriverClean : I
+{
+    static readonly System.Collections.Generic.List<Action> s_hooks = new();
+    static readonly Action s_reader = () => Console.WriteLine(new ListAddReadingHookMutableStaticDriverClean().Read() == null);
+    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    static Task<int> HookedTask;
+    static ListAddReadingHookMutableStaticDriverClean() { s_hooks.Add(s_reader); HookedTask = Task.FromResult(65); }
+    public Task<int> Read() => HookedTask;
+}
+class NullTestQuietMutableStaticDriverClean : I
+{
+    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    static Task<int> T;
+    static Task<int> Other { get => null; set { } }
+    static bool Test() => T == (Other = null);
+    static NullTestQuietMutableStaticDriverClean() { GC.KeepAlive(Test()); T = Task.FromResult(63); }
+    public Task<int> Read() => T;
+}
 class P
 {
     static void Main()
@@ -10315,6 +10637,15 @@ class P
         Console.WriteLine(new ErasedInitializeOnlyDriverClean().Read().Result);
         Console.WriteLine(new NoOpCallbacksDriverClean().Read().Result);
         Console.WriteLine(new CtorPlainSourceBaseDriverClean().Read().Result);
+        Console.WriteLine(new RequiredEventArgsDriverClean { Current = Task.FromResult(58) }.Read().Result);
+        Console.WriteLine(new ExplicitEventArgsBaseDriverClean().Read().Result);
+        Console.WriteLine(new ExactCreationMutableStaticDriverClean().Read().Result);
+        Console.WriteLine(new OperatorForwardDriverClean().Read().Result);
+        Console.WriteLine(new NewDelegateMutableStaticDriverClean().Read().Result);
+        Console.WriteLine(new NullTestQuietMutableStaticDriverClean().Read().Result);
+        Console.WriteLine(new EventArgsOverrideDriverClean { Current = Task.FromResult(64) }.Read().Result);
+        Console.WriteLine(EventArgsOverrideDriverClean.ToStringCalls);
+        Console.WriteLine(new ListAddReadingHookMutableStaticDriverClean().Read().Result);
     }
 }
 `)
@@ -10378,7 +10709,16 @@ class P
                             "54",
                             "55",
                             "56",
-                            "57"
+                            "57",
+                            "58",
+                            "59",
+                            "60",
+                            "61",
+                            "62",
+                            "63",
+                            "64",
+                            "0",
+                            "65"
                         }
                     ) +
                         Environment.NewLine
@@ -10427,6 +10767,155 @@ class P
                 LiteralConstructionRuntimeParity.RunDotnet(
                     []string{round6ConsumerDll},
                     File.ReadAllText(round6ConsumerGs)
+                )
+            )
+
+            // The original clean sources whose G# compile is blocked by known gaps. Their native
+            // output is the baseline; each run records the gap, not an end-to-end witness.
+            // `static readonly` assigned in a static constructor: GS0127 (#6319).
+            let readonlyOriginals = BuildWithCustomLibAndConsumer("round14-readonly-originals", extendedLib, `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public class QuietCleanBase { }
+public sealed class LoudCleanDerived : QuietCleanBase
+{
+    public override string ToString() => new ExactCreationDriverClean().Read().Result.ToString();
+}
+class ExactCreationDriverClean : I
+{
+    static readonly Task<int> T;
+    static ExactCreationDriverClean() { GC.KeepAlive(new QuietCleanBase()); T = Task.FromResult(60); }
+    public Task<int> Read() => T;
+}
+class NewDelegateCallbackDriverClean : I
+{
+    static readonly Task<int> T;
+    static NewDelegateCallbackDriverClean() { Array.ForEach(new[] { 0 }, (int _) => { }); T = Task.FromResult(62); }
+    public Task<int> Read() => T;
+}
+class NullTestOperandQuietDriverClean : I
+{
+    static readonly Task<int> T;
+    static Task<int> Other { get => null; set { } }
+    static bool Test() => T == (Other = null);
+    static NullTestOperandQuietDriverClean() { GC.KeepAlive(Test()); T = Task.FromResult(63); }
+    public Task<int> Read() => T;
+}
+class ListAddReadingHookDriverClean : I
+{
+    static readonly System.Collections.Generic.List<Action> s_hooks = new();
+    static readonly Action s_reader = () => Console.WriteLine(new ListAddReadingHookDriverClean().Read() == null);
+    static readonly Task<int> HookedTask;
+    static ListAddReadingHookDriverClean() { s_hooks.Add(s_reader); HookedTask = Task.FromResult(65); }
+    public Task<int> Read() => HookedTask;
+}
+class P
+{
+    static void Main()
+    {
+        Console.WriteLine(new ExactCreationDriverClean().Read().Result);
+        Console.WriteLine(new NewDelegateCallbackDriverClean().Read().Result);
+        Console.WriteLine(new NullTestOperandQuietDriverClean().Read().Result);
+        Console.WriteLine(new ListAddReadingHookDriverClean().Read().Result);
+    }
+}
+`)
+            Assert.Equal(
+                Encoding.UTF8.GetBytes(
+                    string.Join(Environment.NewLine, []string{"60", "62", "63", "65"}) + Environment.NewLine
+                ),
+                LiteralConstructionRuntimeParity.RunDotnet(
+                    []string{Path.Combine(readonlyOriginals.ConsumerDir, "bin", "Debug", "net10.0", "Consumer.dll")}
+                )
+            )
+            let readonlyRun = await RunDriver(
+                readonlyOriginals.CorpusRoot,
+                Path.Combine(root, "out-round14-readonly-originals"),
+                "translate"
+            )
+            Assert.True(readonlyRun.ExitCode == 0, readonlyRun.Output)
+            let readonlyGscDir = Path.Combine(root, "gsc-round14-readonly")
+            Directory.CreateDirectory(readonlyGscDir)
+            let readonlyLibDll = Path.Combine(readonlyGscDir, "Library.dll")
+            let readonlyLibGs = Directory.GetFiles(readonlyRun.RunDir, "Library.gs", SearchOption.AllDirectories)
+                .Single()
+            let readonlyConsumerGs = Directory.GetFiles(readonlyRun.RunDir, "Consumer.gs", SearchOption.AllDirectories)
+                .Single()
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    compiler,
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Library",
+                    "/out:" + readonlyLibDll,
+                    readonlyLibGs
+                },
+                File.ReadAllText(readonlyLibGs)
+            )
+            var readonlyGscFailure = ""
+            try {
+                LiteralConstructionRuntimeParity.RunDotnet(
+                    []string{
+                        compiler,
+                        "/target:exe",
+                        "/targetframework:net10.0",
+                        "/assemblyname:Consumer",
+                        "/reference:" + readonlyLibDll,
+                        "/out:" + Path.Combine(readonlyGscDir, "Consumer.dll"),
+                        readonlyConsumerGs
+                    },
+                    File.ReadAllText(readonlyConsumerGs)
+                )
+            } catch (error Exception) {
+                readonlyGscFailure = error.Message
+            }
+            Assert.Contains("GS0127", readonlyGscFailure)
+            // A user-defined `operator ++` declaration: CS2GS-ROUNDTRIP (#6318). The envelope check
+            // reports nothing.
+            await AssertDriverFailsAtTranslateBatch("round14-increment-original", extendedLib, `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class StepCleanTask : Task<int>
+{
+    public StepCleanTask() : base(() => 1) { }
+    public static StepCleanTask operator ++(StepCleanTask t) => new StepCleanTask();
+}
+class AliasIncrementDriverClean : I
+{
+    StepCleanTask _current = new StepCleanTask();
+    readonly StepCleanTask[] _items = { new StepCleanTask() };
+    public void Bump() { ref StepCleanTask r = ref _current; r++; var alias = _items; alias[0]++; }
+    public Task<int> Read() => DateTime.Now.Ticks > 0 ? _current : _items[0];
+}
+class P
+{
+    static void Main()
+    {
+        var aliasIncrement = new AliasIncrementDriverClean();
+        aliasIncrement.Bump();
+        Console.WriteLine(aliasIncrement.Read() == null);
+    }
+}
+`, Array.Empty[string](), otherDiagnosticId: "CS2GS-ROUNDTRIP")
+            Assert.Equal(
+                Encoding.UTF8.GetBytes("False" + Environment.NewLine),
+                LiteralConstructionRuntimeParity.RunDotnet(
+                    []string{
+                        Path.Combine(
+                            root,
+                            "round14-increment-original",
+                            "src",
+                            "Consumer",
+                            "bin",
+                            "Debug",
+                            "net10.0",
+                            "Consumer.dll"
+                        )
+                    }
                 )
             )
 

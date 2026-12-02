@@ -10223,9 +10223,194 @@ partial class CSharpToGSharpTranslator {
             return !exposedBeforeInit
         }
 
-        // Issue #5964: reports whether a reaching call can read the member or publish `this`.
-        // C# binds a virtual call to the least-overridden member, so dispatch stays conservative.
-        // The visited set is a reachability set: one exposing callee makes each caller expose.
+        // Issue #5964: a type whose constructors run no member of the new instance: `object`,
+        // `System.ValueType`, and the trusted framework `System.EventArgs`.
+        // ponytail: exact symbol list; add a framework type only with evidence that its constructors
+        // call no virtual or interface member.
+        private func IsCallbackFreeBaseConstructorOwner(type INamedTypeSymbol?) bool -> type != nil &&
+            (
+            type.SpecialType == SpecialType.System_Object ||
+                type.SpecialType == SpecialType.System_ValueType ||
+                (
+                this.IsTrustedFrameworkMember(type) && SymbolEqualityComparer.Default.Equals(
+                    type.OriginalDefinition,
+                    this.context.Compilation.GetTypeByMetadataName("System.EventArgs")
+                )
+            )
+        )
+
+        // Issue #5964: a trusted framework method that the shared storage effect model covers, so its
+        // declared parameter types bound which arguments it can run as delegates.
+        private func FrameworkCalleeHasEffectContract(callee IMethodSymbol) bool {
+            if !this.IsTrustedFrameworkMember(callee) {
+                return false
+            }
+            let owner = callee.ContainingType
+            let name = this.EffectTypeName(owner)
+            return CoreStorageEffects.HasFrameworkMethodEffectModel(
+                name,
+                callee.Name,
+                owner.IsUnmanagedType || owner.SpecialType == SpecialType.System_String
+            ) &&
+                !CoreStorageEffects.HasUnmodeledFrameworkCallbacks(name) &&
+                !CoreStorageEffects.HasUnknownImportedMethodEffects(name, callee.Name)
+        }
+
+        // Issue #5964: a declared parameter type that can hold a delegate. Generic code cannot invoke
+        // a type-parameter or `object` value as a delegate.
+        private func DeclaredTypeMayHoldDelegate(type ITypeSymbol) bool -> switch type {
+            case array is IArrayTypeSymbol: this.DeclaredTypeMayHoldDelegate(array.ElementType)
+            case named is INamedTypeSymbol: named.TypeKind == TypeKind.Delegate ||
+                named.SpecialType == SpecialType.System_Delegate ||
+                named.SpecialType == SpecialType.System_MulticastDelegate ||
+                named.TypeArguments.Any((argument ITypeSymbol) -> this.DeclaredTypeMayHoldDelegate(argument))
+            default: false
+        }
+
+        // Issue #5964: a static field whose every write this compilation's write index records:
+        // readonly or private, declared here, and never passed by reference.
+        private func DelegateFieldWritesAreIndexed(field IFieldSymbol) bool -> field.IsStatic &&
+            (field.IsReadOnly || field.DeclaredAccessibility == Accessibility.Private) &&
+            !field.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+            object.ReferenceEquals(this.context.SourceCompilation(field), this.context.Compilation) &&
+            !this.GetEnvelopeCompilationIndex(nil).ByRefFieldWrites.Contains(field.OriginalDefinition)
+
+        // Issue #5964: a new delegate that is only stored, not run: an argument that a trusted
+        // framework callee cannot hold as a delegate, or the value of an indexed static field.
+        // Each later run is a delegate invocation or a framework call through a delegate
+        // parameter, and both check the stored targets.
+        private func DelegateCreationIsOnlyStored(creation IOperation) bool {
+            var node = creation.Parent
+            while node is IDelegateCreationOperation || node is IConversionOperation{OperatorMethod: nil} {
+                node = node?.Parent
+            }
+            switch node {
+                case argument is IArgumentOperation {
+                    let callee IMethodSymbol? = switch argument.Parent {
+                        case invocation is IInvocationOperation: invocation.TargetMethod
+                        case objectCreation is IObjectCreationOperation: objectCreation.Constructor
+                        default: default(IMethodSymbol?)
+                    }
+                    return callee != nil && this.FrameworkCalleeHasEffectContract(callee) &&
+                        argument.Parameter is {} parameter &&
+                        !this.DeclaredTypeMayHoldDelegate(parameter.OriginalDefinition.Type)
+                }
+                case initializer is IFieldInitializerOperation {
+                    return initializer.InitializedFields.Length == 1 && this.DelegateFieldWritesAreIndexed(
+                        initializer.InitializedFields[0].OriginalDefinition
+                    )
+                }
+                case assignment is ISimpleAssignmentOperation {
+                    return assignment.Target is IFieldReferenceOperation target && this.DelegateFieldWritesAreIndexed(
+                        target.Field.OriginalDefinition
+                    )
+                }
+                default {
+                    return false
+                }
+            }
+        }
+
+        // Issue #5964: the source callbacks that a delegate value can hold. A null holds none, and a
+        // new delegate holds its target. A static field that only its own type or this compilation
+        // can write holds the values of its initializer and its simple writes. Another value is unknown.
+        private func DelegateTargetsMayExpose(
+            value IOperation?,
+            member ISymbol,
+            setterBackedProperty IPropertySymbol?,
+            visiting HashSet[ISymbol]
+        ) bool {
+            var cur = value
+            while cur is IConversionOperation conv && conv.OperatorMethod == nil {
+                cur = conv.Operand
+            }
+            if cur is IDelegateCreationOperation creation {
+                cur = creation.Target
+            }
+            switch cur {
+                case nil {
+                    return false
+                }
+                case literal is ILiteralOperation {
+                    return false
+                }
+                case defaultValue is IDefaultValueOperation {
+                    return false
+                }
+                case lambda is IAnonymousFunctionOperation {
+                    return this.MethodMayExposeMemberBeforeInit(lambda.Symbol, member, setterBackedProperty, visiting)
+                }
+                case flowLambda is IFlowAnonymousFunctionOperation {
+                    return this.MethodMayExposeMemberBeforeInit(
+                        flowLambda.Symbol,
+                        member,
+                        setterBackedProperty,
+                        visiting
+                    )
+                }
+                case methodRef is IMethodReferenceOperation {
+                    return this.MethodMayExposeMemberBeforeInit(
+                        methodRef.Method,
+                        member,
+                        setterBackedProperty,
+                        visiting
+                    )
+                }
+                case fieldRef is IFieldReferenceOperation {
+                    let field = fieldRef.Field.OriginalDefinition
+                    let index = this.GetEnvelopeCompilationIndex(nil)
+                    if !this.DelegateFieldWritesAreIndexed(field) {
+                        return true
+                    }
+                    if !visiting.Add(field) {
+                        return false
+                    }
+                    for reference in field.DeclaringSyntaxReferences {
+                        if reference.GetSyntax() is not VariableDeclaratorSyntax declarator {
+                            return true
+                        }
+                        if declarator.Initializer is {} initializer {
+                            using let initializerScope = this.context.UseSemanticModelFor(
+                                declarator.SyntaxTree,
+                                this.context.Compilation
+                            )
+                            if this.DelegateTargetsMayExpose(
+                                GetEnvelopeExpressionOperation(initializer.Value, this.context.SemanticModel),
+                                member,
+                                setterBackedProperty,
+                                visiting
+                            ) {
+                                return true
+                            }
+                        }
+                    }
+                    if index.Writes.TryGetValue(field, out var writes) {
+                        for write in writes {
+                            using let writeScope = this.context.UseSemanticModelFor(
+                                write.Tree,
+                                this.context.Compilation
+                            )
+                            let written = (
+                                this.context.SemanticModel.GetOperation(write.Assignment) as ISimpleAssignmentOperation
+                            )?.Value
+                            if written == nil || this.DelegateTargetsMayExpose(
+                                written,
+                                member,
+                                setterBackedProperty,
+                                visiting
+                            ) {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                default {
+                    return true
+                }
+            }
+        }
+
         // Issue #5964: metadata code reaches source code of a value only through the overrides and
         // interface implementations of its runtime types. Trusted framework code names only
         // framework slots.
@@ -10286,6 +10471,9 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
+        // Issue #5964: reports whether a reaching call can read the member or publish `this`.
+        // C# binds a virtual call to the least-overridden member, so dispatch stays conservative.
+        // The visited set is a reachability set: one exposing callee makes each caller expose.
         private func MethodMayExposeMemberBeforeInit(
             method IMethodSymbol,
             member ISymbol,
@@ -10293,8 +10481,9 @@ partial class CSharpToGSharpTranslator {
             visiting HashSet[ISymbol],
             exactDispatch bool = false
         ) bool {
-            if method.MethodKind == MethodKind.Constructor &&
-                method.ContainingType.SpecialType == SpecialType.System_Object {
+            if method.MethodKind == MethodKind.Constructor && this.IsCallbackFreeBaseConstructorOwner(
+                method.ContainingType
+            ) {
                 return false
             }
             // A caller that enumerates every runtime source type passes `exactDispatch`.
@@ -10305,10 +10494,7 @@ partial class CSharpToGSharpTranslator {
             // A constructor body runs after its initializer. Only a direct object or
             // value-type base call has no observable effect on this instance.
             let hasOpaqueBaseCall = canonical.MethodKind == MethodKind.Constructor &&
-                canonical
-                .ContainingType
-                .BaseType
-                ?.SpecialType is not(SpecialType.System_Object or SpecialType.System_ValueType)
+                !this.IsCallbackFreeBaseConstructorOwner(canonical.ContainingType.BaseType)
             // Instance field initializers run before a constructor body. They cannot name `this`,
             // so they can reach only a static member.
             let InstanceInitializersMayExpose = () -> {
@@ -10524,8 +10710,10 @@ partial class CSharpToGSharpTranslator {
             // type or any source type that derives from it or implements it; an `object` or
             // type-parameter value can be any source type. Only a literal or a creation proves a
             // runtime type. Only a static member is reachable that way; another instance cannot
-            // reach `this`.
-            let ValueCallbacksMayExpose = (value IOperation?, frameworkCaller bool) -> {
+            // reach `this`. A framework callee that the trusted effect model covers invokes a delegate
+            // only through a parameter that its declaration types as a delegate; `declared` is that
+            // type, or nil when the callee has no such contract.
+            let ValueCallbacksMayExpose = (value IOperation?, frameworkCaller bool, declared ITypeSymbol?) -> {
                 var cur = value
                 while cur is IConversionOperation conv && conv.OperatorMethod == nil {
                     cur = conv.Operand
@@ -10545,12 +10733,9 @@ partial class CSharpToGSharpTranslator {
                     valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
                     return false
                 }
-                // A stored delegate can hold any source callback. A new delegate's target is checked
-                // where it is created.
                 if valueType.TypeKind == TypeKind.Delegate {
-                    return cur is not(
-                        IDelegateCreationOperation or IAnonymousFunctionOperation or IMethodReferenceOperation
-                    )
+                    return (declared == nil || this.DeclaredTypeMayHoldDelegate(declared)) &&
+                        this.DelegateTargetsMayExpose(cur, member, setterBackedProperty, visiting)
                 }
                 let createdExactly = cur is ILiteralOperation or IObjectCreationOperation
                 let staticTypeIsSource = !valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty
@@ -10586,17 +10771,27 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
                 let frameworkCaller = this.IsTrustedFrameworkMember(callee)
-                if ValueCallbacksMayExpose(instance, frameworkCaller) {
+                let modeledCaller = this.FrameworkCalleeHasEffectContract(callee)
+                if ValueCallbacksMayExpose(instance, frameworkCaller, nil) {
                     return true
                 }
                 for argument in arguments {
+                    let declared = if modeledCaller {
+                        argument.Parameter?.OriginalDefinition.Type
+                    } else {
+                        default(ITypeSymbol?)
+                    }
                     if argument.Value is IArrayCreationOperation{Initializer: {} paramsElements} {
                         for element in paramsElements.ElementValues {
-                            if ValueCallbacksMayExpose(element, frameworkCaller) {
+                            if ValueCallbacksMayExpose(
+                                element,
+                                frameworkCaller,
+                                (declared as IArrayTypeSymbol)?.ElementType
+                            ) {
                                 return true
                             }
                         }
-                    } else if ValueCallbacksMayExpose(argument.Value, frameworkCaller) {
+                    } else if ValueCallbacksMayExpose(argument.Value, frameworkCaller, declared) {
                         return true
                     }
                 }
@@ -10604,10 +10799,10 @@ partial class CSharpToGSharpTranslator {
             }
             let ResourcesMayExpose = (resources IOperation) -> {
                 if resources is not IVariableDeclarationGroupOperation {
-                    return ValueCallbacksMayExpose(resources, false)
+                    return ValueCallbacksMayExpose(resources, false, nil)
                 }
                 for declarator in resources.Descendants().OfType[IVariableDeclaratorOperation]() {
-                    if ValueCallbacksMayExpose(declarator.Initializer?.Value, false) {
+                    if ValueCallbacksMayExpose(declarator.Initializer?.Value, false, nil) {
                         return true
                     }
                 }
@@ -10762,7 +10957,10 @@ partial class CSharpToGSharpTranslator {
                             exposes = Weak() &&
                                 (
                                 IsContainingTypeInstance(methodRef.Instance) ||
-                                    UseMayExpose(methodRef.Method, methodRef.Instance)
+                                    (
+                                    !(member.IsStatic && this.DelegateCreationIsOnlyStored(methodRef)) &&
+                                        UseMayExpose(methodRef.Method, methodRef.Instance)
+                                )
                             )
                         }
                         case inv is IInvocationOperation {
@@ -10854,12 +11052,9 @@ partial class CSharpToGSharpTranslator {
                     default: default(IMethodSymbol?)
                 }
                 if delegateBody != nil {
-                    exposes = Weak() && this.MethodMayExposeMemberBeforeInit(
-                        delegateBody,
-                        member,
-                        setterBackedProperty,
-                        visiting
-                    )
+                    exposes = Weak() &&
+                        !(member.IsStatic && this.DelegateCreationIsOnlyStored(cur)) &&
+                        this.MethodMayExposeMemberBeforeInit(delegateBody, member, setterBackedProperty, visiting)
                     continue
                 }
                 let (isNullTest, nullSide) = NullTestOf(cur)
@@ -11003,7 +11198,9 @@ partial class CSharpToGSharpTranslator {
             state EnvelopeQueryState
         ) int32 {
             let canonical = callee.OriginalDefinition
-            if canonical.ContainingType.SpecialType == SpecialType.System_Object {
+            if canonical.MethodKind == MethodKind.Constructor && this.IsCallbackFreeBaseConstructorOwner(
+                canonical.ContainingType
+            ) {
                 return 0
             }
             if canonical.ContainingType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
