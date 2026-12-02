@@ -4673,10 +4673,19 @@ internal class MemberLookup {
         /// @param clrMethod The imported interface slot.
         /// @returns The matching method, or `null`.
         func FindMatchingMethodForClrSignature(structSymbol StructSymbol, clrMethod MethodInfo) FunctionSymbol? {
-            for candidate in structSymbol.GetMethodsIncludingInherited(clrMethod.Name) {
-                if IsImplicitInterfaceImplementationCandidate(candidate) &&
-                    MethodMatchesClrSignature(candidate, clrMethod) {
-                    return candidate
+            for current in structSymbol.GetHierarchy() {
+                for candidate in current.GetMethods(clrMethod.Name) {
+                    if !IsImplicitInterfaceImplementationCandidate(candidate) ||
+                        (
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            candidate.Accessibility != Accessibility.Public
+                    ) {
+                        continue
+                    }
+                    let effective = DeclarationBinder.SubstituteInstanceMethodForOwner(current, candidate)
+                    if MethodMatchesClrSignature(effective, clrMethod) {
+                        return candidate
+                    }
                 }
             }
             return nil
@@ -4741,10 +4750,19 @@ internal class MemberLookup {
             openMethod MethodInfo,
             symbolicArgs ImmutableArray[TypeSymbol]
         ) FunctionSymbol? {
-            for candidate in structSymbol.GetMethodsIncludingInherited(openMethod.Name) {
-                if IsImplicitInterfaceImplementationCandidate(candidate) &&
-                    MethodMatchesSymbolicClrInterfaceSignature(candidate, openMethod, symbolicArgs) {
-                    return candidate
+            for current in structSymbol.GetHierarchy() {
+                for candidate in current.GetMethods(openMethod.Name) {
+                    if !IsImplicitInterfaceImplementationCandidate(candidate) ||
+                        (
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            candidate.Accessibility != Accessibility.Public
+                    ) {
+                        continue
+                    }
+                    let effective = DeclarationBinder.SubstituteInstanceMethodForOwner(current, candidate)
+                    if MethodMatchesSymbolicClrInterfaceSignature(effective, openMethod, symbolicArgs) {
+                        return candidate
+                    }
                 }
             }
             return nil
@@ -4794,7 +4812,7 @@ internal class MemberLookup {
                 let clrParamType = clrParams[i].ParameterType
                 let gsParam = callable[i]
                 if clrParamType.IsByRef {
-                    if gsParam.RefKind == RefKind.None ||
+                    if gsParam.RefKind != RefCapabilities.GetParameterRefKind(clrParams[i]) ||
                         !ParameterTypeMatchesSubstituted(
                         gsParam.Type,
                         clrParamType.GetElementType(),
@@ -5830,6 +5848,29 @@ internal class MemberLookup {
                 }
             }
             return targetType
+        }
+
+        /// Projects an imported receiver type onto one of its CLR ancestor types.
+        /// @param targetType The symbolic imported receiver type.
+        /// @param ancestorClrType The CLR base type or interface to project onto.
+        /// @returns The projected type symbol for [`ancestorClrType`](paramref).
+        @NullabilityFunnel
+        internal func GetClrAncestorTypeSymbol(targetType TypeSymbol, ancestorClrType Type) TypeSymbol {
+            if GetProjectionReceiverImportedType(targetType) is ImportedTypeSymbol imported &&
+                TryGetSymbolicDeclaringContext(
+                imported,
+                ancestorClrType,
+                out var openDefinition,
+                out var declaringTypeArguments
+            ) &&
+                openDefinition != nil {
+                return if openDefinition.IsGenericTypeDefinition {
+                    ImportedTypeSymbol.GetConstructed(ancestorClrType, openDefinition, declaringTypeArguments)
+                } else {
+                    ImportedTypeSymbol.Get(openDefinition)
+                }
+            }
+            return TypeSymbol.FromClrTypeWithoutNullability(ancestorClrType, NullabilityFreeReason.TypeStructure)
         }
 
         internal func GetClrFieldReferenceContainer(receiverType TypeSymbol?, member MemberInfo) TypeSymbol? {
