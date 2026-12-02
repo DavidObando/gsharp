@@ -132,7 +132,70 @@ func Compute(c Counter) int32 -> c.Next() + 10
                 0L,
                 iterations[1].GetProperty("phases").GetProperty("references").GetProperty("allocatedBytes").GetInt64()
             )
+            Assert.Equal(
+                0.0,
+                iterations[1].GetProperty("phases").GetProperty("references").GetProperty("wallMs").GetDouble()
+            )
         } finally {
+            Console.SetOut(originalOut)
+            Console.SetError(originalError)
+            Directory.Delete(directory, recursive: true)
+        }
+    }
+
+    @Fact
+    func InProcessBindBench_ReuseResolver_ReportsZeroReferenceAllocationsUnderConcurrentNoise() {
+        let directory = Path.Combine(AppContext.BaseDirectory, "inprocess-reuse-noise-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        let originalOut = Console.Out
+        let originalError = Console.Error
+        var stopNoise = 0
+        let noiseThread = Thread(
+            () -> {
+                while Volatile.Read(&stopNoise) == 0 {
+                    let _ = [64]byte
+                    Thread.SpinWait(10)
+                }
+            }
+        )
+        noiseThread.IsBackground = true
+        try {
+            let source = Path.Combine(directory, "Single.gs")
+            let reportPath = Path.Combine(directory, "reuse-noise-report.json")
+            File.WriteAllText(source, "package ReuseNoise\nfunc Value() int32 -> 7\n")
+            using let stdout = StringWriter()
+            using let stderr = StringWriter()
+            Console.SetOut(stdout)
+            Console.SetError(stderr)
+
+            noiseThread.Start()
+            let exitCode = Program.Main(
+                []string{
+                    "--bench-inprocess-bind",
+                    "--iterations",
+                    "8",
+                    "--reuse-resolver",
+                    "--report",
+                    reportPath,
+                    "/target:library",
+                    source
+                }
+            )
+            Assert.Equal(0, exitCode)
+            using let json = JsonDocument.Parse(File.ReadAllText(reportPath))
+            let iterations = json.RootElement.GetProperty("iterations").EnumerateArray().ToArray()
+            Assert.Equal(8, iterations.Length)
+            for var i = 1; i < iterations.Length; i++ {
+                Assert.True(iterations[i].GetProperty("reusedResolver").GetBoolean())
+                let refs = iterations[i].GetProperty("phases").GetProperty("references")
+                Assert.Equal(0L, refs.GetProperty("allocatedBytes").GetInt64())
+                Assert.Equal(0.0, refs.GetProperty("wallMs").GetDouble())
+            }
+        } finally {
+            Volatile.Write(&stopNoise, 1)
+            if noiseThread.IsAlive {
+                noiseThread.Join(1000)
+            }
             Console.SetOut(originalOut)
             Console.SetError(originalError)
             Directory.Delete(directory, recursive: true)
