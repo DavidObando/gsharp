@@ -162,7 +162,10 @@ For every method in `RuntimeAsyncMethods`:
 
 The body emits directly through `MethodBodyEmitter` (not `StateMachineEmitter`):
 
-- Instance `this` remains `arg 0` (`ref T` for structs via existing `structThisParameter` support); user parameters occupy their normal argument slots; user and spill locals occupy ordinary IL local slots.
+- **Receivers (`this`)**:
+  - For **class** instance methods, `this` remains `arg 0`.
+  - For **struct** (value-type) instance methods, `arg 0` is a managed pointer (`T&`), which both points at caller storage and is cleared to `null` at every suspension point under ECMA-335 §I.8.4.5. In ADR-0023 (`StateMachineEmitter.gs:2216-2226`), the kickoff stub copies `*this` (`ldarg.0; ldobj T; stfld <>4__this`), so mutations inside an async struct method affect only the copy — even before the first `await`. Runtime Async **must preserve identical by-value semantics**: emit a prologue snapshot (`ldarg.0; ldobj T; stloc thisCopy`) into an ordinary value-type IL local before any body statement runs, and bind all `this` reads, writes, and receiver addresses in the body to `thisCopy` (`ldloc` / `ldloca`) rather than `arg 0`. Until this by-value receiver lowering (and tests covering struct mutation both before and after suspension) is implemented, struct instance methods remain on the ADR-0023 state-machine fallback.
+- User parameters occupy their normal argument slots; user and spill locals occupy ordinary IL local slots.
 - **`ret` convention (ECMA-335 §I.8.4.5)**:
   - For `Task` and `ValueTask` (`function.Type == TypeSymbol.Void`): `ret` with an **empty** evaluation stack, with `alwaysAppendRet: true` on fall-through.
   - For `Task<T>` and `ValueTask<T>`: evaluate the return expression of unwrapped type `T`, then `ret` with `T` on the evaluation stack.
@@ -246,13 +249,15 @@ Because `dotnet-ilverify 10.0.8` rejects valid `MethodImplAttributes.Async` `ret
 
 Implement across four scoped slices:
 
-1. **Slice 1 — Opt-in plumbing, capability probe, and core emission**:
+1. **Slice 1 — Opt-in plumbing, capability probe, and safe core emission**:
    - Add `Compilation.RuntimeAsync`, `gsc /runtime-async[+|-]`, SDK `<GSharpRuntimeAsync>` / `<Features>runtime-async=on</Features>`, `BuildTask`, and `_GsharpCreateCoreCompileInputsCache` hashing.
    - Implement `RuntimeAsyncCapabilities` corlib probe (`AsyncHelpers` + `MethodImplOptions.Async`), `GS0644` (unsupported target corlib), and `GS0645` (disallowed manual `@MethodImpl(MethodImplOptions.Async)`).
    - Implement `RuntimeAsyncEligibility`, `WellKnownReferences` lookup for all `AsyncHelpers` entry points, and `MethodBodyEmitter` emission for `Task`, `Task[T]`, `ValueTask`, `ValueTask[T]`, `Configured*Awaitable[*]`, duck-typed `AwaitAwaiter`/`UnsafeAwaitAwaiter`, and `HandleAsyncEntryPoint`.
-   - ADR-0154 witnesses: metadata assertions (`MethodImplAttributes.Async` set, no `<...>d__N` struct, no `[AsyncStateMachine]`), fallback assertions (`async void`, async iterators, `stackalloc`, `Synchronized`, `suspend func`), `GS0644`/`GS0645` rejections, and live `.NET 11` execution tests.
-2. **Slice 2 — Complex lowering parity, closures, generics, and PDB**:
-   - Wire `ChannelOperationRewriter`, `AsyncExceptionHandlerRewriter`, `SpillSequenceSpiller` (preserving direct two-call adjacency), `RefInitializationHoister`, `return`-inside-`try` epilogue lowering, and `BaseCallForwarderRewriter` bypass for direct runtime-async bodies.
+   - **Slice 1 safety boundary (no invalid IL in intermediate slices)**: restrict Slice 1 Runtime Async eligibility to bodies supported without the Slice 2 lowering passes — specifically free, `shared`, and class instance `async func` methods whose awaits appear at statement/declaration/return top level without `try`/`catch`/`finally` regions, channel/`select`/`scope` suspension rewrites, addressable `ref` locals spanning `await`, or `base.` calls. Retain automatic ADR-0023 state-machine fallback for struct instance methods (pending by-value `*this` snapshot lowering), async lambdas/local functions, and all bodies requiring Slice 2 preparation passes.
+   - ADR-0154 witnesses: metadata assertions (`MethodImplAttributes.Async` set, no `<...>d__N` struct, no `[AsyncStateMachine]`), fallback assertions for both permanent fallbacks (`async void`, async iterators, `stackalloc`, `Synchronized`, `suspend func`) and Slice 1 temporary fallbacks (`await` in `catch`/`finally`, struct instance methods, compound-expression `await`), `GS0644`/`GS0645` rejections, and live `.NET 11` execution tests.
+2. **Slice 2 — Full lowering parity, struct receivers, closures, generics, and PDB**:
+   - Wire `ChannelOperationRewriter`, `AsyncExceptionHandlerRewriter`, `SpillSequenceSpiller` (preserving direct two-call adjacency), `RefInitializationHoister`, `return`-inside-`try` epilogue lowering, and `BaseCallForwarderRewriter` bypass for direct runtime-async bodies, lifting the Slice 1 preparation fallbacks.
+   - Implement by-value struct receiver snapshot lowering (`ldarg.0; ldobj T; stloc thisCopy` in prologue, rewriting `this` accesses to `thisCopy`) with ADR-0154 witnesses proving caller struct storage is not mutated before or after suspension, then lift the struct-receiver fallback.
    - Support async lambdas (display class + `Async` body), local functions, generic types/methods, virtual/override/DIM/explicit interface methods, and Portable PDB verification (sequence points, locals, no `AsyncMethodSteppingInformation`, `CompilationOptions` entry).
    - Verify byte-identical output when `/runtime-async` is off.
 3. **Slice 3 — CI validation, ILVerify 11.x, and ADR-0174 evaluation**:
