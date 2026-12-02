@@ -3172,13 +3172,14 @@ internal partial class DeclarationBinder {
         internal func InterfaceEventTypesEquivalent(
             iface InterfaceSymbol?,
             interfaceEvent EventSymbol?,
-            implementation EventSymbol?
+            implementation EventSymbol?,
+            declaringType StructSymbol? = nil
         ) bool -> iface != nil &&
             interfaceEvent != nil &&
             implementation != nil &&
             ConformanceSignaturesEquivalent(
             interfaceEvent.Type,
-            implementation.Type,
+            declaringType?.SubstituteMemberType(implementation.Type) ?? implementation.Type,
             BuildInterfaceTypeParameterMap(iface)
         )
 

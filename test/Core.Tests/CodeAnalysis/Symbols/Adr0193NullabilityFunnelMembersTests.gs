@@ -71,6 +71,7 @@ class Adr0193NullabilityFunnelMembersTests {
             "ImportedTypeSymbol.Get(Type)",
             "ImportedTypeSymbol.GetWithoutNullability(Type, NullabilityFreeReason)",
             "MemberLookup.ApplyEventDeclarationNullability(TypeSymbol, EventInfo, Type)",
+            "MemberLookup.GetClrAncestorTypeSymbol(TypeSymbol, Type)",
             "MemberLookup.GetClrEventHandlerTypeSymbol(EventInfo)",
             "MemberLookup.GetClrEventHandlerTypeSymbol(TypeSymbol, EventInfo)",
             "MemberLookup.GetClrFieldTypeSymbol(TypeSymbol, FieldInfo)",
