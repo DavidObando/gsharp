@@ -2103,7 +2103,7 @@ internal partial class DeclarationBinder {
         if structSymbol.ImplementedClrInterfaces.IsDefaultOrEmpty {
             return
         }
-        for (symbolicIface, concreteIface) in EnumerateClrInterfaceClosure(structSymbol) {
+        for (symbolicIface, concreteIface, annotatedIface) in EnumerateAnnotatedClrInterfaceClosure(structSymbol) {
             var openIface Type? = nil
             var symbolicArgs = default(ImmutableArray[TypeSymbol])
             if symbolicIface != nil && !MemberLookup.TryGetSymbolicClrGenericInterface(
@@ -2121,10 +2121,7 @@ internal partial class DeclarationBinder {
             if slotOwner == nil {
                 continue
             }
-            let slotOwnerSymbol = symbolicIface ?? TypeSymbol.FromClrTypeWithoutNullability(
-                slotOwner,
-                NullabilityFreeReason.TypeStructure
-            )
+            let slotOwnerSymbol = annotatedIface
             let sourceOrigin = FindNearestSourceClrInterfaceOrigin(structSymbol.BaseClass, slotOwnerSymbol)
             if sourceOrigin == nil && !BaseImplementsClrInterface(structSymbol, slotOwnerSymbol) {
                 continue
@@ -2905,55 +2902,83 @@ internal partial class DeclarationBinder {
             return mostSpecific.Count != 1 || mostSpecific[0].IsAbstract
         }
 
-        internal func EnumerateClrInterfaceClosure(structSymbol StructSymbol) sequence[
-            (Symbolic TypeSymbol?, Concrete Type?)
+        internal func EnumerateAnnotatedClrInterfaceClosure(structSymbol StructSymbol) sequence[
+            (Symbolic TypeSymbol?, Concrete Type?, Annotated TypeSymbol)
         ] {
             if structSymbol.ImplementedClrInterfaces.IsDefaultOrEmpty {
                 yield break
             }
             let concreteSeen = HashSet[Type]()
             let symbolicSeen = List[TypeSymbol]()
-            let TryAddSymbolic = func (iface TypeSymbol) bool {
-                for existing in symbolicSeen {
-                    if ExactInterfaceTypeMatches(existing, iface) {
-                        return false
+            let pending = Queue[TypeSymbol]()
+            let TryEnqueue = func (iface TypeSymbol)(Added bool, IsSymbolic bool) {
+                if MemberLookup.TryGetSymbolicClrGenericInterface(iface, out _, out _) {
+                    for existing in symbolicSeen {
+                        if ExactInterfaceTypeMatches(existing, iface) {
+                            return (false, true)
+                        }
                     }
+                    symbolicSeen.Add(iface)
+                    pending.Enqueue(iface)
+                    return (true, true)
                 }
-                symbolicSeen.Add(iface)
-                return true
+                if iface.ClrType is {IsInterface: true} clrIface && concreteSeen.Add(clrIface) {
+                    pending.Enqueue(iface)
+                    return (true, false)
+                }
+                return (false, false)
             }
             for declared in structSymbol.ImplementedClrInterfaces {
-                if MemberLookup.TryGetSymbolicClrGenericInterface(declared, out var openIface, out var symbolicArgs) {
-                    if TryAddSymbolic(declared) {
-                        yield (declared, default(Type?))
-                    }
-                    for baseIface in ClrTypeUtilities.SafeGetInterfaces(openIface) {
-                        let baseSym = MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
-                            baseIface,
-                            openIface,
-                            symbolicArgs,
-                            NullabilityFreeReason.TypeStructure
-                        )
-                        if MemberLookup.TryGetSymbolicClrGenericInterface(baseSym, out _, out _) {
-                            if TryAddSymbolic(baseSym) {
-                                yield (baseSym, default(Type?))
-                            }
-                        } else if baseSym.ClrType is Type concreteBase && concreteSeen.Add(concreteBase) {
-                            yield (default(TypeSymbol?), concreteBase)
-                        }
-                    }
+                if declared == nil {
                     continue
                 }
-                if declared?.ClrType is Type clrIface {
-                    if concreteSeen.Add(clrIface) {
-                        yield (default(TypeSymbol?), clrIface)
-                    }
-                    for baseIface in ClrTypeUtilities.SafeGetInterfaces(clrIface) {
-                        if concreteSeen.Add(baseIface) {
-                            yield (default(TypeSymbol?), baseIface)
+                let (added, isSymbolic) = TryEnqueue(declared)
+                if added {
+                    yield (
+                        if isSymbolic {
+                            declared
+                        } else {
+                            default(TypeSymbol?)
+                        },
+                        if isSymbolic {
+                            default(Type?)
+                        } else {
+                            declared.ClrType
+                        },
+                        declared
+                    )
+                }
+            }
+            while pending.Count > 0 {
+                let current = pending.Dequeue()
+                for rel in MemberLookup.GetClrRelationshipTypeSymbols(current) {
+                    if rel.ClrType is {IsInterface: true} {
+                        let (added, isSymbolic) = TryEnqueue(rel)
+                        if added {
+                            yield (
+                                if isSymbolic {
+                                    rel
+                                } else {
+                                    default(TypeSymbol?)
+                                },
+                                if isSymbolic {
+                                    default(Type?)
+                                } else {
+                                    rel.ClrType
+                                },
+                                rel
+                            )
                         }
                     }
                 }
+            }
+        }
+
+        internal func EnumerateClrInterfaceClosure(structSymbol StructSymbol) sequence[
+            (Symbolic TypeSymbol?, Concrete Type?)
+        ] {
+            for (symbolicIface, concreteIface, _) in EnumerateAnnotatedClrInterfaceClosure(structSymbol) {
+                yield (symbolicIface, concreteIface)
             }
         }
 

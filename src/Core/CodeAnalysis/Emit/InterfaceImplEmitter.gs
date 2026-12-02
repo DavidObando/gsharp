@@ -2307,7 +2307,8 @@ internal class InterfaceImplEmitter {
                 plannedClrSlots.Add((owner, slot))
                 return true
             }
-            for (symbolicIface, concreteIface) in DeclarationBinder.EnumerateClrInterfaceClosure(structSymbol) {
+            for (symbolicIface, concreteIface, annotatedIface) in DeclarationBinder
+                .EnumerateAnnotatedClrInterfaceClosure(structSymbol) {
                 var openIface Type? = nil
                 var symbolicArgs = default(ImmutableArray[TypeSymbol])
                 if symbolicIface != nil && !MemberLookup.TryGetSymbolicClrGenericInterface(
@@ -2325,10 +2326,7 @@ internal class InterfaceImplEmitter {
                 if slotOwner == nil {
                     continue
                 }
-                let slotOwnerSymbol = symbolicIface ?? TypeSymbol.FromClrTypeWithoutNullability(
-                    slotOwner,
-                    NullabilityFreeReason.TypeStructure
-                )
+                let slotOwnerSymbol = annotatedIface
                 let sourceOrigin = DeclarationBinder.FindNearestSourceClrInterfaceOrigin(
                     structSymbol.BaseClass,
                     slotOwnerSymbol

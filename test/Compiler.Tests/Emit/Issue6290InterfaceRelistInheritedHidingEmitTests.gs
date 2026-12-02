@@ -2086,6 +2086,81 @@ Console.WriteLine("${m.Pick[Dog](a, b).Value},${d.Pick[Dog](a, b).Value}")`
         Assert.Equal("a,b", output.Trim())
     }
 
+    @Fact
+    func CrossAssemblyClosedNullableOwnerGenericConstraint_RejectsNonNullHidingAcceptsNullableHiding() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`#nullable enable
+namespace ExtClosedNullableOwner6290 {
+    public interface IBound<T> {
+        T Value { get; }
+    }
+
+    public class NullableBox : IBound<string?> {
+        public string? Value { get; }
+        public NullableBox(string? value) => Value = value;
+    }
+
+    public interface I<X> {
+        U Pick<U>(U a, U b) where U : IBound<X>;
+    }
+
+    public class ExtBase : I<string?> {
+        public U Pick<U>(U a, U b) where U : IBound<string?> => a;
+    }
+
+    public class ExtMidTightened : ExtBase {
+        public new U Pick<U>(U a, U b) where U : IBound<string> => b;
+    }
+
+    public class ExtMidMatching : ExtBase {
+        public new U Pick<U>(U a, U b) where U : IBound<string?> => b;
+    }
+}`, "ExtClosedNullableOwner6290")
+
+        // Negative case: I[string?].Pick[U IBound[string?]] must reject hiding IBound[string] with GS0580.
+        let tempDir = Directory.CreateTempSubdirectory("gs_6290_closednullowner_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "ClosedNullOwnerReject.gs")
+            let dllPath = Path.Combine(tempDir, "ClosedNullOwnerReject.dll")
+            File.WriteAllText(srcPath, `package ClosedNullOwnerReject6290
+import ExtClosedNullableOwner6290
+
+class Derived : ExtMidTightened, I[string?] {
+}`)
+            let (exitCode, diagOutput) = RunCompilerRaw(
+                []string{
+                    "/out:" + dllPath,
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/reference:" + extDll,
+                    srcPath
+                }
+            )
+            Assert.NotEqual(0, exitCode)
+            Assert.Contains("GS0580", diagOutput, StringComparison.Ordinal)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+
+        // Positive guard: matching IBound[string?] compiles, verifies, and dispatches to ExtMidMatching.
+        let okSource = `package ClosedNullOwnerAccept6290
+import System
+import ExtClosedNullableOwner6290
+
+class Derived : ExtMidMatching, I[string?] {
+}
+
+let a = NullableBox("a")
+let b = NullableBox(nil)
+let m I[string?] = ExtMidMatching()
+let d I[string?] = Derived()
+Console.WriteLine("${m.Pick[NullableBox](a, b).Value ?? "nil"},${d.Pick[NullableBox](a, b).Value ?? "nil"}")`
+        let output = CompileVerifyAndRun(okSource, "ClosedNullOwnerAccept6290", additionalReferences: []string{extDll})
+        Assert.Equal("a,nil", output.Trim())
+    }
+
     shared {
         private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName
