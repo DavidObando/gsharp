@@ -2144,10 +2144,11 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
     /// Issue #4321: with an oblivious receiver, `T` binds `object!`, so the
     /// contravariant `IComparer[object!]` slot rejects a non-null `Comparer[object]`.
     /// A view cannot insert the nil check that a `object!` value needs before the
-    /// comparer reads it. `Repeated_Variant_Parameters_Keep_Individual_Bounds` states
-    /// the receiver's nullability and keeps the inference bounds it checks.
+    /// comparer reads it. A `Comparer[object?]` accepts the same slot.
+    /// `Repeated_Variant_Parameters_Keep_Individual_Bounds` states the receiver's
+    /// nullability and keeps the inference bounds it checks.
     @Fact
-    func Oblivious_Variant_Receiver_Rejects_NonNull_Comparer_View() {
+    func Oblivious_Variant_Receiver_Accepts_Nullable_And_Rejects_NonNull_Comparer_View() {
         using let fixture = CSharpFixture(`namespace Fixture4986 {
     public interface IPair<out A,out B> {}
     public interface IProbe<in T,U> {}
@@ -2160,6 +2161,13 @@ Console.WriteLine("${ternary(Probe(7))} ${expression(Probe(7))} ${statement(Prob
             where T : class where U : IPair<T,T> => new Probe(99);
     }
 }`)
+        let accepted = CompileAndRun(`import System
+import System.Collections.Generic
+import Fixture4986
+func direct(n Probe) int32 -> n.GetValueOrDefault(Comparer[object?].Default).V
+Console.WriteLine(direct(Probe(7)))
+`, fixture.AssemblyPath)
+        Assert.Equal("99" + Environment.NewLine, accepted.Output)
         let failure = Assert.ThrowsAny[Xunit.Sdk.XunitException](() -> CompileAndRun(`import System.Collections.Generic
 import Fixture4986
 func direct(n Probe) int32 -> n.GetValueOrDefault(Comparer[object].Default).V
