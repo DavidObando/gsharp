@@ -2498,6 +2498,14 @@ internal class TypeDefEmitter {
                         emitNullableOnConstraint(constraintHandle, constraintType)
                     }
                 }
+                if !row.AdditionalConstraints.IsDefaultOrEmpty {
+                    for extra in row.AdditionalConstraints {
+                        let extraHandle = metadata.AddGenericParameterConstraint(gpHandle, extra.Handle)
+                        if emitNullableOnConstraint != nil {
+                            emitNullableOnConstraint(extraHandle, extra.ConstraintType)
+                        }
+                    }
+                }
                 // Issue #1336: emit the `unmanaged` constraint as a
                 // GenericParamConstraint to `System.ValueType` carrying a required
                 // custom modifier (`modreq`) of
