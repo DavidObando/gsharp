@@ -8614,6 +8614,131 @@ public sealed class ForEachNamedNestedSourceImpl : ITaskInt
     }
 }
 `)
+        AssertEnvelopeRejected("ReadOnlySpanIndexImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ReadOnlySpanIndexImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        return new ReadOnlySpan<Task<int>>(new Task<int>[1])[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SpanIndexImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanIndexImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        return new Span<Task<int>>(new Task<int>[1])[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("ReadOnlySpanFromEndImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ReadOnlySpanFromEndImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        return new ReadOnlySpan<Task<int>>(new Task<int>[1])[^1];
+    }
+}
+`)
+        AssertEnvelopeRejected("NamedSpanIndexImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class NamedSpanIndexImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        ReadOnlySpan<Task<int>> view = new Task<int>[1];
+        return view[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SlicedSpanIndexImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class SlicedSpanIndexImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        return new ReadOnlySpan<Task<int>>(new Task<int>[2]).Slice(1)[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ReadOnlySpanFilledIndexClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        return new ReadOnlySpan<Task<int>>(new[] { Task.FromResult(1) })[0];
+    }
+}
+`)
+        // Conservative coverage: a named span local is an unknown receiver, as for a spread of it;
+        // element writes through span locals and their callees are not tracked.
+        AssertEnvelopeRejected("NamedFilledSpanIndexImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class NamedFilledSpanIndexImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        ReadOnlySpan<Task<int>> view = new[] { Task.FromResult(1) };
+        return view[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("MemorySpanIndexImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class MemorySpanIndexImpl : ITaskInt
+{
+    public Task<int> Read() => new Memory<Task<int>>(new Task<int>[1]).Span[0];
+}
+`)
+        AssertEnvelopeRejected("ArraySegmentIndexImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ArraySegmentIndexImpl : ITaskInt
+{
+    public Task<int> Read() => new ArraySegment<Task<int>>(new Task<int>[1])[0];
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class SlicedFilledSpanIndexClean : ITaskInt
+{
+    public Task<int> Read() => new ReadOnlySpan<Task<int>>(new[] { Task.FromResult(1), Task.FromResult(2) }).Slice(1)[0];
+}
+`)
         AssertEnvelopeRejected("PatternAliasClearImpl", `
 #nullable disable
 using System;
@@ -10399,6 +10524,10 @@ class ForEachNestedDefaultDriverValue : I
 {
     public Task<int> Read() { foreach (var a in new[] { new Task<int>[1] }) return a[0]; return Task.FromResult(1); }
 }
+class ReadOnlySpanIndexDriverValue : I
+{
+    public Task<int> Read() => new ReadOnlySpan<Task<int>>(new Task<int>[1])[0];
+}
 class P
 {
     static void Main()
@@ -10423,6 +10552,7 @@ class P
         Console.WriteLine(new PatternVarExpressionDriverValue().Read() == null);
         Console.WriteLine(new PatternVarBlockDriverValue().Read() == null);
         Console.WriteLine(new ForEachNestedDefaultDriverValue().Read() == null);
+        Console.WriteLine(new ReadOnlySpanIndexDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -10437,7 +10567,8 @@ class P
                     "ObjectContainerHookDriverValue.Read",
                     "PatternVarExpressionDriverValue.Read",
                     "PatternVarBlockDriverValue.Read",
-                    "ForEachNestedDefaultDriverValue.Read"
+                    "ForEachNestedDefaultDriverValue.Read",
+                    "ReadOnlySpanIndexDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -10463,6 +10594,7 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
                             "True",
                             "True",
                             "True"
@@ -10948,6 +11080,10 @@ class ObjectReceiverDriverClean : I
     static ObjectReceiverDriverClean() { Console.WriteLine(Tag.ToString()); GC.KeepAlive(s_name.GetHashCode()); TagTask = Task.FromResult(70); }
     public Task<int> Read() => TagTask;
 }
+class ReadOnlySpanFilledDriverClean : I
+{
+    public Task<int> Read() => new ReadOnlySpan<Task<int>>(new[] { Task.FromResult(71) })[0];
+}
 class ForEachNestedFilledDriverClean : I
 {
     public Task<int> Read()
@@ -11090,6 +11226,7 @@ class P
         Console.WriteLine(new ObjectFieldNoOpHookMutableStaticDriverClean().Read().Result);
         Console.WriteLine(new ForEachNestedFilledDriverClean().Read().Result);
         Console.WriteLine(new ObjectReceiverDriverClean().Read().Result);
+        Console.WriteLine(new ReadOnlySpanFilledDriverClean().Read().Result);
     }
 }
 `)
@@ -11168,7 +11305,8 @@ class P
                             "68",
                             "69",
                             "x",
-                            "70"
+                            "70",
+                            "71"
                         }
                     ) +
                         Environment.NewLine

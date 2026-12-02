@@ -5669,6 +5669,11 @@ partial class CSharpToGSharpTranslator {
                             model
                         )
                     }
+                    // A span indexer reads an element of its receiver's contents.
+                    if this.IsTrustedSpanIndexer(propertyReference.Property) &&
+                        propertyReference.Instance is {} spanReceiver {
+                        return this.SpreadOperandHasNullableElement(spanReceiver, model, state)
+                    }
                     // An indexer getter that returns a parameter returns the argument of this access.
                     if propertyReference.Property.GetMethod is {} indexerGetter &&
                         !propertyReference.Arguments.IsEmpty {
@@ -5683,6 +5688,13 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                     return this.PropertyOrIndexerReturnsNullableEnvelope(propertyReference.Property, state)
+                }
+                // `span[^i]` binds the span indexer through an implicit index.
+                case implicitIndexer is IImplicitIndexerReferenceOperation when
+                implicitIndexer.IndexerSymbol is IPropertySymbol implicitSpanIndexer && this.IsTrustedSpanIndexer(
+                    implicitSpanIndexer
+                ) {
+                    return this.SpreadOperandHasNullableElement(implicitIndexer.Instance, model, state)
                 }
                 case fieldReference is IFieldReferenceOperation {
                     if fieldReference.Field.ContainingType?.IsTupleType == true {
@@ -8828,6 +8840,13 @@ partial class CSharpToGSharpTranslator {
         private func IsTrustedFrameworkAssembly(assembly IAssemblySymbol?) bool -> assembly != nil &&
             this.ImportedAssemblyHasTrustedEffectModel(assembly)
 
+        // Issue #5964: the element indexer of a trusted array view: `Span<T>`, `ReadOnlySpan<T>`, or
+        // `ArraySegment<T>`. `Memory<T>` has no element indexer; its `Span` is a view.
+        private func IsTrustedSpanIndexer(property IPropertySymbol) bool -> property.IsIndexer &&
+            this.IsTrustedFrameworkMember(property) && this.EffectTypeName(property.ContainingType) is (
+            "System.Span`1" or "System.ReadOnlySpan`1" or "System.ArraySegment`1"
+        )
+
         private func IsTrustedFrameworkArrayViewMethod(method IMethodSymbol?) bool {
             if method == nil || !method.DeclaringSyntaxReferences.IsDefaultOrEmpty || !this.IsTrustedFrameworkAssembly(
                 method.ContainingAssembly
@@ -8839,6 +8858,20 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let ownerName = this.EffectTypeName(unreduced.ContainingType)
+            // `Slice` on a view is a view of the same storage.
+            if !unreduced.IsStatic && unreduced.Name == "Slice" {
+                return ownerName is (
+                    "System.Span`1" or
+                        "System.ReadOnlySpan`1" or
+                        "System.Memory`1" or
+                        "System.ReadOnlyMemory`1" or
+                        "System.ArraySegment`1"
+                ) &&
+                    SymbolEqualityComparer.Default.Equals(
+                    unreduced.ReturnType.OriginalDefinition,
+                    unreduced.ContainingType.OriginalDefinition
+                )
+            }
             let isViewFactory = unreduced.Name is ("AsSpan" or "AsMemory") && ownerName == "System.MemoryExtensions"
             let isViewConversion = unreduced.MethodKind == MethodKind.Conversion &&
                 ownerName is (
