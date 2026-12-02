@@ -3665,8 +3665,19 @@ partial class CSharpToGSharpTranslator {
                     // Issue #4826: a local inside a lambda belongs to that
                     // lambda's block, not the outer method block. Crossing the
                     // lambda boundary hides its nullable consumers from scans
-                    // that deliberately skip nested functions.
-                    return declaration?.Ancestors().FirstOrDefault((a SyntaxNode) -> a is BlockSyntax)
+                    // that deliberately skip nested functions. Issue #5964: a
+                    // pattern variable in an expression body, an expression
+                    // lambda, or a member initializer has no block; its scope
+                    // is that body or member.
+                    return declaration?.Ancestors().FirstOrDefault(
+                        (a SyntaxNode) -> a is BlockSyntax or
+                            ArrowExpressionClauseSyntax or
+                            AnonymousFunctionExpressionSyntax or
+                            BaseMethodDeclarationSyntax or
+                            AccessorDeclarationSyntax or
+                            BaseFieldDeclarationSyntax or
+                            PropertyDeclarationSyntax
+                    )
                 }
                 default {
                     return nil
@@ -4677,11 +4688,26 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
+            // A `var` declarator, `var` pattern, or `var` declaration expression infers its type,
+            // so its origin and writes decide its nullability rather than the inferred annotation.
             private func IsInferredVarLocal(symbol ISymbol) bool -> symbol is ILocalSymbol &&
                 symbol.DeclaringSyntaxReferences.Any(
                 (reference SyntaxReference) -> reference.GetSyntax() is VariableDeclaratorSyntax{
                     Parent: VariableDeclarationSyntax{Type: {IsVar: true}}
-                }
+                } ||
+                    (
+                    reference.GetSyntax() is SingleVariableDesignationSyntax designation &&
+                        designation
+                        .Ancestors()
+                        .TakeWhile(
+                        (a SyntaxNode) -> a is VariableDesignationSyntax or
+                            VarPatternSyntax or
+                            DeclarationExpressionSyntax
+                    )
+                        .Any(
+                        (a SyntaxNode) -> a is VarPatternSyntax || a is DeclarationExpressionSyntax{Type: {IsVar: true}}
+                    )
+                )
             )
 
             private func IsDefinitelyNullOperation(operation IOperation?) bool {
@@ -6752,39 +6778,16 @@ partial class CSharpToGSharpTranslator {
                     ) {
                         return
                     }
-                    var patternBound = false
-                    for declaration in local.DeclaringSyntaxReferences {
-                        if declaration.GetSyntax().Parent is not{} patternSyntax || localModel.GetOperation(
-                            patternSyntax
-                        ) is not IPatternOperation declaringPattern {
-                            continue
-                        }
-                        patternBound = true
-                        let matchesNull = declaringPattern is IDeclarationPatternOperation{MatchesNull: true}
-                        if !matchesNull {
-                            continue
-                        }
-                        let patternInput = this.PatternInputOf(declaringPattern, allowNested: false)
-                        if patternInput != nil {
+                    let declaringPattern = this.DeclaringPatternOf(local, localModel)
+                    let patternBound = declaringPattern != nil
+                    if declaringPattern is IDeclarationPatternOperation{MatchesNull: true} {
+                        if this.PatternInputOf(declaringPattern, allowNested: false) is {} patternInput {
                             pending.Enqueue(patternInput)
                         } else {
                             AddAllFormals(local)
                         }
                     }
-                    // A pattern variable has no declarator scope; its enclosing body holds its writes.
-                    let scope_ = this.GetNullabilityScope(local) ??
-                        local
-                        .DeclaringSyntaxReferences
-                        .FirstOrDefault()
-                        ?.GetSyntax()
-                        .Ancestors()
-                        .FirstOrDefault(
-                        (n SyntaxNode) -> n is BaseMethodDeclarationSyntax or
-                            AccessorDeclarationSyntax or
-                            LocalFunctionStatementSyntax or
-                            AnonymousFunctionExpressionSyntax or
-                            ArrowExpressionClauseSyntax
-                    )
+                    let scope_ = this.GetNullabilityScope(local)
                     if scope_ == nil {
                         AddAllFormals(local)
                         return
@@ -7263,6 +7266,28 @@ partial class CSharpToGSharpTranslator {
                                     deconstructLoop.Variable.Span.Contains(declaration.Span)
                             ) {
                                 return this.TypeMayBeDefaultNull(loopLocal.Type)
+                            }
+                        }
+                    }
+                    // A pattern variable starts with its matched input when the pattern matches null, and
+                    // otherwise starts non-null. Later writes still apply below.
+                    if canonical is ILocalSymbol patternLocal &&
+                        patternLocal.DeclaringSyntaxReferences.FirstOrDefault() is {} patternRef {
+                        using let patternScope = this.context.UseSemanticModelForSymbol(
+                            patternRef.SyntaxTree,
+                            patternLocal
+                        )
+                        if patternScope != nil && this.DeclaringPatternOf(
+                            patternLocal,
+                            this.context.SemanticModel
+                        ) is IDeclarationPatternOperation{MatchesNull: true} varPattern {
+                            let patternInput = this.PatternInputOf(varPattern, allowNested: false)
+                            if patternInput == nil || this.OperationEnvelopeMayBeNull(
+                                patternInput,
+                                this.context.SemanticModel,
+                                innerState
+                            ) {
+                                return true
                             }
                         }
                     }
@@ -8452,6 +8477,18 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             return CallTarget(operation) is {} callee && this.CallResultMayBeNull(callee, actuals, model, state)
+        }
+
+        // Issue #5964: the pattern that declares a local, or nil for another local.
+        private func DeclaringPatternOf(local ILocalSymbol, model SemanticModel) IPatternOperation? {
+            for declaration in local.DeclaringSyntaxReferences {
+                if declaration.GetSyntax().Parent is {} patternSyntax && model.GetOperation(
+                    patternSyntax
+                ) is IPatternOperation pattern {
+                    return pattern
+                }
+            }
+            return nil
         }
 
         // Issue #5964: the value that a pattern matches: the input of an `is`, `switch` statement, or
@@ -10382,6 +10419,31 @@ partial class CSharpToGSharpTranslator {
                 !CoreStorageEffects.HasUnknownImportedMethodEffects(name, callee.Name)
         }
 
+        private func ValueTypeIsDelegate(type ITypeSymbol?) bool {
+            var current = type
+            while current is IArrayTypeSymbol array {
+                current = array.ElementType
+            }
+            return current?.TypeKind == TypeKind.Delegate ||
+                current?.SpecialType == SpecialType.System_Delegate ||
+                current?.SpecialType == SpecialType.System_MulticastDelegate
+        }
+
+        // Issue #5964: a value type that a delegate converts to: a delegate type, `object`, or an
+        // interface that `System.Delegate` implements.
+        private func ValueTypeMayHoldDelegate(type ITypeSymbol?) bool {
+            if this.ValueTypeIsDelegate(type) || type?.SpecialType == SpecialType.System_Object {
+                return true
+            }
+            return type is INamedTypeSymbol{TypeKind: TypeKind.Interface} contract &&
+                this
+                .context
+                .Compilation
+                .GetSpecialType(SpecialType.System_Delegate)
+                .AllInterfaces
+                .Contains(contract.OriginalDefinition, SymbolEqualityComparer.Default)
+        }
+
         // Issue #5964: a declared parameter type that can hold a delegate. Generic code cannot invoke
         // a type-parameter or `object` value as a delegate.
         private func DeclaredTypeMayHoldDelegate(type ITypeSymbol) bool -> switch type {
@@ -10462,6 +10524,21 @@ partial class CSharpToGSharpTranslator {
                 }
                 case defaultValue is IDefaultValueOperation {
                     return false
+                }
+                // An object creation is not a delegate; an array holds the delegates of its elements.
+                case objectCreation is IObjectCreationOperation {
+                    return false
+                }
+                case arrayCreation is IArrayCreationOperation {
+                    return arrayCreation.Initializer != nil && this.ArrayInitializerLeaves(arrayCreation.Initializer!!)
+                        .Any(
+                        (element IOperation) -> this.DelegateTargetsMayExpose(
+                            element,
+                            member,
+                            setterBackedProperty,
+                            visiting
+                        )
+                    )
                 }
                 case lambda is IAnonymousFunctionOperation {
                     return this.MethodMayExposeMemberBeforeInit(lambda.Symbol, member, setterBackedProperty, visiting)
@@ -10840,8 +10917,14 @@ partial class CSharpToGSharpTranslator {
             // only through a parameter that its declaration types as a delegate; `declared` is that
             // type, or nil when the callee has no such contract.
             let ValueCallbacksMayExpose = (value IOperation?, frameworkCaller bool, declared ITypeSymbol?) -> {
+                // A conversion to a delegate type keeps the value a delegate, even when its operand is
+                // stored as `object`.
                 var cur = value
+                var delegateView = false
                 while cur is IConversionOperation conv && conv.OperatorMethod == nil {
+                    if this.ValueTypeIsDelegate(conv.Type) {
+                        delegateView = true
+                    }
                     cur = conv.Operand
                 }
                 var staticType = cur?.Type
@@ -10854,14 +10937,20 @@ partial class CSharpToGSharpTranslator {
                     ) ??
                         cast[ITypeSymbol?](this.context.Compilation.GetSpecialType(SpecialType.System_Object))
                 }
+                // A value whose type can hold a delegate runs its stored targets where the callee
+                // can invoke it.
+                if (delegateView || this.ValueTypeMayHoldDelegate(staticType)) &&
+                    (declared == nil || this.DeclaredTypeMayHoldDelegate(declared)) &&
+                    this.DelegateTargetsMayExpose(cur, member, setterBackedProperty, visiting) {
+                    return true
+                }
+                if delegateView || this.ValueTypeIsDelegate(staticType) {
+                    return false
+                }
                 if staticType is not INamedTypeSymbol valueType ||
                     valueType.IsValueType &&
                     valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
                     return false
-                }
-                if valueType.TypeKind == TypeKind.Delegate {
-                    return (declared == nil || this.DeclaredTypeMayHoldDelegate(declared)) &&
-                        this.DelegateTargetsMayExpose(cur, member, setterBackedProperty, visiting)
                 }
                 let createdExactly = cur is ILiteralOperation or IObjectCreationOperation
                 let staticTypeIsSource = !valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty

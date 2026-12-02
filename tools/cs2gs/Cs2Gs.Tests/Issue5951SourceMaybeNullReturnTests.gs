@@ -8509,6 +8509,56 @@ public sealed class LoopLocalRefAliasClean : ITaskInt
     public Task<int> Read() => _current;
 }
 `)
+        AssertEnvelopeRejected("PatternVarExpressionImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternVarExpressionImpl : ITaskInt
+{
+    public Task<int> Read() => (new Task<int>[1])[0] is var t ? t : Task.FromResult(1);
+}
+`)
+        AssertEnvelopeRejected("PatternVarBlockImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternVarBlockImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var array = new Task<int>[1];
+        if (array[0] is var t) return t;
+        return Task.FromResult(1);
+    }
+}
+`)
+        AssertEnvelopeRejected("PatternWrittenNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternWrittenNullImpl : ITaskInt
+{
+    public Task<int> Read() => Task.FromResult(1) is Task<int> t && (t = null) == null ? t : Task.FromResult(2);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternTypeExpressionClean : ITaskInt
+{
+    public Task<int> Read() => (new Task<int>[1])[0] is Task<int> t ? t : Task.FromResult(1);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternVarNonNullClean : ITaskInt
+{
+    public Task<int> Read() => Task.FromResult(1) is var t ? t : Task.FromResult(2);
+}
+`)
         AssertEnvelopeRejected("PatternAliasClearImpl", `
 #nullable disable
 using System;
@@ -8845,6 +8895,51 @@ public sealed class UnmodeledObjectParameterImpl : ITaskInt
     static readonly Action s_reader = () => Console.WriteLine(new UnmodeledObjectParameterImpl().Read() == null);
     static readonly Task<int> T;
     static UnmodeledObjectParameterImpl() { GC.KeepAlive(s_reader); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("ObjectFieldHookImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ObjectFieldHookImpl : ITaskInt
+{
+    static readonly object hook = (Action<int>)(_ => Console.WriteLine(new ObjectFieldHookImpl().Read() == null));
+    static readonly Task<int> T;
+    static ObjectFieldHookImpl() { Array.ForEach(new[] { 0 }, (Action<int>)hook); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("ObjectContainerHookImpl", `
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class ObjectContainerHookImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static ObjectContainerHookImpl()
+    {
+        var hooks = new List<object>();
+        hooks.Add((Action<int>)(_ => Console.WriteLine(new ObjectContainerHookImpl().Read() == null)));
+        Array.ForEach(new[] { 0 }, (Action<int>)hooks[0]);
+        T = Task.FromResult(1);
+    }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ObjectFieldNoOpHookClean : ITaskInt
+{
+    static readonly object hook = (Action<int>)(_ => { });
+    static readonly Task<int> T;
+    static ObjectFieldNoOpHookClean() { Array.ForEach(new[] { 0 }, (Action<int>)hook); T = Task.FromResult(1); }
     public Task<int> Read() => T;
 }
 `)
@@ -10127,6 +10222,38 @@ class NullTestOperandSetterDriverValue : I
     static NullTestOperandSetterDriverValue() { Console.WriteLine(Test()); NullTestTask = Task.FromResult(1); }
     public Task<int> Read() => (Task<int>)NullTestTask;
 }
+class ObjectFieldHookDriverValue : I
+{
+    static readonly object hook = (Action<int>)(_ => Console.WriteLine(new ObjectFieldHookDriverValue().Read() == null));
+    static readonly Task<int> ObjectHookTask;
+    static ObjectFieldHookDriverValue() { Array.ForEach(new[] { 0 }, (Action<int>)hook); ObjectHookTask = Task.FromResult(1); }
+    public Task<int> Read() { var hooked = ObjectHookTask; return hooked; }
+}
+class ObjectContainerHookDriverValue : I
+{
+    static readonly Task<int> ContainerHookTask;
+    static ObjectContainerHookDriverValue()
+    {
+        var hooks = new System.Collections.Generic.List<object>();
+        hooks.Add((Action<int>)(_ => Console.WriteLine(new ObjectContainerHookDriverValue().Read() == null)));
+        Array.ForEach(new[] { 0 }, (Action<int>)hooks[0]);
+        ContainerHookTask = Task.FromResult(1);
+    }
+    public Task<int> Read() { Task<int> held = ContainerHookTask; return held; }
+}
+class PatternVarExpressionDriverValue : I
+{
+    public Task<int> Read() => (new Task<int>[1])[0] is var t ? t : Task.FromResult(1);
+}
+class PatternVarBlockDriverValue : I
+{
+    public Task<int> Read()
+    {
+        var array = new Task<int>[1];
+        if (array[0] is var t) return t;
+        return Task.FromResult(1);
+    }
+}
 class P
 {
     static void Main()
@@ -10146,6 +10273,10 @@ class P
         Console.WriteLine(new StoredDelegateDriverValue().Read().Result);
         Console.WriteLine(new ExactCreationOverrideDriverValue().Read().Result);
         Console.WriteLine(new NullTestOperandSetterDriverValue().Read().Result);
+        Console.WriteLine(new ObjectFieldHookDriverValue().Read().Result);
+        Console.WriteLine(new ObjectContainerHookDriverValue().Read().Result);
+        Console.WriteLine(new PatternVarExpressionDriverValue().Read() == null);
+        Console.WriteLine(new PatternVarBlockDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -10155,7 +10286,11 @@ class P
                     "OperatorForwardDriverValue.Read",
                     "StoredDelegateDriverValue.Read",
                     "ExactCreationOverrideDriverValue.Read",
-                    "NullTestOperandSetterDriverValue.Read"
+                    "NullTestOperandSetterDriverValue.Read",
+                    "ObjectFieldHookDriverValue.Read",
+                    "ObjectContainerHookDriverValue.Read",
+                    "PatternVarExpressionDriverValue.Read",
+                    "PatternVarBlockDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -10176,7 +10311,13 @@ class P
                             "1",
                             "True",
                             "True",
-                            "1"
+                            "1",
+                            "True",
+                            "1",
+                            "True",
+                            "1",
+                            "True",
+                            "True"
                         }
                     ) +
                         Environment.NewLine
@@ -10650,6 +10791,22 @@ class NewDelegateMutableStaticDriverClean : I
     static NewDelegateMutableStaticDriverClean() { Array.ForEach(new[] { 0 }, (int _) => { }); T = Task.FromResult(62); }
     public Task<int> Read() => T;
 }
+class PatternTypeDriverClean : I
+{
+    public Task<int> Read() => (new Task<int>[] { Task.FromResult(66) })[0] is Task<int> t ? t : Task.FromResult(1);
+}
+class PatternVarNonNullDriverClean : I
+{
+    public Task<int> Read() => Task.FromResult(67) is var t ? t : Task.FromResult(2);
+}
+class ObjectFieldNoOpHookMutableStaticDriverClean : I
+{
+    static readonly object hook = (Action<int>)(_ => { });
+    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    static Task<int> HookTask;
+    static ObjectFieldNoOpHookMutableStaticDriverClean() { Array.ForEach(new[] { 0 }, (Action<int>)hook); HookTask = Task.FromResult(68); }
+    public Task<int> Read() => HookTask;
+}
 class EventArgsOverrideDriverClean : EventArgs, I
 {
     public static int ToStringCalls;
@@ -10763,6 +10920,9 @@ class P
         Console.WriteLine(new EventArgsOverrideDriverClean { Current = Task.FromResult(64) }.Read().Result);
         Console.WriteLine(EventArgsOverrideDriverClean.ToStringCalls);
         Console.WriteLine(new ListAddReadingHookMutableStaticDriverClean().Read().Result);
+        Console.WriteLine(new PatternTypeDriverClean().Read().Result);
+        Console.WriteLine(new PatternVarNonNullDriverClean().Read().Result);
+        Console.WriteLine(new ObjectFieldNoOpHookMutableStaticDriverClean().Read().Result);
     }
 }
 `)
@@ -10835,7 +10995,10 @@ class P
                             "63",
                             "64",
                             "0",
-                            "65"
+                            "65",
+                            "66",
+                            "67",
+                            "68"
                         }
                     ) +
                         Environment.NewLine
