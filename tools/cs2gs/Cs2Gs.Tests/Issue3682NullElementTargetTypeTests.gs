@@ -257,6 +257,23 @@ namespace Demo
     @Fact
     func ArrayWithoutNullElements_KeepsNonNullableElementType() {
         let printed = TranslateUnit(`
+namespace Demo
+{
+    public class C
+    {
+        public object[] F(object program)
+        {
+            return new object[] { program, false };
+        }
+    }
+}`)
+        Assert.Contains("[]object{program, false}", printed)
+        Assert.DoesNotContain("[]object?", printed)
+    }
+
+    @Fact
+    func ArrayWithoutNullElements_PassedToNullableElementParameter_WidensElementType() {
+        let printed = TranslateUnit(`
 using System.Reflection;
 
 namespace Demo
@@ -269,8 +286,7 @@ namespace Demo
         }
     }
 }`)
-        Assert.Contains("[]object{program, false}", printed)
-        Assert.DoesNotContain("[]object?", printed)
+        Assert.Contains("[]object?{program, false}", printed)
     }
 
     @Fact

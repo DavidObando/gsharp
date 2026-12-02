@@ -704,14 +704,25 @@ cache.GetOrAdd(typeof(Item), create, "consumer").GetType().Name`)
     }
 
     @Fact
-    func SliceReferenceElementNullability_IsRuntimeIdentity() {
-        let result = EmittedOracle.Evaluate(`class Item {}
+    func SliceReferenceElementNullability_IsInvariant() {
+        let rejected = EmittedOracle.Evaluate(`class Item {}
 
 let values = [1]Item
 let nullableValues []Item? = values
 nullableValues.Length`)
-        Assert.Empty(result.Diagnostics.Where((d Diagnostic) -> d.IsError))
-        Assert.Equal(1, result.Value)
+        let error = Assert.Single(rejected.Diagnostics.Where((d Diagnostic) -> d.IsError))
+        Assert.Equal("GS0155", error.Id)
+
+        let covariant = EmittedOracle.Evaluate(`import System.Collections.Generic
+import System.Linq
+
+class Item {}
+
+let values = [1]Item
+let view IEnumerable[Item?] = values
+view.Count()`)
+        Assert.Empty(covariant.Diagnostics.Where((d Diagnostic) -> d.IsError))
+        Assert.Equal(1, covariant.Value)
     }
 
     @Fact

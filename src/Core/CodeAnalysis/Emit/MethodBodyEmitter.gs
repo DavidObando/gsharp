@@ -856,24 +856,17 @@ internal partial class MethodBodyEmitter {
         }
 
         private func IsInterfaceTargetType(type TypeSymbol?) bool {
-            var type = type
-            if type is NullableTypeSymbol nullable {
-                type = nullable.UnderlyingType
-            }
-            return Conversion.IsInterfaceLikeType(type)
+            return Conversion.IsInterfaceLikeType(type?.StripToBareShape())
         }
 
         private func IsInterfaceSourceType(type TypeSymbol?) bool -> IsInterfaceTargetType(type)
 
         private func IsExplicitUnboxingSourceType(type TypeSymbol) bool {
-            var type = type
-            if type is NullableTypeSymbol nullable {
-                type = nullable.UnderlyingType
-            }
-            return type?.ClrType.IsSameAs(typeof(object)) == true || type?.ClrType.IsSameAs(
+            let bare = type.StripToBareShape()
+            return bare?.ClrType.IsSameAs(typeof(object)) == true || bare?.ClrType.IsSameAs(
                 typeof(ValueType)
             ) == true ||
-                type?.ClrType.IsSameAs(typeof(Enum)) == true || IsInterfaceSourceType(type)
+                bare?.ClrType.IsSameAs(typeof(Enum)) == true || IsInterfaceSourceType(bare)
         }
 
         private func IsUnsignedClrType(t Type) bool -> t.IsSameAs(typeof(uint8)) || t.IsSameAs(typeof(uint16)) ||
@@ -899,6 +892,8 @@ internal partial class MethodBodyEmitter {
             t.IsSameAs(typeof(char)) || t.IsSameAs(typeof(bool))
 
         private func IsReferenceCompatible(a TypeSymbol?, b TypeSymbol?) bool {
+            let annotatedA = a
+            let annotatedB = b
             var a = a
             var b = b
             // Issue #3501: inner generic nullability metadata does not change the
@@ -1165,7 +1160,7 @@ internal partial class MethodBodyEmitter {
                     (a is SequenceTypeSymbol or AsyncSequenceTypeSymbol)
             ) &&
                 (b is ImportedTypeSymbol or SequenceTypeSymbol or AsyncSequenceTypeSymbol) &&
-                Conversion.ClassifyNonStructural(a!!, b!!) is {Exists: true, IsImplicit: true} {
+                Conversion.ClassifyNonStructural(annotatedA!!, annotatedB!!) is {Exists: true, IsImplicit: true} {
                 return true
             }
             // Issue #2516: slice/fixed-array-to-array/interface compatibility is
@@ -1182,7 +1177,7 @@ internal partial class MethodBodyEmitter {
                     b?.ClrType?.IsArray == true ||
                     b?.ClrType?.IsInterface == true
             ) {
-                return Conversion.ClassifyNonStructural(a!!, b!!) is {Exists: true, IsImplicit: true}
+                return Conversion.ClassifyNonStructural(annotatedA!!, annotatedB!!) is {Exists: true, IsImplicit: true}
             }
             // Issue #521: standard CLR reference upcast. A reference-typed
             // value of CLR type `a` widens to any base class or implemented

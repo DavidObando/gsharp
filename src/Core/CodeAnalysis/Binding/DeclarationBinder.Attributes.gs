@@ -901,7 +901,7 @@ internal partial class DeclarationBinder {
         if containingNamespace == nil {
             return false
         }
-        let qualifier = string.Join(".", segments, 0, typeIndex)
+        let qualifier = string.Join(".", segments.Take(typeIndex))
         if string.Equals(qualifier, containingNamespace, StringComparison.Ordinal) {
             return true
         }
@@ -911,7 +911,7 @@ internal partial class DeclarationBinder {
         let expandedQualifier = if typeIndex == 1 {
             import_.Target
         } else {
-            import_.Target + "." + string.Join(".", segments, 1, typeIndex - 1)
+            import_.Target + "." + string.Join(".", segments.Skip(1).Take(typeIndex - 1))
         }
         return string.Equals(expandedQualifier, containingNamespace, StringComparison.Ordinal)
     }

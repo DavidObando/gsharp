@@ -979,9 +979,9 @@ partial class BoundScope {
     /// @returns The complete name after import expansion.
     internal func ExpandQualifiedTypeName(segmentTexts[]string, length int32) string {
         if TryLookupImport(segmentTexts[0], out var import_) {
-            return import_.Target + "." + string.Join(".", segmentTexts, 1, length - 1)
+            return import_.Target + "." + string.Join(".", segmentTexts.Skip(1).Take(length - 1))
         }
-        return string.Join(".", segmentTexts, 0, length)
+        return string.Join(".", segmentTexts.Take(length))
     }
 
     /// Resolves a dotted source type name by its exact package and possibly

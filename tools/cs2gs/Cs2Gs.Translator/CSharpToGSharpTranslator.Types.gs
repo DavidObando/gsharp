@@ -701,7 +701,9 @@ partial class CSharpToGSharpTranslator {
                 return analyzerTypeName
             }
             let subject GExpression? = this.TranslateExpression(node.GoverningExpression)
-            let nullableResultType GTypeReference? = this.NullableReferenceSwitchResultType(node)
+            // Issue #4321: every arm of the switch takes the switch's shared result typing.
+            let switchResultType ITypeSymbol? = this.context.GetTypeInfo(node).Type
+            let switchTyping = this.MultiArmResultTyping(node, switchResultType)
             let arms = List[SwitchArm]()
             let guardDeclarations = List[GStatement]()
             var hasTotalArm = false
@@ -757,7 +759,7 @@ partial class CSharpToGSharpTranslator {
                         guardDeclarations
                     )
                     guard_ = prepared.Guard
-                    body = this.TranslateSwitchArmExpression(arm.Expression, nullableResultType)
+                    body = this.TranslateSwitchArmExpression(arm.Expression, switchTyping, switchResultType)
                     body = this.MaterializeMutableSwitchPatternLocals(body, prepared.BodyDeclarations)
                 } finally {
                     for (symbol, _) in bindings {
@@ -814,21 +816,6 @@ partial class CSharpToGSharpTranslator {
             return wrapped
         }
 
-        private func NullableReferenceSwitchResultType(
-            node Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax
-        ) GTypeReference? {
-            let resultType ITypeSymbol? = this.context.GetTypeInfo(node).Type
-            if !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(resultType) {
-                return nil
-            }
-            let mapped GTypeReference? = this.typeMapper.Map(resultType, this.context, node.GetLocation())
-            return if mapped!!.IsNullable {
-                mapped
-            } else {
-                MakeNullable(mapped)
-            }
-        }
-
         // Issue #2412 (round 3): mirrors TranslateValueWithNullForgiveness's
         // ternary-arm handling (Statements.cs, ConditionalExpressionSyntax
         // WhenTrue/WhenFalse) for a switch-EXPRESSION arm's value. Prior to
@@ -844,17 +831,23 @@ partial class CSharpToGSharpTranslator {
         // below is untouched either way).
         private func TranslateSwitchArmExpression(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
-            nullableResultType GTypeReference?
+            typing(Projected ITypeSymbol?, ArmContract GTypeReference?, NullArm GTypeReference?),
+            resultType ITypeSymbol?
         ) GExpression? {
             let (value, statements) = this.TranslateConditionalValueBranch(
                 expression,
                 () -> {
                     let translated = this.TranslateValueWithNullForgiveness(expression)
+                    if this.SharedNullArm(expression, translated, typing, resultType) is {} sharedNullArm {
+                        return sharedNullArm
+                    }
                     if translated is DefaultValueExpression && IsNullOrSuppressedNull(expression) {
                         return translated
                     }
-                    return if nullableResultType != nil && IsNullOrDefaultLiteral(expression) {
-                        cast[GExpression](DefaultValueExpression(nullableResultType))
+                    return if typing.NullArm != nil &&
+                        IsNullOrDefaultLiteral(expression) &&
+                        !this.HasUserDefinedArmConversion(expression, typing.Projected ?? resultType) {
+                        cast[GExpression](DefaultValueExpression(typing.NullArm))
                     } else {
                         this.CoerceSwitchArmValue(expression, translated)!!
                     }
@@ -905,6 +898,19 @@ partial class CSharpToGSharpTranslator {
                 !SymbolEqualityComparer.Default.Equals(armType, armTarget) &&
                 info.Type!!.TypeKind != TypeKind.Error &&
                 info.ConvertedType!!.TypeKind != TypeKind.Error {
+                if expression.Parent is SwitchExpressionArmSyntax{
+                    Parent: Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpression
+                } {
+                    // Issue #4321: every coerced arm takes the switch's shared result typing.
+                    let typing = this.MultiArmResultTyping(switchExpression, armTarget)
+                    return this.CoerceReferenceValueTo(
+                        expression,
+                        translated,
+                        typing.Projected ?? armTarget,
+                        typing.Projected != nil,
+                        typing.ArmContract
+                    )
+                }
                 return this.CoerceReferenceValueTo(expression, translated, armTarget)
             }
             return translated
@@ -921,10 +927,18 @@ partial class CSharpToGSharpTranslator {
         private func CoerceReferenceValueTo(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translated GExpression?,
-            targetType ITypeSymbol?
+            targetType ITypeSymbol?,
+            preserveProjectedNestedArrays bool = false,
+            mappedTarget GTypeReference? = nil
         ) GExpression? {
             let location = expression.GetLocation()
-            let target GTypeReference? = this.typeMapper.Map(targetType, this.context, location)
+            let target GTypeReference? = if mappedTarget != nil {
+                mappedTarget
+            } else if preserveProjectedNestedArrays {
+                this.typeMapper.MapProjectedSignatureType(targetType, this.context, location)
+            } else {
+                this.typeMapper.Map(targetType, this.context, location)
+            }
             let conversionOperator IMethodSymbol? = this.GetUserDefinedConversionInputOperator(
                 expression,
                 targetType,

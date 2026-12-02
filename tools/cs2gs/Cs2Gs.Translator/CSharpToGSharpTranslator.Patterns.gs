@@ -704,10 +704,14 @@ partial class CSharpToGSharpTranslator {
                     memberReceiver
                 )
             ) &&
-                this.GSharpExpressionIsStaticallyNonNull(receiver) && !this.ConditionalIndexReceiverIsFlowNarrowed(
-                receiver,
-                requireRuntimeNonNullProof: true
-            )
+                (
+                this.GSharpExpressionIsStaticallyNonNull(receiver) ||
+                    (
+                    detachedReceiver &&
+                        this.context.GetTypeInfo(conditionalAccess).Type?.SpecialType == SpecialType.System_Void
+                )
+            ) &&
+                !this.ConditionalIndexReceiverIsFlowNarrowed(receiver, requireRuntimeNonNullProof: true)
         }
 
         private func IsElementAssignmentTarget(node Microsoft.CodeAnalysis.SyntaxNode) bool {
@@ -4760,6 +4764,7 @@ partial class CSharpToGSharpTranslator {
                             .CodeAnalysis
                             .NullableFlowState
                             .NotNull &&
+                            !this.IsGSharpFlowNarrowedLocal(assignment.Right) &&
                             (
                             this.IsNullableInitializer(assignment.Right) || this.ShouldPromoteToNullableReference(
                                 this.context.GetSymbolInfo(assignment.Right).Symbol,

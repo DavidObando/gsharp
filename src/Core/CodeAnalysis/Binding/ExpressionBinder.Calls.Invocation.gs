@@ -1403,7 +1403,7 @@ internal partial class ExpressionBinder {
             }
             let inferred = if !explicitTypeArgSymbols.IsDefaultOrEmpty && openMethod.GetGenericArguments()
                 .Length == explicitTypeArgSymbols.Length {
-                explicitTypeArgSymbols.ToArray()
+                explicitTypeArgSymbols.Select((s TypeSymbol) -> cast[TypeSymbol?](s)).ToArray()
             } else {
                 MemberLookup.InferSymbolicMethodTypeArguments(openMethod, ImmutableArray.Create(mappedSymbolicArgs))
             }

@@ -323,6 +323,7 @@ class ReferenceResolver : IDisposable {
             return
         }
         ClrTypeUtilities.ClearCache()
+        ClrSignatureMetadata.ClearCache()
         ClrOperatorResolution.ClearCache()
     }
 
@@ -2234,6 +2235,7 @@ class ReferenceResolver : IDisposable {
         internal func ClearAllProcessCaches() {
             ClearTypeSymbolCaches()
             ClrTypeUtilities.ClearCache()
+            ClrSignatureMetadata.ClearCache()
             ClrOperatorResolution.ClearCache()
             FallbackMetadataAssemblyResolver.ClearSharedHostAssemblyBytes()
             ImageTypeNameIndexes.Clear()
@@ -3289,7 +3291,7 @@ class ReferenceResolver : IDisposable {
         // reads the assemblies that have no image (host runtime assemblies) and is
         // the reference the metadata reader is tested against.
         private func EnumerateDefinedAndForwardedTypes(asm Assembly) sequence[Type] {
-            var definedTypes[]Type?
+            var definedTypes IEnumerable[Type?]
             try {
                 definedTypes = asm.GetTypes()
             } catch (ex ReflectionTypeLoadException) {
@@ -3298,23 +3300,23 @@ class ReferenceResolver : IDisposable {
                 // in the loop below is precisely what strips those entries.
                 definedTypes = ex.Types
             } catch (FileNotFoundException) {
-                definedTypes = Array.Empty[Type]()
+                definedTypes = Array.Empty[Type?]()
             } catch (BadImageFormatException) {
-                definedTypes = Array.Empty[Type]()
+                definedTypes = Array.Empty[Type?]()
             }
             for t in definedTypes {
                 if t != nil {
                     yield t
                 }
             }
-            var forwardedTypes[]Type?
+            var forwardedTypes IEnumerable[Type?]
             try {
                 forwardedTypes = asm.GetForwardedTypes()
             } catch (ex ReflectionTypeLoadException) {
                 // Same rationale as the definedTypes catch above.
                 forwardedTypes = ex.Types
             } catch (Exception) {
-                forwardedTypes = Array.Empty[Type]()
+                forwardedTypes = Array.Empty[Type?]()
             }
             for t in forwardedTypes {
                 if t != nil {

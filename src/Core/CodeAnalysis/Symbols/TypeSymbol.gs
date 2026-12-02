@@ -1188,6 +1188,21 @@ open partial class TypeSymbol : Symbol {
                     rightNullable.UnderlyingType
                 )
             }
+            if (left is TupleTypeSymbol || right is TupleTypeSymbol) && TupleTypeSymbol.TryGetTupleShape(
+                left,
+                out var leftTupleElements
+            ) &&
+                TupleTypeSymbol.TryGetTupleShape(right, out var rightTupleElements) {
+                if leftTupleElements.Length != rightTupleElements.Length {
+                    return false
+                }
+                for var i = 0; i < leftTupleElements.Length; i++ {
+                    if !AreRuntimeEquivalentIgnoringReferenceNullability(leftTupleElements[i], rightTupleElements[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
             // Compare the complete CLR identity, including nested arguments' assemblies.
             // Compare semantic arguments too: CLR erasure must not collapse distinct constructions.
             if (left is StructSymbol{ClrType: not nil} && right is ImportedTypeSymbol) ||

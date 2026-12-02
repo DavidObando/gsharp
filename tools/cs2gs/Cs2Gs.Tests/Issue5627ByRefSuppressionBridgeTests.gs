@@ -218,7 +218,7 @@ namespace Demo
         Assert.Contains("let t = ((Volatile.Read(&cache), 1), 0)\n", printed)
         Assert.Contains("let (d, n) = (Volatile.Read(&cache), 0)\n", printed)
         Assert.Contains("= (Volatile.Read(&full)!!, 0)\n", printed)
-        Assert.Contains("t = (Volatile.Read(&full), 1)\n", printed)
+        Assert.Contains("t = (Volatile.Read(&full)!!, 1)\n", printed)
         RunsAs(printed, "True True True True True 1 1")
     }
 
@@ -832,21 +832,21 @@ namespace Demo
             printed
         )
         Assert.Contains("dSuppressed = Volatile.Read(&fullString)!!\n", printed)
-        Assert.Contains("TakeNullableStringArray(cast[[]string](guardedRow))", printed)
-        Assert.Contains("TakeStringArray(cast[[]string]((coalesceRow ?? coalesceRow)!!))", printed)
-        Assert.Contains("TakeStringArray(cast[[]string](guardedRow[..]))", printed)
-        Assert.Contains("let env StringArrayEnvelope = cast[[]string](guardedRow)", printed)
-        Assert.Contains("[][]?string{cast[[]string](guardedRow)}", printed)
-        Assert.Contains("TakeStringPairArray(cast[[](string, string?)](mixedPairs))", printed)
+        Assert.Contains("TakeNullableStringArray(guardedRow)", printed)
+        Assert.Contains("TakeStringArray((coalesceRow ?? coalesceRow)!!)", printed)
+        Assert.Contains("TakeStringArray(guardedRow[..])", printed)
+        Assert.Contains("let env StringArrayEnvelope = guardedRow", printed)
+        Assert.Contains("[][]?string?{guardedRow}", printed)
+        Assert.Contains("TakeStringPairArray(mixedPairs)", printed)
         Assert.Contains("var rowFromIdx []?string? = idxRows[0]", printed)
         Assert.Contains("var copyFromIdx []?string? = idxRows[0][..]", printed)
-        Assert.Contains("TakeStringArray(cast[[]string](extractedRows[0]))", printed)
-        Assert.Contains("TakeStringArray(cast[[]string](extractedRow))", printed)
+        Assert.Contains("TakeStringArray(extractedRows[0])", printed)
+        Assert.Contains("TakeStringArray(extractedRow)", printed)
         Assert.Contains("idxRows[0] = []string?{\"ok\"}", printed)
-        Assert.Contains("idxRows[0] = cast[[]string?](MakeArray(\"ok\"))", printed)
+        Assert.Contains("idxRows[0] = MakeArray[string?](\"ok\")", printed)
         Assert.Contains("afterNull = []string?{\"ok\"}", printed)
         Assert.Contains("(row[0]!!.Length / 2)", printed)
-        Assert.Contains("row = cast[[]string?](MakeArray(\"final\"))", printed)
+        Assert.Contains("row = MakeArray[string?](\"final\")", printed)
         Assert.Contains("d1 = Volatile.Read(&fullString)!!\n", printed)
         Assert.Contains("d2 = Volatile.Read(&fullString)!!\n", printed)
         Assert.Contains(
@@ -866,8 +866,8 @@ namespace Demo
         Assert.Contains("deepExplicit[0][0]!![0] = Volatile.Read(&fullString)!!\n", printed)
         Assert.Contains("rowLeafRows[0]!![0] = Volatile.Read(&fullString)!!\n", printed)
         Assert.Contains("c3 = Volatile.Read(&fullString)!!\n", printed)
-        Assert.Contains("let guardedRow = []string?{Volatile.Read(&stringCache)}", printed)
-        Assert.Contains("TakeStringArray(cast[[]string](guardedRow))", printed)
+        Assert.Contains("let guardedRow []string? = []string?{Volatile.Read(&stringCache)}", printed)
+        Assert.Contains("TakeStringArray(guardedRow)", printed)
         Assert.Contains("[]() -> string?{g, () -> Volatile.Read(&stringCache)}", printed)
         Assert.Contains("let selfRow = []string?{Volatile.Read(&stringCache)}", printed)
         Assert.Contains("[]object{object([]string{\"ok\"}), []int32{1}}", printed)
@@ -888,8 +888,8 @@ namespace Demo
         Assert.Contains("[][]string{[]string{\"ok\"}, []string{Volatile.Read(&fullString)!!}}", printed)
         // Nullable elements do not require assertions on non-null outer storage (#5978).
         Assert.Contains("let consumedRows = [][]string?{consumedRow, []string?{Volatile.Read(&stringCache)}}", printed)
-        Assert.Contains("Names: cast[[]string](guardedRow)", printed)
-        Assert.Contains("List[[]string]{ cast[[]string](guardedRow) }", printed)
+        Assert.Contains("Names: guardedRow", printed)
+        Assert.Contains("List[[]string?]{ guardedRow }", printed)
         Assert.Contains("bRef!!.Value = Volatile.Read(&cache)\n", printed)
         Assert.Contains("[](string?, int32){(Volatile.Read(&stringCache), 0)}", printed)
         Assert.Contains("GetOutBox(out var b)\n        b!!.Value = Volatile.Read(&full)!!\n", printed)
@@ -942,11 +942,11 @@ namespace Demo
             printed
         )
         Assert.Contains(
-            "var row = []string?{\"ok\"}\n        row = []string?{\"next\"}\n        row = cast[[]string?](MakeArray(\"final\"))\n        let rows = [][]string?{row, []string?{Volatile.Read(&stringCache)}}",
+            "var row []string? = []string?{\"ok\"}\n        row = []string?{\"next\"}\n        row = MakeArray[string?](\"final\")\n        let rows = [][]string?{row, []string?{Volatile.Read(&stringCache)}}",
             printed
         )
         Assert.Contains(
-            "let row = []string?{Volatile.Read(&stringCache)}\n        var rows = [][]string?{row}\n        rows = [][]string?{[]string?{\"next\"}}",
+            "let row []string? = []string?{Volatile.Read(&stringCache)}\n        var rows [][]string? = [][]string?{row}\n        rows = [][]string?{[]string?{\"next\"}}",
             printed
         )
         Assert.Contains(

@@ -695,7 +695,16 @@ partial class CSharpToGSharpTranslator {
                 // issue #1006 (`interface B : A, C { ... }`); the printer emits
                 // base interfaces via the same base-clause path as a class, so
                 // a base interface is added to the interface's base list.
-                interfaces.Add(this.typeMapper.Map(iface, this.context, location)!!)
+                var mappedIface GTypeReference? = this.typeMapper.Map(iface, this.context, location)
+                if ObliviousNullabilityAnalyzer.GetPromotedImplementedInterfacePositions(
+                    this.context.Compilation,
+                    symbol,
+                    iface,
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                ) is {} promotedPositions {
+                    mappedIface = PromoteNestedPositions(mappedIface, iface, promotedPositions, "")
+                }
+                interfaces.Add(mappedIface!!)
             }
             return (baseType, interfaces)
         }

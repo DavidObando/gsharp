@@ -1136,12 +1136,7 @@ return $"{lifted.HasValue}|{lifted.Value.Item1 == null}|{ReferenceEquals(lifted.
         let start = rejectedLine.IndexOf("->", StringComparison.Ordinal) + 4
         let end = rejectedLine.Length + 1
         Assert.NotEqual(0, code)
-        let diagnostic = if context == "local-view" {
-            "GS0490"
-        } else {
-            "GS0155"
-        }
-        Assert.Contains("Rejected.gs(4,$start,4,$end): error $diagnostic:", output, StringComparison.Ordinal)
+        Assert.Contains("Rejected.gs(4,$start,4,$end): error GS0155:", output, StringComparison.Ordinal)
         Assert.Equal(1, output.Split(": error GS", StringSplitOptions.None).Length - 1)
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "Rejected.dll")))
         Assert.False(File.Exists(rejectedReference))

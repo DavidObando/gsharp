@@ -10,9 +10,11 @@ import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import GSharp.Tests
 import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
 import System
 import System.Collections.Generic
+import System.IO
 import System.Linq
 import Xunit
 
@@ -59,13 +61,15 @@ public class Probe {
 
     @Fact
     func DefaultInitializedJaggedManagedReferenceArraysWidenEveryEnclosingElement() {
-        const source = `using Gsharp.Values;
+        const source = `#nullable enable
+using Gsharp.Values;
 namespace ManagedJaggedArrayTranslation;
 public class Probe {
     public static int Run() {
         var managed = new ManagedRef<int>[1][];
+        var nullableLeaf = new ManagedRef<int>?[1][];
         var ordinary = new int[1][];
-        return managed[0] == null && ordinary.Length == 1 ? 42 : 0;
+        return managed[0] == null && nullableLeaf[0] == null && ordinary.Length == 1 ? 42 : 0;
     }
 }`
         let references = List[MetadataReference](
@@ -81,6 +85,7 @@ public class Probe {
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
         Assert.Empty(context.Diagnostics)
         Assert.Contains("let managed = [1][]?Gsharp.Values.ManagedRef[int32]?", text, StringComparison.Ordinal)
+        Assert.Contains("let nullableLeaf = [1][]?Gsharp.Values.ManagedRef[int32]?", text, StringComparison.Ordinal)
         Assert.Contains("let ordinary = [1][]int32", text, StringComparison.Ordinal)
         let result = EmittedOracle.Evaluate(
             text + "\nProbe.Run()",
@@ -1801,7 +1806,7 @@ public class Probe {
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
         Assert.Empty(context.Diagnostics)
-        Assert.Contains("cast[IProducer[[][]?managed[int32]?]](Wrap(source))", text, StringComparison.Ordinal)
+        Assert.Contains("cast[IProducer[[][]managed[int32]?]](Wrap(source))", text, StringComparison.Ordinal)
         let result = EmittedOracle.Evaluate(
             text + "\nProbe.Run(true)",
             []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
@@ -1809,6 +1814,270 @@ public class Probe {
         Assert.Empty(result.Diagnostics)
         Assert.Null(result.UnhandledException)
         Assert.Equal(42, result.Value)
+    }
+
+    /// PR #6265: a switch expression takes the same projected result as a conditional,
+    /// so the coerced arm keeps the projected nested-array shape.
+    @Fact
+    func SwitchPreservesNestedArrayHierarchyProjection() {
+        const source = `using Gsharp.Values;
+namespace ManagedArrayProjectedNestedHierarchySwitch;
+public interface IProducer<out T> {
+    int Value { get; }
+}
+public sealed class Producer<T> : IProducer<T[][]> {
+    public int Value => 42;
+}
+public class Probe {
+    private static Producer<T> Wrap<T>(T[] source) =>
+        new Producer<T>();
+    private static IProducer<T[][]> WrapInterface<T>(T[] source) =>
+        new Producer<T>();
+
+    public static int Run(bool flag) {
+        var source = new ManagedRef<int>[1];
+        var selected = flag switch { true => Wrap(source), _ => WrapInterface(source) };
+        return selected.Value;
+    }
+}`
+        let references = List[MetadataReference](
+            CSharpProjectLoader.RuntimeReferences()
+        ){MetadataReference.CreateFromFile(typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location)}
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("ManagedArrayProjectedNestedHierarchySwitch.cs", source)},
+            references
+        )
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Empty(context.Diagnostics)
+        Assert.Contains("cast[IProducer[[][]managed[int32]?]](Wrap(source))", text, StringComparison.Ordinal)
+        for flag in[]string{"true", "false"} {
+            let result = EmittedOracle.Evaluate(
+                text + "\nProbe.Run(" + flag + ")",
+                []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
+            )
+            Assert.Empty(result.Diagnostics)
+            Assert.Null(result.UnhandledException)
+            Assert.Equal(42, result.Value)
+        }
+    }
+
+    @Fact
+    func ConditionalNullArmPreservesProjectedNestedArrayHierarchy() {
+        const source = `using Gsharp.Values;
+namespace ManagedArrayProjectedNestedHierarchyNullArm;
+public interface IProducer<out T> {
+    int Value { get; }
+}
+public sealed class Producer<T> : IProducer<T[][]> {
+    public int Value => 42;
+}
+public class Probe {
+    private static IProducer<T[][]> WrapInterface<T>(T[] source) =>
+        new Producer<T>();
+
+    public static int Run(bool flag) {
+        var source = new ManagedRef<int>[1];
+        var selected = flag ? WrapInterface(source) : null;
+        return selected == null ? 7 : selected.Value;
+    }
+
+    public static int RunTypedDefault(bool flag) {
+        var source = new ManagedRef<int>[1];
+        var selected = flag ? WrapInterface(source) : default(IProducer<ManagedRef<int>[][]>);
+        return selected == null ? 7 : selected.Value;
+    }
+
+    public static int RunTypedDefaultTrue(bool flag) {
+        var source = new ManagedRef<int>[1];
+        var selected = flag ? default(IProducer<ManagedRef<int>[][]>) : WrapInterface(source);
+        return selected == null ? 7 : selected.Value;
+    }
+}`
+        let references = List[MetadataReference](
+            CSharpProjectLoader.RuntimeReferences()
+        ){MetadataReference.CreateFromFile(typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location)}
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("ManagedArrayProjectedNestedHierarchyNullArm.cs", source)},
+            references
+        )
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Empty(context.Diagnostics)
+        Assert.Contains("default(IProducer[[][]managed[int32]?]?)", text, StringComparison.Ordinal)
+        Assert.DoesNotContain("default(IProducer[[][]managed[int32]])", text, StringComparison.Ordinal)
+        let evalRefs = []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
+        let resultTrue = EmittedOracle.Evaluate(text + "\nProbe.Run(true)", evalRefs)
+        Assert.Empty(resultTrue.Diagnostics)
+        Assert.Null(resultTrue.UnhandledException)
+        Assert.Equal(42, resultTrue.Value)
+        let resultFalse = EmittedOracle.Evaluate(text + "\nProbe.Run(false)", evalRefs)
+        Assert.Empty(resultFalse.Diagnostics)
+        Assert.Null(resultFalse.UnhandledException)
+        Assert.Equal(7, resultFalse.Value)
+        let typedDefaultTrue = EmittedOracle.Evaluate(text + "\nProbe.RunTypedDefault(true)", evalRefs)
+        Assert.Empty(typedDefaultTrue.Diagnostics)
+        Assert.Null(typedDefaultTrue.UnhandledException)
+        Assert.Equal(42, typedDefaultTrue.Value)
+        let typedDefaultFalse = EmittedOracle.Evaluate(text + "\nProbe.RunTypedDefault(false)", evalRefs)
+        Assert.Empty(typedDefaultFalse.Diagnostics)
+        Assert.Null(typedDefaultFalse.UnhandledException)
+        Assert.Equal(7, typedDefaultFalse.Value)
+        let typedDefaultTrueArmTrue = EmittedOracle.Evaluate(text + "\nProbe.RunTypedDefaultTrue(true)", evalRefs)
+        Assert.Empty(typedDefaultTrueArmTrue.Diagnostics)
+        Assert.Null(typedDefaultTrueArmTrue.UnhandledException)
+        Assert.Equal(7, typedDefaultTrueArmTrue.Value)
+        let typedDefaultTrueArmFalse = EmittedOracle.Evaluate(text + "\nProbe.RunTypedDefaultTrue(false)", evalRefs)
+        Assert.Empty(typedDefaultTrueArmFalse.Diagnostics)
+        Assert.Null(typedDefaultTrueArmFalse.UnhandledException)
+        Assert.Equal(42, typedDefaultTrueArmFalse.Value)
+    }
+
+    @Fact
+    func ConditionalConstantNullArmWithUserDefinedConversionPreservesOperatorAndCallCount() {
+        const producerSource = `#nullable enable
+namespace UserConvNullArmApi;
+
+public sealed class Target
+{
+    public int Value { get; }
+    public Target(int value) { Value = value; }
+}
+
+public sealed class Source
+{
+    public static int Calls;
+    public static implicit operator Target(Source? value)
+    {
+        Calls++;
+        return new Target(value == null ? 42 : 99);
+    }
+}
+`
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-userconv-nullarm-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let producerPath = Path.Combine(tempDir, "UserConvNullArmApi.dll")
+            let references = CSharpProjectLoader.RuntimeReferences()
+            let producerComp = CSharpCompilation.Create(
+                "UserConvNullArmApi",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let producerEmit = producerComp.Emit(producerPath)
+            Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+            const consumerSource = `#nullable enable
+using UserConvNullArmApi;
+public static class Probe
+{
+    public static int RunTrueArm(bool flag)
+    {
+        Source.Calls = 0;
+        Target? value = flag ? default(Source) : new Target(7);
+        return (value?.Value ?? -1) * 10 + Source.Calls;
+    }
+
+    public static int RunFalseArm(bool flag)
+    {
+        Source.Calls = 0;
+        Target? value = flag ? new Target(7) : default(Source);
+        return (value?.Value ?? -1) * 10 + Source.Calls;
+    }
+
+    public static int RunMixedWithNull(bool flag)
+    {
+        Source.Calls = 0;
+        Target? value = flag ? default(Source) : null;
+        return (value?.Value ?? -1) * 10 + Source.Calls;
+    }
+
+    public static int RunMixedWithTypedNull(bool flag)
+    {
+        Source.Calls = 0;
+        Target? value = flag ? default(Source) : (Target?)null;
+        return (value?.Value ?? -1) * 10 + Source.Calls;
+    }
+
+    public static int RunSwitchTypedNull(bool flag)
+    {
+        Source.Calls = 0;
+        Target? value = flag switch { true => default(Source), _ => (Target?)null };
+        return (value?.Value ?? -1) * 10 + Source.Calls;
+    }
+}
+`
+            let allRefs = List[MetadataReference](references){MetadataReference.CreateFromFile(producerPath)}
+            let project = CSharpProjectLoader.LoadInMemory(
+                [](string, source string){("Consumer.cs", consumerSource)},
+                allRefs
+            )
+            Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+            Assert.Empty(
+                context.Diagnostics.Where(
+                    (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info
+                )
+            )
+            Assert.Contains("Target(default(Source))", text, StringComparison.Ordinal)
+            let evalRefs = []string{producerPath}
+            let rTrue1 = EmittedOracle.Evaluate(text + "\nProbe.RunTrueArm(true)", evalRefs)
+            Assert.Empty(rTrue1.Diagnostics)
+            Assert.Null(rTrue1.UnhandledException)
+            Assert.Equal(421, rTrue1.Value)
+            let rTrue0 = EmittedOracle.Evaluate(text + "\nProbe.RunTrueArm(false)", evalRefs)
+            Assert.Empty(rTrue0.Diagnostics)
+            Assert.Null(rTrue0.UnhandledException)
+            Assert.Equal(70, rTrue0.Value)
+            let rFalse0 = EmittedOracle.Evaluate(text + "\nProbe.RunFalseArm(false)", evalRefs)
+            Assert.Empty(rFalse0.Diagnostics)
+            Assert.Null(rFalse0.UnhandledException)
+            Assert.Equal(421, rFalse0.Value)
+            let rFalse1 = EmittedOracle.Evaluate(text + "\nProbe.RunFalseArm(true)", evalRefs)
+            Assert.Empty(rFalse1.Diagnostics)
+            Assert.Null(rFalse1.UnhandledException)
+            Assert.Equal(70, rFalse1.Value)
+            let rMix1 = EmittedOracle.Evaluate(text + "\nProbe.RunMixedWithNull(true)", evalRefs)
+            Assert.Empty(rMix1.Diagnostics)
+            Assert.Null(rMix1.UnhandledException)
+            Assert.Equal(421, rMix1.Value)
+            let rMix0 = EmittedOracle.Evaluate(text + "\nProbe.RunMixedWithNull(false)", evalRefs)
+            Assert.Empty(rMix0.Diagnostics)
+            Assert.Null(rMix0.UnhandledException)
+            // In C#, `flag ? default(Source) : null` has common type `Source?`, which then
+            // converts to `Target?` via `implicit operator Target(Source?)` on both branches.
+            Assert.Equal(421, rMix0.Value)
+            let rTypedNull1 = EmittedOracle.Evaluate(text + "\nProbe.RunMixedWithTypedNull(true)", evalRefs)
+            Assert.Empty(rTypedNull1.Diagnostics)
+            Assert.Null(rTypedNull1.UnhandledException)
+            Assert.Equal(421, rTypedNull1.Value)
+            let rTypedNull0 = EmittedOracle.Evaluate(text + "\nProbe.RunMixedWithTypedNull(false)", evalRefs)
+            Assert.Empty(rTypedNull0.Diagnostics)
+            Assert.Null(rTypedNull0.UnhandledException)
+            Assert.Equal(-10, rTypedNull0.Value)
+            // A switch arm takes the same null-arm decision: the operator arm still runs.
+            let rSwitch1 = EmittedOracle.Evaluate(text + "\nProbe.RunSwitchTypedNull(true)", evalRefs)
+            Assert.Empty(rSwitch1.Diagnostics)
+            Assert.Null(rSwitch1.UnhandledException)
+            Assert.Equal(421, rSwitch1.Value)
+            let rSwitch0 = EmittedOracle.Evaluate(text + "\nProbe.RunSwitchTypedNull(false)", evalRefs)
+            Assert.Empty(rSwitch0.Diagnostics)
+            Assert.Null(rSwitch0.UnhandledException)
+            Assert.Equal(-10, rSwitch0.Value)
+        } finally {
+            if Directory.Exists(tempDir) {
+                Directory.Delete(tempDir, recursive: true)
+            }
+        }
     }
 
     @Fact

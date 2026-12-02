@@ -867,8 +867,10 @@ internal shared class StructuralProjectionPlanner {
             if !targetMembers.TryGetValue(name, out var targetMember) {
                 continue
             }
-            if sourceMember.Type != targetMember.Type &&
-                !sourceMember.Type.ClrType.IsSameAs(targetMember.Type.ClrType) {
+            if sourceMember.Type != targetMember.Type && !Conversion.HaveIdenticalTypeArgumentContracts(
+                sourceMember.Type,
+                targetMember.Type
+            ) {
                 return true
             }
         }

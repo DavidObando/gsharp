@@ -1496,12 +1496,15 @@ internal partial class MethodBodyEmitter {
         ) ||
             IsRepresentationPreservingPlatformWidening(from, to)
 
-        // Metadata-only widening must not remove a runtime nil check or change Nullable<V> storage.
+        // Metadata-only widening must not remove a runtime nil check or change Nullable<V> or boxing storage.
         private func IsRepresentationPreservingPlatformWidening(from TypeSymbol, to TypeSymbol) bool -> !(
             from.ReferenceNullability == ReferenceNullabilityKind.Platform &&
                 to.ReferenceNullability == ReferenceNullabilityKind.NotNull
         ) &&
-            NullableLifting.IsAnyValueTypeNullable(from as NullableTypeSymbol) ==
+            ReflectionMetadataEmitter.IsValueTypeSymbol(from.StripToBareShape()) ==
+        ReflectionMetadataEmitter.IsValueTypeSymbol(to.StripToBareShape()) && NullableLifting.IsAnyValueTypeNullable(
+            from as NullableTypeSymbol
+        ) ==
         NullableLifting.IsAnyValueTypeNullable(to as NullableTypeSymbol) && Conversion.TryRelatePlatformContainer(
             from,
             to,

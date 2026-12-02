@@ -496,7 +496,7 @@ internal partial class OverloadResolver {
                 return BoundErrorExpression(nil)
             }
         } else {
-            permutedSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            permutedSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 permutedSyntax[i] = syntax.Arguments[i]
             }
@@ -2357,7 +2357,7 @@ internal partial class OverloadResolver {
                 }
             }
         } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax
+            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
                 parameterSyntax[i] = syntax.Arguments[i]
             }

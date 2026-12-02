@@ -51,6 +51,7 @@ open class Issue4420PlatformUpcastTests {
     @InlineData("TakeObjects(Ob.Seq())")
     @InlineData("TakeInPlatformOf(Ob.Strings(), ObjectSink())")
     @InlineData("TakeNested(Ob.Composite())")
+    @InlineData("TakeObjects(Ob.ObliviousComposite())")
     @InlineData("TakeParent(ChildOfFirst(Ob.Strings()))")
     func An_Upcast_To_A_NonNull_Element_Supertype_Is_Rejected(call string) {
         using let library = CSharpFixture(LibrarySource)
@@ -123,6 +124,8 @@ Console.WriteLine(TakeRo(checked))`
 
         public static ICompositeChild<string> Composite() { return new CompositeChild<string>(); }
 
+        public static IObliviousCompositeChild<string> ObliviousComposite() { return new ObliviousCompositeChild<string>(); }
+
         public static ICompositeDelegateChild<string> CompositeDelegates() { return new CompositeDelegateChild<string>(); }
     }
 
@@ -134,6 +137,15 @@ Console.WriteLine(TakeRo(checked))`
     {
     }
 
+    public interface IObliviousCompositeChild<T> : IEnumerable<List<T>>
+    {
+    }
+
+    public class ObliviousCompositeChild<T> : List<List<T>>, IObliviousCompositeChild<T>
+    {
+    }
+
+#nullable enable
     public interface ICompositeChild<T> : IEnumerable<List<T>>
     {
     }
@@ -149,6 +161,7 @@ Console.WriteLine(TakeRo(checked))`
     public class CompositeDelegateChild<T> : List<Func<T>>, ICompositeDelegateChild<T>
     {
     }
+#nullable restore
 
 }`
 

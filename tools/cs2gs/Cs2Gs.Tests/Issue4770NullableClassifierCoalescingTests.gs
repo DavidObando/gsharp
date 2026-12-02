@@ -275,13 +275,13 @@ public static class Probe
                 let method = assembly.GetType("Issue4770.Helper")!!.GetMethod("TryGetFunctionLiteral")
                 Assert.NotNull(method)
                 let callbackValue = method!!.CreateDelegate(callbackType!!)
-                Assert.NotNull(holderConstructor.Invoke([]object{callbackValue}))
+                Assert.NotNull(holderConstructor.Invoke([]object? {callbackValue}))
                 let arguments[]object? = []object? {nil, nil}
                 Assert.Equal(false, callbackValue.DynamicInvoke(arguments))
                 Assert.Null(arguments[1])
                 Assert.Equal(
                     "member",
-                    key!!.GetProperty("StableMemberId")!!.GetValue(constructor.Invoke([]object{"member", "hash"}))
+                    key!!.GetProperty("StableMemberId")!!.GetValue(constructor.Invoke([]object? {"member", "hash"}))
                 )
             }
         )

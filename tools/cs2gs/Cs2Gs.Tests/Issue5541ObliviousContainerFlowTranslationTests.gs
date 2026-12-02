@@ -272,6 +272,388 @@ public static class Use
             }, []string{"Explicit", "2", "Returned", "1"})
     }
 
+    /// PR #6265 (PRRT_kwDOCzQNb86-Md0X, PRRT_kwDOCzQNb86-Md1B): every spelling of
+    /// a call takes one type-argument decision. The static and bare forms of a
+    /// source extension, its instance form, and an overload whose erasure collides
+    /// with a non-generic sibling all state the nullable type argument that the
+    /// `T?[]` sink needs. Authored type arguments and a non-null sink stay unchanged.
+    @Fact
+    func Every_Call_Spelling_States_The_Sink_Type_Argument() {
+        this.Check("CallSpelling", `using System.Collections.Generic;
+
+public sealed class Item { }
+
+public static class Use
+{
+    public static T[] Pack<T>(this T value) { return new[] { value }; }
+    static T[] Collide<T>(IEnumerable<T> xs) { return new List<T>(xs).ToArray(); }
+    static object[] Collide(IEnumerable<object> xs) { return new object[] { "o" }; }
+    public static int StaticForm(string p) { string?[] xs = Use.Pack(p.Trim()); xs[0] = null; return xs.Length + (xs[0] == null ? 10 : 0); }
+    public static int BareForm(string p) { string?[] xs = Pack(p.ToUpperInvariant()); xs[0] = null; return xs.Length + (xs[0] == null ? 20 : 0); }
+    public static int InstanceForm(string p) { string?[] xs = p.Pack(); xs[0] = null; return xs.Length + (xs[0] == null ? 30 : 0); }
+    public static int Authored(string p) { string[] xs = Use.Pack<string>(p); return xs[0].Length; }
+    public static int NonNullSink(string p) { string[] xs = Pack(p); return xs[0].Length; }
+    public static int Collision(string p) { Item?[] xs = Collide(new[] { new Item() }); xs[0] = null; return xs.Length + (xs[0] == null ? 40 : 0); }
+    public static int CollisionNonNull(string p) { Item[] xs = Collide(new[] { new Item() }); return xs.Length; }
+}`, []string{
+                "let xs = p.Trim().Pack[string?]()",
+                "let xs = p.ToUpperInvariant().Pack[string?]()",
+                "let xs = p.Pack[string?]()",
+                "let xs = p.Pack[string]()",
+                "let xs = p.Pack()",
+                "let xs = Collide[Item?]([]Item?{Item()})",
+                "let xs = Collide[Item]([]Item{Item()})"
+            }, []string{
+                "StaticForm",
+                "11",
+                "BareForm",
+                "21",
+                "InstanceForm",
+                "31",
+                "Authored",
+                "2",
+                "NonNullSink",
+                "2",
+                "Collision",
+                "41",
+                "CollisionNonNull",
+                "1"
+            })
+    }
+
+    /// PR #6265 (b353 review): generic local functions take the same type-argument
+    /// decision as other calls. A static local, a static recursive local, and a
+    /// capturing recursive local, a mutually recursive local, and the lifted
+    /// capturing and static recursive locals that a switch section forces all
+    /// state the nullable type argument that the `T?[]` sink needs. A non-null sink and an authored type argument stay unchanged.
+    @Fact
+    func Generic_Local_Function_Calls_State_The_Sink_Type_Argument() {
+        this.Check("LocalSpelling", `public static class Use
+{
+    public static int LocalStatic(string p)
+    {
+        static T[] Pack<T>(T v) { return new[] { v }; }
+        string?[] xs = Pack(p);
+        xs[0] = null;
+        return xs.Length + (xs[0] == null ? 10 : 0);
+    }
+    public static int LocalStaticRecursive(string p)
+    {
+        static T[] Repeat<T>(T v, int n) { return n <= 1 ? new[] { v } : Repeat(v, n - 1); }
+        string?[] xs = Repeat(p, 3);
+        xs[0] = null;
+        return xs.Length + (xs[0] == null ? 20 : 0);
+    }
+    public static int LocalCapturingRecursive(string p)
+    {
+        int step = 1;
+        T[] Walk<T>(T v, int n) { return n <= 1 ? new[] { v } : Walk(v, n - step); }
+        string?[] xs = Walk(p, 4);
+        xs[0] = null;
+        return xs.Length + (xs[0] == null ? 30 : 0);
+    }
+    public static int LocalMutualRecursive(string p)
+    {
+        int step = 1;
+        T[] Even<T>(T v, int n) { return n <= 0 ? new[] { v } : Odd(v, n - step); }
+        T[] Odd<T>(T v, int n) { return Even(v, n - step); }
+        string?[] xs = Even(p, 3);
+        xs[0] = null;
+        return xs.Length + (xs[0] == null ? 40 : 0);
+    }
+    public static int LocalLiftedCapturingRecursive(string p)
+    {
+        int step = 1;
+        switch (p.Length)
+        {
+            case 0:
+                T[] Climb<T>(T v, int n) { return n <= 1 ? new[] { v } : Climb(v, n - step); }
+                return 0;
+            default:
+                string?[] xs = Climb(p, 3);
+                xs[0] = null;
+                return xs.Length + (xs[0] == null ? 50 : 0);
+        }
+    }
+    public static int LocalLiftedStaticRecursive(string p)
+    {
+        switch (p.Length)
+        {
+            case 0:
+                static T[] Drop<T>(T v, int n) { return n <= 1 ? new[] { v } : Drop(v, n - 1); }
+                return 0;
+            default:
+                string?[] xs = Drop(p, 3);
+                xs[0] = null;
+                return xs.Length + (xs[0] == null ? 60 : 0);
+        }
+    }
+    public static int LocalNonNullSink(string p)
+    {
+        static T[] Pack<T>(T v) { return new[] { v }; }
+        string[] xs = Pack(p);
+        return xs[0].Length;
+    }
+    public static int LocalAuthored(string p)
+    {
+        static T[] Pack<T>(T v) { return new[] { v }; }
+        string[] xs = Pack<string>(p);
+        return xs[0].Length;
+    }
+}`, []string{
+                "let xs = Pack[string?](p)",
+                "let xs = Repeat[string?](p, 3)",
+                "let xs = Walk[string?](p, 4)",
+                "Even[string?](p, 3)",
+                "let xs = Climb[string?](p, 3, step)",
+                "let xs = Drop[string?](p, 3)",
+                "let xs = Pack(p)",
+                "let xs = Pack[string](p)"
+            }, []string{
+                "LocalStatic",
+                "11",
+                "LocalStaticRecursive",
+                "21",
+                "LocalCapturingRecursive",
+                "31",
+                "LocalMutualRecursive",
+                "41",
+                "LocalLiftedCapturingRecursive",
+                "51",
+                "LocalLiftedStaticRecursive",
+                "61",
+                "LocalNonNullSink",
+                "2",
+                "LocalAuthored",
+                "2"
+            })
+    }
+
+    /// PR #6265 (PRRT_kwDOCzQNb86-Ubbd): every arm of a conditional and each concrete
+    /// construction in it share the sink-adjusted result contract. A `List<string[]>`
+    /// construction and `Enumerable.Empty<string[]>()` both reach `IEnumerable[[]string?]`
+    /// in either arm order and for both flag values, as a direct construction does.
+    @Fact
+    func Conditional_Arms_Share_The_Sink_Adjusted_Result_Contract() {
+        this.Check("ConditionalContract", `using System.Collections.Generic;
+using System.Linq;
+
+public static class Use
+{
+    static int Count(IEnumerable<string?[]> xs)
+    {
+        int total = 0;
+        foreach (var row in xs) { row[0] = null; total += row.Length + (row[0] == null ? 10 : 0); }
+        return total;
+    }
+    public static int ConstructionFirst(string p) { IEnumerable<string?[]> xs = p.Length > 0 ? new List<string[]> { new[] { p } } : Enumerable.Empty<string[]>(); return Count(xs); }
+    public static int ConstructionFirstEmpty(string p) { IEnumerable<string?[]> xs = p.Length == 0 ? new List<string[]> { new[] { p } } : Enumerable.Empty<string[]>(); return Count(xs) + 100; }
+    public static int InterfaceFirst(string p) { IEnumerable<string?[]> xs = p.Length == 0 ? Enumerable.Empty<string[]>() : new List<string[]> { new[] { p } }; return Count(xs); }
+    public static int DirectConstruction(string p) { IEnumerable<string?[]> xs = new List<string[]> { new[] { p } }; return Count(xs); }
+    public static int DirectEmpty(string p) { IEnumerable<string?[]> xs = Enumerable.Empty<string[]>(); return Count(xs); }
+}`, []string{
+                "let xs = if p.Length > 0 { cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} }) } else { Enumerable.Empty[[]string?]() }",
+                "let xs = if p.Length == 0 { Enumerable.Empty[[]string?]() } else { cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} }) }",
+                "let xs IEnumerable[[]string?] = List[[]string?]{ []string?{p} }"
+            }, []string{
+                "ConstructionFirst",
+                "11",
+                "ConstructionFirstEmpty",
+                "100",
+                "InterfaceFirst",
+                "11",
+                "DirectConstruction",
+                "11",
+                "DirectEmpty",
+                "0"
+            })
+    }
+
+    /// PR #6265 (b353 review): the arms of a switch expression share the same
+    /// sink-adjusted result contract as conditional arms. A `List<string[]>`
+    /// construction and `Enumerable.Empty<string[]>()` both reach
+    /// `IEnumerable[[]string?]` in either arm order and for either selected arm,
+    /// and a `null` arm takes the same contract as `default(IEnumerable[[]string?]?)`.
+    @Fact
+    func Switch_Arms_Share_The_Sink_Adjusted_Result_Contract() {
+        this.Check("SwitchContract", `using System.Collections.Generic;
+using System.Linq;
+
+public static class Use
+{
+    static int Count(IEnumerable<string?[]> xs)
+    {
+        int total = 0;
+        foreach (var row in xs) { row[0] = null; total += row.Length + (row[0] == null ? 10 : 0); }
+        return total;
+    }
+    public static int EmptyFirstPicksList(string p) { IEnumerable<string?[]> xs = p.Length switch { 0 => Enumerable.Empty<string[]>(), _ => new List<string[]> { new[] { p } } }; return Count(xs); }
+    public static int EmptyFirstPicksEmpty(string p) { IEnumerable<string?[]> xs = p.Length switch { 2 => Enumerable.Empty<string[]>(), _ => new List<string[]> { new[] { p } } }; return Count(xs) + 100; }
+    public static int ListFirstPicksList(string p) { IEnumerable<string?[]> xs = p.Length switch { 2 => new List<string[]> { new[] { p } }, _ => Enumerable.Empty<string[]>() }; return Count(xs); }
+    public static int ListFirstPicksEmpty(string p) { IEnumerable<string?[]> xs = p.Length switch { 0 => new List<string[]> { new[] { p } }, _ => Enumerable.Empty<string[]>() }; return Count(xs) + 100; }
+    public static int NullArmSelected(string p) { IEnumerable<string?[]>? xs = p.Length switch { 0 => new List<string[]>(), 1 => Enumerable.Empty<string[]>(), _ => null }; return xs == null ? -1 : Count(xs); }
+    public static int NullArmListSelected(string p) { IEnumerable<string?[]>? xs = p.Length switch { 2 => new List<string[]> { new[] { p } }, 1 => Enumerable.Empty<string[]>(), _ => null }; return xs == null ? -1 : Count(xs); }
+}`, []string{
+                "case 0: Enumerable.Empty[[]string?]()",
+                "default: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })",
+                "case 0: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })",
+                "default: default(IEnumerable[[]string?]?)"
+            }, []string{
+                "EmptyFirstPicksList",
+                "11",
+                "EmptyFirstPicksEmpty",
+                "100",
+                "ListFirstPicksList",
+                "11",
+                "ListFirstPicksEmpty",
+                "100",
+                "NullArmSelected",
+                "-1",
+                "NullArmListSelected",
+                "11"
+            })
+    }
+
+    /// PR #6265 (b353 review): a stored `List<string[]>` arm keeps its authored element
+    /// contract. The shared switch contract does not copy it, assert it, or retype it,
+    /// so `gsc` rejects the `[]string -> []string?` view explicitly.
+    @Fact
+    func Switch_Arm_Strict_Stored_List_Keeps_Its_Contract_And_Is_Rejected() {
+        const source = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+
+public static class Use
+{
+    public static int StoredArm(string p)
+    {
+        List<string[]> rows = new List<string[]> { new[] { p } };
+        IEnumerable<string?[]> xs = p.Length switch { 0 => Enumerable.Empty<string[]>(), _ => rows };
+        return xs.Count();
+    }
+}`
+        let tree = CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest), path: "Snippet.cs")
+        let consumer = CSharpCompilation.Create(
+            "Use5541SwitchStored",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let model = consumer.GetSemanticModel(tree)
+        let document = LoadedDocument("Snippet.cs", tree, model)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                document,
+                TranslationContext(consumer, model, document.FilePath)
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("let rows = List[[]string]{ []string{p} }", printed, StringComparison.Ordinal)
+        Assert.Contains("default: cast[IEnumerable[[]string?]](rows)", printed, StringComparison.Ordinal)
+        let compilation = GCompilation([]GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(printed))})
+        compilation.IsLibrary = true
+        using let peStream = MemoryStream()
+        let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "Use5541SwitchStored")
+        Assert.False(emit.Success)
+        let rejected = Assert.Single(emit.Diagnostics)
+        Assert.Equal("GS0155", rejected.Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.List[[]string]' to 'System.Collections.Generic.IEnumerable[[]string?]'.",
+            rejected.Message
+        )
+        Assert.Equal(
+            printed.IndexOf("cast[IEnumerable[[]string?]](rows)", StringComparison.Ordinal) + 29,
+            rejected.Location.Span.Start
+        )
+        Assert.Equal("rows", printed.Substring(rejected.Location.Span.Start, rejected.Location.Span.Length))
+        Assert.Equal(
+            (8, 50, 8, 54),
+            (
+                rejected.Location.StartLine,
+                rejected.Location.StartCharacter,
+                rejected.Location.EndLine,
+                rejected.Location.EndCharacter
+            )
+        )
+    }
+
+    /// PR #6265 (abu4 review): a typed null switch arm is a null-preserving constant, so it
+    /// takes the projected shared null-arm type like a `null` or `default` arm. The arm order
+    /// and the selected arm do not change the type, and the results match native C#.
+    @Fact
+    func Switch_Typed_Null_Arm_Takes_The_Projected_Shared_Result_Type() {
+        const source = `#nullable enable
+using Gsharp.Values;
+
+public interface IProducer<out T> { int Value { get; } }
+public sealed class Producer<T> : IProducer<T[][]> { public int Value => 42; }
+public static class Use
+{
+    private static IProducer<T[][]> WrapInterface<T>(T[] source) => new Producer<T>();
+    public static int NullLast(bool flag)
+    {
+        var source = new ManagedRef<int>[1];
+        var selected = flag switch { true => WrapInterface(source), _ => (IProducer<ManagedRef<int>[][]>?)null };
+        return selected == null ? 7 : selected.Value;
+    }
+    public static int NullFirst(bool flag)
+    {
+        var source = new ManagedRef<int>[1];
+        var selected = flag switch { false => ((IProducer<ManagedRef<int>[][]>?)null), _ => WrapInterface(source) };
+        return selected == null ? 7 : selected.Value;
+    }
+}`
+        let managedRefPath = typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location
+        let tree = CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest), path: "Snippet.cs")
+        let consumer = CSharpCompilation.Create(
+            "Use5541SwitchTypedNull",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(managedRefPath)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        Directory.CreateDirectory(this.directory)
+        let oraclePath = Path.Combine(this.directory, "Use5541SwitchTypedNullCSharp.dll")
+        let oracleEmit = consumer.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumer.GetSemanticModel(tree)
+        let document = LoadedDocument("Snippet.cs", tree, model)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                document,
+                TranslationContext(consumer, model, document.FilePath)
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("default: default(IProducer[[][]managed[int32]?]?)", printed, StringComparison.Ordinal)
+        Assert.Contains("case false: default(IProducer[[][]managed[int32]?]?)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("(nil)", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, managedRefPath, "Use5541SwitchTypedNull")
+        let oracle = EmittedFixture.Load(oraclePath)
+        for (method, flag, expected) in[](string, bool, int32){
+            ("NullLast", true, 42),
+            ("NullLast", false, 7),
+            ("NullFirst", true, 42),
+            ("NullFirst", false, 7)
+        } {
+            let native = oracle.GetTypes().Single((type Type) -> type.Name == "Use").GetMethod(method)!!.Invoke(
+                nil,
+                []object? {flag}
+            )
+            Assert.Equal(expected, native)
+            Assert.Equal(
+                native,
+                translated.GetTypes().Single((type Type) -> type.Name == "Use").GetMethod(method)!!.Invoke(
+                    nil,
+                    []object? {flag}
+                )
+            )
+        }
+    }
+
     /// Review of #5571: a construction that states a nullable type argument makes its
     /// element reads nullable even when no storage holds the container.
     @Fact
@@ -1189,10 +1571,15 @@ public static class Use
     static string[] PickConstrained(string p, bool flag)
     {
         string[] kept = new string[] { "c" };
-        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return Keep(kept);
+    }
+
+    static IReadOnlyList<string> PickConstrainedView(string p, bool flag, string[] fixedElem)
+    {
         if (flag) { return Node.Holes(p); }
         if (p.Length == 0) { return KeepElement(fixedElem); }
-        return Keep(kept);
+        return KeepElement(fixedElem);
     }
 
     static (string[], int) Pair(string p)
@@ -1216,7 +1603,13 @@ public static class Use
         try { return new Outer<string>.Inner(lines[1]).Value.Length; } catch (System.NullReferenceException) { return -1; }
     }
 
-    public static int Indirect(string p) => Pick(p, false).Length + (Pick(p, true)[1] == null ? 10 : 0) + PickConstrained(p, false).Length;
+    public static int Indirect(string p)
+    {
+        string[] fixedElem = new string[] { "d" };
+        var view = PickConstrainedView("", false, fixedElem);
+        int sameAlias = object.ReferenceEquals(view, fixedElem) ? 1 : 0;
+        return Pick(p, false).Length + (Pick(p, true)[1] == null ? 10 : 0) + PickConstrained(p, false).Length + sameAlias;
+    }
 
     public static int TupleCall(string p)
     {
@@ -1297,7 +1690,7 @@ public static class Use
                 "NestedThrows",
                 "-1",
                 "Indirect",
-                "13",
+                "14",
                 "TupleCall",
                 "4",
                 "TupleCallThrows",
@@ -1311,6 +1704,1585 @@ public static class Use
                 "DerivedListThrows",
                 "-1"
             })
+    }
+
+    /// Issue #4321 / #5541 witness: returning a `where T : class`-constrained
+    /// whole array `KeepElement(fixedElem)` (`[]string`) directly from a method
+    /// that also returns `Node.Holes(p)` (`[]string?`) preserves the original
+    /// storage and alias (no copy), and `gsc` explicitly rejects the mutable
+    /// `[]string -> []string?` alias with `GS0155`.
+    @Fact
+    func Constrained_Generic_Array_Return_Into_Promoted_Slice_Preserves_Alias_And_Reports_GS0155() {
+        Directory.CreateDirectory(this.directory)
+        let libraryPath = Path.Combine(this.directory, "Lib5541ConstrainedAlias.dll")
+        let library = CSharpCompilation.Create(
+            "Lib5541ConstrainedAlias",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(LibrarySource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        let libraryEmit = library.Emit(libraryPath)
+        Assert.True(libraryEmit.Success, string.Join(Environment.NewLine, libraryEmit.Diagnostics))
+        const source = `using ObLib;
+
+public static class Use
+{
+    static T Keep<T>(T x) where T : class => x;
+    static T[] KeepElement<T>(T[] x) where T : class => x;
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] kept = new string[] { "c" };
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        if (p.Length == 0) { return KeepElement(fixedElem); }
+        return Keep(kept);
+    }
+}`
+        let tree = CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest), path: "Snippet.cs")
+        let consumer = CSharpCompilation.Create(
+            "Use5541ConstrainedAlias",
+            []SyntaxTree{tree},
+            CSharpProjectLoader
+                .RuntimeReferences()
+                .Append(MetadataReference.CreateFromFile(libraryPath))
+                .ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let model = consumer.GetSemanticModel(tree)
+        let document = LoadedDocument("Snippet.cs", tree, model)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                document,
+                TranslationContext(consumer, model, document.FilePath)
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("let kept []string? = []string?{\"c\"}", printed, StringComparison.Ordinal)
+        Assert.Contains("let fixedElem = []string{\"d\"}", printed, StringComparison.Ordinal)
+        Assert.Contains("return KeepElement(fixedElem)", printed, StringComparison.Ordinal)
+        using let resolver = ReferenceResolver.WithReferences([]string{libraryPath})
+        let compilation = GCompilation(resolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(printed))})
+        compilation.IsLibrary = true
+        using let peStream = MemoryStream()
+        let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "Use5541ConstrainedAlias")
+        Assert.False(emit.Success)
+        Assert.Contains(
+            emit.Diagnostics,
+            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" && d.Message.Contains(
+                "[]string",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("[]string?", StringComparison.Ordinal)
+        )
+    }
+
+    /// PR #6265 review (Copilot 3): by-ref type-parameter detection uses
+    /// symbol-aware `MentionsTypeParameter`, not `ToDisplayString().Contains(tp.Name)`,
+    /// so `ref Task<U>` does not suppress promotion of an unrelated `T` (`Make<T, U>`),
+    /// while a real `ref T` parameter remains protected and renaming `T` to `TT`
+    /// behaves identically.
+    @Fact
+    func Generic_Call_With_Unrelated_ByRef_Type_Parameter_Promotes_NonByRef_Type_Parameter() {
+        this.Check("ReviewByRefSymbol", `using System.Threading.Tasks;
+using ObLib;
+
+public static class Use
+{
+    static T[] Make<T, U>(T value, ref Task<U> pending) => new T[] { value };
+    static TT[] MakeRenamed<TT, U>(TT value, ref Task<U> pending) => new TT[] { value };
+    static T ReadRef<T>(ref T slot) => slot;
+
+    public static int Run(string p)
+    {
+        Task<int> pending = Task.FromResult(1);
+        string[] lines = Node.Holes(p);
+        string[] a = Make("a", ref pending);
+        string[] b = MakeRenamed("b", ref pending);
+        lines = a;
+        lines = b;
+        string[] nonNullSlot = new string[] { "c" };
+        string[] same = ReadRef(ref nonNullSlot);
+        return lines[0].Length + same[0].Length + pending.Result;
+    }
+}`, []string{
+                "Make[string?, int32](\"a\", &pending)",
+                "MakeRenamed[string?, int32](\"b\", &pending)",
+                "let same = ReadRef(&nonNullSlot)"
+            }, []string{"Run", "3"})
+    }
+
+    /// PR #6265 round-3 review (Copilot 2 & 3): explicit generic call return-sink
+    /// inference respects `where T : class` (keeps `Make[string]` while still allowing
+    /// nested `Keep[[]string?]`), and an unreassigned `var` local initialized by an
+    /// explicit nullable cast `(string?[]?)obj` preserves its outer `?`.
+    @Fact
+    func Explicit_Constrained_TypeArg_And_NullableCast_InferredContainerLocal_PreserveContracts() {
+        this.Check("ReviewRound3Contracts", `using System.Collections.Generic;
+using ObLib;
+
+public static class Use
+{
+    static T Keep<T>(T value) where T : class => value;
+    static IReadOnlyList<T> MakeView<T>(T value) where T : class => new T[] { value };
+
+    public static int Run(string p)
+    {
+        string[] lines = Node.Holes(p);
+        string[] kept = Keep<string[]>(new string[] { "a" });
+        lines = kept;
+        IReadOnlyList<string?> view = MakeView<string>("b");
+        object? boxed = p.Length == 0 ? null : lines;
+        var maybeLines = (string?[]?)boxed;
+        int len = maybeLines == null ? 0 : (maybeLines[0] ?? "").Length;
+        return len + view.Count;
+    }
+
+    public static int RunNull(string p)
+    {
+        object? boxed = null;
+        var maybeLines = (string?[]?)boxed;
+        return maybeLines == null ? 1 : (maybeLines[0] ?? "").Length;
+    }
+}`, []string{
+                "Keep[[]string?]([]string?{\"a\"})",
+                "MakeView[string](\"b\")",
+                "let maybeLines []?string? ="
+            }, []string{"Run", "2", "RunNull", "1"})
+    }
+
+    /// PR #6265 round-4 review (01f30c4c & Copilot TxJ_): generic method return-sink
+    /// promotion validates dependent type-parameter bounds against the complete
+    /// substituted candidate vector (including enclosing type parameters and sibling
+    /// method parameters), suppressing `TOp?` when the actual bounding argument is
+    /// non-null while preserving legal nullable bounds and jointly promoted pairs.
+    @Fact
+    func Dependent_Method_Bounds_Validate_Complete_Candidate_Vector_Against_Imported_Metadata() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+using System.Collections.Generic;
+
+namespace DepApi;
+
+public class Base
+{
+    public string Tag = "";
+}
+
+public class Derived : Base { }
+
+public static class Api
+{
+    public static IEnumerable<TOp> View<TBase, TOp>(TOp value)
+        where TBase : class?
+        where TOp : TBase
+        => new[] { value };
+
+    public static IList<TOp> MakeList<TBase, TOp>(TOp value)
+        where TBase : class?
+        where TOp : TBase
+        => new List<TOp> { value };
+
+    public static IEnumerable<TOp> StrictView<TBase, TOp>(TOp value)
+        where TBase : class
+        where TOp : TBase
+        => new[] { value };
+
+    public static (TBase, IList<TOp>) MakePair<TBase, TOp>(TBase b, TOp op)
+        where TBase : class?
+        where TOp : TBase
+        => (b, new List<TOp> { op });
+
+    public static TOp[] MakeArray<TBase, TOp>(TBase key, TOp value)
+        where TBase : class?
+        where TOp : TBase
+        => new[] { value };
+}
+
+public class GenericBox<TBase> where TBase : class?
+{
+    public IEnumerable<TOp> View<TOp>(TOp value) where TOp : TBase => new[] { value };
+}
+`
+        let producerPath = Path.Combine(this.directory, "DepApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "DepApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+using DepApi;
+
+public static class Use
+{
+    static IEnumerable<Derived?> RunView(Derived value) => Api.View<Base, Derived>(value);
+    static IList<Derived?> RunNullableBoundList(Derived value) => Api.MakeList<Base?, Derived>(value);
+    static IEnumerable<Derived?> RunStrictView(Derived value) => Api.StrictView<Base, Derived>(value);
+    static (Base?, IList<Derived?>) RunJointPair(Base b, Derived d) => Api.MakePair<Base, Derived>(b, d);
+    static IEnumerable<Derived?> RunBoxView(GenericBox<Base> box, Derived value) => box.View<Derived>(value);
+    static Derived?[] RunInferredNullableBound(Base? key, Derived value) => Api.MakeArray(key, value);
+
+    public static int Verify(string p)
+    {
+        var d = new Derived { Tag = p };
+        var v = RunView(d).First();
+        var list = RunNullableBoundList(d);
+        list.Add(null);
+        var strict = RunStrictView(d).First();
+        var pair = RunJointPair(d, d);
+        var box = new GenericBox<Base>();
+        var boxed = RunBoxView(box, d).First();
+        var arr = RunInferredNullableBound(d, d);
+        int same = (object.ReferenceEquals(v, d) ? 1 : 0)
+            + (object.ReferenceEquals(list[0], d) ? 1 : 0)
+            + (list[1] == null ? 1 : 0)
+            + (object.ReferenceEquals(strict, d) ? 1 : 0)
+            + (object.ReferenceEquals(pair.Item1, d) ? 1 : 0)
+            + (object.ReferenceEquals(pair.Item2[0], d) ? 1 : 0)
+            + (object.ReferenceEquals(boxed, d) ? 1 : 0)
+            + (object.ReferenceEquals(arr[0], d) ? 1 : 0);
+        return same * 10 + v!.Tag.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseDepApiCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseDepApiCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("Api.View[Base, Derived](value)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Api.View[Base, Derived?]", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakeList[Base?, Derived?](value)", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.StrictView[Base, Derived](value)", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakePair[Base?, Derived?](b, d)", printed, StringComparison.Ordinal)
+        Assert.Contains("box.View[Derived](value)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("box.View[Derived?]", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakeArray[Base?, Derived?](key, value)", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseDepApiGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Verify")
+        Assert.Equal("82", expected)
+        Assert.Equal(expected, Invoke(translated, "Verify"))
+
+        // Inferred non-null sibling bound control (Copilot TxJ_): `Make<TBase, T>(TBase key, T value)
+        // where T : TBase` returning `T[]` into `string?[]` with non-null `object` key must NOT emit
+        // constraint-violating `Make[object, string?]`.
+        const inferredNonNullBoundSource = `public static class UseInferred
+{
+    static T[] Make<TBase, T>(TBase key, T value) where T : TBase => new[] { value };
+    static string?[] Run(object key, string value) => Make(key, value);
+}`
+        let inferredTree = CSharpSyntaxTree.ParseText(
+            inferredNonNullBoundSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "InferredBound.cs"
+        )
+        let inferredComp = CSharpCompilation.Create(
+            "UseInferredBound",
+            []SyntaxTree{inferredTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let inferredModel = inferredComp.GetSemanticModel(inferredTree)
+        let inferredPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("InferredBound.cs", inferredTree, inferredModel),
+                TranslationContext(inferredComp, inferredModel, "InferredBound.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.DoesNotContain("Make[object, string?]", inferredPrinted, StringComparison.Ordinal)
+    }
+
+    /// PR #6265 round-4 review (Copilot TxKI): outer covariant interface return types
+    /// (`IEnumerable<List<T>>`, `IEnumerable<T[]>`) must retain inferred return-sink
+    /// promotion when the nullable sink position crosses a nested invariant container,
+    /// while direct covariant `IEnumerable<T>` returns still skip unnecessary promotion.
+    @Fact
+    func Covariant_Interface_Wrapping_Nested_Mutable_Container_Retains_Inferred_Return_Sink_Promotion() {
+        this.Check("ReviewRound4CovariantNested", `using System.Collections.Generic;
+using System.Linq;
+using ObLib;
+
+public static class Use
+{
+    static IEnumerable<List<T>> MakeLists<T>(T x) => new[] { new List<T> { x } };
+    static IEnumerable<T[]> MakeArrays<T>(T x) => new[] { new[] { x } };
+    static IEnumerable<T> MakeSeq<T>(T x) => new[] { x };
+    static IEnumerable<string?> MakeView(string p) => MakeSeq(p);
+
+    public static int Run(string p)
+    {
+        IEnumerable<List<string?>> lists = MakeLists(p);
+        lists.First().Add(null);
+        IEnumerable<string?[]> arrays = MakeArrays(p);
+        arrays.First()[0] = null;
+        var seq = MakeView(p);
+        return lists.First().Count + (lists.First()[1] == null ? 10 : 0) + (arrays.First()[0] == null ? 100 : 0) + seq.First()!.Length;
+    }
+}`, []string{"MakeLists[string?](p)", "MakeArrays[string?](p)", "-> MakeSeq(p)"}, []string{"Run", "114"})
+    }
+
+    /// PR #6265 round-4 review (Copilot TxKQ): source-declared `where T : class?`
+    /// preserves nullable-reference eligibility when owner-aware promotion runs, so
+    /// `new Holder<string>(...)` promotes to `Holder[string?]` for nullable returns
+    /// and oblivious container storage.
+    @Fact
+    func Source_Nullable_Reference_Constraint_Allows_Holder_Promotion() {
+        this.Check("ReviewRound4SourceClassNullable", `using ObLib;
+
+public class Holder<T> where T : class?
+{
+    public T Value;
+    public Holder(T value) { Value = value; }
+}
+
+public static class Use
+{
+    static Holder<string?> Wrap(string value) => new Holder<string>(value);
+
+    static Holder<string> Pick(string p, bool flag)
+    {
+        string[] lines;
+        lines = Node.Holes(p);
+        if (flag) { return new Holder<string>(lines[1]); }
+        return new Holder<string>(p);
+    }
+
+    public static int Run(string p)
+    {
+        var w = Wrap(p);
+        var h1 = Pick(p, true);
+        var h2 = Pick(p, false);
+        return w.Value!.Length + (h1.Value == null ? 10 : 0) + h2.Value.Length;
+    }
+}`, []string{"class Holder[T class?]", "-> Holder[string?](value)", "return Holder[string?](p)"}, []string{"Run", "14"})
+    }
+
+    /// PR #6265 round-7 review (PRRT_kwDOCzQNb869U0BN): a nested generic collection
+    /// initializer (`Outer<T>.Inner<U>` with `U = List<(string, int)>`) resolves `U`'s
+    /// enclosing-inclusive index (`1`, not local `0`) via `TryGetEffectiveTypeParameterIndex`
+    /// and `EffectiveTypeArguments`, recording tuple-leaf null evidence at `1.0.0`.
+    @Fact
+    func Nested_Generic_Collection_Initializer_Uses_Enclosing_Inclusive_Tuple_Slot_Index() {
+        this.Check("ReviewRound7NestedOuterInnerTuple", `#nullable disable
+using System.Collections;
+using System.Collections.Generic;
+using ObLib;
+
+public class Outer<T>
+{
+    public class Inner<U> : IEnumerable<U>
+    {
+        public readonly List<U> Items = new();
+        public void Add(U item) => Items.Add(item);
+        public IEnumerator<U> GetEnumerator() => Items.GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => Items.GetEnumerator();
+    }
+}
+
+public static class Use
+{
+    public static int Run(string p)
+    {
+        Outer<int>.Inner<List<(string, int)>> bag = new Outer<int>.Inner<List<(string, int)>>
+        {
+new List<(string, int)> { (null, 1), (p, 2) }
+        };
+        return (bag.Items[0][0].Item1 == null ? 10 : 0) + (bag.Items[0][1].Item1 ?? "").Length + bag.Items[0][1].Item2;
+    }
+}`, []string{
+                "Outer[int32].Inner[List[(string?, int32)]]",
+                "List[(string?, int32)]{ (nil, 1), (p, 2) }"
+            }, []string{"Run", "14"})
+    }
+
+    /// PR #6265 round-7 review (duck 168743df4): constructed generic constraints
+    /// (`where U : Base<T>?` with `Derived : Base<string>`) are validated against the
+    /// complete substituted candidate vector in both anonymous-shape normalization and
+    /// container/call promotions, suppressing `T -> string?` when `Derived` projects
+    /// invariant `Base<string>` while allowing `DerivedNullable : Base<string?>` and
+    /// covariant `IOutBase<out T>`.
+    @Fact
+    func Constructed_Generic_Constraint_Validates_Projected_Base_In_Candidate_Vector() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+namespace ConstructedBoundApi;
+
+public class Base<T> { }
+public class Derived : Base<string> { }
+public class DerivedNullable : Base<string?> { }
+public interface IOutBase<out T> { }
+public class DerivedOut : IOutBase<string> { }
+public interface IPair<A, B> { }
+public class BothPairs : IPair<int, string>, IPair<string, string?> { }
+
+public class Holder<T, U>
+    where T : class?
+    where U : Base<T>?
+{
+    public T? Key;
+    public U? Value;
+}
+
+public class StrictHolder<T, U>
+    where T : class?
+    where U : Base<T>
+{
+    public T? Key;
+    public U? Value;
+}
+
+public class OutHolder<T, U>
+    where T : class?
+    where U : IOutBase<T>?
+{
+    public T? Key;
+    public U? Value;
+}
+
+public static class SiblingApi
+{
+    public static System.Collections.Generic.IEnumerable<T> View<T, U>(T value, U items)
+        where U : System.Collections.Generic.IList<T>
+        => new[] { value };
+
+    public static System.Collections.Generic.IEnumerable<T> ViewNested<T, U>(T value, U items)
+        where U : System.Collections.Generic.IEnumerable<System.Collections.Generic.IList<T>>
+        => new[] { value };
+
+    public static System.Collections.Generic.IEnumerable<T> PairView<T, U>(T value, U pair)
+        where U : IPair<int, T>
+        => new[] { value };
+}
+`
+        let producerPath = Path.Combine(this.directory, "ConstructedBoundApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "ConstructedBoundApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable disable
+using System.Collections.Generic;
+using System.Linq;
+using ConstructedBoundApi;
+
+public static class Use
+{
+#nullable enable
+    static IEnumerable<string?> RunView(string value, List<string> items) =>
+        SiblingApi.View<string, List<string>>(value, items);
+
+    static IEnumerable<string?> RunViewNested(string value, List<List<string>> items) =>
+        SiblingApi.ViewNested<string, List<List<string>>>(value, items);
+
+    static IEnumerable<string?> RunViewNullable(string value, List<string?> items) =>
+        SiblingApi.View<string, List<string?>>(value, items);
+
+    static IEnumerable<string?> RunViewForwarded<V>(string value, V items)
+        where V : IList<string> =>
+        SiblingApi.View<string, V>(value, items);
+
+    static IEnumerable<string?> RunPairView(string value, BothPairs pair) =>
+        SiblingApi.PairView<string, BothPairs>(value, pair);
+
+#nullable disable
+
+    public static int Run(string p)
+    {
+        var d = new Derived();
+        var dn = new DerivedNullable();
+        var dout = new DerivedOut();
+        var both = new BothPairs();
+        var shape = new
+        {
+Item = new Holder<string, Derived> { Key = p, Value = d },
+Strict = new StrictHolder<string, Derived> { Key = p, Value = d },
+NullableBase = new Holder<string, DerivedNullable> { Key = p, Value = dn },
+OutItem = new OutHolder<string, DerivedOut> { Key = p, Value = dout }
+        };
+        var items = new List<string> { p };
+        var nestedItems = new List<List<string>> { items };
+        var nullableItems = new List<string?> { p, null };
+        var v1 = RunView(p, items).First();
+        var v2 = RunViewNested(p, nestedItems).First();
+        var v3 = RunViewNullable(p, nullableItems).First();
+        var v4 = RunViewForwarded(p, items).First();
+        var v5 = RunPairView(p, both).First();
+        int same = (object.ReferenceEquals(shape.Item.Value, d) ? 1 : 0)
++ (object.ReferenceEquals(shape.Strict.Value, d) ? 1 : 0)
++ (object.ReferenceEquals(shape.NullableBase.Value, dn) ? 1 : 0)
++ (object.ReferenceEquals(shape.OutItem.Value, dout) ? 1 : 0)
++ (object.ReferenceEquals(v1, p) ? 1 : 0)
++ (object.ReferenceEquals(v2, p) ? 1 : 0)
++ (object.ReferenceEquals(v3, p) ? 1 : 0)
++ (object.ReferenceEquals(v4, p) ? 1 : 0)
++ (object.ReferenceEquals(v5, p) ? 1 : 0);
+        return same * 10 + shape.Item.Key.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseConstructedBoundCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseConstructedBoundCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("Holder[string, Derived?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Holder[string?, Derived?]", printed, StringComparison.Ordinal)
+        Assert.Contains("StrictHolder[string, Derived]", printed, StringComparison.Ordinal)
+        Assert.Contains("Holder[string?, DerivedNullable?]", printed, StringComparison.Ordinal)
+        Assert.Contains("OutHolder[string?, DerivedOut?]", printed, StringComparison.Ordinal)
+        Assert.Contains("SiblingApi.View[string, List[string]](value, items)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("SiblingApi.View[string?, List[string]]", printed, StringComparison.Ordinal)
+        Assert.Contains(
+            "SiblingApi.ViewNested[string, List[List[string]]](value, items)",
+            printed,
+            StringComparison.Ordinal
+        )
+        Assert.DoesNotContain("SiblingApi.ViewNested[string?, List[List[string]]]", printed, StringComparison.Ordinal)
+        Assert.Contains("SiblingApi.View[string?, List[string?]](value, items)", printed, StringComparison.Ordinal)
+        Assert.Contains("SiblingApi.View[string, V](value, items)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("SiblingApi.View[string?, V]", printed, StringComparison.Ordinal)
+        Assert.Contains("SiblingApi.PairView[string, BothPairs](value, pair)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("SiblingApi.PairView[string?, BothPairs]", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseConstructedBoundGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("92", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
+    /// PR #6265 review (PRRT_kwDOCzQNb869WQQY, PRRT_kwDOCzQNb869rNBG): validates full
+    /// proposed nested argument shapes on both sides of generic constraints, rolling back
+    /// incompatible nested promotions across anonymous storage, container promotions,
+    /// enclosing type arguments, fixed nominal bounds, arrays, and nested generics while
+    /// preserving legal joint nullable promotions and covariant outer / invariant inner splits.
+    @Fact
+    func Full_Projected_Shape_Constraint_Validation_Rolls_Back_Incompatible_Nested_Promotions() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+using System.Collections.Generic;
+namespace FullShapeBoundApi;
+
+public class Base<T> { }
+public class DerivedList : Base<List<string>> { }
+public class DerivedArray : Base<string[]> { }
+public class DerivedNullableListElem : Base<List<string?>> { }
+public interface IOutBase<out T> { }
+public class DerivedOutList : IOutBase<List<string>> { }
+
+public class Holder<T, U>
+    where T : class?
+    where U : Base<T>?
+{
+    public T? Key;
+    public U? Value;
+}
+
+public class OutHolder<T, U>
+    where T : class?
+    where U : IOutBase<T>?
+{
+    public T? Key;
+    public U? Value;
+}
+
+public class ListHolder<T, U>
+    where T : class?
+    where U : IList<T>?
+{
+    public T Key = default!;
+    public U? Items;
+}
+
+public class StrictKeyListHolder<T, U>
+    where T : class
+    where U : IList<T>?
+{
+    public T? Key;
+    public U? Items;
+}
+
+public class DirectListBound<U>
+    where U : IList<string>?
+{
+    public U? Items;
+}
+
+public class OuterBound<T>
+    where T : class?
+{
+    public class Inner<U>
+        where U : Base<T>?
+    {
+        public T? Key;
+        public U? Value;
+    }
+}
+
+public interface IReadOnlyOuter<T> { }
+
+public class OuterPair<A, B> : IReadOnlyOuter<A>
+    where A : class?
+    where B : IList<A>?
+{
+    public A? Key;
+    public B? Items;
+}
+
+public class FixedOuterWrapper<X>
+    where X : IReadOnlyOuter<string>?
+{
+    public X? Value;
+}
+
+public static class MethodApi
+{
+    public static IEnumerable<T> HoldBase<T, U>(T value, U box)
+        where T : class?
+        where U : Base<T>
+        => new[] { value };
+}
+
+#nullable disable
+public class ObliviousTextBox
+{
+    public List<string> Lines;
+    public ObliviousTextBox(string text) { Lines = new List<string> { text }; }
+}
+`
+        let producerPath = Path.Combine(this.directory, "FullShapeBoundApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "FullShapeBoundApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable disable
+using System.Collections.Generic;
+using System.Linq;
+using FullShapeBoundApi;
+
+public static class Use
+{
+#nullable enable
+    static IEnumerable<List<string>?> RunHoldBase(List<string> items, DerivedList box) =>
+        MethodApi.HoldBase<List<string>, DerivedList>(items, box);
+
+    static ListHolder<string, List<string>> MakeJointHolder(ObliviousTextBox box) =>
+        new ListHolder<string, List<string>> { Key = box.Lines[0], Items = box.Lines };
+#nullable disable
+
+    public static int Run(string p)
+    {
+        var items = new List<string> { p };
+        var arr = new string[] { p };
+        var dList = new DerivedList();
+        var dArr = new DerivedArray();
+        var dNullElem = new DerivedNullableListElem();
+        var dOutList = new DerivedOutList();
+        var shape = new
+        {
+JointList = new ListHolder<string, List<string>> { Key = p, Items = new List<string> { p } },
+StrictList = new StrictKeyListHolder<string, List<string>> { Key = p, Items = items },
+NestedBase = new Holder<List<string>, DerivedList> { Key = items, Value = dList },
+NestedArray = new Holder<string[], DerivedArray> { Key = arr, Value = dArr },
+NullableElemBase = new Holder<List<string>, DerivedNullableListElem>
+{
+    Key = new List<string> { p },
+    Value = dNullElem
+},
+OutList = new OutHolder<List<string>, DerivedOutList> { Key = items, Value = dOutList },
+FixedBound = new DirectListBound<List<string>> { Items = items },
+Enclosing = new OuterBound<List<string>>.Inner<DerivedList> { Key = items, Value = dList },
+NestedReval = new FixedOuterWrapper<OuterPair<string, List<string>>>
+{
+    Value = new OuterPair<string, List<string>> { Key = p, Items = items }
+}
+        };
+        var jointLocal = MakeJointHolder(new ObliviousTextBox(p));
+        var held = RunHoldBase(items, dList).First();
+        int same = (object.ReferenceEquals(shape.JointList.Items[0], p) ? 1 : 0)
++ (object.ReferenceEquals(shape.StrictList.Items, items) ? 1 : 0)
++ (object.ReferenceEquals(shape.NestedBase.Key, items) ? 1 : 0)
++ (object.ReferenceEquals(shape.NestedArray.Key, arr) ? 1 : 0)
++ (object.ReferenceEquals(shape.NullableElemBase.Key[0], p) ? 1 : 0)
++ (object.ReferenceEquals(shape.OutList.Key, items) ? 1 : 0)
++ (object.ReferenceEquals(shape.FixedBound.Items, items) ? 1 : 0)
++ (object.ReferenceEquals(shape.Enclosing.Key, items) ? 1 : 0)
++ (object.ReferenceEquals(shape.NestedReval.Value.Items, items) ? 1 : 0)
++ (object.ReferenceEquals(held, items) ? 1 : 0)
++ (object.ReferenceEquals(jointLocal.Key, p) && object.ReferenceEquals(jointLocal.Items[0], p) ? 1 : 0);
+        return same * 10 + shape.StrictList.Key.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseFullShapeBoundCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseFullShapeBoundCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("ListHolder[string?, List[string?]?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("ListHolder[string, List[string?]?]", printed, StringComparison.Ordinal)
+        Assert.Contains("StrictKeyListHolder[string, List[string]?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("StrictKeyListHolder[string, List[string?]?]", printed, StringComparison.Ordinal)
+        Assert.Contains("Holder[List[string], DerivedList?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Holder[List[string?], DerivedList?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Holder[List[string?]?, DerivedList?]", printed, StringComparison.Ordinal)
+        Assert.Contains("Holder[[]string, DerivedArray?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Holder[[]string?, DerivedArray?]", printed, StringComparison.Ordinal)
+        Assert.Contains("Holder[List[string?], DerivedNullableListElem?]", printed, StringComparison.Ordinal)
+        Assert.Contains("OutHolder[List[string]?, DerivedOutList?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("OutHolder[List[string?]?, DerivedOutList?]", printed, StringComparison.Ordinal)
+        Assert.Contains("DirectListBound[List[string]?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("DirectListBound[List[string?]?]", printed, StringComparison.Ordinal)
+        Assert.Contains("OuterBound[List[string]].Inner[DerivedList?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("OuterBound[List[string?]].Inner[DerivedList?]", printed, StringComparison.Ordinal)
+        Assert.Contains("FixedOuterWrapper[OuterPair[string, List[string]?]?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(
+            "FixedOuterWrapper[OuterPair[string, List[string?]?]?]",
+            printed,
+            StringComparison.Ordinal
+        )
+        Assert.True(printed.Contains("ListHolder[string?, List[string?]]", StringComparison.Ordinal), printed)
+        Assert.Contains("MethodApi.HoldBase[List[string], DerivedList](items, box)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("MethodApi.HoldBase[List[string]?, DerivedList]", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseFullShapeBoundGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("112", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
+    /// PR #6265 review (909ee1595): finite deep nested generic bounds (34 levels of
+    /// invariant `IBox<T>`) and long class inheritance chains (>64 base classes) must
+    /// traverse completely to the leaf without depth-cutoff false compatibility.
+    @Fact
+    func Deep_Nested_And_Long_Base_Chain_Constructed_Constraints_Roll_Back_Incompatible_Promotions() {
+        Directory.CreateDirectory(this.directory)
+        let wrapBox = (leaf string, levels int32) -> {
+            let sb = System.Text.StringBuilder()
+            for var i = 0; i < levels; i++ {
+                sb.Append("IBox<")
+            }
+            sb.Append(leaf)
+            for var i = 0; i < levels; i++ {
+                sb.Append('>')
+            }
+            return sb.ToString()
+        }
+        let deepString = wrapBox("string", 34)
+        let deepNullableString = wrapBox("string?", 34)
+        let deepParam = wrapBox("T", 34)
+        let producerBuilder = System.Text.StringBuilder()
+        producerBuilder.AppendLine("#nullable enable")
+        producerBuilder.AppendLine("using System.Collections.Generic;")
+        producerBuilder.AppendLine("namespace DeepBoundApi;")
+        producerBuilder.AppendLine("public interface IBox<T> { }")
+        producerBuilder.AppendLine("public class DeepBox : $deepString { }")
+        producerBuilder.AppendLine("public class DeepNullableBox : $deepNullableString { }")
+        producerBuilder.AppendLine("public class ChainBase<T> { }")
+        producerBuilder.AppendLine("public class DerivedDeepBox : ChainBase<$deepString> { }")
+        producerBuilder.AppendLine(
+            "public class DeepBoxHolder<T, U> where T : class? where U : ChainBase<$deepParam>? { public T? Key; public U? Value; }"
+        )
+        producerBuilder.AppendLine("public class Chain0 : ChainBase<string> { }")
+        for var i = 1; i < 70; i++ {
+            producerBuilder.AppendLine("public class Chain$i : Chain${i - 1} { }")
+        }
+        producerBuilder.AppendLine("public class ChainNullable0 : ChainBase<string?> { }")
+        for var i = 1; i < 70; i++ {
+            producerBuilder.AppendLine("public class ChainNullable$i : ChainNullable${i - 1} { }")
+        }
+        producerBuilder.AppendLine(
+            `public class ChainHolder<T, U> where T : class? where U : ChainBase<T>? { public T? Key; public U? Value; }`
+        )
+        producerBuilder.AppendLine("public static class DeepApi {")
+        producerBuilder.AppendLine(
+            "    public static IEnumerable<T> View<T, U>(T value, U box) where U : $deepParam => new[] { value };"
+        )
+        producerBuilder.AppendLine(
+            "    public static IEnumerable<T> ChainView<T, U>(T value, U item) where U : ChainBase<T> => new[] { value };"
+        )
+        producerBuilder.AppendLine("}")
+        let producerPath = Path.Combine(this.directory, "DeepBoundApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "DeepBoundApi5541",
+            []SyntaxTree{
+                CSharpSyntaxTree.ParseText(producerBuilder.ToString(), CSharpParseOptions(LanguageVersion.Latest))
+            },
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable disable
+using System.Collections.Generic;
+using System.Linq;
+using DeepBoundApi;
+
+public static class Use
+{
+#nullable enable
+    static IEnumerable<string?> RunDeep(string value, DeepBox box) =>
+        DeepApi.View<string, DeepBox>(value, box);
+
+    static IEnumerable<string?> RunDeepNullable(string value, DeepNullableBox box) =>
+        DeepApi.View<string, DeepNullableBox>(value, box);
+
+    static IEnumerable<string?> RunLongChain(string value, Chain69 item) =>
+        DeepApi.ChainView<string, Chain69>(value, item);
+#nullable disable
+
+    public static int Run(string p)
+    {
+        var deep = new DeepBox();
+        var deepNull = new DeepNullableBox();
+        var derivedDeep = new DerivedDeepBox();
+        var c69 = new Chain69();
+        var cn69 = new ChainNullable69();
+        var shape = new
+        {
+DeepAnon = new DeepBoxHolder<string, DerivedDeepBox> { Key = p, Value = derivedDeep },
+LongChain = new ChainHolder<string, Chain69> { Key = p, Value = c69 },
+LongChainNullable = new ChainHolder<string, ChainNullable69> { Key = p, Value = cn69 }
+        };
+        var v1 = RunDeep(p, deep).First();
+        var v2 = RunDeepNullable(p, deepNull).First();
+        var v3 = RunLongChain(p, c69).First();
+        int same = (object.ReferenceEquals(shape.DeepAnon.Value, derivedDeep) ? 1 : 0)
++ (object.ReferenceEquals(shape.LongChain.Value, c69) ? 1 : 0)
++ (object.ReferenceEquals(shape.LongChainNullable.Value, cn69) ? 1 : 0)
++ (object.ReferenceEquals(v1, p) ? 1 : 0)
++ (object.ReferenceEquals(v2, p) ? 1 : 0)
++ (object.ReferenceEquals(v3, p) ? 1 : 0);
+        return same * 10 + shape.LongChain.Key.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseDeepBoundCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseDeepBoundCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("DeepApi.View[string, DeepBox](value, box)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("DeepApi.View[string?, DeepBox]", printed, StringComparison.Ordinal)
+        Assert.Contains("DeepApi.View[string?, DeepNullableBox](value, box)", printed, StringComparison.Ordinal)
+        Assert.Contains("DeepApi.ChainView[string, Chain69](value, item)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("DeepApi.ChainView[string?, Chain69]", printed, StringComparison.Ordinal)
+        Assert.Contains("DeepBoxHolder[string, DerivedDeepBox?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("DeepBoxHolder[string?, DerivedDeepBox?]", printed, StringComparison.Ordinal)
+        Assert.Contains("ChainHolder[string, Chain69?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("ChainHolder[string?, Chain69?]", printed, StringComparison.Ordinal)
+        Assert.Contains("ChainHolder[string?, ChainNullable69?]", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseDeepBoundGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("62", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
+    /// PR #6265 review (5e1689d3c): contravariant projection cycle tracking must measure
+    /// structural progress so finite nested `Box<Box<T>> -> IOut<IOut<string?>>` retains
+    /// valid nullable promotion while genuinely cyclic bounds still terminate and roll back.
+    @Fact
+    func Contravariant_Nested_Projection_Progress_Retains_Valid_Nullable_Promotion_And_Terminates_On_Cycle() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+using System.Collections.Generic;
+namespace ContraProgressApi;
+
+public interface IOut<out T> { }
+public interface IIn<in T> { }
+public class Box<T> : IOut<T> { }
+public class ProofOne : IIn<IOut<string?>> { }
+public class ProofTwo : IIn<IOut<IOut<string?>>> { }
+public interface ICycIn<in T> { }
+public class CycBox<T> : ICycIn<CycBox<T>> { }
+public interface IMutualIn<in T> { }
+public class MutualNode : IMutualIn<MutualNode> { }
+
+public static class Api
+{
+    public static IList<T> MakeOne<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn<Box<T>>
+        => new List<T> { value };
+
+    public static IList<T> MakeTwo<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn<Box<Box<T>>>
+        => new List<T> { value };
+
+    public static IEnumerable<T> CycView<T, U>(T value, U box)
+        where T : class?
+        where U : ICycIn<CycBox<T>>
+        => new[] { value };
+
+    public static IEnumerable<T> MutualView<T, U>(T value, U node)
+        where T : class?
+        where U : IMutualIn<MutualNode>
+        => new[] { value };
+}
+`
+        let producerPath = Path.Combine(this.directory, "ContraProgressApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "ContraProgressApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+using ContraProgressApi;
+
+public static class Use
+{
+    static IList<string?> RunOne(string value, ProofOne proof) =>
+        Api.MakeOne<string, ProofOne>(value, proof);
+
+    static IList<string?> RunTwo(string value, ProofTwo proof) =>
+        Api.MakeTwo<string, ProofTwo>(value, proof);
+
+    static IEnumerable<string?> RunCyc(string value, CycBox<string> box) =>
+        Api.CycView<string, CycBox<string>>(value, box);
+
+    static IEnumerable<string?> RunMutual(string value, MutualNode node) =>
+        Api.MutualView<string, MutualNode>(value, node);
+
+    public static int Run(string p)
+    {
+        var l1 = RunOne(p, new ProofOne());
+        l1.Add(null);
+        var l2 = RunTwo(p, new ProofTwo());
+        l2.Add(null);
+        var v3 = RunCyc(p, new CycBox<string>()).First();
+        var v4 = RunMutual(p, new MutualNode()).First();
+        int same = (object.ReferenceEquals(l1[0], p) && l1[1] == null ? 1 : 0)
++ (object.ReferenceEquals(l2[0], p) && l2[1] == null ? 1 : 0)
++ (object.ReferenceEquals(v3, p) ? 1 : 0)
++ (object.ReferenceEquals(v4, p) ? 1 : 0);
+        return same * 10 + p.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseContraProgressCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseContraProgressCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("Api.MakeOne[string?, ProofOne](value, proof)", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakeTwo[string?, ProofTwo](value, proof)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Api.MakeTwo[string, ProofTwo]", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.CycView[string, CycBox[string]](value, box)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Api.CycView[string?, CycBox[string]]", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseContraProgressGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("42", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
+    /// PR #6265 ROOT1: contravariant projection cycle guard must inspect the whole
+    /// instantiated comparison pair so finite Flip/FlipPair/Fan proofs retain valid
+    /// nullable promotion while expanding/oscillating polymorphic cycles terminate.
+    @Fact
+    func Contravariant_Flip_And_Structural_Progress_Retains_Finite_Promotions_And_Terminates_On_Expanding_Cycles() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+using System.Collections.Generic;
+namespace FlipProgressApi;
+
+public interface IIn<in T> { }
+public interface IIn2<in T, in U> { }
+public class Big<T> { }
+public class Flip<T> : IIn<IIn<T>> { }
+public class Proof : IIn<IIn<Flip<string?>>> { }
+public class ProofDeep : IIn<IIn<Flip<Flip<string?>>>> { }
+public class FlipPair<T, U> : IIn2<IIn2<T, U>, U> { }
+public class ProofBig : IIn2<
+    IIn2<FlipPair<string?, Big<Big<Big<Big<string>>>>>, Big<Big<Big<Big<string>>>>>,
+    Big<Big<Big<Big<string>>>>> { }
+public class Fan<T> : IIn2<IIn2<T, T>, IIn2<T, T>> { }
+public class ProofFan : IIn2<IIn2<Fan<string?>, Fan<string?>>, IIn2<Fan<string?>, Fan<string?>>> { }
+
+public static class Api
+{
+    public static IList<T> Make<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn<Flip<IIn<T>>>
+        => new List<T> { value };
+
+    public static IList<T> MakeDeep<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn<Flip<Flip<IIn<T>>>>
+        => new List<T> { value };
+
+    public static IList<T> MakeBig<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn2<FlipPair<IIn2<T, Big<Big<Big<Big<string>>>>>, Big<Big<Big<Big<string>>>>>, Big<Big<Big<Big<string>>>>>
+        => new List<T> { value };
+
+    public static IList<T> MakeFan<T, U>(T value, U proof)
+        where T : class?
+        where U : IIn2<Fan<IIn2<T, T>>, Fan<IIn2<T, T>>>
+        => new List<T> { value };
+}
+`
+        let producerPath = Path.Combine(this.directory, "FlipProgressApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "FlipProgressApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable enable
+using System.Collections.Generic;
+using FlipProgressApi;
+
+public static class Use
+{
+    static IList<string?> RunFlip(string value, Proof proof) =>
+        Api.Make<string, Proof>(value, proof);
+
+    static IList<string?> RunDeep(string value, ProofDeep proof) =>
+        Api.MakeDeep<string, ProofDeep>(value, proof);
+
+    static IList<string?> RunBig(string value, ProofBig proof) =>
+        Api.MakeBig<string, ProofBig>(value, proof);
+
+    static IList<string?> RunFan(string value, ProofFan proof) =>
+        Api.MakeFan<string, ProofFan>(value, proof);
+
+    public static int Run(string p)
+    {
+        var l1 = RunFlip(p, new Proof());
+        l1.Add(null);
+        var l2 = RunDeep(p, new ProofDeep());
+        l2.Add(null);
+        var l3 = RunBig(p, new ProofBig());
+        l3.Add(null);
+        var l4 = RunFan(p, new ProofFan());
+        l4.Add(null);
+        int same = (object.ReferenceEquals(l1[0], p) && l1[1] == null ? 1 : 0)
+            + (object.ReferenceEquals(l2[0], p) && l2[1] == null ? 1 : 0)
+            + (object.ReferenceEquals(l3[0], p) && l3[1] == null ? 1 : 0)
+            + (object.ReferenceEquals(l4[0], p) && l4[1] == null ? 1 : 0);
+        return same * 10 + p.Length;
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let tree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseFlipProgressCSharp",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseFlipProgressCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumerComp.GetSemanticModel(tree)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("Consumer.cs", tree, model),
+                TranslationContext(consumerComp, model, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("Api.Make[string?, Proof](value, proof)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Api.Make[string, Proof]", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakeDeep[string?, ProofDeep](value, proof)", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakeBig[string?, ProofBig](value, proof)", printed, StringComparison.Ordinal)
+        Assert.Contains("Api.MakeFan[string?, ProofFan](value, proof)", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, producerPath, "UseFlipProgressGSharp")
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("42", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+
+        // Expanding and mutually oscillating contravariant interface cycles (`Grow`, `OscA`/`OscB`)
+        // live in their own metadata assembly because CoreCLR rejects recursive generic definitions
+        // at load time; verify both cs2gs termination/rollback and gsc Conversion.Classify termination.
+        const cycleApiSource = `#nullable enable
+using System.Collections.Generic;
+namespace CycleProgressApi;
+
+public interface IIn<in T> { }
+public class Big<T> { }
+public class Grow<T> : IIn<IIn<Grow<Big<T>>>>, IIn<Grow<T>> { }
+public class OscA<T> : IIn<IIn<OscB<Big<T>>>>, IIn<OscB<T>> { }
+public class OscB<T> : IIn<IIn<OscA<Big<T>>>> { }
+
+public static class CycleApi
+{
+    public static IEnumerable<T> GrowView<T, U>(T value, U grow)
+        where T : class?
+        where U : IIn<Grow<T>>
+        => new[] { value };
+
+    public static IEnumerable<T> OscView<T, U>(T value, U osc)
+        where T : class?
+        where U : IIn<OscB<T>>
+        => new[] { value };
+}
+`
+        let cycleApiPath = Path.Combine(this.directory, "CycleProgressApi5541.dll")
+        let cycleApiComp = CSharpCompilation.Create(
+            "CycleProgressApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(cycleApiSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let cycleApiEmit = cycleApiComp.Emit(cycleApiPath)
+        Assert.True(cycleApiEmit.Success, string.Join(Environment.NewLine, cycleApiEmit.Diagnostics))
+        const cycleSource = `#nullable enable
+using System.Collections.Generic;
+using CycleProgressApi;
+
+public static class CycleUse
+{
+    static IEnumerable<string?> RunGrow(string value, Grow<string> grow) =>
+        CycleApi.GrowView<string, Grow<string>>(value, grow);
+
+    static IEnumerable<string?> RunOsc(string value, OscA<string> osc) =>
+        CycleApi.OscView<string, OscA<string>>(value, osc);
+}
+`
+        let cycleTree = CSharpSyntaxTree.ParseText(
+            cycleSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "CycleUse.cs"
+        )
+        let cycleComp = CSharpCompilation.Create(
+            "UseFlipCycleCSharp",
+            []SyntaxTree{cycleTree},
+            CSharpProjectLoader
+                .RuntimeReferences()
+                .Append(MetadataReference.CreateFromFile(cycleApiPath))
+                .ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let cycleModel = cycleComp.GetSemanticModel(cycleTree)
+        let cyclePrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument("CycleUse.cs", cycleTree, cycleModel),
+                TranslationContext(cycleComp, cycleModel, "CycleUse.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("CycleApi.GrowView[string, Grow[string]](value, grow)", cyclePrinted, StringComparison.Ordinal)
+        Assert.DoesNotContain("CycleApi.GrowView[string?, Grow[string]]", cyclePrinted, StringComparison.Ordinal)
+        Assert.Contains("CycleApi.OscView[string, OscA[string]](value, osc)", cyclePrinted, StringComparison.Ordinal)
+        Assert.DoesNotContain("CycleApi.OscView[string?, OscA[string]]", cyclePrinted, StringComparison.Ordinal)
+        using let cycleResolver = ReferenceResolver.WithReferences([]string{cycleApiPath})
+        let cycleGComp = GCompilation(cycleResolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(cyclePrinted))})
+        cycleGComp.IsLibrary = true
+        using let cyclePe = MemoryStream()
+        let cycleEmit = cycleGComp.Emit(cyclePe, pdbStream: nil, refStream: nil, assemblyName: "UseFlipCycleGSharp")
+        using let cycleDiag = StringWriter()
+        GSharp.Core.IO.DiagnosticWriter.WriteDiagnostics(cycleDiag, cycleEmit.Diagnostics)
+        Assert.True(cycleEmit.Success && cycleEmit.Diagnostics.IsEmpty, cyclePrinted + "\n" + cycleDiag.ToString())
+    }
+
+    /// PR #6265 ROOT3 (PRRT_kwDOCzQNb869wk-A): array and collection literal null seeding
+    /// must verify complete expressions with the active semantic model, excluding boxed
+    /// non-nullable value defaults and user-defined conversions returning non-null while
+    /// retaining true null and nullable-value defaults across trees.
+    @Fact
+    func ArrayAndCollectionLiteralNullSeeding_ExcludesBoxingAndUserDefinedConversions() {
+        Directory.CreateDirectory(this.directory)
+        const producerSource = `#nullable enable
+namespace ArraySeedApi;
+
+public struct BoxStruct
+{
+    public int Code;
+}
+
+public sealed class Source
+{
+    public int Value;
+}
+
+public sealed class Target
+{
+    public int Tag;
+    public static int Calls;
+
+    public static explicit operator Target(string? s)
+    {
+        Calls++;
+        return new Target { Tag = s == null ? 7 : s.Length };
+    }
+
+    public static implicit operator Target(Source? s)
+    {
+        Calls++;
+        return new Target { Tag = s == null ? 9 : s.Value };
+    }
+}
+
+public static class Api
+{
+    public static int AcceptObjects(object[] items) =>
+        items.Length * 100 + (items[0] is int n ? n + 10 : items[0] is BoxStruct s ? s.Code + 20 : items[0] is Target t ? t.Tag + 30 : 1);
+
+    public static int AcceptTargets(Target[] items) =>
+        items.Length * 100 + items[0].Tag;
+
+    public static int AcceptNullableObjects(object?[] items) =>
+        items.Length * 10 + (items[0] == null ? 1 : 2);
+}
+`
+        let producerPath = Path.Combine(this.directory, "ArraySeedApi5541.dll")
+        let producerComp = CSharpCompilation.Create(
+            "ArraySeedApi5541",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(producerSource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let producerEmit = producerComp.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+
+        const consumerSource = `#nullable enable
+using ArraySeedApi;
+
+public static class Use
+{
+    static int BoxStructGeneric<T>() where T : struct =>
+        Api.AcceptObjects(new object[] { (object)default(T) });
+
+    static int BoxRefGeneric<T>() where T : class =>
+        Api.AcceptNullableObjects(new object[] { (object)default(T) });
+
+    static int BoxUnconstrainedGeneric<T>() =>
+        Api.AcceptNullableObjects(new object[] { (object?)default(T) });
+
+    public static int Run(string p)
+    {
+        Target.Calls = 0;
+        int a = Api.AcceptObjects(new object[] { (object)default(int) });
+        int b = Api.AcceptObjects(new object[] { default(int) });
+        int c = Api.AcceptObjects(new object[] { (object)default(BoxStruct) });
+        int d = Api.AcceptObjects(new object[] { (object)(int?)default(int) });
+        int e = BoxStructGeneric<int>();
+        int f = Api.AcceptTargets(new Target[] { (Target)(string?)null });
+        int g = Api.AcceptObjects(new object[] { (Target)(string?)null });
+        int h = Api.AcceptTargets(new Target[] { (Source?)null });
+        int n1 = Api.AcceptNullableObjects(new object[] { (object)default(int?) });
+        int n2 = Api.AcceptNullableObjects(new object[] { (object)default(string) });
+        int n3 = Api.AcceptNullableObjects(new object[] { (object?)null });
+        int n4 = BoxRefGeneric<string>();
+        int n5 = BoxUnconstrainedGeneric<string>();
+        int n6 = Foreign.RunCollection();
+        int n7 = Foreign.RunNullCollection();
+        return a + b + c + d + e + f + g + h + n1 + n2 + n3 + n4 + n5 + n6 + n7 + Target.Calls * 10000 + p.Length;
+    }
+}
+`
+        const foreignSource = `#nullable disable
+using ArraySeedApi;
+
+public static class Foreign
+{
+    public static int RunCollection()
+    {
+        object[] items = [(object)default(int)];
+        return Api.AcceptObjects(items);
+    }
+
+    public static int RunNullCollection()
+    {
+        object[] items = [(object)default(int?)];
+        return Api.AcceptNullableObjects(items);
+    }
+}
+`
+        let producerRef = MetadataReference.CreateFromFile(producerPath)
+        let consumerTree = CSharpSyntaxTree.ParseText(
+            consumerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Consumer.cs"
+        )
+        let foreignTree = CSharpSyntaxTree.ParseText(
+            foreignSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "Foreign.cs"
+        )
+        let consumerComp = CSharpCompilation.Create(
+            "UseArraySeedCSharp",
+            []SyntaxTree{consumerTree, foreignTree},
+            CSharpProjectLoader.RuntimeReferences().Append(producerRef).ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let oraclePath = Path.Combine(this.directory, "UseArraySeedCSharp.dll")
+        let oracleEmit = consumerComp.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let consumerModel = consumerComp.GetSemanticModel(consumerTree)
+        let foreignModel = consumerComp.GetSemanticModel(foreignTree)
+        let translator = CSharpToGSharpTranslator()
+        let consumerPrinted = GSharpPrinter.Print(
+            translator.TranslateDocument(
+                LoadedDocument("Consumer.cs", consumerTree, consumerModel),
+                TranslationContext(consumerComp, consumerModel, "Consumer.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        let foreignPrinted = GSharpPrinter.Print(
+            translator.TranslateDocument(
+                LoadedDocument("Foreign.cs", foreignTree, foreignModel),
+                TranslationContext(consumerComp, foreignModel, "Foreign.cs")
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("Api.AcceptObjects([]object{", consumerPrinted, StringComparison.Ordinal)
+        Assert.Contains("Api.AcceptTargets([]Target{", consumerPrinted, StringComparison.Ordinal)
+        Assert.Contains("let items []object =", foreignPrinted, StringComparison.Ordinal)
+        Assert.Contains("let items []object? =", foreignPrinted, StringComparison.Ordinal)
+        let path = Path.Combine(this.directory, "UseArraySeedGSharp.dll")
+        using let resolver = ReferenceResolver.WithReferences([]string{producerPath})
+        let compilation = GCompilation(
+            resolver,
+            []GSyntaxTree{
+                GSyntaxTree.Parse(GSourceText.From(consumerPrinted)),
+                GSyntaxTree.Parse(GSourceText.From(foreignPrinted))
+            }
+        )
+        compilation.IsLibrary = true
+        {
+            using let peStream = File.Create(path)
+            let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "UseArraySeedGSharp")
+            using let diagnostics = StringWriter()
+            GSharp.Core.IO.DiagnosticWriter.WriteDiagnostics(diagnostics, emit.Diagnostics)
+            Assert.True(
+                emit.Success && emit.Diagnostics.IsEmpty,
+                consumerPrinted + "\n---\n" + foreignPrinted + "\n" + diagnostics.ToString()
+            )
+        }
+        let verification = IlVerifyRunner().Verify(path, []string{producerPath})
+        Assert.True(verification.Status == IlVerifyStatus.Passed, verification.Output)
+        Assert.Empty(verification.Errors)
+        let translated = EmittedFixture.Load(path)
+        let oracle = EmittedFixture.Load(oraclePath)
+        let expected = Invoke(oracle, "Run")
+        Assert.Equal("31091", expected)
+        Assert.Equal(expected, Invoke(translated, "Run"))
+    }
+
+    @Fact
+    func Transitive_Constructed_Constraint_Preserves_Arguments_With_Compiler_Gap_6296() {
+        Directory.CreateDirectory(this.directory)
+        let producerPath = Path.Combine(this.directory, "TransitiveBound5541.dll")
+        let references = CSharpProjectLoader.RuntimeReferences()
+        let producer = CSharpCompilation.Create("TransitiveBound5541", []SyntaxTree{CSharpSyntaxTree.ParseText(`
+#nullable enable
+using System.Collections.Generic;
+namespace TransitiveBound;
+public static class Api
+{
+    public static IEnumerable<T> View<T, U>(T value, U items)
+        where U : IList<T> => new[] { value };
+}
+`)}, references, CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+        let producerEmit = producer.Emit(producerPath)
+        Assert.True(producerEmit.Success, string.Join(Environment.NewLine, producerEmit.Diagnostics))
+        let tree = CSharpSyntaxTree.ParseText(`
+#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+using TransitiveBound;
+public static class Use
+{
+    static IEnumerable<string?> Forward<V, W>(string value, W items)
+        where V : IList<string>
+        where W : V => Api.View<string, W>(value, items);
+    public static int Run(string value)
+    {
+        var items = new List<string> { value };
+        return object.ReferenceEquals(Forward<List<string>, List<string>>(value, items).First(), value)
+            ? value.Length : 0;
+    }
+}
+`, path: "Consumer.cs")
+        let consumer = CSharpCompilation.Create(
+            "TransitiveBoundConsumer5541",
+            []SyntaxTree{tree},
+            references.Append(MetadataReference.CreateFromFile(producerPath)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        let oraclePath = Path.Combine(this.directory, "TransitiveBoundConsumer5541.dll")
+        let oracleEmit = consumer.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumer.GetSemanticModel(tree)
+        let context = TranslationContext(consumer, model, "Consumer.cs")
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(LoadedDocument("Consumer.cs", tree, model), context)
+        )
+        Assert.Empty(
+            context.Diagnostics.Where(
+                (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info
+            )
+        )
+        Assert.Contains("Api.View[string, W](value, items)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Api.View[string?, W]", printed, StringComparison.Ordinal)
+        Assert.Equal("2", Invoke(EmittedFixture.Load(oraclePath), "Run"))
+        // G# execution remains blocked by #6296, reproduced with the published compiler and this PR.
+
     }
 
     /// Issue #5567: a coalesce whose right operand is a platform-typed element
@@ -1392,7 +3364,9 @@ public static class Use
         {
             using let peStream = File.Create(path)
             let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
-            Assert.True(emit.Success && emit.Diagnostics.IsEmpty, printed + "\n" + string.Join("\n", emit.Diagnostics))
+            using let diagnostics = StringWriter()
+            GSharp.Core.IO.DiagnosticWriter.WriteDiagnostics(diagnostics, emit.Diagnostics)
+            Assert.True(emit.Success && emit.Diagnostics.IsEmpty, printed + "\n" + diagnostics.ToString())
         }
         let verification = IlVerifyRunner().Verify(path, []string{libraryPath})
         Assert.True(verification.Status == IlVerifyStatus.Passed, verification.Output)

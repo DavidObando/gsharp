@@ -3387,10 +3387,15 @@ internal partial class ExpressionBinder {
                 }
             )
             var targetFunctionType FunctionTypeSymbol? = nil
-            let hasTargetFunctionType = if parameterTypeOverride != nil {
-                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(parameterTypeOverride, out targetFunctionType)
-            } else {
+            let hasTargetFunctionType = if parameterTargetSymbol != nil {
                 // Issue #5543: a function literal is a plain value, so an `in` slot targets its pointee.
+                let lambdaTargetSymbol = if parameterTargetSymbol is ByRefTypeSymbol byRefTarget {
+                    byRefTarget.PointeeType
+                } else {
+                    parameterTargetSymbol
+                }
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(lambdaTargetSymbol, out targetFunctionType)
+            } else {
                 paramIndex < parameters.Length && MemberLookup.TryGetLambdaTargetFunctionType(
                     ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex]),
                     out targetFunctionType
@@ -5429,8 +5434,16 @@ internal partial class ExpressionBinder {
                 sourceType.ClrType != nil ||
                 !TypeSymbol.ContainsSameCompilationUserType(sourceType) ||
                 targetType == nil ||
-                targetType == TypeSymbol.Error ||
-                TypeSymbol.ContainsTypeParameter(targetType) {
+                targetType == TypeSymbol.Error {
+                continue
+            }
+            // An open target keeps the unconverted `!0` slot. Issue #4321: a source
+            // operator that waived the inner-nullability container rejection still runs.
+            if TypeSymbol.ContainsTypeParameter(targetType) {
+                if conversions.TryApplyContainerWaivingOperator(argument, targetType, out var waived) {
+                    builder ??= arguments.ToBuilder()
+                    builder[i] = waived
+                }
                 continue
             }
             let conversion = Conversion.Classify(sourceType, targetType)

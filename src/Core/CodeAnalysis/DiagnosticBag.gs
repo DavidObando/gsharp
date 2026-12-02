@@ -482,7 +482,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         }
     }
 
-    private func Report(location TextLocation, descriptor DiagnosticDescriptor, messageArguments ...object) {
+    private func Report(location TextLocation, descriptor DiagnosticDescriptor, messageArguments ...object?) {
         Report(location, descriptor, descriptor.Severity, messageArguments)
     }
 
@@ -490,7 +490,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         promoteToError bool,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let severity = if promoteToError {
             DiagnosticSeverity.Error
@@ -504,7 +504,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         severity DiagnosticSeverity,
-        messageArguments[]object
+        messageArguments[]object?
     ) -> ReportWithSuggestions(
         location,
         descriptor,
@@ -517,7 +517,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         properties ImmutableDictionary[string, string?],
-        messageArguments ...object
+        messageArguments ...object?
     ) -> ReportWithSuggestions(
         location,
         descriptor,
@@ -533,7 +533,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         descriptor DiagnosticDescriptor,
         severity DiagnosticSeverity,
         suggestions ImmutableArray[DiagnosticSuggestion],
-        messageArguments[]object,
+        messageArguments[]object?,
         properties ImmutableDictionary[string, string?]? = nil
     ) {
         let created = Diagnostic.CreateReported(
@@ -742,7 +742,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     private func ReportMissingMember(
         location TextLocation,
         descriptor DiagnosticDescriptor,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let pushed = PushPremiseIf(MissingMembersCanFollow, PrefixPremise.RestOfType)
         Report(location, descriptor, descriptor.Severity, messageArguments)
@@ -779,7 +779,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         kind PrefixLookupKind,
-        messageArguments ...object
+        messageArguments ...object?
     ) -> ReportFailedLookupWithProperties(location, descriptor, kind, nil, messageArguments)
 
     private func ReportFailedLookupWithProperties(
@@ -787,7 +787,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         descriptor DiagnosticDescriptor,
         kind PrefixLookupKind,
         properties ImmutableDictionary[string, string?]?,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let stack List[PrefixPremise]? = premises
         let premise PrefixPremise? = if stack == nil || stack.Count == 0 {
@@ -901,14 +901,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     private func ReportCallResolution(
         location TextLocation,
         descriptor DiagnosticDescriptor,
-        messageArguments ...object
+        messageArguments ...object?
     ) -> ReportCallResolutionWithProperties(location, descriptor, nil, messageArguments)
 
     private func ReportCallResolutionWithProperties(
         location TextLocation,
         descriptor DiagnosticDescriptor,
         properties ImmutableDictionary[string, string?]?,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let stack List[PrefixPremise]? = premises
         let premise PrefixPremise? = if (stack == nil || stack.Count == 0) && PrefixBindingContext.Current != nil {
@@ -1106,7 +1106,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         descriptor DiagnosticDescriptor,
         fromType TypeSymbol,
         toType TypeSymbol,
-        messageArguments ...object
+        messageArguments ...object?
     ) {
         let stack List[PrefixPremise]? = premises
         let pushed = (stack == nil || stack.Count == 0) &&

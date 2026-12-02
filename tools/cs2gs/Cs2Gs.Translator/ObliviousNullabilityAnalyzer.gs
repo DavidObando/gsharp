@@ -958,6 +958,685 @@ internal shared class ObliviousNullabilityAnalyzer {
         HashSet[INamedTypeSymbol]
     ]()
 
+    private let PromotedImplementedInterfaces ScopedCompilationCache[
+        ImplementedInterfacePromotionSeeds
+    ] = ScopedCompilationCache[ImplementedInterfacePromotionSeeds]()
+
+    private class ImplementedInterfacePromotionSeeds {
+        let DemandedSlots Dictionary[string, Dictionary[string, HashSet[int32]]] = Dictionary[
+            string,
+            Dictionary[string, HashSet[int32]]
+        ](StringComparer.Ordinal)
+
+        func AddDemand(typeKey string, interfaceKey string, ordinal int32) {
+            if !this.DemandedSlots.TryGetValue(typeKey, out var byInterface) {
+                byInterface = Dictionary[string, HashSet[int32]](StringComparer.Ordinal)
+                this.DemandedSlots[typeKey] = byInterface
+            }
+            if !byInterface.TryGetValue(interfaceKey, out var ordinals) {
+                ordinals = HashSet[int32]()
+                byInterface[interfaceKey] = ordinals
+            }
+            ordinals.Add(ordinal)
+        }
+    }
+
+    private func CanonicalInterfaceSourcePath(path string) string {
+        var full = path
+        try {
+            full = System.IO.Path.GetFullPath(path)
+        } catch (Exception) { }
+        return if OperatingSystem.IsWindows() {
+            full.ToUpperInvariant()
+        } else {
+            full
+        }
+    }
+
+    private func InterfaceDefinitionKey(interfaceDefinition INamedTypeSymbol) string? {
+        let id string? = interfaceDefinition.OriginalDefinition.GetDocumentationCommentId()
+        if id == nil {
+            return nil
+        }
+        return (interfaceDefinition.OriginalDefinition.ContainingAssembly?.Identity.GetDisplayName() ?? "") + "|" + id
+    }
+
+    private func CollectCatalogCompilations(
+        compilation CSharpCompilation?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]?
+    ) List[CSharpCompilation] {
+        let list = List[CSharpCompilation]()
+        if compilation != nil {
+            list.Add(compilation)
+        }
+        if siblingCompilations != nil {
+            for sibling in siblingCompilations {
+                if sibling != nil && !list.Any(
+                    (existing CSharpCompilation) -> object.ReferenceEquals(existing, sibling)
+                ) {
+                    list.Add(sibling)
+                }
+            }
+        }
+        return list
+    }
+
+    private func CollectOwnerCanonicalKeys(ownerType INamedTypeSymbol, compilations List[CSharpCompilation]) List[
+        string
+    ] {
+        let keys = List[string]()
+        let original = ownerType.OriginalDefinition
+        let id string? = original.GetDocumentationCommentId()
+        if id == nil {
+            return keys
+        }
+        let assemblyName = original.ContainingAssembly?.Identity.GetDisplayName() ?? ""
+        keys.Add(assemblyName + "|" + id)
+        let seenPaths = HashSet[string](StringComparer.Ordinal)
+        let AddSourcePathsFor = func (sourceType INamedTypeSymbol) {
+            for syntaxRef in sourceType.DeclaringSyntaxReferences {
+                let rawPath = syntaxRef.SyntaxTree.FilePath
+                if string.IsNullOrEmpty(rawPath) {
+                    continue
+                }
+                let canonicalPath = CanonicalInterfaceSourcePath(rawPath)
+                if !seenPaths.Add(canonicalPath) {
+                    continue
+                }
+                keys.Add("@" + canonicalPath + "|" + id)
+                for other in compilations {
+                    if SourcePaths.GetValue(other, ComputeSourcePaths).Contains(rawPath) {
+                        let aliasKey = other.Assembly.Identity.GetDisplayName() + "|" + id
+                        if !keys.Contains(aliasKey) {
+                            keys.Add(aliasKey)
+                        }
+                    }
+                }
+            }
+        }
+        if original.DeclaringSyntaxReferences.Length > 0 {
+            AddSourcePathsFor(original)
+        } else {
+            for other in compilations {
+                if other.Assembly.Identity.GetDisplayName() == assemblyName &&
+                    ResolveTypeByDocumentationId(other, id) is {} resolvedSource &&
+                    resolvedSource.DeclaringSyntaxReferences.Length > 0 {
+                    AddSourcePathsFor(resolvedSource)
+                    break
+                }
+            }
+        }
+        return keys
+    }
+
+    private func ResolveTypeByDocumentationId(compilation CSharpCompilation, docId string) INamedTypeSymbol? {
+        for type in EnumerateSourceNamedTypes(compilation) {
+            if string.Equals(type.OriginalDefinition.GetDocumentationCommentId(), docId, StringComparison.Ordinal) {
+                return type.OriginalDefinition
+            }
+        }
+        return nil
+    }
+
+    private func ResolveSourceDeclarationOfType(
+        ownerType INamedTypeSymbol,
+        compilations List[CSharpCompilation]
+    ) INamedTypeSymbol? {
+        let original = ownerType.OriginalDefinition
+        if original.DeclaringSyntaxReferences.Length > 0 {
+            return original
+        }
+        let id string? = original.GetDocumentationCommentId()
+        let assemblyName = original.ContainingAssembly?.Identity.GetDisplayName()
+        if id == nil || assemblyName == nil {
+            return nil
+        }
+        for comp in compilations {
+            if comp.Assembly.Identity.GetDisplayName() == assemblyName &&
+                ResolveTypeByDocumentationId(comp, id) is {} resolved &&
+                resolved.DeclaringSyntaxReferences.Length > 0 {
+                return resolved
+            }
+        }
+        return nil
+    }
+
+    private func IsPromotableImplementedInterfaceSlot(
+        declaredInterface INamedTypeSymbol,
+        ordinal int32,
+        ownerAssembly IAssemblySymbol?
+    ) bool {
+        if !declaredInterface.IsGenericType ||
+            ordinal < 0 ||
+            ordinal >= declaredInterface.TypeArguments.Length ||
+            ordinal >= declaredInterface.OriginalDefinition.TypeParameters.Length {
+            return false
+        }
+        if ownerAssembly != nil && SymbolEqualityComparer.Default.Equals(
+            declaredInterface.OriginalDefinition.ContainingAssembly,
+            ownerAssembly
+        ) {
+            return false
+        }
+        let arg = declaredInterface.TypeArguments[ordinal]
+        let tp = declaredInterface.OriginalDefinition.TypeParameters[ordinal]
+        return arg.IsReferenceType &&
+            !(arg is ITypeParameterSymbol) &&
+            arg.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+            CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(arg) &&
+            !tp.HasValueTypeConstraint &&
+            !tp.HasNotNullConstraint &&
+            !(
+            tp.HasReferenceTypeConstraint &&
+                tp.ReferenceTypeConstraintNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+        ) &&
+            tp.ConstraintTypes.IsDefaultOrEmpty
+    }
+
+    /// Returns promoted generic type-parameter ordinals on [`implementedInterface`](paramref)
+    /// for [`ownerType`](paramref), combining evidence across all compilations in the run so
+    /// linked source files agree identically across projects.
+    internal func GetPromotedImplementedInterfaceOrdinals(
+        compilation CSharpCompilation?,
+        ownerType INamedTypeSymbol?,
+        implementedInterface INamedTypeSymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) HashSet[int32]? {
+        if compilation == nil ||
+            ownerType == nil ||
+            implementedInterface == nil ||
+            !implementedInterface.IsGenericType ||
+            implementedInterface.TypeArguments.IsDefaultOrEmpty {
+            return nil
+        }
+        using let catalogScope = UseCatalogScope(compilation, siblingCompilations)
+        let compilations = CollectCatalogCompilations(compilation, siblingCompilations)
+        let sourceOwner = ResolveSourceDeclarationOfType(ownerType, compilations)
+        if sourceOwner == nil {
+            return nil
+        }
+        let ifaceKey string? = InterfaceDefinitionKey(implementedInterface)
+        if ifaceKey == nil {
+            return nil
+        }
+        let sourceIface = sourceOwner.Interfaces.FirstOrDefault(
+            (candidate INamedTypeSymbol) -> string.Equals(
+                InterfaceDefinitionKey(candidate),
+                ifaceKey,
+                StringComparison.Ordinal
+            )
+        )
+        if sourceIface == nil {
+            return nil
+        }
+        let ownerKeys = CollectOwnerCanonicalKeys(sourceOwner, compilations)
+        if ownerKeys.Count == 0 {
+            return nil
+        }
+        var promoted HashSet[int32]? = nil
+        for comp in compilations {
+            let seeds = PromotedImplementedInterfaces.GetValue(comp, ComputePromotedImplementedInterfaceSeeds)
+            if seeds.DemandedSlots.Count == 0 {
+                continue
+            }
+            for key in ownerKeys {
+                if seeds.DemandedSlots.TryGetValue(key, out var byInterface) && byInterface.TryGetValue(
+                    ifaceKey,
+                    out var demanded
+                ) {
+                    for ordinal in demanded {
+                        if IsPromotableImplementedInterfaceSlot(sourceIface, ordinal, sourceOwner.ContainingAssembly) {
+                            promoted ??= HashSet[int32]()
+                            promoted.Add(ordinal)
+                        }
+                    }
+                }
+            }
+        }
+        return promoted
+    }
+
+    /// Returns flat generic-argument position strings promoted to nullable on [`implementedInterface`](paramref)
+    /// for [`ownerType`](paramref).
+    internal func GetPromotedImplementedInterfacePositions(
+        compilation CSharpCompilation?,
+        ownerType INamedTypeSymbol?,
+        implementedInterface INamedTypeSymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) HashSet[string]? {
+        if implementedInterface == nil ||
+            GetPromotedImplementedInterfaceOrdinals(
+            compilation,
+            ownerType,
+            implementedInterface,
+            siblingCompilations
+        ) is not{} ordinals ||
+            ordinals.Count == 0 {
+            return nil
+        }
+        var parentArgCount = 0
+        for var enclosing = implementedInterface
+            .OriginalDefinition
+            .ContainingType;
+            enclosing != nil;
+            enclosing = enclosing!!.ContainingType {
+            parentArgCount += enclosing.TypeParameters.Length
+        }
+        let positions = HashSet[string](StringComparer.Ordinal)
+        for ordinal in ordinals {
+            positions.Add((parentArgCount + ordinal).ToString(CultureInfo.InvariantCulture))
+        }
+        return positions
+    }
+
+    /// Returns whether [`type`](paramref) or any base class in its hierarchy has a promoted
+    /// implemented-interface contract.
+    internal func HasPromotedImplementedInterface(
+        compilation CSharpCompilation?,
+        type ITypeSymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) bool {
+        if compilation == nil || type is not INamedTypeSymbol named {
+            return false
+        }
+        for var cur INamedTypeSymbol? = named; cur != nil; cur = cur!!.BaseType {
+            for iface in cur.OriginalDefinition.Interfaces {
+                if GetPromotedImplementedInterfaceOrdinals(compilation, cur, iface, siblingCompilations) != nil {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Returns whether any compilation in the run has at least one promoted implemented-interface demand.
+    internal func HasAnyPromotedImplementedInterface(
+        compilation CSharpCompilation?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) bool {
+        if compilation == nil {
+            return false
+        }
+        using let catalogScope = UseCatalogScope(compilation, siblingCompilations)
+        for comp in CollectCatalogCompilations(compilation, siblingCompilations) {
+            if PromotedImplementedInterfaces
+                .GetValue(comp, ComputePromotedImplementedInterfaceSeeds)
+                .DemandedSlots
+                .Count > 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Returns all signature positions (`""` for top-level, `"0"` for `T[]`/`List<T>`, etc.)
+    /// on [`symbol`](paramref) that correspond to promoted type parameters of an implemented
+    /// interface on its declaring type (or an overridden base-class implementation).
+    internal func GetPromotedImplementedInterfaceMemberPositions(
+        compilation CSharpCompilation?,
+        symbol ISymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) HashSet[string]? {
+        if compilation == nil ||
+            symbol == nil ||
+            !HasAnyPromotedImplementedInterface(compilation, siblingCompilations) {
+            return nil
+        }
+        var positions HashSet[string]? = nil
+        let CollectFromOwnerMember = func (ownerDef INamedTypeSymbol, memberSymbol ISymbol, parameterOrdinal int32) {
+            for concreteIface in ownerDef.Interfaces {
+                if GetPromotedImplementedInterfaceOrdinals(
+                    compilation,
+                    ownerDef,
+                    concreteIface,
+                    siblingCompilations
+                ) is not{} ordinals {
+                    continue
+                }
+                let ifaceDef = concreteIface.OriginalDefinition
+                let promotedTypeParams = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
+                for ordinal in ordinals {
+                    if ordinal < ifaceDef.TypeParameters.Length {
+                        promotedTypeParams.Add(ifaceDef.TypeParameters[ordinal])
+                    }
+                }
+                let CheckTargetInterface = func (
+                    targetIface INamedTypeSymbol,
+                    mappedPromoted HashSet[ITypeParameterSymbol]
+                ) {
+                    if mappedPromoted.Count == 0 {
+                        return
+                    }
+                    for ifaceMember in targetIface.GetMembers() {
+                        let impl ISymbol? = ownerDef.FindImplementationForInterfaceMember(ifaceMember)
+                        if impl == nil || !SymbolEqualityComparer.Default.Equals(
+                            impl.OriginalDefinition,
+                            memberSymbol
+                        ) {
+                            continue
+                        }
+                        var openSignatureType ITypeSymbol? = nil
+                        if ifaceMember is IMethodSymbol ifaceMethod {
+                            let origIface = ifaceMethod.OriginalDefinition
+                            openSignatureType = if parameterOrdinal >= 0 {
+                                if parameterOrdinal < origIface.Parameters.Length {
+                                    origIface.Parameters[parameterOrdinal].Type
+                                } else {
+                                    nil
+                                }
+                            } else {
+                                origIface.ReturnType
+                            }
+                        } else if ifaceMember is IPropertySymbol ifaceProp {
+                            let origProp = ifaceProp.OriginalDefinition
+                            openSignatureType = if parameterOrdinal >= 0 {
+                                if parameterOrdinal < origProp.Parameters.Length {
+                                    origProp.Parameters[parameterOrdinal].Type
+                                } else {
+                                    nil
+                                }
+                            } else {
+                                origProp.Type
+                            }
+                        }
+                        if openSignatureType != nil {
+                            positions ??= HashSet[string](StringComparer.Ordinal)
+                            CollectTypeParameterPositionPaths(openSignatureType, mappedPromoted, "", positions)
+                        }
+                    }
+                }
+                CheckTargetInterface(concreteIface, promotedTypeParams)
+                for baseDef in ifaceDef.AllInterfaces {
+                    let basePromoted = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
+                    let baseOpenParams = baseDef.OriginalDefinition.TypeParameters
+                    for var b = 0; b < baseDef.TypeArguments.Length && b < baseOpenParams.Length; b++ {
+                        if baseDef.TypeArguments[b] is ITypeParameterSymbol mappedTp && promotedTypeParams.Contains(
+                            mappedTp
+                        ) {
+                            basePromoted.Add(baseOpenParams[b])
+                        }
+                    }
+                    if basePromoted.Count > 0 {
+                        let concreteBase = concreteIface.AllInterfaces.FirstOrDefault(
+                            (candidate INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
+                                candidate.OriginalDefinition,
+                                baseDef.OriginalDefinition
+                            )
+                        )
+                        if concreteBase != nil {
+                            CheckTargetInterface(concreteBase, basePromoted)
+                        }
+                    }
+                }
+            }
+        }
+        if symbol is IParameterSymbol parameter {
+            let ordinal = parameter.Ordinal
+            if parameter.ContainingSymbol is IMethodSymbol method {
+                for var cur IMethodSymbol? = method.OriginalDefinition;
+                    cur != nil;
+                    cur = cur!!
+                    .OverriddenMethod
+                    ?.OriginalDefinition {
+                    if cur.ContainingType is {} owner {
+                        CollectFromOwnerMember(owner.OriginalDefinition, cur, ordinal)
+                    }
+                }
+            } else if parameter.ContainingSymbol is IPropertySymbol prop {
+                for var cur IPropertySymbol? = prop.OriginalDefinition;
+                    cur != nil;
+                    cur = cur!!
+                    .OverriddenProperty
+                    ?.OriginalDefinition {
+                    if cur.ContainingType is {} owner {
+                        CollectFromOwnerMember(owner.OriginalDefinition, cur, ordinal)
+                    }
+                }
+            }
+        } else if symbol is IMethodSymbol method {
+            for var cur IMethodSymbol? = method.OriginalDefinition;
+                cur != nil;
+                cur = cur!!
+                .OverriddenMethod
+                ?.OriginalDefinition {
+                if cur.ContainingType is {} owner {
+                    CollectFromOwnerMember(owner.OriginalDefinition, cur, -1)
+                }
+            }
+        } else if symbol is IPropertySymbol prop {
+            for var cur IPropertySymbol? = prop.OriginalDefinition;
+                cur != nil;
+                cur = cur!!
+                .OverriddenProperty
+                ?.OriginalDefinition {
+                if cur.ContainingType is {} owner {
+                    CollectFromOwnerMember(owner.OriginalDefinition, cur, -1)
+                }
+            }
+        }
+        return positions
+    }
+
+    private func CollectTypeParameterPositionPaths(
+        type ITypeSymbol,
+        promotedTypeParams HashSet[ITypeParameterSymbol],
+        prefix string,
+        result HashSet[string]
+    ) {
+        if type is ITypeParameterSymbol tp {
+            if promotedTypeParams.Contains(tp) {
+                result.Add(prefix)
+            }
+            return
+        }
+        if type is IArrayTypeSymbol array {
+            let nextPrefix = if prefix == "" {
+                "0"
+            } else {
+                prefix + ".0"
+            }
+            CollectTypeParameterPositionPaths(array.ElementType, promotedTypeParams, nextPrefix, result)
+            return
+        }
+        if type is INamedTypeSymbol{IsTupleType: true} tuple {
+            for var i = 0; i < tuple.TupleElements.Length; i++ {
+                var elemPath = ""
+                var idx = i
+                while idx >= 7 {
+                    elemPath = if elemPath == "" {
+                        "7"
+                    } else {
+                        elemPath + ".7"
+                    }
+                    idx -= 7
+                }
+                let leaf = idx.ToString(CultureInfo.InvariantCulture)
+                elemPath = if elemPath == "" {
+                    leaf
+                } else {
+                    elemPath + "." + leaf
+                }
+                let nextPrefix = if prefix == "" {
+                    elemPath
+                } else {
+                    prefix + "." + elemPath
+                }
+                CollectTypeParameterPositionPaths(tuple.TupleElements[i].Type, promotedTypeParams, nextPrefix, result)
+            }
+            return
+        }
+        if type is INamedTypeSymbol named {
+            let flatArgs = List[ITypeSymbol]()
+            let chain = List[INamedTypeSymbol]()
+            for var node INamedTypeSymbol? = named; node != nil; node = node!!.ContainingType {
+                chain.Add(node)
+            }
+            for var c = chain.Count - 1; c >= 0; c-- {
+                flatArgs.AddRange(chain[c].TypeArguments)
+            }
+            for var i = 0; i < flatArgs.Count; i++ {
+                let idx = i.ToString(CultureInfo.InvariantCulture)
+                let nextPrefix = if prefix == "" {
+                    idx
+                } else {
+                    prefix + "." + idx
+                }
+                CollectTypeParameterPositionPaths(flatArgs[i], promotedTypeParams, nextPrefix, result)
+            }
+        }
+    }
+
+    /// Returns whether [`symbol`](paramref) implements a top-level member slot whose open
+    /// interface type parameter was promoted on its declaring type's implemented interface.
+    internal func IsImplementedInterfacePromotedMemberOrParameter(
+        compilation CSharpCompilation?,
+        symbol ISymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]? = nil
+    ) bool -> GetPromotedImplementedInterfaceMemberPositions(compilation, symbol, siblingCompilations)?.Contains(
+        ""
+    ) == true
+
+    private func ComputePromotedImplementedInterfaceSeeds(compilation Compilation) ImplementedInterfacePromotionSeeds {
+        let seeds = ImplementedInterfacePromotionSeeds()
+        if compilation is not CSharpCompilation csharpCompilation {
+            return seeds
+        }
+        let catalog IReadOnlyList[CSharpCompilation]? = CurrentAnalysis.Value?.SourceCompilations
+        for tree in compilation.SyntaxTrees {
+            let model = TranslationContext.GetEffectiveSemanticModel(compilation, tree)
+            for invocation in tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax]() {
+                if model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol invoked ||
+                    !invoked.IsGenericMethod ||
+                    invoked.TypeArguments.IsDefaultOrEmpty ||
+                    SymbolEqualityComparer.Default.Equals(invoked.ContainingAssembly, compilation.Assembly) {
+                    continue
+                }
+                let originalMethod = (invoked.ReducedFrom ?? invoked).OriginalDefinition
+                let arguments = CallArgumentOperations(invocation, model)
+                if arguments.IsDefaultOrEmpty {
+                    continue
+                }
+                let nullableTypeParams = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
+                for argOp in arguments {
+                    if argOp.Parameter?.OriginalDefinition.Type is not ITypeParameterSymbol tm ||
+                        tm.TypeParameterKind != TypeParameterKind.Method ||
+                        !SymbolEqualityComparer.Default.Equals(tm.DeclaringMethod, originalMethod) {
+                        continue
+                    }
+                    var isNullableArg = IsDirectlyNullable(argOp.Value, model, respectNullGuards: true)
+                    if !isNullableArg {
+                        let argExpr ExpressionSyntax? = switch argOp.Syntax {
+                            case argSyntax is ArgumentSyntax: argSyntax.Expression
+                            case exprSyntax is ExpressionSyntax: exprSyntax
+                            default: argOp.Value?.Syntax as ExpressionSyntax
+                        }
+                        if argExpr != nil && model.GetSymbolInfo(argExpr).Symbol is {} argSym {
+                            isNullableArg = IsNullArgumentTarget(csharpCompilation, argSym, catalog) ||
+                                IsTainted(csharpCompilation, argSym, catalog)
+                        }
+                    }
+                    if isNullableArg {
+                        nullableTypeParams.Add(tm)
+                    }
+                }
+                if nullableTypeParams.Count == 0 {
+                    continue
+                }
+                for argOp in arguments {
+                    if argOp
+                        .Parameter
+                        ?.OriginalDefinition
+                        .Type is not INamedTypeSymbol{TypeKind: TypeKind.Interface, IsGenericType: true} paramIface {
+                        continue
+                    }
+                    let paramIfaceDef = paramIface.OriginalDefinition
+                    let paramIfaceParams = paramIfaceDef.TypeParameters
+                    let demandedSlots = List[int32]()
+                    for var pIdx = 0; pIdx < paramIface.TypeArguments.Length && pIdx < paramIfaceParams.Length; pIdx++ {
+                        if paramIfaceParams[pIdx].Variance == VarianceKind.None &&
+                            paramIface.TypeArguments[pIdx] is ITypeParameterSymbol slotTp &&
+                            nullableTypeParams.Contains(slotTp) {
+                            demandedSlots.Add(pIdx)
+                        }
+                    }
+                    if demandedSlots.Count == 0 {
+                        continue
+                    }
+                    var rawOp IOperation? = argOp.Value
+                    while rawOp is IConversionOperation conv && conv.IsImplicit {
+                        rawOp = conv.Operand
+                    }
+                    for var cur INamedTypeSymbol? = rawOp?.Type as INamedTypeSymbol; cur != nil; cur = cur!!.BaseType {
+                        let ownerDef = cur.OriginalDefinition
+                        if ownerDef.TypeKind != TypeKind.Class && ownerDef.TypeKind != TypeKind.Struct {
+                            continue
+                        }
+                        let ownerDocId string? = ownerDef.GetDocumentationCommentId()
+                        if ownerDocId == nil {
+                            continue
+                        }
+                        let ownerAssemblyKey = (ownerDef.ContainingAssembly?.Identity.GetDisplayName() ?? "") +
+                            "|" +
+                            ownerDocId
+                        for declaredIface in ownerDef.Interfaces {
+                            if !declaredIface.IsGenericType ||
+                                declaredIface.TypeArguments.IsDefaultOrEmpty ||
+                                SymbolEqualityComparer.Default.Equals(
+                                declaredIface.OriginalDefinition.ContainingAssembly,
+                                ownerDef.ContainingAssembly
+                            ) {
+                                continue
+                            }
+                            let declaredDef = declaredIface.OriginalDefinition
+                            let declaredIfaceKey string? = InterfaceDefinitionKey(declaredDef)
+                            if declaredIfaceKey == nil {
+                                continue
+                            }
+                            for demandedSlot in demandedSlots {
+                                var matchedOrdinal = -1
+                                if SymbolEqualityComparer.Default.Equals(declaredDef, paramIfaceDef) {
+                                    matchedOrdinal = demandedSlot
+                                } else {
+                                    for baseIface in declaredDef.AllInterfaces {
+                                        if SymbolEqualityComparer.Default.Equals(
+                                            baseIface.OriginalDefinition,
+                                            paramIfaceDef
+                                        ) &&
+                                            demandedSlot < baseIface.TypeArguments.Length &&
+                                            baseIface.TypeArguments[demandedSlot] is ITypeParameterSymbol mappedTp &&
+                                            SymbolEqualityComparer.Default.Equals(
+                                            mappedTp.ContainingSymbol,
+                                            declaredDef
+                                        ) {
+                                            matchedOrdinal = mappedTp.Ordinal
+                                            break
+                                        }
+                                    }
+                                }
+                                if matchedOrdinal >= 0 &&
+                                    matchedOrdinal < declaredIface.TypeArguments.Length &&
+                                    declaredIface.TypeArguments[matchedOrdinal].IsReferenceType {
+                                    seeds.AddDemand(ownerAssemblyKey, declaredIfaceKey, matchedOrdinal)
+                                    for syntaxRef in ownerDef.DeclaringSyntaxReferences {
+                                        let rawPath = syntaxRef.SyntaxTree.FilePath
+                                        if !string.IsNullOrEmpty(rawPath) {
+                                            seeds.AddDemand(
+                                                "@" + CanonicalInterfaceSourcePath(rawPath) + "|" + ownerDocId,
+                                                declaredIfaceKey,
+                                                matchedOrdinal
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return seeds
+    }
+
     /// Whether [`symbol`](paramref) (a declaration symbol: field / property
     /// / parameter / local, or a method whose RETURN is under test) is
     /// null-tainted in [`compilation`](paramref). Always returns
@@ -3979,7 +4658,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 !named.IsDefinition &&
                 remapped is INamedTypeSymbol mappedNamed &&
                 named.Arity != 0 {
-                let arguments = [named.TypeArguments.Length]ITypeSymbol?
+                let arguments = [named.TypeArguments.Length]ITypeSymbol
                 for var index = 0; index < arguments.Length; index++ {
                     let mappedArgument ITypeSymbol? = RemapToCompilation(
                         targetCompilation,
@@ -4117,7 +4796,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if remapped is IMethodSymbol remappedMethod &&
             symbol is IMethodSymbol method &&
             !SymbolEqualityComparer.Default.Equals(method, method.ConstructedFrom) {
-            let arguments = [method.TypeArguments.Length]ITypeSymbol?
+            let arguments = [method.TypeArguments.Length]ITypeSymbol
             for var index = 0; index < arguments.Length; index++ {
                 let argument = method.TypeArguments[index]
                 let mappedArgument ITypeSymbol? = RemapToCompilation(targetCompilation, argument) as ITypeSymbol
@@ -9019,6 +9698,20 @@ internal shared class ObliviousNullabilityAnalyzer {
             default: default(InitializerExpressionSyntax?)
         }
         let valueType = model.GetTypeInfo(value!!).Type
+        if value is ArrayCreationExpressionSyntax &&
+            initializer == nil &&
+            targetType is IArrayTypeSymbol &&
+            target != nil {
+            for slot in targetSlots {
+                for var i = 0; i < slot.Tuple.TupleElements.Length; i++ {
+                    let elementType = slot.Tuple.TupleElements[i].Type
+                    if CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(elementType, model.Compilation) {
+                        tupleTainted.Add(TupleElementKey(target, AppendTuplePath(slot.Path, i)))
+                    }
+                }
+            }
+            return
+        }
         if initializer != nil && valueType != nil && !SymbolEqualityComparer.Default.Equals(valueType, targetType) {
             let direct = HashSet[TupleElementKey](TupleContractKeyComparer.Instance)
             let edges = List[(Target TupleElementKey, Source TupleElementKey)]()
@@ -9093,32 +9786,59 @@ internal shared class ObliviousNullabilityAnalyzer {
         if initializer != nil && value is BaseObjectCreationExpressionSyntax creation && model.GetTypeInfo(creation)
             .Type is INamedTypeSymbol createdType {
             let CollectWrite = func (contractType ITypeSymbol, element ExpressionSyntax) {
-                if !TryGetGenericReceiverTuplePath(createdType, contractType, out _, out var path) {
+                if TryGetGenericReceiverTuplePath(createdType, contractType, out _, out var path) {
+                    let encodedPath = EncodeTuplePath(path)
+                    for slot in targetSlots {
+                        let relativePath = if prefix.Length == 0 {
+                            slot.Path
+                        } else {
+                            slot.Path.Substring(prefix.Length + 1)
+                        }
+                        if !TryProjectTupleSlot(createdType, targetType, relativePath, out var projected) ||
+                            projected != encodedPath {
+                            continue
+                        }
+                        CollectTupleValueFlow(
+                            target,
+                            slot.Tuple,
+                            element,
+                            model,
+                            slot.Path,
+                            tupleTainted,
+                            tupleEdges,
+                            tupleScalarEdges,
+                            isCallBoundary: isCallBoundary,
+                            tupleContractEdges: tupleContractEdges
+                        )
+                    }
                     return
                 }
-                let encodedPath = EncodeTuplePath(path)
-                for slot in targetSlots {
-                    let relativePath = if prefix.Length == 0 {
-                        slot.Path
-                    } else {
-                        slot.Path.Substring(prefix.Length + 1)
+                if contractType is ITypeParameterSymbol typeParameter &&
+                    typeParameter.ContainingType is {} declaringType &&
+                    TryGetEffectiveTypeParameterIndex(
+                    createdType,
+                    declaringType.OriginalDefinition,
+                    typeParameter.Ordinal,
+                    out var paramIndex
+                ) {
+                    let effectiveArguments = EffectiveTypeArguments(createdType)
+                    if paramIndex >= 0 && paramIndex < effectiveArguments.Count {
+                        let slotType = effectiveArguments[paramIndex]
+                        if NestedTupleSlots(slotType).Count > 0 {
+                            CollectDeclarationTupleFlow(
+                                target,
+                                slotType,
+                                element,
+                                model,
+                                tupleTainted,
+                                tupleEdges,
+                                tupleScalarEdges,
+                                AppendTuplePath(prefix, paramIndex),
+                                isCallBoundary,
+                                tupleContractEdges
+                            )
+                        }
                     }
-                    if !TryProjectTupleSlot(createdType, targetType, relativePath, out var projected) ||
-                        projected != encodedPath {
-                        continue
-                    }
-                    CollectTupleValueFlow(
-                        target,
-                        slot.Tuple,
-                        element,
-                        model,
-                        slot.Path,
-                        tupleTainted,
-                        tupleEdges,
-                        tupleScalarEdges,
-                        isCallBoundary: isCallBoundary,
-                        tupleContractEdges: tupleContractEdges
-                    )
                 }
             }
             for element in initializer.Expressions {
@@ -9604,7 +10324,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         tupleTainted HashSet[TupleElementKey],
         tupleEdges List[(Target TupleElementKey, Source TupleElementKey)]
     ) {
-        if !IsEligibleTupleLeaf(targetType) {
+        let isManagedRefLeaf = CSharpTypeMapper.IsRecognizedRuntimeType(targetType, "ManagedRef", "ReadOnlyManagedRef")
+        if !IsEligibleTupleLeaf(targetType) && !isManagedRefLeaf {
             return
         }
         let targetKey = TupleElementKey(target, targetPath)
@@ -10980,8 +11701,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 path,
                 requireTuple: symbol is INamedTypeSymbol && !sourceOwnedContract
             )
-            if !IsEligibleTupleLeaf(position) ||
-                (declaredPosition != nil && !IsEligibleTupleLeaf(declaredPosition)) ||
+            let isEligibleOrManagedRef = (leaf ITypeSymbol?) -> IsEligibleTupleLeaf(leaf) ||
+                (compilation != nil && CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(leaf, compilation))
+            if !isEligibleOrManagedRef(position) ||
+                (declaredPosition != nil && !isEligibleOrManagedRef(declaredPosition)) ||
                 (symbol is not INamedTypeSymbol && declaredPosition == nil) {
                 return false
             }
@@ -14002,7 +14725,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             IsDeclaredNullablePosition(symbolType ?? info.Type)
     }
 
-    private func IsDeclaredNullablePosition(type ITypeSymbol?) bool -> IsNullableValueType(type) ||
+    internal func IsDeclaredNullablePosition(type ITypeSymbol?) bool -> IsNullableValueType(type) ||
         (
         type != nil &&
             type.IsReferenceType == true &&
@@ -14016,11 +14739,11 @@ internal shared class ObliviousNullabilityAnalyzer {
         ?.OriginalDefinition
         .SpecialType == SpecialType.System_Nullable_T
 
-    private func IsNonNullableValueType(type ITypeSymbol?) bool -> type != nil &&
+    internal func IsNonNullableValueType(type ITypeSymbol?) bool -> type != nil &&
         type.IsValueType == true &&
         !IsNullableValueType(type)
 
-    private func CanForwardCastOperandNullability(
+    internal func CanForwardCastOperandNullability(
         conversion IConversionOperation
     ) bool -> CanForwardConversionOperandNullability(
         conversion.Type,
@@ -14028,7 +14751,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         conversion.OperatorMethod
     )
 
-    private func CanForwardConversionOperandNullability(
+    internal func CanForwardConversionOperandNullability(
         resultType ITypeSymbol?,
         operandType ITypeSymbol?,
         operatorMethod IMethodSymbol?
