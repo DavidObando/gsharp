@@ -9405,6 +9405,84 @@ public sealed class SpanWriterArgumentImpl : ITaskInt
     }
 }
 `)
+        AssertEnvelopeRejected("PassViewReturnImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class PassViewReturnImpl : ITaskInt
+{
+    static Span<Task<int>> Pass(Span<Task<int>> s) => s;
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        var v = Pass(arr);
+        v[0] = null;
+        return arr[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("MemoryHolderCaptureImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class MemoryHolder
+{
+    Memory<Task<int>> _m;
+    public MemoryHolder(Memory<Task<int>> m) { _m = m; }
+    public void Clear() { _m.Span[0] = null; }
+}
+public sealed class MemoryHolderCaptureImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        var holder = new MemoryHolder(arr);
+        holder.Clear();
+        return arr[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("ExtensionReceiverKeepImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public static class ViewExtensions
+{
+    public static Span<Task<int>> Keep(this Span<Task<int>> s) => s;
+}
+public sealed class ExtensionReceiverKeepImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        var v = arr.Keep();
+        v[0] = null;
+        return arr[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public static class ViewExtensions
+{
+    public static int Len(this ReadOnlySpan<Task<int>> s) => s.Length;
+}
+public sealed class ExtensionReceiverLengthClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        _ = arr.Len();
+        return arr[0];
+    }
+}
+`)
         AssertEnvelopeClean(`
 #nullable disable
 using System;
@@ -11452,6 +11530,21 @@ class SpanWriterArgumentDriverValue : I
     static void Clear(Span<Task<int>> s) { s[0] = null; }
     public Task<int> Read() { var arr = new[] { Task.FromResult(1) }; Clear(arr); return arr[0]; }
 }
+class PassViewDriverValue : I
+{
+    static Span<Task<int>> Pass(Span<Task<int>> s) => s;
+    public Task<int> Read() { var arr = new[] { Task.FromResult(1) }; var v = Pass(arr); v[0] = null; return arr[0]; }
+}
+class MemoryHolderDriver
+{
+    Memory<Task<int>> _m;
+    public MemoryHolderDriver(Memory<Task<int>> m) { _m = m; }
+    public void Clear() { _m.Span[0] = null; }
+}
+class MemoryHolderDriverValue : I
+{
+    public Task<int> Read() { var arr = new[] { Task.FromResult(1) }; var holder = new MemoryHolderDriver(arr); holder.Clear(); return arr[0]; }
+}
 class GenericCycleDriverValue<T> : I
 {
     static Task<int> current = typeof(T) == typeof(int) ? GenericCycleDriverValue<string>.current : GenericCycleDriverValue<int>.current;
@@ -11513,6 +11606,8 @@ class P
         Console.WriteLine(new BoxedViewDriverValue().Read() == null);
         Console.WriteLine(new StaticViewFieldDriverValue().Read() == null);
         Console.WriteLine(new SpanWriterArgumentDriverValue().Read() == null);
+        Console.WriteLine(new PassViewDriverValue().Read() == null);
+        Console.WriteLine(new MemoryHolderDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -11546,7 +11641,9 @@ class P
                     "ViewRefAliasDriverValue.Read",
                     "BoxedViewDriverValue.Read",
                     "StaticViewFieldDriverValue.Read",
-                    "SpanWriterArgumentDriverValue.Read"
+                    "SpanWriterArgumentDriverValue.Read",
+                    "PassViewDriverValue.Read",
+                    "MemoryHolderDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -11572,6 +11669,8 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
+                            "True",
                             "True",
                             "True",
                             "True",

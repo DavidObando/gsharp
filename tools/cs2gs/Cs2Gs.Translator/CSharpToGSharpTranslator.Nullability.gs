@@ -9219,7 +9219,7 @@ partial class CSharpToGSharpTranslator {
         // local or parameter that is only read. Any other consumer, such as a field, a box, or an argument,
         // keeps the view and can write through it.
         private func ViewConsumerIsOnlyRead(view ExpressionSyntax, model SemanticModel) bool {
-            if this.ViewValueIsOnlyRead(view, model) {
+            if this.ViewValueIsOnlyRead(view, model) || this.ViewArgumentIsOnlyRead(view, model) {
                 return true
             }
             var consumer SyntaxNode = view
@@ -9251,8 +9251,63 @@ partial class CSharpToGSharpTranslator {
                 this.GetNullabilityScope(canonical) is not{} viewScope {
                 return (false, List[IOperation?]())
             }
-            let index = this.GetOrBuildScopeWriteIndex(viewScope, this.context.Compilation, nil)
-            return this.ViewRootWrites(canonical, viewScope, index, model)
+            // The root must be declared inside the scope whose uses prove it; another symbol proves nothing.
+            let declaration = canonical.DeclaringSyntaxReferences.FirstOrDefault()
+            if declaration == nil || !object.ReferenceEquals(declaration.SyntaxTree, viewScope.SyntaxTree) ||
+                !viewScope.FullSpan.Contains(declaration.Span) {
+                return (false, List[IOperation?]())
+            }
+            if object.ReferenceEquals(model.SyntaxTree, viewScope.SyntaxTree) {
+                let index = this.GetOrBuildScopeWriteIndex(viewScope, this.context.Compilation, nil)
+                return this.ViewRootWrites(canonical, viewScope, index, model)
+            }
+            // A callee formal can live in another tree of its own source compilation.
+            let scopeOwner = this.context.SourceCompilation(canonical.ContainingSymbol!!)
+            if scopeOwner == nil || !scopeOwner.ContainsSyntaxTree(viewScope.SyntaxTree) {
+                return (false, List[IOperation?]())
+            }
+            let index = this.GetOrBuildScopeWriteIndex(viewScope, scopeOwner, nil)
+            using let scopeModel = this.context.UseSemanticModelFor(viewScope.SyntaxTree, scopeOwner)
+            return this.ViewRootWrites(canonical, viewScope, index, this.context.SemanticModel)
+        }
+
+        // Issue #5964: a view passed as a call argument (or an extension receiver) is only read when the
+        // call provably keeps no copy of it and writes no element through it: the bound formal of a
+        // non-virtual source callee is only read (`ViewRootWrites`), or a trusted framework call is pure
+        // and non-aliasing. A formal that is returned, stored, or passed on keeps the view.
+        private func ViewArgumentIsOnlyRead(view ExpressionSyntax, model SemanticModel) bool {
+            var current = model.GetOperation(Unparenthesize(view) ?? view)
+            while current?.Parent is IConversionOperation conversion &&
+                (
+                conversion.OperatorMethod == nil || this.IsTrustedFrameworkArrayViewMethod(conversion.OperatorMethod)
+            ) {
+                current = conversion
+            }
+            let argument = current?.Parent as IArgumentOperation
+            let formal = argument?.Parameter
+            let callee = formal?.ContainingSymbol as IMethodSymbol
+            if argument == nil || formal == nil || callee == nil {
+                return false
+            }
+            if callee.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                return argument.Parent?.Syntax is {} callSyntax &&
+                    formal.Type is INamedTypeSymbol formalView &&
+                    formalView.TypeArguments.Length == 1 &&
+                    this.InvocationIsKnownPureNonAliasing(callSyntax, formalView.TypeArguments[0], model)
+            }
+            // A call that can dispatch to an override has no single body; an extern body is unknown.
+            if callee.IsVirtual ||
+                callee.IsAbstract ||
+                callee.IsOverride ||
+                callee.IsExtern ||
+                callee.ContainingType?.TypeKind ==
+            TypeKind.Interface {
+                return false
+            }
+            let definition = (callee.ReducedFrom ?? callee).OriginalDefinition
+            let body = definition.PartialImplementationPart ?? definition
+            return formal.Ordinal < body.Parameters.Length && body.Parameters[formal.Ordinal].RefKind ==
+            RefKind.None && this.ViewRootWritesOf(body.Parameters[formal.Ordinal], model).OnlyRead
         }
 
         // Issue #5964: an element access is written or referenced when its operation is the target of an
@@ -9652,19 +9707,7 @@ partial class CSharpToGSharpTranslator {
                         } else {
                             nil
                         }
-                        // A converted call argument or receiver escapes through its call, which binds the
-                        // callee's effects on that formal.
-                        var viewConsumer SyntaxNode? = viewSyntax
-                        while viewConsumer?.Parent is ParenthesizedExpressionSyntax wrapper {
-                            viewConsumer = wrapper
-                        }
-                        let receiverAccess = viewConsumer?.Parent as MemberAccessExpressionSyntax
-                        let callSupplied = viewConsumer?.Parent is ArgumentSyntax{Parent: BaseArgumentListSyntax} ||
-                            (
-                            receiverAccess?.Expression == viewConsumer &&
-                                receiverAccess?.Parent is InvocationExpressionSyntax
-                        )
-                        if viewSyntax != nil && !callSupplied && !this.ViewConsumerIsOnlyRead(viewSyntax, owningModel) {
+                        if viewSyntax != nil && !this.ViewConsumerIsOnlyRead(viewSyntax, owningModel) {
                             for viewed in this.ViewSourceArrays(
                                 GetEnvelopeExpressionOperation(viewSyntax, owningModel)
                             ) {
