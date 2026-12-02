@@ -9483,6 +9483,54 @@ public sealed class ExtensionReceiverLengthClean : ITaskInt
     }
 }
 `)
+        AssertEnvelopeRejected("MemoryWriterArgumentImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class MemoryWriterArgumentImpl : ITaskInt
+{
+    static void Clear(Memory<Task<int>> m) { m.Span[0] = null; }
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        Clear(items);
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ScratchSetValueClean : ITaskInt
+{
+    static void Touch(Task<int>[] tasks) { var scratch = new int[1]; scratch.SetValue(1, 0); }
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        Touch(items);
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("TypedReceiverSetValueImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class TypedReceiverSetValueImpl : ITaskInt
+{
+    static void Touch(Task<int>[] tasks) { tasks.SetValue(null, 0); }
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        Touch(items);
+        return items[0];
+    }
+}
+`)
         AssertEnvelopeClean(`
 #nullable disable
 using System;

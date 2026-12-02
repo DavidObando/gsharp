@@ -21218,6 +21218,15 @@ partial class CSharpToGSharpTranslator {
             if this.IsDeferredEffectFactory(method) && !enumerating {
                 return false
             }
+            // `System.Array.SetValue` writes only its receiver's elements; an erased receiver can be any array.
+            // `Initialize` runs value-type constructors only.
+            if !method.IsStatic && method.ContainingType.SpecialType == SpecialType.System_Array && method.Name ==
+            "SetValue" {
+                let receiverArray = this.EffectStorageType(receiverType) as IArrayTypeSymbol
+                return receiverArray == nil ||
+                    receiverArray.ElementType is IArrayTypeSymbol ||
+                    this.StorageTypesMayOverlap(receiverArray.ElementType, rootType)
+            }
             let dispatchType = receiverType ?? method.ContainingType
             if !method.IsStatic &&
                 !method.IsSealed &&
@@ -21466,14 +21475,6 @@ partial class CSharpToGSharpTranslator {
                     if owner.TypeArguments.Any((type ITypeSymbol) -> this.StorageTypesMayOverlap(type, rootType)) {
                         return true
                     }
-                }
-                // `System.Array` writes its receiver's elements through `SetValue`; `Initialize` runs
-                // value-type constructors only.
-                if !constructor &&
-                    !method.IsStatic &&
-                    owner.SpecialType == SpecialType.System_Array &&
-                    method.Name == "SetValue" {
-                    return true
                 }
                 if !constructor && !CoreStorageEffects.IsPureViewOrQueryMethodOnArrayOrSpan(name, method.Name) {
                     if values != nil {
