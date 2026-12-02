@@ -549,12 +549,26 @@ public static class Use
         using let peStream = MemoryStream()
         let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "Use5541SwitchStored")
         Assert.False(emit.Success)
-        let rejected = Assert.Single(
-            emit.Diagnostics,
-            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0637"
+        let rejected = Assert.Single(emit.Diagnostics)
+        Assert.Equal("GS0155", rejected.Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.List[[]string]' to 'System.Collections.Generic.IEnumerable[[]string?]'.",
+            rejected.Message
         )
-        Assert.Contains("List[[]string]", rejected.Message, StringComparison.Ordinal)
-        Assert.Contains("IEnumerable[[]string?]", rejected.Message, StringComparison.Ordinal)
+        Assert.Equal(
+            printed.IndexOf("cast[IEnumerable[[]string?]](rows)", StringComparison.Ordinal) + 29,
+            rejected.Location.Span.Start
+        )
+        Assert.Equal("rows", printed.Substring(rejected.Location.Span.Start, rejected.Location.Span.Length))
+        Assert.Equal(
+            (8, 50, 8, 54),
+            (
+                rejected.Location.StartLine,
+                rejected.Location.StartCharacter,
+                rejected.Location.EndLine,
+                rejected.Location.EndCharacter
+            )
+        )
     }
 
     /// Review of #5571: a construction that states a nullable type argument makes its
