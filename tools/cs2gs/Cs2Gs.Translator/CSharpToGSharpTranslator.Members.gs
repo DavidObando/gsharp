@@ -188,9 +188,11 @@ partial class CSharpToGSharpTranslator {
                             accessor.ExpressionBody == nil &&
                             accessor.AttributeLists.Count == 0
                     ) == true {
+                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         break
                     }
                     if propertySymbol != nil && lift.PropertiesAsPrimaryParameters.Contains(propertySymbol) {
+                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         break
                     }
                     // Issue #2281: a non-constant-initializer auto-property lifted
@@ -203,6 +205,11 @@ partial class CSharpToGSharpTranslator {
                             propertySymbol.Type,
                             this.context,
                             property.Identifier.GetLocation()
+                        )
+                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(
+                            propertySymbol,
+                            property,
+                            bodyFieldType
                         )
                         yield (
                             FieldDeclaration(
@@ -222,6 +229,7 @@ partial class CSharpToGSharpTranslator {
                         out var staticBackingField,
                         out var staticProperty
                     ) {
+                        this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(propertySymbol, property, nil)
                         yield (staticBackingField!!, true)
                         yield (staticProperty!!, true)
                         break
@@ -1306,6 +1314,9 @@ partial class CSharpToGSharpTranslator {
                 iteratorBodySource: signatureFactsNode,
                 preserveEnvelope: isOwnerScopedExtensionCompanion && !isEmittedSuspend
             )
+            if !isDeclaringPart && !isOwnerScopedExtensionCompanion {
+                this.ReportUnsupportedCrossProjectMethodReturnEnvelope(symbol, node, signatureFactsNode, returnType)
+            }
             let typeParameters = this.MapMethodTypeParameters(
                 symbol,
                 if isDeclaringPart {
@@ -2510,6 +2521,7 @@ partial class CSharpToGSharpTranslator {
                 // maybe-null ELEMENT renders `[]T?` — `Command.Arguments`,
                 // written `[uri, range.Start]` with `uri` a `string?`.
                 type = this.PromoteArrayElementIfGeneratedNullElement(type, symbol)
+                this.ReportUnsupportedCrossProjectPropertyReturnEnvelope(symbol, node, type)
             }
             if usesExplicitInterfacePropertyClause &&
                 type != nil &&
