@@ -8426,6 +8426,123 @@ public sealed class MetadataAccessorNoOpClean : ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_ChecksRectangularInitializersValueResultsLoopAliasesAndPatternAliases() {
+        AssertEnvelopeRejected("RectangularInitializerImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RectangularInitializerImpl : ITaskInt
+{
+    public Task<int> Read() => (new Task<int>[,] { { (new Task<int>[1])[0] } })[0, 0];
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RectangularInitializerClean : ITaskInt
+{
+    public Task<int> Read() => (new Task<int>[,] { { Task.FromResult(1) } })[0, 0];
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CoalescingHelperClean : ITaskInt
+{
+    static Task<int> Ensure(Task<int> t) => t ?? Task.FromResult(1);
+    public Task<int> Read() => Ensure((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class AssigningHelperClean : ITaskInt
+{
+    static Task<int> Pass(Task<int> t) => t = Task.FromResult(1);
+    public Task<int> Read() => Pass((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeRejected("CoalescingFallbackFormalImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class CoalescingFallbackFormalImpl : ITaskInt
+{
+    static Task<int> Keep(Task<int> t, Task<int> u) => t ?? u;
+    public Task<int> Read() => Keep(Task.FromResult(1), (new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeRejected("LoopReboundRefAliasImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class LoopReboundRefAliasImpl : ITaskInt
+{
+    Task<int> _current = Task.FromResult(1);
+    static void Fill(ref Task<int> p)
+    {
+        Task<int> scratch = Task.FromResult(1);
+        ref Task<int> a = ref scratch;
+        for (int i = 0; i < 2; i++) { a = (new Task<int>[1])[0]; a = ref p; }
+    }
+    public void Bump() { Fill(ref _current); }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class LoopLocalRefAliasClean : ITaskInt
+{
+    Task<int> _current = Task.FromResult(1);
+    static void Fill(ref Task<int> p)
+    {
+        Task<int> scratch = Task.FromResult(1);
+        ref Task<int> a = ref scratch;
+        for (int i = 0; i < 2; i++) { a = (new Task<int>[1])[0]; }
+    }
+    public void Bump() { Fill(ref _current); }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("PatternAliasClearImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternAliasClearImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        if (items is var alias) Array.Clear(alias, 0, 1);
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternOtherArrayClearClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        var other = new[] { Task.FromResult(2) };
+        if (other is var alias) Array.Clear(alias, 0, 1);
+        return items[0];
+    }
+}
+`)
+    }
+
+    @Fact
     func CrossProjectEnvelopeDiagnostic_ChecksNullTestOperandsLiftingAliasIncrementsAndCallbackValues() {
         AssertEnvelopeRejected("NullTestOperandSetterImpl", `
 #nullable disable

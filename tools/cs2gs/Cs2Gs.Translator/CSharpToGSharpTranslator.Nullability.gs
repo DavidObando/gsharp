@@ -5773,7 +5773,7 @@ partial class CSharpToGSharpTranslator {
                     case creation is IArrayCreationOperation {
                         if creation.Initializer != nil {
                             var allNonNull = true
-                            for elemVal in creation.Initializer!!.ElementValues {
+                            for elemVal in this.ArrayInitializerLeaves(creation.Initializer!!) {
                                 if this.OperationEnvelopeMayBeNull(elemVal, model, state) {
                                     allNonNull = false
                                     break
@@ -6078,7 +6078,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 case creation is IArrayCreationOperation {
                     if creation.Initializer != nil {
-                        for element in creation.Initializer!!.ElementValues {
+                        for element in this.ArrayInitializerLeaves(creation.Initializer!!) {
                             if this.OperationEnvelopeMayBeNull(element, model, state) {
                                 return true
                             }
@@ -6764,14 +6764,7 @@ partial class CSharpToGSharpTranslator {
                         if !matchesNull {
                             continue
                         }
-                        let patternInput = switch declaringPattern.Parent {
-                            case isPattern is IIsPatternOperation: isPattern.Value
-                            case caseClause is IPatternCaseClauseOperation: (
-                                caseClause.Parent?.Parent as ISwitchOperation
-                            )?.Value
-                            case arm is ISwitchExpressionArmOperation: (arm.Parent as ISwitchExpressionOperation)?.Value
-                            default: default(IOperation?)
-                        }
+                        let patternInput = this.PatternInputOf(declaringPattern, allowNested: false)
                         if patternInput != nil {
                             pending.Enqueue(patternInput)
                         } else {
@@ -6860,6 +6853,7 @@ partial class CSharpToGSharpTranslator {
                     while pending.Count != 0 {
                         for src in EnumerateEnvelopeOperandSymbols(
                             pending.Dequeue(),
+                            valueResult: true,
                             onInvocation: (nested IOperation) -> {
                                 if CallTarget(nested) is {} nestedCallee {
                                     let nestedActuals = CallActuals(nested)
@@ -7871,75 +7865,89 @@ partial class CSharpToGSharpTranslator {
                     let bodyModel = this.context.SemanticModel
                     let tracked = HashSet[ISymbol](SymbolEqualityComparer.Default)
                     tracked.Add(paramSymbol)
-                    for scanRoot in scanRoots {
-                        for node in scanRoot.DescendantNodesAndSelf() {
-                            switch node {
-                                case argument is ArgumentSyntax when !argument.RefKindKeyword.IsKind(SyntaxKind.None) &&
-                                    !argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword) {
-                                    let argTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
-                                    RecordEnvelopeByRefTargets(argument.Expression, bodyModel, argTargets, nil)
-                                    var hitsTracked = false
-                                    for sym in argTargets {
-                                        if tracked.Contains(sym) {
-                                            hitsTracked = true
-                                            break
+                    // A ref alias can be bound after a write that a loop repeats, so the scan repeats
+                    // until the alias set stops growing.
+                    var aliasCount = 0
+                    while aliasCount != tracked.Count {
+                        aliasCount = tracked.Count
+                        for scanRoot in scanRoots {
+                            for node in scanRoot.DescendantNodesAndSelf() {
+                                switch node {
+                                    case argument is ArgumentSyntax when !argument.RefKindKeyword.IsKind(
+                                        SyntaxKind.None
+                                    ) &&
+                                        !argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword) {
+                                        let argTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                                        RecordEnvelopeByRefTargets(argument.Expression, bodyModel, argTargets, nil)
+                                        var hitsTracked = false
+                                        for sym in argTargets {
+                                            if tracked.Contains(sym) {
+                                                hitsTracked = true
+                                                break
+                                            }
                                         }
-                                    }
-                                    if hitsTracked && this.ByRefArgumentMayWrite(argument, bodyModel, activeVisiting) {
-                                        return true
-                                    }
-                                }
-                                case refExpr is RefExpressionSyntax {
-                                    if IsReadOnlyRefLocalInitializer(refExpr, bodyModel) {
-                                        continue
-                                    }
-                                    let refTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
-                                    RecordEnvelopeByRefTargets(refExpr.Expression, bodyModel, refTargets, nil)
-                                    var hitsTracked = false
-                                    for sym in refTargets {
-                                        if tracked.Contains(sym) {
-                                            hitsTracked = true
-                                            break
-                                        }
-                                    }
-                                    if hitsTracked {
-                                        if TryGetLocalRefAliasDestination(refExpr, bodyModel) is {} localAlias {
-                                            tracked.Add(localAlias)
-                                        } else {
+                                        if hitsTracked && this.ByRefArgumentMayWrite(
+                                            argument,
+                                            bodyModel,
+                                            activeVisiting
+                                        ) {
                                             return true
                                         }
                                     }
-                                }
-                                case assign is AssignmentExpressionSyntax when
-                                Unparenthesize(assign.Right) is RefExpressionSyntax {
-                                    // Ref reassignment rebinds an alias without writing its prior target.
+                                    case refExpr is RefExpressionSyntax {
+                                        if IsReadOnlyRefLocalInitializer(refExpr, bodyModel) {
+                                            continue
+                                        }
+                                        let refTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                                        RecordEnvelopeByRefTargets(refExpr.Expression, bodyModel, refTargets, nil)
+                                        var hitsTracked = false
+                                        for sym in refTargets {
+                                            if tracked.Contains(sym) {
+                                                hitsTracked = true
+                                                break
+                                            }
+                                        }
+                                        if hitsTracked {
+                                            if TryGetLocalRefAliasDestination(refExpr, bodyModel) is {} localAlias {
+                                                tracked.Add(localAlias)
+                                            } else {
+                                                return true
+                                            }
+                                        }
+                                    }
+                                    case assign is AssignmentExpressionSyntax when
+                                    Unparenthesize(assign.Right) is RefExpressionSyntax {
+                                        // Ref reassignment rebinds an alias without writing its prior target.
 
-                                }
-                                case inv is InvocationExpressionSyntax{
-                                    Expression: MemberAccessExpressionSyntax member
-                                } when bodyModel.GetOperation(inv) is IInvocationOperation extOp &&
-                                    CSharpToGSharpTranslator.ExtensionMethodWritesReceiverByRef(extOp.TargetMethod) {
-                                    let recvTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
-                                    RecordEnvelopeByRefTargets(member.Expression, bodyModel, recvTargets, nil)
-                                    var hitsTracked = false
-                                    for sym in recvTargets {
-                                        if tracked.Contains(sym) {
-                                            hitsTracked = true
-                                            break
+                                    }
+                                    case inv is InvocationExpressionSyntax{
+                                        Expression: MemberAccessExpressionSyntax member
+                                    } when bodyModel.GetOperation(inv) is IInvocationOperation extOp &&
+                                        CSharpToGSharpTranslator.ExtensionMethodWritesReceiverByRef(
+                                        extOp.TargetMethod
+                                    ) {
+                                        let recvTargets = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                                        RecordEnvelopeByRefTargets(member.Expression, bodyModel, recvTargets, nil)
+                                        var hitsTracked = false
+                                        for sym in recvTargets {
+                                            if tracked.Contains(sym) {
+                                                hitsTracked = true
+                                                break
+                                            }
+                                        }
+                                        if hitsTracked && this.ByRefExtensionReceiverMayWrite(
+                                            inv,
+                                            bodyModel,
+                                            activeVisiting
+                                        ) {
+                                            return true
                                         }
                                     }
-                                    if hitsTracked && this.ByRefExtensionReceiverMayWrite(
-                                        inv,
-                                        bodyModel,
-                                        activeVisiting
-                                    ) {
-                                        return true
-                                    }
-                                }
-                                default {
-                                    for sym in tracked {
-                                        if CSharpToGSharpTranslator.SyntaxNodeWritesSymbol(node, sym, bodyModel) {
-                                            return true
+                                    default {
+                                        for sym in tracked {
+                                            if CSharpToGSharpTranslator.SyntaxNodeWritesSymbol(node, sym, bodyModel) {
+                                                return true
+                                            }
                                         }
                                     }
                                 }
@@ -8162,7 +8170,8 @@ partial class CSharpToGSharpTranslator {
             operation IOperation?,
             includeTupleElements bool = false,
             onInvocation Action[IOperation]? = nil,
-            onIndexer Action[IPropertyReferenceOperation]? = nil
+            onIndexer Action[IPropertyReferenceOperation]? = nil,
+            valueResult bool = false
         ) sequence[ISymbol] {
             if operation == nil {
                 yield break
@@ -8204,7 +8213,8 @@ partial class CSharpToGSharpTranslator {
                         cond.WhenTrue,
                         includeTupleElements,
                         onInvocation,
-                        onIndexer
+                        onIndexer,
+                        valueResult: valueResult
                     ) {
                         yield s
                     }
@@ -8212,7 +8222,20 @@ partial class CSharpToGSharpTranslator {
                         cond.WhenFalse,
                         includeTupleElements,
                         onInvocation,
-                        onIndexer
+                        onIndexer,
+                        valueResult: valueResult
+                    ) {
+                        yield s
+                    }
+                }
+                // In the value view, `a ?? b` yields `a` only when `a` is non-null.
+                case coal is ICoalesceOperation when valueResult {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        coal.WhenNull,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer,
+                        valueResult: valueResult
                     ) {
                         yield s
                     }
@@ -8222,7 +8245,8 @@ partial class CSharpToGSharpTranslator {
                         coal.Value,
                         includeTupleElements,
                         onInvocation,
-                        onIndexer
+                        onIndexer,
+                        valueResult: valueResult
                     ) {
                         yield s
                     }
@@ -8230,7 +8254,8 @@ partial class CSharpToGSharpTranslator {
                         coal.WhenNull,
                         includeTupleElements,
                         onInvocation,
-                        onIndexer
+                        onIndexer,
+                        valueResult: valueResult
                     ) {
                         yield s
                     }
@@ -8241,10 +8266,34 @@ partial class CSharpToGSharpTranslator {
                             arm.Value,
                             includeTupleElements,
                             onInvocation,
-                            onIndexer
+                            onIndexer,
+                            valueResult: valueResult
                         ) {
                             yield s
                         }
+                    }
+                }
+                // In the value view, an assignment yields its value, not the prior target value.
+                case assign is ISimpleAssignmentOperation when valueResult {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        assign.Value,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer,
+                        valueResult: valueResult
+                    ) {
+                        yield s
+                    }
+                }
+                case coalAssign is ICoalesceAssignmentOperation when valueResult {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        coalAssign.Value,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer,
+                        valueResult: valueResult
+                    ) {
+                        yield s
                     }
                 }
                 case assign is ISimpleAssignmentOperation {
@@ -8252,7 +8301,8 @@ partial class CSharpToGSharpTranslator {
                         assign.Target,
                         includeTupleElements,
                         onInvocation,
-                        onIndexer
+                        onIndexer,
+                        valueResult: valueResult
                     ) {
                         yield s
                     }
@@ -8260,7 +8310,8 @@ partial class CSharpToGSharpTranslator {
                         assign.Value,
                         includeTupleElements,
                         onInvocation,
-                        onIndexer
+                        onIndexer,
+                        valueResult: valueResult
                     ) {
                         yield s
                     }
@@ -8270,7 +8321,8 @@ partial class CSharpToGSharpTranslator {
                         coalAssign.Target,
                         includeTupleElements,
                         onInvocation,
-                        onIndexer
+                        onIndexer,
+                        valueResult: valueResult
                     ) {
                         yield s
                     }
@@ -8278,14 +8330,21 @@ partial class CSharpToGSharpTranslator {
                         coalAssign.Value,
                         includeTupleElements,
                         onInvocation,
-                        onIndexer
+                        onIndexer,
+                        valueResult: valueResult
                     ) {
                         yield s
                     }
                 }
                 case tuple is ITupleOperation when includeTupleElements {
                     for elem in tuple.Elements {
-                        for s in EnumerateEnvelopeOperandSymbols(elem, includeTupleElements, onInvocation, onIndexer) {
+                        for s in EnumerateEnvelopeOperandSymbols(
+                            elem,
+                            includeTupleElements,
+                            onInvocation,
+                            onIndexer,
+                            valueResult: valueResult
+                        ) {
                             yield s
                         }
                     }
@@ -8296,7 +8355,8 @@ partial class CSharpToGSharpTranslator {
                         element.ArrayReference,
                         includeTupleElements,
                         onInvocation,
-                        onIndexer
+                        onIndexer,
+                        valueResult: valueResult
                     ) {
                         yield s
                     }
@@ -8305,8 +8365,14 @@ partial class CSharpToGSharpTranslator {
                     Type: IArrayTypeSymbol{ElementType: IArrayTypeSymbol},
                     Initializer: {} nestedArrays
                 } {
-                    for elem in nestedArrays.ElementValues {
-                        for s in EnumerateEnvelopeOperandSymbols(elem, includeTupleElements, onInvocation, onIndexer) {
+                    for elem in this.ArrayInitializerLeaves(nestedArrays) {
+                        for s in EnumerateEnvelopeOperandSymbols(
+                            elem,
+                            includeTupleElements,
+                            onInvocation,
+                            onIndexer,
+                            valueResult: valueResult
+                        ) {
                             yield s
                         }
                     }
@@ -8321,7 +8387,13 @@ partial class CSharpToGSharpTranslator {
                         } else {
                             elem
                         }
-                        for s in EnumerateEnvelopeOperandSymbols(held, includeTupleElements, onInvocation, onIndexer) {
+                        for s in EnumerateEnvelopeOperandSymbols(
+                            held,
+                            includeTupleElements,
+                            onInvocation,
+                            onIndexer,
+                            valueResult: valueResult
+                        ) {
                             yield s
                         }
                     }
@@ -8380,6 +8452,44 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             return CallTarget(operation) is {} callee && this.CallResultMayBeNull(callee, actuals, model, state)
+        }
+
+        // Issue #5964: the value that a pattern matches: the input of an `is`, `switch` statement, or
+        // `switch` expression. With `allowNested`, a property subpattern matches that member and
+        // another nested pattern matches the root input, which holds the part it binds.
+        private func PatternInputOf(pattern IPatternOperation, allowNested bool) IOperation? {
+            var top IOperation = pattern
+            while top.Parent is IPatternOperation || top.Parent is IPropertySubpatternOperation {
+                if !allowNested {
+                    return nil
+                }
+                if top.Parent is IPropertySubpatternOperation subpattern {
+                    return subpattern.Member
+                }
+                if top.Parent is {} next {
+                    top = next
+                }
+            }
+            return switch top.Parent {
+                case isPattern is IIsPatternOperation: isPattern.Value
+                case caseClause is IPatternCaseClauseOperation: (caseClause.Parent?.Parent as ISwitchOperation)?.Value
+                case arm is ISwitchExpressionArmOperation: (arm.Parent as ISwitchExpressionOperation)?.Value
+                default: default(IOperation?)
+            }
+        }
+
+        // Issue #5964: the element values of an array initializer. A rectangular array nests one
+        // initializer for each dimension, so its elements are the leaves.
+        private func ArrayInitializerLeaves(initializer IArrayInitializerOperation) sequence[IOperation] {
+            for element in initializer.ElementValues {
+                if element is IArrayInitializerOperation nested {
+                    for leaf in this.ArrayInitializerLeaves(nested) {
+                        yield leaf
+                    }
+                } else {
+                    yield element
+                }
+            }
         }
 
         // Issue #5964: a call result aliases the actual arguments at the formal positions that
@@ -8914,6 +9024,22 @@ partial class CSharpToGSharpTranslator {
                         ) {
                             if IsArrayOrErasedCarrierSymbol(src) {
                                 AddSymbolEdge(aliasSources, declTarget, src)
+                            }
+                        }
+                    } else if candidate is SingleVariableDesignationSyntax designation && owningModel.GetDeclaredSymbol(
+                        designation
+                    )
+                        ?.OriginalDefinition is {} patternTarget &&
+                        IsArrayOrErasedCarrierSymbol(patternTarget) &&
+                        designation.Parent is {} patternSyntax &&
+                        owningModel.GetOperation(patternSyntax) is IPatternOperation boundPattern {
+                        // A pattern variable holds the value that its pattern matched.
+                        for src in EnumerateEnvelopeOperandSymbols(
+                            this.PatternInputOf(boundPattern, allowNested: true),
+                            onInvocation: (call IOperation) -> consumerCalls.Add((patternTarget, call))
+                        ) {
+                            if IsArrayOrErasedCarrierSymbol(src) {
+                                AddSymbolEdge(aliasSources, patternTarget, src)
                             }
                         }
                     } else if candidate is PropertyDeclarationSyntax{Initializer: {Value: {} propInit}} propDecl &&
@@ -10782,7 +10908,7 @@ partial class CSharpToGSharpTranslator {
                         default(ITypeSymbol?)
                     }
                     if argument.Value is IArrayCreationOperation{Initializer: {} paramsElements} {
-                        for element in paramsElements.ElementValues {
+                        for element in this.ArrayInitializerLeaves(paramsElements) {
                             if ValueCallbacksMayExpose(
                                 element,
                                 frameworkCaller,
