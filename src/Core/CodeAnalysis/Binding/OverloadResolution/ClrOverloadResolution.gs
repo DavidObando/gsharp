@@ -9296,30 +9296,20 @@ internal shared class ClrOverloadResolution {
             if shapeArguments.Length == 0 || shapeArguments.Length != ownParameters.Length {
                 return DependentShapeIndeterminate
             }
-            for var k = 0; k < ownParameters.Length; k++ {
-                // Variance makes identity the wrong relation: `List[Derived]`
-                // DOES satisfy `IEnumerable[Base]`. Leave those to the CLR.
-                if (
-                    ownParameters[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
-                ) != GenericParameterAttributes.None {
-                    return DependentShapeIndeterminate
+            if atTopOfBound {
+                for var k = 0; k < ownParameters.Length; k++ {
+                    // Variance makes identity the wrong relation at an
+                    // assignability position: `List[Derived]` DOES satisfy
+                    // `IEnumerable[Base]`. Inside an invariant argument,
+                    // identity is still required even for nested variant types
+                    // such as `IList<IEnumerable<T>>`.
+                    if (
+                        ownParameters[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                    ) != GenericParameterAttributes.None {
+                        return DependentShapeIndeterminate
+                    }
                 }
             }
-            if !TryGetSymbolicInstantiation(actual, openDefinition, out var actualArguments) ||
-                actualArguments.Length != shapeArguments.Length {
-                return DependentShapeIndeterminate
-            }
-            // Review finding (#4068): terminate on an actual cycle rather than
-            // at an arbitrary depth. A repeat along THIS path is the only way
-            // the descent can fail to shrink; a fragment legitimately recurring
-            // at sibling positions (`IDictionary<IList<T>, IList<T>>`) is not a
-            // cycle and must still be compared.
-            // NOT `IsSameAs`: `Type.FullName` is NULL for an OPEN constructed
-            // generic, so that comparison reports every nested `List<...>` as
-            // the same type and fires a false cycle at the first argument —
-            // measured, it collapsed the catchable nesting from seven levels
-            // to one. The shape's printed form is well defined for open types
-            // and distinct per level, so it identifies a genuine repeat.
             let shapeKey = shape.ToString()
             for visited in shapePath {
                 if string.Equals(visited, shapeKey, StringComparison.Ordinal) {
@@ -9328,32 +9318,127 @@ internal shared class ClrOverloadResolution {
             }
             shapePath.Add(shapeKey)
             try {
-                var verdict = DependentShapeMatches
-                for var k = 0; k < shapeArguments.Length; k++ {
-                    let inner = MatchDependentShape(
-                        shapeArguments[k],
-                        actualArguments[k],
+                if !atTopOfBound {
+                    // Issue #6296 (review): inside an invariant generic
+                    // argument position, projecting through bounds or
+                    // base/interface hierarchies is unsound (`IList<V>` where
+                    // `V : IList<X>` does not satisfy `IList<IList<X>>`).
+                    // Require exact open-definition identity on `actual`.
+                    return MatchDependentShapeInvariant(
+                        actual,
+                        openDefinition,
+                        shapeArguments,
                         typeParams,
                         typeArgSymbols,
-                        atTopOfBound: false,
                         shapePath
                     )
-                    if inner == DependentShapeDiffers {
-                        return DependentShapeDiffers
+                }
+                // Issue #6296 (review): at an assignability position, check
+                // every applicable symbolic instantiation of `openDefinition`
+                // reachable from `actual` so an earlier non-matching interface
+                // projection does not hide a later matching one.
+                var sawAny = false
+                var sawIndeterminate = false
+                for actualArguments in EnumerateSymbolicInstantiations(actual, openDefinition) {
+                    if actualArguments.Length != shapeArguments.Length {
+                        continue
                     }
-                    if inner == DependentShapeIndeterminate {
-                        // Keep looking: another position may still disprove the
-                        // bound outright, which is a stronger answer than "unsure".
-                        verdict = DependentShapeIndeterminate
+                    sawAny = true
+                    let candidateVerdict = MatchDependentShapeArguments(
+                        shapeArguments,
+                        actualArguments,
+                        typeParams,
+                        typeArgSymbols,
+                        shapePath
+                    )
+                    if candidateVerdict == DependentShapeMatches {
+                        return DependentShapeMatches
+                    }
+                    if candidateVerdict == DependentShapeIndeterminate {
+                        sawIndeterminate = true
                     }
                 }
-                return verdict
+                return if !sawAny || sawIndeterminate {
+                    DependentShapeIndeterminate
+                } else {
+                    DependentShapeDiffers
+                }
             } finally {
                 shapePath.RemoveAt(shapePath.Count - 1)
             }
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return DependentShapeIndeterminate
         }
+    }
+
+    private func MatchDependentShapeInvariant(
+        actual TypeSymbol,
+        openDefinition Type,
+        shapeArguments[]Type,
+        typeParams[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        shapePath List[string]
+    ) int32 {
+        let unwrapped = UnwrapNullableAndPlatformForProjection(actual)
+        if unwrapped is ImportedTypeSymbol imported {
+            if imported.OpenDefinition is {} importedOpen &&
+                SameOpenDefinitionName(importedOpen, openDefinition) &&
+                imported.TypeArguments.Length == shapeArguments.Length {
+                let exactArgs = [imported.TypeArguments.Length]TypeSymbol?
+                for var k = 0; k < imported.TypeArguments.Length; k++ {
+                    exactArgs[k] = imported.TypeArguments[k]
+                }
+                return MatchDependentShapeArguments(shapeArguments, exactArgs, typeParams, typeArgSymbols, shapePath)
+            }
+            return DependentShapeDiffers
+        }
+        if unwrapped is TypeParameterSymbol or StructSymbol or InterfaceSymbol or EnumSymbol or DelegateTypeSymbol {
+            return DependentShapeDiffers
+        }
+        if unwrapped?.ClrType is {} actualClr {
+            if !actualClr.IsGenericType || !SameOpenDefinitionName(actualClr, openDefinition) {
+                return DependentShapeDiffers
+            }
+            let clrArgs = actualClr.GetGenericArguments()
+            if clrArgs.Length != shapeArguments.Length {
+                return DependentShapeDiffers
+            }
+            let exactArgs = [clrArgs.Length]TypeSymbol?
+            for var k = 0; k < clrArgs.Length; k++ {
+                exactArgs[k] = TypeSymbol.FromClrTypeWithoutNullability(clrArgs[k], NullabilityFreeReason.TypeStructure)
+            }
+            return MatchDependentShapeArguments(shapeArguments, exactArgs, typeParams, typeArgSymbols, shapePath)
+        }
+        return DependentShapeIndeterminate
+    }
+
+    private func MatchDependentShapeArguments(
+        shapeArguments[]Type,
+        actualArguments[]TypeSymbol?,
+        typeParams[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        shapePath List[string]
+    ) int32 {
+        var verdict = DependentShapeMatches
+        for var k = 0; k < shapeArguments.Length; k++ {
+            let inner = MatchDependentShape(
+                shapeArguments[k],
+                actualArguments[k],
+                typeParams,
+                typeArgSymbols,
+                atTopOfBound: false,
+                shapePath
+            )
+            if inner == DependentShapeDiffers {
+                return DependentShapeDiffers
+            }
+            if inner == DependentShapeIndeterminate {
+                // Keep looking: another position may still disprove the
+                // bound outright, which is a stronger answer than "unsure".
+                verdict = DependentShapeIndeterminate
+            }
+        }
+        return verdict
     }
 
     /// Issue #4063: answers a BARE dependent bound (`where TDerived : TBase`)
@@ -9417,38 +9502,19 @@ internal shared class ClrOverloadResolution {
         return -1
     }
 
-    /// Issue #4041: the SYMBOLIC type arguments with which
-    /// [`symbol`](paramref) instantiates [`openDefinition`](paramref)
-    /// — `[Bee]` for `List[Bee]` against `IList<>`.
-    /// @remarks Walks the OPEN definition's own self / base / interface set so each
-    /// position can be traced back to one of the open definition's parameters
-    /// and then to the symbol's `TypeArguments`. Reading the CLOSED
-    /// `ClrType` instead would only re-derive the erased vector this whole
-    /// check exists to avoid. A same-compilation class is followed to its
-    /// imported base first, which is the
-    /// `MyHandler : AuthenticationHandler[MyOptions]` shape.
+    /// Issue #4041 / #6296: enumerates every symbolic instantiation with which
+    /// [`symbol`](paramref) reaches [`openDefinition`](paramref) — for example
+    /// both `[string]` and `[A]` for `interface Both : IList[string], IList[A]`
+    /// against `IList<>`.
     /// @param symbol The type argument's symbol.
     /// @param openDefinition The open generic definition sought.
-    /// @param arguments The recovered symbolic arguments, on success.
-    /// @returns `true` when the instantiation was recovered.
-    private func TryGetSymbolicInstantiation(symbol TypeSymbol, openDefinition Type, out arguments[]TypeSymbol?) bool {
-        arguments = Array.Empty[TypeSymbol?]()
-        // Review finding (#4068): a source type reaches an imported open
-        // definition through EVERY imported projection it carries, not only
-        // through its imported BASE. `class Impl : IDep[Bee]` implements the
-        // imported generic interface DIRECTLY, and reading only
-        // `ImportedBaseType` returned "no symbolic answer" for it — after
-        // which the erased comparison saw `IDep<object>` on both sides and
-        // ACCEPTED `Coupled2[A, Impl]`, which the CLR then refused. That is
-        // this PR's own defect reached by a different route, so every
-        // projection is enumerated here.
+    /// @returns Every recovered symbolic argument vector.
+    private func EnumerateSymbolicInstantiations(symbol TypeSymbol, openDefinition Type) sequence[[]TypeSymbol?] {
         for projection in EnumerateImportedProjections(symbol) {
-            if TryGetSymbolicInstantiationFromImported(projection, openDefinition, out arguments) {
-                return true
+            for arguments in GetSymbolicInstantiationsFromImported(projection, openDefinition) {
+                yield arguments
             }
         }
-        arguments = Array.Empty[TypeSymbol?]()
-        return false
     }
 
     /// Review finding (#4068): every imported construction a symbol carries —
@@ -9537,20 +9603,17 @@ internal shared class ClrOverloadResolution {
         }
     }
 
-    /// Review finding (#4068): the original single-projection walk, now applied
-    /// to each projection (cref:EnumerateImportedProjections) yields.
+    /// Review finding (#4068 / #6296): collects every matching symbolic
+    /// instantiation of [`openDefinition`](paramref) carried by [`imported`](paramref).
     /// @param imported One imported construction.
     /// @param openDefinition The open generic definition sought.
-    /// @param arguments The recovered symbolic arguments, on success.
-    /// @returns `true` when the instantiation was recovered.
-    private func TryGetSymbolicInstantiationFromImported(
-        imported ImportedTypeSymbol,
-        openDefinition Type,
-        out arguments[]TypeSymbol?
-    ) bool {
-        arguments = Array.Empty[TypeSymbol?]()
+    /// @returns Every recovered symbolic argument vector.
+    private func GetSymbolicInstantiationsFromImported(imported ImportedTypeSymbol, openDefinition Type) List[
+        []TypeSymbol?
+    ] {
+        let results = List[[]TypeSymbol?]()
         if imported.OpenDefinition is not{} symbolOpenDefinition || imported.TypeArguments.IsDefaultOrEmpty {
-            return false
+            return results
         }
         try {
             for candidate in EnumerateSelfBasesAndInterfaces(symbolOpenDefinition) {
@@ -9572,14 +9635,14 @@ internal shared class ClrOverloadResolution {
                     recovered[k] = imported.TypeArguments[candidateArgument.GenericParameterPosition]
                 }
                 if complete {
-                    arguments = recovered
-                    return true
+                    results.Add(recovered)
                 }
             }
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-            return false
+            // Partial or empty results leave the caller conservative.
+
         }
-        return false
+        return results
     }
 
     /// Issue #4041: the open definition itself, its base chain, and its

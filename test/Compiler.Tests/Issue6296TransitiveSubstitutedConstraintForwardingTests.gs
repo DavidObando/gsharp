@@ -103,6 +103,206 @@ open class Issue6296TransitiveSubstitutedConstraintForwardingTests {
         }
     }
 
+    @Fact
+    func InvariantInnerArgument_ObliviousProducer_RequiresIdentityAndMatchesRoslyn() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_obliv_").FullName
+        try {
+            let libPath = CompileCSharpObliviousProducer(tempDir)
+            let producerHashBefore = Sha256Hex(libPath)
+
+            // Native C# control: Roslyn rejects IList<V> for IList<IList<X>> with CS0311.
+            let references = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToList()
+            references.Add(MetadataReference.CreateFromFile(libPath))
+            let badCs = CSharpCompilation.Create(
+                "BadNativeNested",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(NativeInvalidNestedSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Disable
+                )
+            )
+            let csErrors = badCs
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                .ToList()
+            Assert.NotEmpty(csErrors)
+            Assert.Contains(csErrors, (d Diagnostic) -> d.Id == "CS0314")
+
+            let badTpPath = Path.Combine(tempDir, "BadObliviousNestedTp.dll")
+            let badTpLog = Compile(tempDir, "BadObliviousNestedTp.gs", `import System.Collections.Generic
+import ObliviousForwardingControl
+
+func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
+    ObliviousApi.Nested[X, W](value, items)
+`, badTpPath, "/target:library", "/reference:" + libPath)
+            Assert.False(File.Exists(badTpPath), "IList[V] must not satisfy oblivious IList<IList<X>>. Log:\n$badTpLog")
+            Assert.DoesNotContain("GS9998", badTpLog, StringComparison.Ordinal)
+            Assert.True(
+                badTpLog.Contains(
+                    "BadObliviousNestedTp.gs(5,18,5,44): error GS0159: Cannot find function Nested.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for oblivious nested type parameter. Log:\n$badTpLog"
+            )
+
+            let badConcretePath = Path.Combine(tempDir, "BadObliviousNestedList.dll")
+            let badConcreteLog = Compile(tempDir, "BadObliviousNestedList.gs", `import System.Collections.Generic
+import ObliviousForwardingControl
+
+func Bad[X, W IList[List[X]]](value X, items W) IEnumerable[X] ->
+    ObliviousApi.Nested[X, W](value, items)
+`, badConcretePath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badConcretePath),
+                "IList[List[X]] must not satisfy oblivious IList<IList<X>>. Log:\n$badConcreteLog"
+            )
+            Assert.DoesNotContain("GS9998", badConcreteLog, StringComparison.Ordinal)
+            Assert.True(
+                badConcreteLog.Contains(
+                    "BadObliviousNestedList.gs(5,18,5,44): error GS0159: Cannot find function Nested.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for oblivious nested List[X]. Log:\n$badConcreteLog"
+            )
+
+            let badVariantPath = Path.Combine(tempDir, "BadObliviousNestedVariant.dll")
+            let badVariantLog = Compile(tempDir, "BadObliviousNestedVariant.gs", `import System.Collections.Generic
+import ObliviousForwardingControl
+
+func Bad[X, V IEnumerable[X], W IList[V]](value X, items W) IEnumerable[X] ->
+    ObliviousApi.NestedVariant[X, W](value, items)
+`, badVariantPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badVariantPath),
+                "IList[V] must not satisfy oblivious IList<IEnumerable<X>>. Log:\n$badVariantLog"
+            )
+            Assert.DoesNotContain("GS9998", badVariantLog, StringComparison.Ordinal)
+            Assert.True(
+                badVariantLog.Contains(
+                    "BadObliviousNestedVariant.gs(5,18,5,51): error GS0159: Cannot find function NestedVariant.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for oblivious nested variant type parameter. Log:\n$badVariantLog"
+            )
+
+            let goodPath = Path.Combine(tempDir, "GoodObliviousNested.dll")
+            let goodLog = Compile(tempDir, "GoodObliviousNested.gs", `package P
+import System
+import System.Collections.Generic
+import ObliviousForwardingControl
+
+class GsItem(Name string) {
+    public prop Label string -> Name
+}
+
+func Good[X, V IList[IList[X]], W V](value X, items W) IEnumerable[X] ->
+    ObliviousApi.Nested[X, W](value, items)
+
+let item = GsItem("nested-ok")
+let rows = List[IList[GsItem]]{}
+for x in Good[GsItem, List[IList[GsItem]], List[IList[GsItem]]](item, rows) {
+    Console.WriteLine(x.Label)
+}
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "Exact IList[IList[X]] transitive bound must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exit, output) = RunDotnet(goodPath)
+            Assert.True(exit == 0, "GoodObliviousNested must run cleanly. Exit $exit:\n$output")
+            Assert.Equal([]string{"nested-ok"}, SplitLines(output))
+            Assert.Equal(producerHashBefore, Sha256Hex(libPath))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func MultipleInterfaceProjections_MatchesAnyInstantiationRegardlessOfOrder() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_multi_").FullName
+        try {
+            let enabledLibPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "MultiProjection.dll")
+            let goodLog = Compile(tempDir, "MultiProjection.gs", `import System.Collections.Generic
+import ForwardingControl
+import ObliviousForwardingControl
+
+class A {
+}
+
+class B {
+}
+
+interface Both : IList[string], IList[A] {
+}
+
+interface BothRev : IList[A], IList[string] {
+}
+
+interface BothUser : IList[A], IList[B] {
+}
+
+interface BothUserRev : IList[B], IList[A] {
+}
+
+func ForwardDirectA[V Both](value A, items V) IEnumerable[A] -> Api.View[A, V](value, items)
+func ForwardDirectStr[V Both](value string, items V) IEnumerable[string] -> Api.View[string, V](value, items)
+func ForwardTransitiveA[V Both, W V](value A, items W) IEnumerable[A] -> Api.View[A, W](value, items)
+func ForwardTransitiveStr[V Both, W V](value string, items W) IEnumerable[string] -> Api.View[string, W](value, items)
+func ReverseDirectA[V BothRev](value A, items V) IEnumerable[A] -> Api.View[A, V](value, items)
+func ReverseDirectStr[V BothRev](value string, items V) IEnumerable[string] -> Api.View[string, V](value, items)
+func ReverseTransitiveA[V BothRev, W V](value A, items W) IEnumerable[A] -> Api.View[A, W](value, items)
+func ReverseTransitiveStr[V BothRev, W V](value string, items W) IEnumerable[string] -> Api.View[string, W](value, items)
+func UserForwardFirst[V BothUser](value A, items V) IEnumerable[A] -> Api.View[A, V](value, items)
+func UserForwardSecond[V BothUser](value B, items V) IEnumerable[B] -> Api.View[B, V](value, items)
+func UserForwardTransitiveSecond[V BothUser, W V](value B, items W) IEnumerable[B] -> Api.View[B, W](value, items)
+func UserReverseFirst[V BothUserRev](value B, items V) IEnumerable[B] -> Api.View[B, V](value, items)
+func UserReverseSecond[V BothUserRev](value A, items V) IEnumerable[A] -> Api.View[A, V](value, items)
+func UserReverseTransitiveSecond[V BothUserRev, W V](value A, items W) IEnumerable[A] -> Api.View[A, W](value, items)
+func ObliviousForwardA[V Both, W V](value A, items W) IEnumerable[A?] -> ObliviousApi.View[A, W](value, items)
+func ObliviousReverseA[V BothRev, W V](value A, items W) IEnumerable[A?] -> ObliviousApi.View[A, W](value, items)
+func ObliviousUserSecond[V BothUser, W V](value B, items W) IEnumerable[B?] -> ObliviousApi.View[B, W](value, items)
+func ObliviousUserRevSecond[V BothUserRev, W V](value A, items W) IEnumerable[A?] -> ObliviousApi.View[A, W](value, items)
+`, goodPath, "/target:library", "/reference:" + enabledLibPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "Both interface orders must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{enabledLibPath, obliviousLibPath})
+
+            let badPath = Path.Combine(tempDir, "MultiProjectionMismatch.dll")
+            let badLog = Compile(tempDir, "MultiProjectionMismatch.gs", `import System.Collections.Generic
+import ForwardingControl
+
+class A {
+}
+
+class B {
+}
+
+interface Both : IList[string], IList[A] {
+}
+
+func Bad[V Both, W V](value B, items W) IEnumerable[B] ->
+    Api.View[B, W](value, items)
+`, badPath, "/target:library", "/reference:" + enabledLibPath)
+            Assert.False(File.Exists(badPath), "Unimplemented instantiation B must be rejected. Log:\n$badLog")
+            Assert.DoesNotContain("GS9998", badLog, StringComparison.Ordinal)
+            Assert.True(
+                badLog.Contains(
+                    "MultiProjectionMismatch.gs(14,9,14,33): error GS0159: Cannot find function View.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for unimplemented B instantiation. Log:\n$badLog"
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 60_000
 
@@ -122,11 +322,42 @@ public static class Api
     public static IEnumerable<T> View<T, U>(T value, U items)
         where U : IList<T> => new[] { value };
 
+    public static IEnumerable<T> Nested<T, U>(T value, U items)
+        where U : IList<IList<T>> => new[] { value };
+
     public static T NeedsBox<T, U>(U box)
         where U : Box<T> => box.Value;
 
     public static string NeedsEquatable<T>()
         where T : IEquatable<T> => typeof(T).Name;
+}
+`
+
+        private const ObliviousProducerSource string = `using System.Collections.Generic;
+
+namespace ObliviousForwardingControl;
+
+public static class ObliviousApi
+{
+    public static IEnumerable<T> View<T, U>(T value, U items)
+        where U : IList<T> => new[] { value };
+
+    public static IEnumerable<T> Nested<T, U>(T value, U items)
+        where U : IList<IList<T>> => new[] { value };
+
+    public static IEnumerable<T> NestedVariant<T, U>(T value, U items)
+        where U : IList<IEnumerable<T>> => new[] { value };
+}
+`
+
+        private const NativeInvalidNestedSource string = `using System.Collections.Generic;
+using ObliviousForwardingControl;
+
+public static class BadNative
+{
+    public static IEnumerable<X> Bad<X, V, W>(X value, W items)
+        where V : IList<X>
+        where W : IList<V> => ObliviousApi.Nested<X, W>(value, items);
 }
 `
 
@@ -306,7 +537,12 @@ func Bad[T GsEq]() string ->
     Api.NeedsEquatable[T]()
 `,
                 "SelfReferentialErasedGuardPreserved.gs(9,9,9,28): error GS0159: Cannot find function NeedsEquatable."
-            }}
+            }, []object{"InvariantNestedTypeParameterEnabled", `import System.Collections.Generic
+import ForwardingControl
+
+func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
+    Api.Nested[X, W](value, items)
+`, "InvariantNestedTypeParameterEnabled.gs(5,9,5,35): error GS0159: Cannot find function Nested."}}
 
         private func CompileCSharpProducer(tempDir string) string {
             let references = TrustedPlatformAssemblies().Select(
@@ -326,6 +562,31 @@ func Bad[T GsEq]() string ->
             Assert.True(
                 result.Success,
                 "C# producer must compile:\n" + string.Join(
+                    "\n",
+                    result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                )
+            )
+            return libPath
+        }
+
+        private func CompileCSharpObliviousProducer(tempDir string) string {
+            let references = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToList()
+            let compilation = CSharpCompilation.Create(
+                "ObliviousForwardingControl",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(ObliviousProducerSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Disable
+                )
+            )
+            let libPath = Path.Combine(tempDir, "ObliviousForwardingControl.dll")
+            let result = compilation.Emit(libPath)
+            Assert.True(
+                result.Success,
+                "oblivious C# producer must compile:\n" + string.Join(
                     "\n",
                     result.Diagnostics.Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
                 )
