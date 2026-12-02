@@ -2068,6 +2068,7 @@ internal class ReflectionMetadataEmitter {
             methodRow += this.interfaceImpls.PlanInheritedEventBridges(c, methodRow)
             methodRow += this.interfaceImpls.PlanImportedAccessorBridges(c, methodRow)
             methodRow += this.interfaceImpls.PlanInheritedStaticVirtualBridges(c, methodRow)
+            methodRow += this.interfaceImpls.PlanInterfaceReimplementationBridges(c, methodRow)
             // ADR-0053: plan method rows for static methods on classes.
             PlanStaticMethods(c)
             // Issue #263: plan accessor method rows for static properties on classes.
@@ -3455,6 +3456,7 @@ internal class ReflectionMetadataEmitter {
             this.interfaceImpls.EmitInheritedEventBridges(c)
             this.interfaceImpls.EmitImportedAccessorBridges(c)
             this.interfaceImpls.EmitInheritedStaticVirtualBridges(c)
+            this.interfaceImpls.EmitInterfaceReimplementationBridges(c)
             // ADR-0053: emit static methods for classes.
             EmitStaticMethodBodies(c)
             // Issue #263: emit static property accessor methods for classes.
@@ -3487,6 +3489,9 @@ internal class ReflectionMetadataEmitter {
             // Issues #2718/#2742: bind custom and inherited event accessors
             // directly to matching user/imported interface event slots.
             this.interfaceImpls.EmitImplicitEventMethodImpls(c)
+            // Issue #6290: bind re-listed interface slots to hiding inherited
+            // members or derived overrides below the interface's origin.
+            this.interfaceImpls.EmitInterfaceReimplementationMethodImpls(c)
         }
         for c in topClasses {
             // Issue #1477: keep the synthesized closure / capture-box class's
