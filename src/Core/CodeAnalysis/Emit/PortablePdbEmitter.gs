@@ -72,17 +72,13 @@ internal class PortablePdbEmitter {
             return existing
         }
         let path = tree.Text?.FileName ?? string.Empty
-        // Prefer the exact on-disk bytes for both the checksum and embedded
-        // source. Debuggers (vsdbg/coreclr) compute the document checksum over
-        // the raw file bytes — including any byte-order mark — and refuse to
-        // bind breakpoints in an on-disk file whose hash does not match,
-        // falling back to a source request that surfaces as a phantom tab.
-        // Re-encoding the decoded text would drop the BOM and mismatch.
-        let sourceBytes = tree.Text?.RawBytes ?? Encoding.UTF8.GetBytes(tree.Text?.ToString() ?? string.Empty)
-        var hash[]uint8
-        {
-            using let sha = SHA256.Create()
-            hash = sha.ComputeHash(sourceBytes)
+        // Use the precomputed on-disk SHA-256 checksum (including any BOM) when
+        // available so debuggers bind breakpoints without retaining raw file
+        // bytes on every SourceText (#6323).
+        let hash = if tree.Text != nil {
+            tree.Text.GetChecksumSha256()
+        } else {
+            ImmutableArray.Create(SHA256.HashData(Array.Empty[uint8]()))
         }
         let handle = this.pdbMetadata.AddDocument(
             name: this.pdbMetadata.GetOrAddDocumentName(path),
@@ -99,15 +95,18 @@ internal class PortablePdbEmitter {
         // Phase 6 always emits uncompressed; deflate compression is a
         // size-only optimisation we can layer in later without breaking
         // readers.
-        if this.options.EmbedAllSources && sourceBytes.Length > 0 {
-            let embedBlob = BlobBuilder()
-            embedBlob.WriteUInt32(0)
-            embedBlob.WriteBytes(sourceBytes)
-            this.pdbMetadata.AddCustomDebugInformation(
-                parent: handle,
-                kind: this.pdbMetadata.GetOrAddGuid(EmbeddedSourceKind),
-                value: this.pdbMetadata.GetOrAddBlob(embedBlob)
-            )
+        if this.options.EmbedAllSources {
+            let sourceBytes = tree.Text?.GetSourceBytes() ?? Array.Empty[uint8]()
+            if sourceBytes.Length > 0 {
+                let embedBlob = BlobBuilder()
+                embedBlob.WriteUInt32(0)
+                embedBlob.WriteBytes(sourceBytes)
+                this.pdbMetadata.AddCustomDebugInformation(
+                    parent: handle,
+                    kind: this.pdbMetadata.GetOrAddGuid(EmbeddedSourceKind),
+                    value: this.pdbMetadata.GetOrAddBlob(embedBlob)
+                )
+            }
         }
         return handle
     }
