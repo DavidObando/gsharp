@@ -6162,6 +6162,15 @@ partial class CSharpToGSharpTranslator {
                 arraySymbol,
                 state,
                 (innerState EnvelopeQueryState) -> {
+                    // A foreach array variable holds the element arrays of its sequence. Later element
+                    // writes and escapes still apply below.
+                    if arraySymbol is ILocalSymbol loopArray && this.IterationOriginMayBeNull(
+                        loopArray,
+                        elementContents: true,
+                        innerState
+                    ) {
+                        return true
+                    }
                     if arraySymbol is IFieldSymbol arrayField {
                         for reference in arrayField.DeclaringSyntaxReferences {
                             let syntax = reference.GetSyntax()
@@ -6314,6 +6323,82 @@ partial class CSharpToGSharpTranslator {
                 },
                 arrayElement: true
             )
+        }
+
+        // Issue #5964: the origin of a foreach variable: an element of its sequence. Without
+        // `elementContents`, the element itself may be null; with it, the contents of the element
+        // array may be null. A variable of a deconstructing foreach and an unknown sequence stay
+        // unproven. Another local has no iteration origin.
+        private func IterationOriginMayBeNull(
+            local ILocalSymbol,
+            elementContents bool,
+            state EnvelopeQueryState?
+        ) bool {
+            let contentType = if elementContents {
+                (local.Type as IArrayTypeSymbol)?.ElementType
+            } else {
+                local.Type
+            }
+            for reference in local.DeclaringSyntaxReferences {
+                let declaration = reference.GetSyntax()
+                if declaration is ForEachStatementSyntax loop {
+                    using let loopModel = this.context.UseSemanticModelForSymbol(loop.SyntaxTree, local)
+                    if loopModel == nil {
+                        return true
+                    }
+                    let source = this.context.SemanticModel.GetOperation(loop.Expression)
+                    return if elementContents {
+                        this.ElementArrayContentsMayBeNull(source, contentType, this.context.SemanticModel, state)
+                    } else {
+                        this.SpreadOperandHasNullableElement(source, this.context.SemanticModel, state)
+                    }
+                }
+                if declaration.Ancestors().Any(
+                    (a SyntaxNode) -> a is ForEachVariableStatementSyntax deconstructLoop &&
+                        deconstructLoop.Variable.Span.Contains(declaration.Span)
+                ) {
+                    return this.TypeMayBeDefaultNull(contentType)
+                }
+            }
+            return false
+        }
+
+        // Issue #5964: whether the arrays that a sequence of arrays supplies may hold null elements.
+        // An array creation or a collection expression supplies its elements; another sequence is
+        // unproven.
+        // ponytail: a named array-of-arrays source stays unproven; resolve its writes when needed.
+        private func ElementArrayContentsMayBeNull(
+            source IOperation?,
+            contentType ITypeSymbol?,
+            model SemanticModel,
+            state EnvelopeQueryState?
+        ) bool {
+            var current = source
+            while current is IConversionOperation conversion &&
+                conversion.OperatorMethod == nil &&
+                !conversion.IsTryCast {
+                current = conversion.Operand
+            }
+            switch current {
+                case creation is IArrayCreationOperation {
+                    // Without an initializer the element arrays are null; reading them throws.
+                    return creation.Initializer != nil && this.ArrayInitializerLeaves(creation.Initializer!!).Any(
+                        (element IOperation) -> this.ArrayReferenceHasNullableElement(element, model, state)
+                    )
+                }
+                case collection is ICollectionExpressionOperation when collection.Type is IArrayTypeSymbol {
+                    return collection.Elements.Any(
+                        (element IOperation) -> if element is ISpreadOperation spread {
+                            this.ElementArrayContentsMayBeNull(spread.Operand, contentType, model, state)
+                        } else {
+                            this.ArrayReferenceHasNullableElement(element, model, state)
+                        }
+                    )
+                }
+                default {
+                    return this.TypeMayBeDefaultNull(contentType)
+                }
+            }
         }
 
         // Issue #5964: a spread operand is clean only when its element contents are proven.
@@ -7247,27 +7332,12 @@ partial class CSharpToGSharpTranslator {
                     }
                     // A foreach variable starts with the elements of its sequence (#5964). A `ref`
                     // iteration variable can also receive writes, so the scope writes below still apply.
-                    if canonical is ILocalSymbol loopLocal {
-                        for reference in loopLocal.DeclaringSyntaxReferences {
-                            let declaration = reference.GetSyntax()
-                            if declaration is ForEachStatementSyntax loop {
-                                using let loopModel = this.context.UseSemanticModelForSymbol(loop.SyntaxTree, loopLocal)
-                                if loopModel == nil || this.SpreadOperandHasNullableElement(
-                                    this.context.SemanticModel.GetOperation(loop.Expression),
-                                    this.context.SemanticModel,
-                                    innerState
-                                ) {
-                                    return true
-                                }
-                                break
-                            }
-                            if declaration.Ancestors().Any(
-                                (a SyntaxNode) -> a is ForEachVariableStatementSyntax deconstructLoop &&
-                                    deconstructLoop.Variable.Span.Contains(declaration.Span)
-                            ) {
-                                return this.TypeMayBeDefaultNull(loopLocal.Type)
-                            }
-                        }
+                    if canonical is ILocalSymbol loopLocal && this.IterationOriginMayBeNull(
+                        loopLocal,
+                        elementContents: false,
+                        innerState
+                    ) {
+                        return true
                     }
                     // A pattern variable starts with its matched input when the pattern matches null, and
                     // otherwise starts non-null. Later writes still apply below.
@@ -10432,16 +10502,34 @@ partial class CSharpToGSharpTranslator {
         // Issue #5964: a value type that a delegate converts to: a delegate type, `object`, or an
         // interface that `System.Delegate` implements.
         private func ValueTypeMayHoldDelegate(type ITypeSymbol?) bool {
-            if this.ValueTypeIsDelegate(type) || type?.SpecialType == SpecialType.System_Object {
+            var current = type
+            while current is IArrayTypeSymbol array {
+                current = array.ElementType
+            }
+            if this.ValueTypeIsDelegate(current) || current?.SpecialType == SpecialType.System_Object {
                 return true
             }
-            return type is INamedTypeSymbol{TypeKind: TypeKind.Interface} contract &&
+            return current is INamedTypeSymbol{TypeKind: TypeKind.Interface} contract &&
                 this
                 .context
                 .Compilation
                 .GetSpecialType(SpecialType.System_Delegate)
                 .AllInterfaces
                 .Contains(contract.OriginalDefinition, SymbolEqualityComparer.Default)
+        }
+
+        // Issue #5964: a method called on a receiver runs the receiver's delegate targets only when it
+        // belongs to a type that a delegate is: a delegate type's own members, and the members of
+        // `System.Delegate` or its interfaces that the framework effect model does not cover
+        // (`DynamicInvoke`, `BeginInvoke`). An `object` method does not run a delegate.
+        private func ReceiverCallMayInvokeDelegate(callee IMethodSymbol) bool {
+            let owner = callee.ContainingType
+            if owner.TypeKind == TypeKind.Delegate {
+                return true
+            }
+            let ownerIsDelegateContract = this.ValueTypeIsDelegate(owner) ||
+                (owner.TypeKind == TypeKind.Interface && this.ValueTypeMayHoldDelegate(owner))
+            return ownerIsDelegateContract && !this.FrameworkCalleeHasEffectContract(callee)
         }
 
         // Issue #5964: a declared parameter type that can hold a delegate. Generic code cannot invoke
@@ -10511,6 +10599,12 @@ partial class CSharpToGSharpTranslator {
             var cur = value
             while cur is IConversionOperation conv && conv.OperatorMethod == nil {
                 cur = conv.Operand
+            }
+            // A value whose type cannot hold a delegate holds no callback.
+            if cur?.Type is {} heldType && heldType is not ITypeParameterSymbol && !this.ValueTypeMayHoldDelegate(
+                heldType
+            ) {
+                return false
             }
             if cur is IDelegateCreationOperation creation {
                 cur = creation.Target
@@ -10612,6 +10706,99 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
             }
+        }
+
+        // Issue #5964: the static type whose runtime types a value can have: the element type of an
+        // array, and the class constraint of a type parameter or `object`.
+        private func CallbackStaticType(type ITypeSymbol?) ITypeSymbol? {
+            var staticType = type
+            while staticType is IArrayTypeSymbol arrayType {
+                staticType = arrayType.ElementType
+            }
+            if staticType is ITypeParameterSymbol typeParameter {
+                staticType = typeParameter.ConstraintTypes.FirstOrDefault(
+                    (t ITypeSymbol) -> t.TypeKind == TypeKind.Class
+                ) ??
+                    cast[ITypeSymbol?](this.context.Compilation.GetSpecialType(SpecialType.System_Object))
+            }
+            return staticType
+        }
+
+        // Issue #5964: the source callbacks that metadata code can reach through a value of a static
+        // type. The runtime type is the static type or a source type that derives from it; only a
+        // literal or a creation proves the static type exactly. A delegate runs no source override.
+        private func StaticTypeCallbacksMayExpose(
+            staticType ITypeSymbol?,
+            createdExactly bool,
+            frameworkCaller bool,
+            member ISymbol,
+            setterBackedProperty IPropertySymbol?,
+            visiting HashSet[ISymbol]
+        ) bool {
+            if this.ValueTypeIsDelegate(staticType) ||
+                staticType is not INamedTypeSymbol valueType ||
+                valueType.IsValueType &&
+                valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                return false
+            }
+            let staticTypeIsSource = !valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty
+            if !staticTypeIsSource && (createdExactly || valueType.IsSealed) {
+                return false
+            }
+            let runtimeTypes = List[INamedTypeSymbol]()
+            if staticTypeIsSource {
+                runtimeTypes.Add(valueType.OriginalDefinition)
+            }
+            if !createdExactly &&
+                this
+                .GetEnvelopeCompilationIndex(nil)
+                .DerivedSourceTypes
+                .TryGetValue(valueType.OriginalDefinition, out var derivedRuntimeTypes) {
+                runtimeTypes.AddRange(derivedRuntimeTypes)
+            }
+            return this.RuntimeTypeCallbacksMayExpose(
+                runtimeTypes,
+                frameworkCaller,
+                member,
+                setterBackedProperty,
+                visiting
+            )
+        }
+
+        // Issue #5964: a synthesized record member (printing, equality, hashing, deconstruction, or
+        // cloning) reads the instance fields and property getters of the record and its base records.
+        // Framework code then runs the `ToString`, `Equals`, and `GetHashCode` of the field values.
+        private func SynthesizedRecordMemberMayExpose(
+            record INamedTypeSymbol,
+            member ISymbol,
+            setterBackedProperty IPropertySymbol?,
+            visiting HashSet[ISymbol]
+        ) bool {
+            var owner INamedTypeSymbol? = record
+            while owner != nil && owner.IsRecord && !owner.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                for recordMember in owner.GetMembers() {
+                    if recordMember.IsStatic {
+                        continue
+                    }
+                    if recordMember is IPropertySymbol{GetMethod: {} getter} &&
+                        !getter.IsImplicitlyDeclared &&
+                        this.MethodMayExposeMemberBeforeInit(getter, member, setterBackedProperty, visiting) {
+                        return true
+                    }
+                    if recordMember is IFieldSymbol field && this.StaticTypeCallbacksMayExpose(
+                        this.CallbackStaticType(field.Type),
+                        false,
+                        true,
+                        member,
+                        setterBackedProperty,
+                        visiting
+                    ) {
+                        return true
+                    }
+                }
+                owner = owner.BaseType
+            }
+            return owner != nil && owner.IsRecord && owner.DeclaringSyntaxReferences.IsDefaultOrEmpty
         }
 
         // Issue #5964: metadata code reaches source code of a value only through the overrides and
@@ -10728,6 +10915,14 @@ partial class CSharpToGSharpTranslator {
             if !visiting.Add(canonical) {
                 return false
             }
+            if canonical.IsImplicitlyDeclared && canonical.ContainingType.IsRecord {
+                return this.SynthesizedRecordMemberMayExpose(
+                    canonical.ContainingType,
+                    member,
+                    setterBackedProperty,
+                    visiting
+                )
+            }
             for declRef in canonical.DeclaringSyntaxReferences {
                 let syntax = declRef.GetSyntax()
                 var body SyntaxNode? = nil
@@ -10737,6 +10932,13 @@ partial class CSharpToGSharpTranslator {
                             continue
                         }
                         body = cast[SyntaxNode?](accessor.Body) ?? accessor.ExpressionBody
+                    }
+                    // A primary constructor runs only its base call and the instance initializers.
+                    case primaryOwner is TypeDeclarationSyntax when canonical.MethodKind == MethodKind.Constructor {
+                        if hasOpaqueBaseCall || InstanceInitializersMayExpose() {
+                            return true
+                        }
+                        continue
                     }
                     case ctorDecl is ConstructorDeclarationSyntax {
                         if hasOpaqueBaseCall || ctorDecl.Initializer?.IsKind(
@@ -10913,10 +11115,10 @@ partial class CSharpToGSharpTranslator {
             // type or any source type that derives from it or implements it; an `object` or
             // type-parameter value can be any source type. Only a literal or a creation proves a
             // runtime type. Only a static member is reachable that way; another instance cannot
-            // reach `this`. A framework callee that the trusted effect model covers invokes a delegate
-            // only through a parameter that its declaration types as a delegate; `declared` is that
-            // type, or nil when the callee has no such contract.
-            let ValueCallbacksMayExpose = (value IOperation?, frameworkCaller bool, declared ITypeSymbol?) -> {
+            // reach `this`. `mayInvokeDelegate` says whether the callee can run the value as a
+            // delegate: through a delegate-capable parameter of a modeled framework callee, any
+            // parameter of another callee, or a receiver method that can invoke its delegate.
+            let ValueCallbacksMayExpose = (value IOperation?, frameworkCaller bool, mayInvokeDelegate bool) -> {
                 // A conversion to a delegate type keeps the value a delegate, even when its operand is
                 // stored as `object`.
                 var cur = value
@@ -10927,50 +11129,20 @@ partial class CSharpToGSharpTranslator {
                     }
                     cur = conv.Operand
                 }
-                var staticType = cur?.Type
-                while staticType is IArrayTypeSymbol arrayType {
-                    staticType = arrayType.ElementType
-                }
-                if staticType is ITypeParameterSymbol typeParameter {
-                    staticType = typeParameter.ConstraintTypes.FirstOrDefault(
-                        (t ITypeSymbol) -> t.TypeKind == TypeKind.Class
-                    ) ??
-                        cast[ITypeSymbol?](this.context.Compilation.GetSpecialType(SpecialType.System_Object))
-                }
+                let staticType = this.CallbackStaticType(cur?.Type)
                 // A value whose type can hold a delegate runs its stored targets where the callee
                 // can invoke it.
                 if (delegateView || this.ValueTypeMayHoldDelegate(staticType)) &&
-                    (declared == nil || this.DeclaredTypeMayHoldDelegate(declared)) &&
+                    mayInvokeDelegate &&
                     this.DelegateTargetsMayExpose(cur, member, setterBackedProperty, visiting) {
                     return true
                 }
-                if delegateView || this.ValueTypeIsDelegate(staticType) {
+                if delegateView {
                     return false
                 }
-                if staticType is not INamedTypeSymbol valueType ||
-                    valueType.IsValueType &&
-                    valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
-                    return false
-                }
-                let createdExactly = cur is ILiteralOperation or IObjectCreationOperation
-                let staticTypeIsSource = !valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty
-                if !staticTypeIsSource && (createdExactly || valueType.IsSealed) {
-                    return false
-                }
-                let runtimeTypes = List[INamedTypeSymbol]()
-                if staticTypeIsSource {
-                    runtimeTypes.Add(valueType.OriginalDefinition)
-                }
-                // A creation has exactly its created type at run time.
-                if !createdExactly &&
-                    this
-                    .GetEnvelopeCompilationIndex(nil)
-                    .DerivedSourceTypes
-                    .TryGetValue(valueType.OriginalDefinition, out var derivedRuntimeTypes) {
-                    runtimeTypes.AddRange(derivedRuntimeTypes)
-                }
-                return this.RuntimeTypeCallbacksMayExpose(
-                    runtimeTypes,
+                return this.StaticTypeCallbacksMayExpose(
+                    staticType,
+                    cur is ILiteralOperation or IObjectCreationOperation,
                     frameworkCaller,
                     member,
                     setterBackedProperty,
@@ -10987,7 +11159,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 let frameworkCaller = this.IsTrustedFrameworkMember(callee)
                 let modeledCaller = this.FrameworkCalleeHasEffectContract(callee)
-                if ValueCallbacksMayExpose(instance, frameworkCaller, nil) {
+                if ValueCallbacksMayExpose(instance, frameworkCaller, this.ReceiverCallMayInvokeDelegate(callee)) {
                     return true
                 }
                 for argument in arguments {
@@ -11001,12 +11173,18 @@ partial class CSharpToGSharpTranslator {
                             if ValueCallbacksMayExpose(
                                 element,
                                 frameworkCaller,
-                                (declared as IArrayTypeSymbol)?.ElementType
+                                !(declared is IArrayTypeSymbol paramsType) || this.DeclaredTypeMayHoldDelegate(
+                                    paramsType.ElementType
+                                )
                             ) {
                                 return true
                             }
                         }
-                    } else if ValueCallbacksMayExpose(argument.Value, frameworkCaller, declared) {
+                    } else if ValueCallbacksMayExpose(
+                        argument.Value,
+                        frameworkCaller,
+                        declared == nil || this.DeclaredTypeMayHoldDelegate(declared)
+                    ) {
                         return true
                     }
                 }
@@ -11014,10 +11192,10 @@ partial class CSharpToGSharpTranslator {
             }
             let ResourcesMayExpose = (resources IOperation) -> {
                 if resources is not IVariableDeclarationGroupOperation {
-                    return ValueCallbacksMayExpose(resources, false, nil)
+                    return ValueCallbacksMayExpose(resources, false, false)
                 }
                 for declarator in resources.Descendants().OfType[IVariableDeclaratorOperation]() {
-                    if ValueCallbacksMayExpose(declarator.Initializer?.Value, false, nil) {
+                    if ValueCallbacksMayExpose(declarator.Initializer?.Value, false, false) {
                         return true
                     }
                 }

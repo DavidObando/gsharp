@@ -8559,6 +8559,61 @@ public sealed class PatternVarNonNullClean : ITaskInt
     public Task<int> Read() => Task.FromResult(1) is var t ? t : Task.FromResult(2);
 }
 `)
+        AssertEnvelopeRejected("ForEachNestedDefaultArrayImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ForEachNestedDefaultArrayImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        foreach (var a in new[] { new Task<int>[1] }) return a[0];
+        return Task.FromResult(1);
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ForEachNestedFilledArrayClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        foreach (var a in new[] { new[] { Task.FromResult(1) } }) return a[0];
+        return Task.FromResult(2);
+    }
+}
+`)
+        AssertEnvelopeRejected("ForEachNestedClearedArrayImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ForEachNestedClearedArrayImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        foreach (var a in new[] { new[] { Task.FromResult(1) } }) { Array.Clear(a, 0, 1); return a[0]; }
+        return Task.FromResult(2);
+    }
+}
+`)
+        // Conservative coverage: a named array-of-arrays source is not resolved.
+        AssertEnvelopeRejected("ForEachNamedNestedSourceImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ForEachNamedNestedSourceImpl : ITaskInt
+{
+    readonly Task<int>[][] _sets = { new[] { Task.FromResult(1) } };
+    public Task<int> Read()
+    {
+        foreach (var a in _sets) return a[0];
+        return Task.FromResult(2);
+    }
+}
+`)
         AssertEnvelopeRejected("PatternAliasClearImpl", `
 #nullable disable
 using System;
@@ -8940,6 +8995,92 @@ public sealed class ObjectFieldNoOpHookClean : ITaskInt
     static readonly object hook = (Action<int>)(_ => { });
     static readonly Task<int> T;
     static ObjectFieldNoOpHookClean() { Array.ForEach(new[] { 0 }, (Action<int>)hook); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ObjectReceiverToStringClean : ITaskInt
+{
+    public static object Tag = "x";
+    static readonly Task<int> T;
+    static ObjectReceiverToStringClean() { Console.WriteLine(Tag.ToString()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ObjectReceiverHashCodeClean : ITaskInt
+{
+    private static object s_name = string.Concat("a", "b");
+    static readonly Task<int> T;
+    static ObjectReceiverHashCodeClean() { GC.KeepAlive(s_name.GetHashCode()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("ObjectReceiverSourceOverrideImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class LoudTag
+{
+    public override string ToString() { Console.WriteLine(new ObjectReceiverSourceOverrideImpl().Read() == null); return "loud"; }
+}
+public sealed class ObjectReceiverSourceOverrideImpl : ITaskInt
+{
+    public static object Tag = new LoudTag();
+    static readonly Task<int> T;
+    static ObjectReceiverSourceOverrideImpl() { Console.WriteLine(Tag.ToString()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed record PlainRecord(int X);
+public sealed class ObjectReceiverWithRecordClean : ITaskInt
+{
+    public static object Tag = "x";
+    static readonly Task<int> T;
+    static ObjectReceiverWithRecordClean() { Console.WriteLine(Tag.ToString()); Console.WriteLine(new PlainRecord(1)); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("RecordPrintGetterImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed record ReaderRecord(int X)
+{
+    public Task<int> Peek => new RecordPrintGetterImpl().Read();
+}
+public sealed class RecordPrintGetterImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static RecordPrintGetterImpl() { Console.WriteLine(new ReaderRecord(1)); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("DynamicInvokeReaderImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class DynamicInvokeReaderImpl : ITaskInt
+{
+    static readonly Action s_reader = () => Console.WriteLine(new DynamicInvokeReaderImpl().Read() == null);
+    static readonly Task<int> T;
+    static DynamicInvokeReaderImpl() { s_reader.DynamicInvoke(); T = Task.FromResult(1); }
     public Task<int> Read() => T;
 }
 `)
@@ -10254,6 +10395,10 @@ class PatternVarBlockDriverValue : I
         return Task.FromResult(1);
     }
 }
+class ForEachNestedDefaultDriverValue : I
+{
+    public Task<int> Read() { foreach (var a in new[] { new Task<int>[1] }) return a[0]; return Task.FromResult(1); }
+}
 class P
 {
     static void Main()
@@ -10277,6 +10422,7 @@ class P
         Console.WriteLine(new ObjectContainerHookDriverValue().Read().Result);
         Console.WriteLine(new PatternVarExpressionDriverValue().Read() == null);
         Console.WriteLine(new PatternVarBlockDriverValue().Read() == null);
+        Console.WriteLine(new ForEachNestedDefaultDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -10290,7 +10436,8 @@ class P
                     "ObjectFieldHookDriverValue.Read",
                     "ObjectContainerHookDriverValue.Read",
                     "PatternVarExpressionDriverValue.Read",
-                    "PatternVarBlockDriverValue.Read"
+                    "PatternVarBlockDriverValue.Read",
+                    "ForEachNestedDefaultDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -10316,6 +10463,7 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
                             "True",
                             "True"
                         }
@@ -10791,6 +10939,23 @@ class NewDelegateMutableStaticDriverClean : I
     static NewDelegateMutableStaticDriverClean() { Array.ForEach(new[] { 0 }, (int _) => { }); T = Task.FromResult(62); }
     public Task<int> Read() => T;
 }
+class ObjectReceiverDriverClean : I
+{
+    public static object Tag = "x";
+    private static object s_name = string.Concat("a", "b");
+    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    static Task<int> TagTask;
+    static ObjectReceiverDriverClean() { Console.WriteLine(Tag.ToString()); GC.KeepAlive(s_name.GetHashCode()); TagTask = Task.FromResult(70); }
+    public Task<int> Read() => TagTask;
+}
+class ForEachNestedFilledDriverClean : I
+{
+    public Task<int> Read()
+    {
+        foreach (var a in new[] { new[] { Task.FromResult(69) } }) return a[0];
+        return Task.FromResult(2);
+    }
+}
 class PatternTypeDriverClean : I
 {
     public Task<int> Read() => (new Task<int>[] { Task.FromResult(66) })[0] is Task<int> t ? t : Task.FromResult(1);
@@ -10923,6 +11088,8 @@ class P
         Console.WriteLine(new PatternTypeDriverClean().Read().Result);
         Console.WriteLine(new PatternVarNonNullDriverClean().Read().Result);
         Console.WriteLine(new ObjectFieldNoOpHookMutableStaticDriverClean().Read().Result);
+        Console.WriteLine(new ForEachNestedFilledDriverClean().Read().Result);
+        Console.WriteLine(new ObjectReceiverDriverClean().Read().Result);
     }
 }
 `)
@@ -10998,7 +11165,10 @@ class P
                             "65",
                             "66",
                             "67",
-                            "68"
+                            "68",
+                            "69",
+                            "x",
+                            "70"
                         }
                     ) +
                         Environment.NewLine
