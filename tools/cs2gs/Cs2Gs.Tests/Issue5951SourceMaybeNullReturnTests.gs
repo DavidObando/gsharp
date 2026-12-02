@@ -9361,6 +9361,55 @@ public sealed class BoxedViewOtherArrayClean : ITaskInt
 using System;
 using System.Threading.Tasks;
 using Library;
+public sealed class SpanCountArgumentClean : ITaskInt
+{
+    static int Count(ReadOnlySpan<Task<int>> s) => s.Length;
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        _ = Count(arr);
+        _ = Count((arr));
+        return arr[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class MemoryLengthArgumentClean : ITaskInt
+{
+    static int Length(ReadOnlyMemory<Task<int>> m) => m.Length;
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        _ = Length(arr);
+        return arr[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SpanWriterArgumentImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanWriterArgumentImpl : ITaskInt
+{
+    static void Clear(Span<Task<int>> s) { s[0] = null; }
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        Clear(arr);
+        return arr[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
 public sealed class IdentityReader
 {
     public override string ToString() { Console.WriteLine(new ReferenceEqualsNoCallbackClean().Read() == null); return "r"; }
@@ -11398,6 +11447,11 @@ class StaticViewFieldDriverValue : I
     static ArraySegment<Task<int>> view = new(items);
     public Task<int> Read() { view[0] = null; return items[0]; }
 }
+class SpanWriterArgumentDriverValue : I
+{
+    static void Clear(Span<Task<int>> s) { s[0] = null; }
+    public Task<int> Read() { var arr = new[] { Task.FromResult(1) }; Clear(arr); return arr[0]; }
+}
 class GenericCycleDriverValue<T> : I
 {
     static Task<int> current = typeof(T) == typeof(int) ? GenericCycleDriverValue<string>.current : GenericCycleDriverValue<int>.current;
@@ -11458,6 +11512,7 @@ class P
         Console.WriteLine(new ViewRefAliasDriverValue().Read() == null);
         Console.WriteLine(new BoxedViewDriverValue().Read() == null);
         Console.WriteLine(new StaticViewFieldDriverValue().Read() == null);
+        Console.WriteLine(new SpanWriterArgumentDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -11490,7 +11545,8 @@ class P
                     "SegmentNamedArgumentsDriverValue.Read",
                     "ViewRefAliasDriverValue.Read",
                     "BoxedViewDriverValue.Read",
-                    "StaticViewFieldDriverValue.Read"
+                    "StaticViewFieldDriverValue.Read",
+                    "SpanWriterArgumentDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -11516,6 +11572,7 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
                             "True",
                             "True",
                             "True",
@@ -12023,6 +12080,11 @@ class FilledSpanLocalDriverClean : I
 {
     public Task<int> Read() { var filled = new[] { Task.FromResult(73) }; Span<Task<int>> view = filled.AsSpan(); return view[0]; }
 }
+class SpanCountArgumentDriverClean : I
+{
+    static int Count(ReadOnlySpan<Task<int>> s) => s.Length;
+    public Task<int> Read() { var arr = new[] { Task.FromResult(74) }; _ = Count(arr); return arr[0]; }
+}
 class SetterInitDriverClean : I
 {
     Task<int> _current;
@@ -12179,6 +12241,7 @@ class P
         Console.WriteLine(new ReadOnlySpanFilledDriverClean().Read().Result);
         Console.WriteLine(new SetterInitDriverClean().Read().Result);
         Console.WriteLine(new FilledSpanLocalDriverClean().Read().Result);
+        Console.WriteLine(new SpanCountArgumentDriverClean().Read().Result);
     }
 }
 `)
@@ -12260,7 +12323,8 @@ class P
                             "70",
                             "71",
                             "72",
-                            "73"
+                            "73",
+                            "74"
                         }
                     ) +
                         Environment.NewLine

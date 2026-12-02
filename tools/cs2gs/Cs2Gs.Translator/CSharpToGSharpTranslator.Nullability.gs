@@ -9652,7 +9652,19 @@ partial class CSharpToGSharpTranslator {
                         } else {
                             nil
                         }
-                        if viewSyntax != nil && !this.ViewConsumerIsOnlyRead(viewSyntax, owningModel) {
+                        // A converted call argument or receiver escapes through its call, which binds the
+                        // callee's effects on that formal.
+                        var viewConsumer SyntaxNode? = viewSyntax
+                        while viewConsumer?.Parent is ParenthesizedExpressionSyntax wrapper {
+                            viewConsumer = wrapper
+                        }
+                        let receiverAccess = viewConsumer?.Parent as MemberAccessExpressionSyntax
+                        let callSupplied = viewConsumer?.Parent is ArgumentSyntax{Parent: BaseArgumentListSyntax} ||
+                            (
+                            receiverAccess?.Expression == viewConsumer &&
+                                receiverAccess?.Parent is InvocationExpressionSyntax
+                        )
+                        if viewSyntax != nil && !callSupplied && !this.ViewConsumerIsOnlyRead(viewSyntax, owningModel) {
                             for viewed in this.ViewSourceArrays(
                                 GetEnvelopeExpressionOperation(viewSyntax, owningModel)
                             ) {
