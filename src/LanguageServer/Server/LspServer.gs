@@ -235,6 +235,17 @@ class LspServer {
         this.backgroundLoadCts?.Cancel()
         this.backgroundLoadCts?.Dispose()
         this.workspaceDiscoveryCompletionSource?.TrySetResult(true)
+        lock this.refreshLock {
+            this.refreshTimer?.Dispose()
+            this.refreshTimer = nil
+        }
+        for key in this.pushBindCts.Keys.ToArray() {
+            if this.pushBindCts.TryRemove(key, out var cts) {
+                cts.Cancel()
+                cts.Dispose()
+            }
+        }
+        this.workspaceState.RetireAllProjects()
         return nil
     }
 
@@ -330,16 +341,37 @@ class LspServer {
         }
         return this.GuardAsync(
             () -> {
-                this.documentContentService.TryRemove(uri.ToString())
+                let key = uri.ToString()
                 let filePath = uri.GetFileSystemPath()
+                this.documentContentService.TryRemove(key)
                 if !string.IsNullOrEmpty(filePath) {
                     this.workspaceState.ClearOpenBuffer(filePath)
                 }
                 // Issue #1664: a still-running push-mode synchronization bind for this file would
                 // otherwise publish diagnostics for a document the client no longer has open.
-                if this.pushBindCts.TryRemove(uri.ToString(), out var cts) {
+                if this.pushBindCts.TryRemove(key, out var cts) {
                     cts.Cancel()
                     cts.Dispose()
+                }
+                // Issue #6324: clear stale push diagnostics for the closed document.
+                if !this.clientSupportsPullDiagnostics {
+                    let empty = Array.Empty[Diagnostic]()
+                    this.TestOnPublish?(uri, empty)
+                    this.rpc?.NotifyWithParameterObjectAsync(
+                        "textDocument/publishDiagnostics",
+                        PublishDiagnosticsParams{Uri: uri, Diagnostics: empty}
+                    )
+                }
+                // Issue #6324: reconcile the project's tree with disk so unsaved edits are not
+                // retained in ProjectState after the client closes the document.
+                if !string.IsNullOrEmpty(filePath) {
+                    let project ProjectState? = this.workspaceState.GetProjectForFile(filePath)
+                    if project != nil && project.ReconcileFileWithDisk(filePath, out var removed) {
+                        if removed {
+                            this.workspaceState.UnregisterFile(filePath)
+                        }
+                        this.RefreshRelatedDiagnosticsForProject(uri, project)
+                    }
                 }
                 return 0
             },
@@ -1557,6 +1589,16 @@ class LspServer {
         if changedProject == nil || changedProject.SourceFiles.Count <= 1 {
             return
         }
+        this.RefreshRelatedDiagnosticsForProject(changedUri, changedProject)
+    }
+
+    private func RefreshRelatedDiagnosticsForProject(changedUri DocumentUri, changedProject ProjectState) {
+        if this.clientSupportsPullDiagnostics {
+            if this.clientSupportsDiagnosticRefresh {
+                this.RequestDiagnosticRefresh()
+            }
+            return
+        }
         for document in this.documentContentService.AllDocuments.ToList() {
             if string.Equals(document.Key, changedUri.ToString(), StringComparison.Ordinal) {
                 continue
@@ -1646,10 +1688,11 @@ class LspServer {
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
             return nil
         }
-        let compilation Compilation? = TryGetCompilation(content)
-        if compilation == nil {
+        using let lease = TryAcquireCompilation(content)
+        if lease == nil {
             return nil
         }
+        let compilation = lease.Compilation
         let symbol = SemanticLookup.ResolveSymbol(compilation, token, ct)
         return if SemanticLookup.CanRename(symbol) {
             SemanticLookup.ToRange(token)
@@ -1668,10 +1711,11 @@ class LspServer {
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
             return Array.Empty[Location]()
         }
-        let compilation Compilation? = TryGetCompilation(content)
-        if compilation == nil {
+        using let lease = TryAcquireCompilation(content)
+        if lease == nil {
             return Array.Empty[Location]()
         }
+        let compilation = lease.Compilation
         let symbol = SemanticLookup.ResolveSymbol(compilation, token, ct)
         if symbol is not InterfaceSymbol iface {
             return Array.Empty[Location]()
@@ -1722,10 +1766,11 @@ class LspServer {
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
             return Array.Empty[Location]()
         }
-        let compilation Compilation? = TryGetCompilation(content)
-        if compilation == nil {
+        using let lease = TryAcquireCompilation(content)
+        if lease == nil {
             return Array.Empty[Location]()
         }
+        let compilation = lease.Compilation
         let symbol = SemanticLookup.ResolveSymbol(compilation, token, ct)
         // Issue #4989: the expression's bound (flow) type over the symbol's declared one.
         let typeSymbol TypeSymbol? = BoundSemantics.GetExpressionType(compilation, token.Parent as ExpressionSyntax) ??
@@ -1764,10 +1809,11 @@ class LspServer {
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
             return nil
         }
-        let compilation Compilation? = TryGetCompilation(content)
-        if compilation == nil {
+        using let lease = TryAcquireCompilation(content)
+        if lease == nil {
             return nil
         }
+        let compilation = lease.Compilation
         let symbol = SemanticLookup.ResolveSymbol(compilation, token, ct)
         if !SemanticLookup.CanRename(symbol) {
             return nil
@@ -1815,6 +1861,7 @@ class LspServer {
             }
             case FileChangeType.Deleted {
                 this.workspaceState.RemoveProject(filePath)
+                this.documentContentService.ReassociateProjects(this.workspaceState)
             }
         }
     }
@@ -2058,9 +2105,14 @@ class LspServer {
             return boundaryChar == Path.DirectorySeparatorChar || boundaryChar == Path.AltDirectorySeparatorChar
         }
 
-        private func TryGetCompilation(content DocumentContent) Compilation? {
+        private func TryAcquireCompilation(content DocumentContent) CompilationLease? {
             try {
-                return content.Project?.GetCompilation() ?? ServerCompilation.Create(content.SyntaxTree)
+                let project ProjectState? = content.Project
+                return if project != nil {
+                    project.AcquireCompilation()
+                } else {
+                    CompilationLease.Unmanaged(ServerCompilation.Create(content.SyntaxTree))
+                }
             } catch {
                 return nil
             }

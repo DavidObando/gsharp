@@ -376,10 +376,11 @@ internal shared class CrossAssemblyDefinitionResolver {
 
     private func TryResolveTypeInSiblingProject(siblingProject ProjectState, type Type, out location Location?) bool {
         location = nil
-        let compilation Compilation? = siblingProject?.GetCompilation()
-        if compilation == nil {
+        if siblingProject == nil {
             return false
         }
+        using let lease = siblingProject.AcquireCompilation()
+        let compilation = lease.Compilation
         if TryFindStructSymbol(compilation, type, out var structSymbol) &&
             structSymbol != nil &&
             structSymbol.Declaration != nil {
@@ -412,10 +413,11 @@ internal shared class CrossAssemblyDefinitionResolver {
         out location Location?
     ) bool {
         location = nil
-        let compilation Compilation? = siblingProject?.GetCompilation()
-        if compilation == nil {
+        if siblingProject == nil {
             return false
         }
+        using let lease = siblingProject.AcquireCompilation()
+        let compilation = lease.Compilation
         if TryFindStructSymbol(compilation, declaringType, out var structSymbol) && structSymbol != nil {
             let candidates = structSymbol
                 .Methods
@@ -457,10 +459,12 @@ internal shared class CrossAssemblyDefinitionResolver {
         out location Location?
     ) bool {
         location = nil
-        let compilation Compilation? = siblingProject?.GetCompilation()
-        if compilation == nil ||
-            !TryFindStructSymbol(compilation, declaringType, out var structSymbol) ||
-            structSymbol == nil {
+        if siblingProject == nil {
+            return false
+        }
+        using let lease = siblingProject.AcquireCompilation()
+        let compilation = lease.Compilation
+        if !TryFindStructSymbol(compilation, declaringType, out var structSymbol) || structSymbol == nil {
             return false
         }
         let property = structSymbol
@@ -483,9 +487,12 @@ internal shared class CrossAssemblyDefinitionResolver {
         out location Location?
     ) bool {
         location = nil
-        let compilation Compilation? = siblingProject?.GetCompilation()
-        if compilation == nil ||
-            !TryFindStructSymbol(compilation, declaringType, out var structSymbol) ||
+        if siblingProject == nil {
+            return false
+        }
+        using let lease = siblingProject.AcquireCompilation()
+        let compilation = lease.Compilation
+        if !TryFindStructSymbol(compilation, declaringType, out var structSymbol) ||
             structSymbol == nil ||
             structSymbol.Declaration == nil {
             return false
@@ -506,10 +513,12 @@ internal shared class CrossAssemblyDefinitionResolver {
         out location Location?
     ) bool {
         location = nil
-        let compilation Compilation? = siblingProject?.GetCompilation()
-        if compilation == nil ||
-            !TryFindStructSymbol(compilation, declaringType, out var structSymbol) ||
-            structSymbol == nil {
+        if siblingProject == nil {
+            return false
+        }
+        using let lease = siblingProject.AcquireCompilation()
+        let compilation = lease.Compilation
+        if !TryFindStructSymbol(compilation, declaringType, out var structSymbol) || structSymbol == nil {
             return false
         }
         let match = structSymbol

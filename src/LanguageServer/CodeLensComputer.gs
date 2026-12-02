@@ -30,12 +30,17 @@ shared class CodeLensComputer {
         ct CancellationToken = default(CancellationToken)
     ) IReadOnlyList[ReferenceCodeLens] {
         let lenses = List[ReferenceCodeLens]()
-        var compilation Compilation
+        var lease CompilationLease? = nil
         try {
-            compilation = content.Project?.GetCompilation() ?? ServerCompilation.Create(content.SyntaxTree)
+            lease = CompilationLease.AcquireFor(content)
         } catch {
             return lenses
         }
+        if lease == nil {
+            return lenses
+        }
+        using let _ = lease
+        let compilation = lease.Compilation
         // SemanticLookup.ResolveSymbol matches identifier tokens by reference equality, so the
         // tree we iterate must be the exact instance the project compilation was built from.
         // ProjectState.UpdateFile only ever runs under the write gate (didOpen/didChange/didSave;
