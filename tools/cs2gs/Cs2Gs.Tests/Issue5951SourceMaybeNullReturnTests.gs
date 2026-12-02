@@ -2866,19 +2866,21 @@ public sealed class AssignedArrayAliasReplacedClean : ITaskInt
             largerArrayDag.OwnerSteps > 0 && largerArrayDag.OwnerSteps <= 35,
             "Expected O(N) cached array storage owner steps for 32-alias DAG (not O(N^2)), got ${largerArrayDag.OwnerSteps}."
         )
+        // The oblivious return promotion (#4321) can prove this method's own return nullable before the
+        // envelope scans run, so only the linear upper bounds apply here.
         let nullableArrayDag = TranslateConsumer(BuildArrayAliasDag(16, true))
         let arrayDagDiag = Assert.Single(nullableArrayDag.Diagnostics)
         Assert.Contains("ArrayAliasDag.Read", arrayDagDiag.Message!!, StringComparison.Ordinal)
         Assert.True(
-            nullableArrayDag.Scans > 0 && nullableArrayDag.Scans <= 34,
+            nullableArrayDag.Scans <= 34,
             "Expected linear nullable array-alias DAG scans, got ${nullableArrayDag.Scans}."
         )
         Assert.True(
-            nullableArrayDag.NodeVisits > 0 && nullableArrayDag.NodeVisits <= 40,
+            nullableArrayDag.NodeVisits <= 40,
             "Expected O(N) candidate-node visits for nullable 17-alias DAG, got ${nullableArrayDag.NodeVisits}."
         )
         Assert.True(
-            nullableArrayDag.OwnerSteps > 0 && nullableArrayDag.OwnerSteps <= 20,
+            nullableArrayDag.OwnerSteps <= 20,
             "Expected O(N) cached array storage owner steps for nullable 17-alias DAG, got ${nullableArrayDag.OwnerSteps}."
         )
 
