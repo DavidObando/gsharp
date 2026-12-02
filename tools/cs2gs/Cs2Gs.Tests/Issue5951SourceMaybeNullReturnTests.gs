@@ -9383,6 +9383,51 @@ public sealed class ArraySegmentNamedArgumentsImpl : ITaskInt
     }
 }
 `)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class SourceObjectFactoryCastClean : ITaskInt
+{
+    static object Make() => new Task<int>[] { Task.FromResult(1) };
+    public Task<int> Read() => ((Task<int>[])Make())[0];
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class SourceObjectFactoryPatternClean : ITaskInt
+{
+    static object Make() => new Task<int>[] { Task.FromResult(1) };
+    public Task<int> Read()
+    {
+        if (Make() is Task<int>[] arr) return arr[0];
+        return Task.FromResult(0);
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class SourceObjectPropertyCastClean : ITaskInt
+{
+    static readonly Task<int>[] s_filled = { Task.FromResult(1) };
+    static object Items => s_filled;
+    public Task<int> Read() => ((Task<int>[])Items)[0];
+}
+`)
+        AssertEnvelopeRejected("SourceObjectFactoryDefaultImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class SourceObjectFactoryDefaultImpl : ITaskInt
+{
+    static object Make() => new Task<int>[1];
+    public Task<int> Read() => ((Task<int>[])Make())[0];
+}
+`)
         AssertEnvelopeRejected("PatternAliasClearImpl", `
 #nullable disable
 using System;

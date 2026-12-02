@@ -6151,20 +6151,13 @@ partial class CSharpToGSharpTranslator {
                     }
                     return false
                 }
-                // A result without an element contract, such as `object`, proves no array contents.
+                // A source body proves its returned contents; a declared result type proves them only
+                // through an element contract.
                 case invocation is IInvocationOperation {
-                    return !this.TypeHasElementContract(invocation.Type) || this.MemberReturnsNullableElements(
-                        invocation.TargetMethod,
-                        invocation.Type,
-                        state
-                    )
+                    return this.MemberReturnsNullableElements(invocation.TargetMethod, invocation.Type, state)
                 }
                 case propRef is IPropertyReferenceOperation {
-                    return !this.TypeHasElementContract(propRef.Type) || this.MemberReturnsNullableElements(
-                        propRef.Property,
-                        propRef.Type,
-                        state
-                    )
+                    return this.MemberReturnsNullableElements(propRef.Property, propRef.Type, state)
                 }
             }
             let arraySymbol ISymbol? = switch current {
@@ -6714,10 +6707,11 @@ partial class CSharpToGSharpTranslator {
 
         // A declared contract trusts non-annotated elements (ADR-0186). An unknown
         // source trusts only stated non-null elements.
+        // A type without an element type proves no contents, even through a declared contract.
         private func SequenceElementMayBeNull(type ITypeSymbol?, declaredContract bool) bool {
             let elementType = GetCollectionTargetElementType(type)
             if elementType == nil {
-                return !declaredContract
+                return true
             }
             if IsNullableValueType(elementType) ||
                 elementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
