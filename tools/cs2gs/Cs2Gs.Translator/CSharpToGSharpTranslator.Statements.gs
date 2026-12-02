@@ -7008,22 +7008,12 @@ partial class CSharpToGSharpTranslator {
             if resultType?.IsReferenceType == true && resultType.TypeKind != TypeKind.Error {
                 let effectiveResultType = projectedResultType ?? resultType
                 let preserveProjectedNestedArrays = projectedResultType != nil
-                // Issue #4321: every coerced arm takes the one sink-adjusted result
-                // contract, the same contract that promotes a call or construction arm.
-                var armContract GTypeReference? = nil
-                let armSinkPositions = this.SinkNullablePositions(conditional, resultType)
-                if armSinkPositions.Count > 0 {
-                    let mappedArmResult GTypeReference? = if preserveProjectedNestedArrays {
-                        this.typeMapper.MapProjectedSignatureType(
-                            effectiveResultType,
-                            this.context,
-                            conditional.GetLocation()
-                        )
-                    } else {
-                        this.typeMapper.Map(effectiveResultType, this.context, conditional.GetLocation())
-                    }
-                    armContract = PromoteNestedPositions(mappedArmResult, effectiveResultType, armSinkPositions, "")
-                }
+                let armContract = this.SinkAdjustedResultContract(
+                    conditional,
+                    resultType,
+                    effectiveResultType,
+                    preserveProjectedNestedArrays
+                )
                 if trueType?.IsReferenceType == true &&
                     trueType.TypeKind != TypeKind.Error &&
                     !SymbolEqualityComparer.Default.Equals(trueType, resultType) {
@@ -7079,6 +7069,28 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             return (whenTrue, whenFalse)
+        }
+
+        // Issue #4321: the one sink-adjusted contract of a value with several arms (a
+        // conditional or a switch expression). Every coerced arm takes it, the same
+        // contract that promotes a call or construction arm through the sink. Returns
+        // nil when the sink states no nested nullable position.
+        private func SinkAdjustedResultContract(
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            resultType ITypeSymbol,
+            mappedType ITypeSymbol,
+            preserveProjectedNestedArrays bool
+        ) GTypeReference? {
+            let sinkPositions = this.SinkNullablePositions(value, resultType)
+            if sinkPositions.Count == 0 {
+                return nil
+            }
+            let mapped GTypeReference? = if preserveProjectedNestedArrays {
+                this.typeMapper.MapProjectedSignatureType(mappedType, this.context, value.GetLocation())
+            } else {
+                this.typeMapper.Map(mappedType, this.context, value.GetLocation())
+            }
+            return PromoteNestedPositions(mapped, mappedType, sinkPositions, "")
         }
 
         private func IsNullPreservingConstantArm(

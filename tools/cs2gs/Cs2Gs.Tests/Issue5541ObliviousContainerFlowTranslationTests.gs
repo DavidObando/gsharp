@@ -469,6 +469,94 @@ public static class Use
             })
     }
 
+    /// PR #6265 (b353 review): the arms of a switch expression share the same
+    /// sink-adjusted result contract as conditional arms. A `List<string[]>`
+    /// construction and `Enumerable.Empty<string[]>()` both reach
+    /// `IEnumerable[[]string?]` in either arm order and for either selected arm.
+    @Fact
+    func Switch_Arms_Share_The_Sink_Adjusted_Result_Contract() {
+        this.Check("SwitchContract", `using System.Collections.Generic;
+using System.Linq;
+
+public static class Use
+{
+    static int Count(IEnumerable<string?[]> xs)
+    {
+        int total = 0;
+        foreach (var row in xs) { row[0] = null; total += row.Length + (row[0] == null ? 10 : 0); }
+        return total;
+    }
+    public static int EmptyFirstPicksList(string p) { IEnumerable<string?[]> xs = p.Length switch { 0 => Enumerable.Empty<string[]>(), _ => new List<string[]> { new[] { p } } }; return Count(xs); }
+    public static int EmptyFirstPicksEmpty(string p) { IEnumerable<string?[]> xs = p.Length switch { 2 => Enumerable.Empty<string[]>(), _ => new List<string[]> { new[] { p } } }; return Count(xs) + 100; }
+    public static int ListFirstPicksList(string p) { IEnumerable<string?[]> xs = p.Length switch { 2 => new List<string[]> { new[] { p } }, _ => Enumerable.Empty<string[]>() }; return Count(xs); }
+    public static int ListFirstPicksEmpty(string p) { IEnumerable<string?[]> xs = p.Length switch { 0 => new List<string[]> { new[] { p } }, _ => Enumerable.Empty<string[]>() }; return Count(xs) + 100; }
+}`, []string{
+                "case 0: Enumerable.Empty[[]string?]()",
+                "default: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })",
+                "case 0: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })"
+            }, []string{
+                "EmptyFirstPicksList",
+                "11",
+                "EmptyFirstPicksEmpty",
+                "100",
+                "ListFirstPicksList",
+                "11",
+                "ListFirstPicksEmpty",
+                "100"
+            })
+    }
+
+    /// PR #6265 (b353 review): a stored `List<string[]>` arm keeps its authored element
+    /// contract. The shared switch contract does not copy it, assert it, or retype it,
+    /// so `gsc` rejects the `[]string -> []string?` view explicitly.
+    @Fact
+    func Switch_Arm_Strict_Stored_List_Keeps_Its_Contract_And_Is_Rejected() {
+        const source = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+
+public static class Use
+{
+    public static int StoredArm(string p)
+    {
+        List<string[]> rows = new List<string[]> { new[] { p } };
+        IEnumerable<string?[]> xs = p.Length switch { 0 => Enumerable.Empty<string[]>(), _ => rows };
+        return xs.Count();
+    }
+}`
+        let tree = CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest), path: "Snippet.cs")
+        let consumer = CSharpCompilation.Create(
+            "Use5541SwitchStored",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let model = consumer.GetSemanticModel(tree)
+        let document = LoadedDocument("Snippet.cs", tree, model)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                document,
+                TranslationContext(consumer, model, document.FilePath)
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("let rows = List[[]string]{ []string{p} }", printed, StringComparison.Ordinal)
+        Assert.Contains("default: cast[IEnumerable[[]string?]](rows)", printed, StringComparison.Ordinal)
+        let compilation = GCompilation([]GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(printed))})
+        compilation.IsLibrary = true
+        using let peStream = MemoryStream()
+        let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "Use5541SwitchStored")
+        Assert.False(emit.Success)
+        let rejected = Assert.Single(
+            emit.Diagnostics,
+            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0637"
+        )
+        Assert.Contains("List[[]string]", rejected.Message, StringComparison.Ordinal)
+        Assert.Contains("IEnumerable[[]string?]", rejected.Message, StringComparison.Ordinal)
+    }
+
     /// Review of #5571: a construction that states a nullable type argument makes its
     /// element reads nullable even when no storage holds the container.
     @Fact

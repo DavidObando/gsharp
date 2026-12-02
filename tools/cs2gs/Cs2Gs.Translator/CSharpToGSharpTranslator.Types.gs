@@ -905,7 +905,14 @@ partial class CSharpToGSharpTranslator {
                 !SymbolEqualityComparer.Default.Equals(armType, armTarget) &&
                 info.Type!!.TypeKind != TypeKind.Error &&
                 info.ConvertedType!!.TypeKind != TypeKind.Error {
-                return this.CoerceReferenceValueTo(expression, translated, armTarget)
+                let armContract = if expression.Parent is SwitchExpressionArmSyntax{
+                    Parent: Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpression
+                } {
+                    this.SinkAdjustedResultContract(switchExpression, armTarget, armTarget, false)
+                } else {
+                    default(GTypeReference?)
+                }
+                return this.CoerceReferenceValueTo(expression, translated, armTarget, mappedTarget: armContract)
             }
             return translated
         }
