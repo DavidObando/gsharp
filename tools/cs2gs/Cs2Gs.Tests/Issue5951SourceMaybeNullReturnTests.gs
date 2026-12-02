@@ -8693,14 +8693,12 @@ public sealed class ReadOnlySpanFilledIndexClean : ITaskInt
     }
 }
 `)
-        // Conservative coverage: a named span local is an unknown receiver, as for a spread of it;
-        // element writes through span locals and their callees are not tracked.
-        AssertEnvelopeRejected("NamedFilledSpanIndexImpl", `
+        AssertEnvelopeClean(`
 #nullable disable
 using System;
 using System.Threading.Tasks;
 using Library;
-public sealed class NamedFilledSpanIndexImpl : ITaskInt
+public sealed class NamedFilledSpanIndexClean : ITaskInt
 {
     public Task<int> Read()
     {
@@ -8886,6 +8884,186 @@ public sealed class TypePatternDefaultArrayImpl : ITaskInt
     {
         object boxed = new Task<int>[1];
         return boxed is Task<int>[] xs ? xs[0] : Task.FromResult(1);
+    }
+}
+`)
+        AssertEnvelopeRejected("ConditionalAccessReturnedArrayClearImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ConditionalAccessReturnedArrayClearImpl : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    Task<int>[] Items() => _items;
+    public Task<int> Read()
+    {
+        Array.Clear(this?.Items(), 0, 1);
+        return _items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ConditionalAccessOtherArrayClearClean : ITaskInt
+{
+    readonly Task<int>[] _items = { Task.FromResult(1) };
+    readonly Task<int>[] _other = { Task.FromResult(2) };
+    Task<int>[] Other() => _other;
+    public Task<int> Read()
+    {
+        Array.Clear(this?.Other(), 0, 1);
+        return _items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("WidenedObjectPatternArrayImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class WidenedObjectPatternArrayImpl : ITaskInt
+{
+    static Task<int> First(object o) => o is Task<int>[] arr ? arr[0] : Task.FromResult(0);
+    public Task<int> Read() => First(new Task<int>[1]);
+}
+`)
+        AssertEnvelopeRejected("WidenedFieldSwitchPatternArrayImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class WidenedFieldSwitchPatternArrayImpl : ITaskInt
+{
+    static object s_box = new Task<int>[1];
+    static Task<int> First(object o) { switch (o) { case Task<int>[] arr: return arr[0]; default: return Task.FromResult(0); } }
+    public Task<int> Read() => First(s_box);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class WidenedLocalPatternFilledClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        object boxed = new[] { Task.FromResult(1) };
+        return boxed is Task<int>[] arr ? arr[0] : Task.FromResult(0);
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class FilledSpanLocalClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var filled = new[] { Task.FromResult(1) };
+        Span<Task<int>> view = filled.AsSpan();
+        return view[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class FilledArraySegmentLocalClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var filled = new[] { Task.FromResult(1) };
+        var segment = new ArraySegment<Task<int>>(filled);
+        return segment[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SpanLocalClearedImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanLocalClearedImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var filled = new[] { Task.FromResult(1) };
+        Span<Task<int>> view = filled.AsSpan();
+        view.Clear();
+        return view[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SpanLocalSliceClearedImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanLocalSliceClearedImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var filled = new[] { Task.FromResult(1), Task.FromResult(2) };
+        Span<Task<int>> view = filled.AsSpan();
+        view.Slice(0, 1).Clear();
+        return view[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SpanLocalElementWriteImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanLocalElementWriteImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var filled = new[] { Task.FromResult(1) };
+        Span<Task<int>> view = filled.AsSpan();
+        view[0] = null;
+        return view[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SpanLocalUnderlyingWriteImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanLocalUnderlyingWriteImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var filled = new[] { Task.FromResult(1) };
+        Span<Task<int>> view = filled.AsSpan();
+        filled[0] = null;
+        return view[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SpanLocalUnderlyingClearImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanLocalUnderlyingClearImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var filled = new[] { Task.FromResult(1) };
+        Span<Task<int>> view = filled.AsSpan();
+        Array.Clear(filled, 0, 1);
+        return view[0];
     }
 }
 `)
@@ -10690,6 +10868,21 @@ class DeconstructedDefaultArrayDriverValue : I
 {
     public Task<int> Read() { var (xs, _) = (new Task<int>[1], 0); return xs[0]; }
 }
+class ConditionalAccessClearDriverValue : I
+{
+    readonly Task<int>[] _held = { Task.FromResult(1) };
+    Task<int>[] Held() => _held;
+    public Task<int> Read() { Array.Clear(this?.Held(), 0, 1); return _held[0]; }
+}
+class WidenedPatternArrayDriverValue : I
+{
+    static Task<int> FirstOf(object o) => o is Task<int>[] arr ? arr[0] : Task.FromResult(0);
+    public Task<int> Read() => FirstOf(new Task<int>[1]);
+}
+class SpanLocalClearedDriverValue : I
+{
+    public Task<int> Read() { var filled = new[] { Task.FromResult(1) }; Span<Task<int>> view = filled.AsSpan(); view.Clear(); return view[0]; }
+}
 class P
 {
     static void Main()
@@ -10718,6 +10911,9 @@ class P
         Console.WriteLine(new ForEachAliasClearDriverValue().Read() == null);
         Console.WriteLine(new PatternDefaultArrayDriverValue().Read() == null);
         Console.WriteLine(new DeconstructedDefaultArrayDriverValue().Read() == null);
+        Console.WriteLine(new ConditionalAccessClearDriverValue().Read() == null);
+        Console.WriteLine(new WidenedPatternArrayDriverValue().Read() == null);
+        Console.WriteLine(new SpanLocalClearedDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -10736,7 +10932,10 @@ class P
                     "ReadOnlySpanIndexDriverValue.Read",
                     "ForEachAliasClearDriverValue.Read",
                     "PatternDefaultArrayDriverValue.Read",
-                    "DeconstructedDefaultArrayDriverValue.Read"
+                    "DeconstructedDefaultArrayDriverValue.Read",
+                    "ConditionalAccessClearDriverValue.Read",
+                    "WidenedPatternArrayDriverValue.Read",
+                    "SpanLocalClearedDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -10762,6 +10961,9 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
+                            "True",
+                            "True",
                             "True",
                             "True",
                             "True",
@@ -11251,6 +11453,10 @@ class ObjectReceiverDriverClean : I
     static ObjectReceiverDriverClean() { Console.WriteLine(Tag.ToString()); GC.KeepAlive(s_name.GetHashCode()); TagTask = Task.FromResult(70); }
     public Task<int> Read() => TagTask;
 }
+class FilledSpanLocalDriverClean : I
+{
+    public Task<int> Read() { var filled = new[] { Task.FromResult(73) }; Span<Task<int>> view = filled.AsSpan(); return view[0]; }
+}
 class SetterInitDriverClean : I
 {
     Task<int> _current;
@@ -11406,6 +11612,7 @@ class P
         Console.WriteLine(new ObjectReceiverDriverClean().Read().Result);
         Console.WriteLine(new ReadOnlySpanFilledDriverClean().Read().Result);
         Console.WriteLine(new SetterInitDriverClean().Read().Result);
+        Console.WriteLine(new FilledSpanLocalDriverClean().Read().Result);
     }
 }
 `)
@@ -11486,7 +11693,8 @@ class P
                             "x",
                             "70",
                             "71",
-                            "72"
+                            "72",
+                            "73"
                         }
                     ) +
                         Environment.NewLine

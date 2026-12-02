@@ -6195,8 +6195,19 @@ partial class CSharpToGSharpTranslator {
                             patternArray,
                             this.context.SemanticModel
                         ) is {} arrayPattern {
+                            // A pattern can narrow a wider input; only a resolvable origin proves the
+                            // contents, otherwise the array view's element type decides.
                             let matched = this.PatternInputOf(arrayPattern, allowNested: false)
-                            if matched == nil {
+                            var matchedOrigin = matched
+                            while matchedOrigin is IConversionOperation widened && widened.OperatorMethod == nil {
+                                matchedOrigin = widened.Operand
+                            }
+                            let resolvable = matchedOrigin?.Type is IArrayTypeSymbol ||
+                                matchedOrigin is ILocalReferenceOperation or
+                                IFieldReferenceOperation or
+                                IArrayCreationOperation or
+                                ICollectionExpressionOperation
+                            if matched == nil || !resolvable {
                                 if this.TypeMayBeDefaultNull((patternArray.Type as IArrayTypeSymbol)?.ElementType) {
                                     return true
                                 }
@@ -6506,6 +6517,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 case ICollectionExpressionOperation {
                     return this.ArrayReferenceHasNullableElement(current, model, state)
+                }
+                case viewLocal is ILocalReferenceOperation when this.IsTrustedArrayViewType(viewLocal.Type) {
+                    return this.ViewLocalContentsMayBeNull(viewLocal.Local, state)
                 }
                 case inv is IInvocationOperation when this.IsTrustedFrameworkArrayViewMethod(inv.TargetMethod) {
                     let sourceOp = inv.Instance ??
@@ -8366,6 +8380,19 @@ partial class CSharpToGSharpTranslator {
                     onInvocation?.Invoke(userOperator)
                     yield operatorMethod.OriginalDefinition
                 }
+                // `r?.M()` yields what its non-null branch yields; that branch reads the receiver
+                // through the conditional access instance.
+                case conditionalAccess is IConditionalAccessOperation {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        conditionalAccess.WhenNotNull,
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer,
+                        valueResult: valueResult
+                    ) {
+                        yield s
+                    }
+                }
                 case cond is IConditionalOperation {
                     for s in EnumerateEnvelopeOperandSymbols(
                         cond.WhenTrue,
@@ -8891,6 +8918,169 @@ partial class CSharpToGSharpTranslator {
         private func IsTrustedFrameworkAssembly(assembly IAssemblySymbol?) bool -> assembly != nil &&
             this.ImportedAssemblyHasTrustedEffectModel(assembly)
 
+        private func IsTrustedArrayViewType(type ITypeSymbol?) bool -> type is INamedTypeSymbol view &&
+            this.IsTrustedFrameworkMember(view.OriginalDefinition) && this.EffectTypeName(view) is (
+            "System.Span`1" or
+                "System.ReadOnlySpan`1" or
+                "System.Memory`1" or
+                "System.ReadOnlyMemory`1" or
+                "System.ArraySegment`1"
+        )
+
+        // Issue #5964: a local array view holds the contents of the views written to it. Its writes come
+        // from the scope write index. A use other than an element read, a length read, or a whole
+        // reassignment can write through the view, so the contents stay unproven. The viewed arrays
+        // keep their own writes and escapes.
+        private func ViewLocalContentsMayBeNull(local ILocalSymbol, state EnvelopeQueryState?) bool {
+            let canonical = local.OriginalDefinition
+            let scope_ = this.GetNullabilityScope(canonical)
+            let scopeOwner = this.context.SourceCompilation(canonical) ??
+                (
+                if canonical.ContainingSymbol != nil {
+                    this.context.SourceCompilation(canonical.ContainingSymbol)
+                } else {
+                    default(CSharpCompilation?)
+                }
+            )
+            if scope_ == nil || scopeOwner == nil || !scopeOwner.ContainsSyntaxTree(scope_.SyntaxTree) {
+                return true
+            }
+            let index = this.GetOrBuildScopeWriteIndex(scope_, scopeOwner, state)
+            using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
+            let viewModel = this.context.SemanticModel
+            if index.ByRefWrites.Contains(canonical) || EnumerateScopeRefAliases(index.RefAliases, canonical).Any() {
+                return true
+            }
+            if !this.ViewLocalUsesAreReads(canonical, scope_, viewModel) {
+                return true
+            }
+            var known = false
+            if index.Initializers.TryGetValue(canonical, out var inits) {
+                for declarator in inits {
+                    known = true
+                    if this.SpreadOperandHasNullableElement(
+                        GetEnvelopeExpressionOperation(declarator.Initializer!!.Value, viewModel),
+                        viewModel,
+                        state
+                    ) {
+                        return true
+                    }
+                }
+            }
+            if index.Assignments.TryGetValue(canonical, out var writes) {
+                for write in writes {
+                    known = true
+                    let written = (viewModel.GetOperation(write) as ISimpleAssignmentOperation)?.Value
+                    if written == nil || this.SpreadOperandHasNullableElement(written, viewModel, state) {
+                        return true
+                    }
+                }
+            }
+            return !known
+        }
+
+        // Issue #5964: every use of a view local reads it: an element read, a length read, a spread or
+        // foreach source, or a whole reassignment. Another use can write through the view.
+        private func ViewLocalUsesAreReads(local ISymbol, scope_ SyntaxNode, model SemanticModel) bool {
+            for use in scope_.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                if !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(use).Symbol?.OriginalDefinition, local) {
+                    continue
+                }
+                let readsOnly = switch use.Parent {
+                    case assignment is AssignmentExpressionSyntax when assignment.Left == use: assignment.IsKind(
+                        SyntaxKind.SimpleAssignmentExpression
+                    )
+                    default: this.ViewValueIsOnlyRead(use)
+                }
+                if !readsOnly {
+                    return false
+                }
+            }
+            return true
+        }
+
+        // Issue #5964: a view value that its consumer only reads.
+        private func ViewValueIsOnlyRead(view ExpressionSyntax) bool {
+            var value SyntaxNode = view
+            while value.Parent is ParenthesizedExpressionSyntax wrapper {
+                value = wrapper
+            }
+            return switch value.Parent {
+                case access is ElementAccessExpressionSyntax when access.Expression == value: !this.IsWrittenOrReferenced(
+                    access
+                )
+                case member is MemberAccessExpressionSyntax when member.Expression == value: member
+                    .Name
+                    .Identifier
+                    .ValueText is ("Length" or "IsEmpty" or "Count")
+                case SpreadElementSyntax: true
+                case loop is ForEachStatementSyntax when loop.Expression == value: loop.Type is not RefTypeSyntax
+                default: false
+            }
+        }
+
+        // Issue #5964: the arrays that a view expression views, through view conversions, view
+        // factories, view constructors, and `Memory<T>.Span`.
+        private func ViewSourceArrays(view IOperation?) sequence[ISymbol] {
+            var current = view
+            while true {
+                switch current {
+                    case conversion is IConversionOperation when conversion.OperatorMethod == nil ||
+                        this.IsTrustedFrameworkArrayViewMethod(conversion.OperatorMethod) {
+                        current = conversion.Operand
+                    }
+                    case factory is IInvocationOperation when this.IsTrustedFrameworkArrayViewMethod(
+                        factory.TargetMethod
+                    ) {
+                        current = factory.Instance ?? factory.Arguments.FirstOrDefault()?.Value
+                    }
+                    case creation is IObjectCreationOperation when this.IsTrustedArrayViewType(creation.Type) {
+                        current = creation.Arguments.FirstOrDefault()?.Value
+                    }
+                    case spanProperty is IPropertyReferenceOperation when spanProperty.Property.Name == "Span" &&
+                        this.IsTrustedArrayViewType(spanProperty.Instance?.Type) {
+                        current = spanProperty.Instance
+                    }
+                    default {
+                        for symbol in EnumerateEnvelopeOperandSymbols(current) {
+                            if IsArrayOrErasedCarrierSymbol(symbol) {
+                                yield symbol
+                            }
+                        }
+                        yield break
+                    }
+                }
+            }
+        }
+
+        // Issue #5964: a view-typed local whose uses are all reads.
+        private func ViewLocalIsOnlyRead(declarator VariableDeclaratorSyntax, model SemanticModel) bool {
+            if model.GetDeclaredSymbol(declarator) is not ILocalSymbol viewLocal || !this.IsTrustedArrayViewType(
+                viewLocal.Type
+            ) ||
+                this.GetNullabilityScope(viewLocal) is not{} viewScope {
+                return false
+            }
+            let index = this.GetOrBuildScopeWriteIndex(viewScope, this.context.Compilation, nil)
+            return !index.ByRefWrites.Contains(viewLocal.OriginalDefinition) && !EnumerateScopeRefAliases(
+                index.RefAliases,
+                viewLocal.OriginalDefinition
+            ).Any() && this.ViewLocalUsesAreReads(viewLocal.OriginalDefinition, viewScope, model)
+        }
+
+        // An element access is a write or a reference when it is an assignment or increment target,
+        // or a `ref`, `out`, or `in` operand.
+        private func IsWrittenOrReferenced(access ExpressionSyntax) bool -> switch access.Parent {
+            case assignment is AssignmentExpressionSyntax: assignment.Left == access
+            case prefix is PrefixUnaryExpressionSyntax: prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
+                prefix.IsKind(SyntaxKind.PreDecrementExpression)
+            case postfix is PostfixUnaryExpressionSyntax: postfix.IsKind(SyntaxKind.PostIncrementExpression) ||
+                postfix.IsKind(SyntaxKind.PostDecrementExpression)
+            case refExpr is RefExpressionSyntax: true
+            case argument is ArgumentSyntax: !argument.RefKindKeyword.IsKind(SyntaxKind.None)
+            default: false
+        }
+
         // Issue #5964: the element indexer of a trusted array view: `Span<T>`, `ReadOnlySpan<T>`, or
         // `ArraySegment<T>`. `Memory<T>` has no element indexer; its `Span` is a view.
         private func IsTrustedSpanIndexer(property IPropertySymbol) bool -> property.IsIndexer &&
@@ -8988,7 +9178,21 @@ partial class CSharpToGSharpTranslator {
             }
             if call is InvocationExpressionSyntax inv && model.GetSymbolInfo(inv).Symbol is IMethodSymbol callee &&
                 this.IsTrustedFrameworkPureViewOrQueryMethod(callee) {
-                return true
+                // A view that is only read, directly or through a view local, does not write the array.
+                if !this.IsTrustedFrameworkArrayViewMethod(callee) {
+                    return true
+                }
+                var consumer SyntaxNode = inv
+                while consumer.Parent is ParenthesizedExpressionSyntax wrapper {
+                    consumer = wrapper
+                }
+                return !(
+                    this.ViewValueIsOnlyRead(inv) ||
+                        (
+                        consumer.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax viewDeclarator} &&
+                            this.ViewLocalIsOnlyRead(viewDeclarator, model)
+                    )
+                )
             }
             return this.InvocationStorageMayWriteType(call, elementType)
         }
@@ -9203,6 +9407,17 @@ partial class CSharpToGSharpTranslator {
                         let enclosing = owningModel.GetEnclosingSymbol(id.SpanStart)
                         if !SymbolEqualityComparer.Default.Equals(enclosing, capturedLocal.ContainingSymbol) {
                             index.CapturedOrByRefArrayVariables.Add(capturedLocal.OriginalDefinition)
+                        }
+                    }
+                    // A view local that is not only read can write the arrays it views.
+                    if candidate is VariableDeclaratorSyntax{Initializer: {Value: {} viewInit}} viewDeclarator &&
+                        owningModel.GetDeclaredSymbol(viewDeclarator) is ILocalSymbol declaredView &&
+                        this.IsTrustedArrayViewType(declaredView.Type) && !this.ViewLocalIsOnlyRead(
+                        viewDeclarator,
+                        owningModel
+                    ) {
+                        for viewed in this.ViewSourceArrays(GetEnvelopeExpressionOperation(viewInit, owningModel)) {
+                            pendingEscapes.Add((viewed, default(SyntaxNode?), tree))
                         }
                     }
                     if candidate is VariableDeclaratorSyntax{Initializer: {Value: {} initValue}} declarator &&
