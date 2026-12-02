@@ -1816,6 +1816,54 @@ public class Probe {
         Assert.Equal(42, result.Value)
     }
 
+    /// PR #6265: a switch expression takes the same projected result as a conditional,
+    /// so the coerced arm keeps the projected nested-array shape.
+    @Fact
+    func SwitchPreservesNestedArrayHierarchyProjection() {
+        const source = `using Gsharp.Values;
+namespace ManagedArrayProjectedNestedHierarchySwitch;
+public interface IProducer<out T> {
+    int Value { get; }
+}
+public sealed class Producer<T> : IProducer<T[][]> {
+    public int Value => 42;
+}
+public class Probe {
+    private static Producer<T> Wrap<T>(T[] source) =>
+        new Producer<T>();
+    private static IProducer<T[][]> WrapInterface<T>(T[] source) =>
+        new Producer<T>();
+
+    public static int Run(bool flag) {
+        var source = new ManagedRef<int>[1];
+        var selected = flag switch { true => Wrap(source), _ => WrapInterface(source) };
+        return selected.Value;
+    }
+}`
+        let references = List[MetadataReference](
+            CSharpProjectLoader.RuntimeReferences()
+        ){MetadataReference.CreateFromFile(typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location)}
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("ManagedArrayProjectedNestedHierarchySwitch.cs", source)},
+            references
+        )
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Empty(context.Diagnostics)
+        Assert.Contains("cast[IProducer[[][]managed[int32]?]](Wrap(source))", text, StringComparison.Ordinal)
+        for flag in[]string{"true", "false"} {
+            let result = EmittedOracle.Evaluate(
+                text + "\nProbe.Run(" + flag + ")",
+                []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
+            )
+            Assert.Empty(result.Diagnostics)
+            Assert.Null(result.UnhandledException)
+            Assert.Equal(42, result.Value)
+        }
+    }
+
     @Fact
     func ConditionalNullArmPreservesProjectedNestedArrayHierarchy() {
         const source = `using Gsharp.Values;

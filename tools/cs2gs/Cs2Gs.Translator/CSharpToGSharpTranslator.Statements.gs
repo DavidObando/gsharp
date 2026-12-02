@@ -7000,20 +7000,12 @@ partial class CSharpToGSharpTranslator {
             // more than a nullable annotation, spell the upcast (`arm as T`).
             // Mirrors CoerceSwitchArmValue's reference rule for switch
             // arms; each arm is coerced independently.
-            let projectedResultType = if resultType?.IsReferenceType == true && resultType.TypeKind != TypeKind.Error {
-                this.GetManagedReferenceArrayProjectedExpressionType(conditional)
-            } else {
-                default(ITypeSymbol?)
-            }
+            let typing = this.MultiArmResultTyping(conditional, resultType)
+            let projectedResultType = typing.Projected
             if resultType?.IsReferenceType == true && resultType.TypeKind != TypeKind.Error {
                 let effectiveResultType = projectedResultType ?? resultType
                 let preserveProjectedNestedArrays = projectedResultType != nil
-                let armContract = this.SinkAdjustedResultContract(
-                    conditional,
-                    resultType,
-                    effectiveResultType,
-                    preserveProjectedNestedArrays
-                )
+                let armContract = typing.ArmContract
                 if trueType?.IsReferenceType == true &&
                     trueType.TypeKind != TypeKind.Error &&
                     !SymbolEqualityComparer.Default.Equals(trueType, resultType) {
@@ -7046,51 +7038,69 @@ partial class CSharpToGSharpTranslator {
             // the branches into the nullable type instead of guessing the non-null
             // one. Restricted to reference-type results (a `Nullable<V>` value
             // result is handled by C#'s own lifting / numeric paths above).
-            if CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(resultType) {
-                let nilArmResultType = projectedResultType ?? resultType!!
-                var mappedResult GTypeReference? = if projectedResultType != nil {
-                    this.typeMapper.MapProjectedSignatureType(nilArmResultType, this.context, conditional.GetLocation())
-                } else {
-                    this.typeMapper.Map(nilArmResultType, this.context, conditional.GetLocation())
-                }
-                let sinkPositions = this.SinkNullablePositions(conditional, resultType)
-                if sinkPositions.Count > 0 {
-                    mappedResult = PromoteNestedPositions(mappedResult, nilArmResultType, sinkPositions, "")
-                }
-                let nullableResult GTypeReference? = MakeNullable(mappedResult)
+            if typing.NullArm is {} nullableResult {
                 let nullArmTarget ITypeSymbol? = projectedResultType ?? resultType
-                if (projectedResultType != nil || sinkPositions.Count > 0 || !(whenTrue is DefaultValueExpression)) &&
-                    this.IsNullPreservingConstantArm(conditional.WhenTrue, nullArmTarget) {
+                let adjusted = projectedResultType != nil || typing.ArmContract != nil
+                if (adjusted || !(whenTrue is DefaultValueExpression)) && this.IsNullPreservingConstantArm(
+                    conditional.WhenTrue,
+                    nullArmTarget
+                ) {
                     whenTrue = DefaultValueExpression(nullableResult)
                 }
-                if (projectedResultType != nil || sinkPositions.Count > 0 || !(whenFalse is DefaultValueExpression)) &&
-                    this.IsNullPreservingConstantArm(conditional.WhenFalse, nullArmTarget) {
+                if (adjusted || !(whenFalse is DefaultValueExpression)) && this.IsNullPreservingConstantArm(
+                    conditional.WhenFalse,
+                    nullArmTarget
+                ) {
                     whenFalse = DefaultValueExpression(nullableResult)
                 }
             }
             return (whenTrue, whenFalse)
         }
 
-        // Issue #4321: the one sink-adjusted contract of a value with several arms (a
-        // conditional or a switch expression). Every coerced arm takes it, the same
-        // contract that promotes a call or construction arm through the sink. Returns
-        // nil when the sink states no nested nullable position.
-        private func SinkAdjustedResultContract(
+        // Issue #4321: the one result typing that every arm of a conditional or switch
+        // expression shares. Projected is the managed-reference array projection of the
+        // result, when it applies. ArmContract is the sink-adjusted type of a coerced
+        // reference arm, nil when the sink states no nested nullable position. NullArm is
+        // the nullable type of a null or default arm, built from the same contract.
+        private func MultiArmResultTyping(
             value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
-            resultType ITypeSymbol,
-            mappedType ITypeSymbol,
-            preserveProjectedNestedArrays bool
-        ) GTypeReference? {
-            let sinkPositions = this.SinkNullablePositions(value, resultType)
-            if sinkPositions.Count == 0 {
-                return nil
+            resultType ITypeSymbol?
+        )(Projected ITypeSymbol?, ArmContract GTypeReference?, NullArm GTypeReference?) {
+            if resultType == nil || resultType.TypeKind == TypeKind.Error {
+                return (nil, nil, nil)
             }
-            let mapped GTypeReference? = if preserveProjectedNestedArrays {
-                this.typeMapper.MapProjectedSignatureType(mappedType, this.context, value.GetLocation())
+            let isReference = resultType.IsReferenceType
+            let projected = if isReference {
+                this.GetManagedReferenceArrayProjectedExpressionType(value)
             } else {
-                this.typeMapper.Map(mappedType, this.context, value.GetLocation())
+                default(ITypeSymbol?)
             }
-            return PromoteNestedPositions(mapped, mappedType, sinkPositions, "")
+            let canAnnotate = CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(resultType)
+            if !isReference && !canAnnotate {
+                return (projected, nil, nil)
+            }
+            let effective = projected ?? resultType
+            var mapped GTypeReference? = if projected != nil {
+                this.typeMapper.MapProjectedSignatureType(effective, this.context, value.GetLocation())
+            } else {
+                this.typeMapper.Map(effective, this.context, value.GetLocation())
+            }
+            let sinkPositions = this.SinkNullablePositions(value, resultType)
+            var contract GTypeReference? = nil
+            if sinkPositions.Count > 0 {
+                mapped = PromoteNestedPositions(mapped, effective, sinkPositions, "")
+                contract = if isReference {
+                    mapped
+                } else {
+                    default(GTypeReference?)
+                }
+            }
+            let nullArm = if canAnnotate {
+                MakeNullable(mapped)
+            } else {
+                default(GTypeReference?)
+            }
+            return (projected, contract, nullArm)
         }
 
         private func IsNullPreservingConstantArm(

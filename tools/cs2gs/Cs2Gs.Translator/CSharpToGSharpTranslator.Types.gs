@@ -817,16 +817,8 @@ partial class CSharpToGSharpTranslator {
         private func NullableReferenceSwitchResultType(
             node Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax
         ) GTypeReference? {
-            let resultType ITypeSymbol? = this.context.GetTypeInfo(node).Type
-            if !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(resultType) {
-                return nil
-            }
-            let mapped GTypeReference? = this.typeMapper.Map(resultType, this.context, node.GetLocation())
-            return if mapped!!.IsNullable {
-                mapped
-            } else {
-                MakeNullable(mapped)
-            }
+            // Issue #4321: a null or default arm takes the switch's shared result typing.
+            return this.MultiArmResultTyping(node, this.context.GetTypeInfo(node).Type).NullArm
         }
 
         // Issue #2412 (round 3): mirrors TranslateValueWithNullForgiveness's
@@ -905,14 +897,20 @@ partial class CSharpToGSharpTranslator {
                 !SymbolEqualityComparer.Default.Equals(armType, armTarget) &&
                 info.Type!!.TypeKind != TypeKind.Error &&
                 info.ConvertedType!!.TypeKind != TypeKind.Error {
-                let armContract = if expression.Parent is SwitchExpressionArmSyntax{
+                if expression.Parent is SwitchExpressionArmSyntax{
                     Parent: Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpression
                 } {
-                    this.SinkAdjustedResultContract(switchExpression, armTarget, armTarget, false)
-                } else {
-                    default(GTypeReference?)
+                    // Issue #4321: every coerced arm takes the switch's shared result typing.
+                    let typing = this.MultiArmResultTyping(switchExpression, armTarget)
+                    return this.CoerceReferenceValueTo(
+                        expression,
+                        translated,
+                        typing.Projected ?? armTarget,
+                        typing.Projected != nil,
+                        typing.ArmContract
+                    )
                 }
-                return this.CoerceReferenceValueTo(expression, translated, armTarget, mappedTarget: armContract)
+                return this.CoerceReferenceValueTo(expression, translated, armTarget)
             }
             return translated
         }

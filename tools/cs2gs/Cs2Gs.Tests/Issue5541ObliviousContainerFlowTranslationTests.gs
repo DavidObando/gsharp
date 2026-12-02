@@ -472,7 +472,8 @@ public static class Use
     /// PR #6265 (b353 review): the arms of a switch expression share the same
     /// sink-adjusted result contract as conditional arms. A `List<string[]>`
     /// construction and `Enumerable.Empty<string[]>()` both reach
-    /// `IEnumerable[[]string?]` in either arm order and for either selected arm.
+    /// `IEnumerable[[]string?]` in either arm order and for either selected arm,
+    /// and a `null` arm takes the same contract as `default(IEnumerable[[]string?]?)`.
     @Fact
     func Switch_Arms_Share_The_Sink_Adjusted_Result_Contract() {
         this.Check("SwitchContract", `using System.Collections.Generic;
@@ -490,10 +491,13 @@ public static class Use
     public static int EmptyFirstPicksEmpty(string p) { IEnumerable<string?[]> xs = p.Length switch { 2 => Enumerable.Empty<string[]>(), _ => new List<string[]> { new[] { p } } }; return Count(xs) + 100; }
     public static int ListFirstPicksList(string p) { IEnumerable<string?[]> xs = p.Length switch { 2 => new List<string[]> { new[] { p } }, _ => Enumerable.Empty<string[]>() }; return Count(xs); }
     public static int ListFirstPicksEmpty(string p) { IEnumerable<string?[]> xs = p.Length switch { 0 => new List<string[]> { new[] { p } }, _ => Enumerable.Empty<string[]>() }; return Count(xs) + 100; }
+    public static int NullArmSelected(string p) { IEnumerable<string?[]>? xs = p.Length switch { 0 => new List<string[]>(), 1 => Enumerable.Empty<string[]>(), _ => null }; return xs == null ? -1 : Count(xs); }
+    public static int NullArmListSelected(string p) { IEnumerable<string?[]>? xs = p.Length switch { 2 => new List<string[]> { new[] { p } }, 1 => Enumerable.Empty<string[]>(), _ => null }; return xs == null ? -1 : Count(xs); }
 }`, []string{
                 "case 0: Enumerable.Empty[[]string?]()",
                 "default: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })",
-                "case 0: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })"
+                "case 0: cast[IEnumerable[[]string?]](List[[]string?]{ []string?{p} })",
+                "default: default(IEnumerable[[]string?]?)"
             }, []string{
                 "EmptyFirstPicksList",
                 "11",
@@ -502,7 +506,11 @@ public static class Use
                 "ListFirstPicksList",
                 "11",
                 "ListFirstPicksEmpty",
-                "100"
+                "100",
+                "NullArmSelected",
+                "-1",
+                "NullArmListSelected",
+                "11"
             })
     }
 
