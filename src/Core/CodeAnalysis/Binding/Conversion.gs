@@ -6621,7 +6621,14 @@ class Conversion {
                     IsVarianceArgumentCompatible(sourceElem, targetElem, allowPlatformNilCheck)
             }
             // Classification already related nested arguments; only the nominal proof is added for this pair.
-            let conversion = Classify(source, target)
+            // Only an implicit relation counts, so the checked-reference fallback is not probed here.
+            // That probe re-classifies the pair, and each nested position doubled the work (#4321).
+            let conversion = ClassifyCore(
+                source,
+                target,
+                allowStructuralProjection: true,
+                allowExplicitReference: false
+            )
             return conversion.Exists &&
                 conversion.IsImplicit &&
                 !conversion.IsStructuralProjection &&
