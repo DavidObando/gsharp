@@ -8739,6 +8739,93 @@ public sealed class SlicedFilledSpanIndexClean : ITaskInt
     public Task<int> Read() => new ReadOnlySpan<Task<int>>(new[] { Task.FromResult(1), Task.FromResult(2) }).Slice(1)[0];
 }
 `)
+        AssertEnvelopeRejected("ForEachAliasClearImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ForEachAliasClearImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        foreach (var alias in new[] { items }) Array.Clear(alias, 0, 1);
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ForEachOtherArrayClearClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        var other = new[] { Task.FromResult(2) };
+        foreach (var alias in new[] { other }) Array.Clear(alias, 0, 1);
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed partial class PartialPropertyClean : ITaskInt
+{
+    partial Task<int> Current { get; }
+    partial Task<int> Current => Task.FromResult(1);
+    public Task<int> Read() => Current;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class SetterInitializesMemberClean : ITaskInt
+{
+    Task<int> _current;
+    Task<int> Init { set { _current = value; } }
+    public SetterInitializesMemberClean() { Init = Task.FromResult(1); }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("SetterInitializesNullImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class SetterInitializesNullImpl : ITaskInt
+{
+    Task<int> _current;
+    Task<int> Init { set { _current = value; } }
+    public SetterInitializesNullImpl() { Init = (new Task<int>[1])[0]; }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("MetadataSetterValueCallbackImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ReaderValue
+{
+    public override string ToString() { Console.WriteLine(new MetadataSetterValueCallbackImpl().Read() == null); return "reader"; }
+}
+public sealed class MetadataSetterValueCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static MetadataSetterValueCallbackImpl()
+    {
+        var holder = new ObjectHolder();
+        holder.Value = new ReaderValue();
+        T = Task.FromResult(1);
+    }
+    public Task<int> Read() => T;
+}
+`)
         AssertEnvelopeRejected("PatternAliasClearImpl", `
 #nullable disable
 using System;
@@ -10528,6 +10615,10 @@ class ReadOnlySpanIndexDriverValue : I
 {
     public Task<int> Read() => new ReadOnlySpan<Task<int>>(new Task<int>[1])[0];
 }
+class ForEachAliasClearDriverValue : I
+{
+    public Task<int> Read() { var items = new[] { Task.FromResult(1) }; foreach (var alias in new[] { items }) Array.Clear(alias, 0, 1); return items[0]; }
+}
 class P
 {
     static void Main()
@@ -10553,6 +10644,7 @@ class P
         Console.WriteLine(new PatternVarBlockDriverValue().Read() == null);
         Console.WriteLine(new ForEachNestedDefaultDriverValue().Read() == null);
         Console.WriteLine(new ReadOnlySpanIndexDriverValue().Read() == null);
+        Console.WriteLine(new ForEachAliasClearDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -10568,7 +10660,8 @@ class P
                     "PatternVarExpressionDriverValue.Read",
                     "PatternVarBlockDriverValue.Read",
                     "ForEachNestedDefaultDriverValue.Read",
-                    "ReadOnlySpanIndexDriverValue.Read"
+                    "ReadOnlySpanIndexDriverValue.Read",
+                    "ForEachAliasClearDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -10594,6 +10687,7 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
                             "True",
                             "True",
                             "True",
@@ -11080,6 +11174,13 @@ class ObjectReceiverDriverClean : I
     static ObjectReceiverDriverClean() { Console.WriteLine(Tag.ToString()); GC.KeepAlive(s_name.GetHashCode()); TagTask = Task.FromResult(70); }
     public Task<int> Read() => TagTask;
 }
+class SetterInitDriverClean : I
+{
+    Task<int> _current;
+    Task<int> Init { set { _current = value; } }
+    public SetterInitDriverClean() { Init = Task.FromResult(72); }
+    public Task<int> Read() => _current;
+}
 class ReadOnlySpanFilledDriverClean : I
 {
     public Task<int> Read() => new ReadOnlySpan<Task<int>>(new[] { Task.FromResult(71) })[0];
@@ -11227,6 +11328,7 @@ class P
         Console.WriteLine(new ForEachNestedFilledDriverClean().Read().Result);
         Console.WriteLine(new ObjectReceiverDriverClean().Read().Result);
         Console.WriteLine(new ReadOnlySpanFilledDriverClean().Read().Result);
+        Console.WriteLine(new SetterInitDriverClean().Read().Result);
     }
 }
 `)
@@ -11306,7 +11408,8 @@ class P
                             "69",
                             "x",
                             "70",
-                            "71"
+                            "71",
+                            "72"
                         }
                     ) +
                         Environment.NewLine
@@ -12137,6 +12240,11 @@ using System.Threading.Tasks;
 namespace Library
 {
     public interface ITaskInt { Task<int> Read(); }
+    public sealed class ObjectHolder
+    {
+        string _text;
+        public object Value { set { _text = value?.ToString(); } }
+    }
 }
 `, path: "Library.cs")
             let library = CSharpCompilation.Create(

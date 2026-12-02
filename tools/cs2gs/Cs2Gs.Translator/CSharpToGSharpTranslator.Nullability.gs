@@ -9166,6 +9166,18 @@ partial class CSharpToGSharpTranslator {
                                 AddSymbolEdge(aliasSources, declTarget, src)
                             }
                         }
+                    } else if candidate is ForEachStatementSyntax iteration && owningModel.GetDeclaredSymbol(iteration)
+                        ?.OriginalDefinition is {} iterationTarget &&
+                        IsArrayOrErasedCarrierSymbol(iterationTarget) {
+                        // A foreach variable holds each array that its sequence supplies.
+                        for src in EnumerateEnvelopeOperandSymbols(
+                            GetEnvelopeExpressionOperation(iteration.Expression, owningModel),
+                            onInvocation: (call IOperation) -> consumerCalls.Add((iterationTarget, call))
+                        ) {
+                            if IsArrayOrErasedCarrierSymbol(src) {
+                                AddSymbolEdge(aliasSources, iterationTarget, src)
+                            }
+                        }
                     } else if candidate is SingleVariableDesignationSyntax designation && owningModel.GetDeclaredSymbol(
                         designation
                     )
@@ -9745,7 +9757,10 @@ partial class CSharpToGSharpTranslator {
                                 ) {
                                     hasInitializer = true
                                 }
-                                if propDecl.ExpressionBody == nil &&
+                                // A partial definition's bodyless accessors are signatures;
+                                // the implementing part decides automatic storage.
+                                if !part.IsPartialDefinition &&
+                                    propDecl.ExpressionBody == nil &&
                                     propDecl.AccessorList != nil &&
                                     propDecl.AccessorList!!.Accessors.Any(
                                     (a AccessorDeclarationSyntax) -> a.IsKind(SyntaxKind.GetAccessorDeclaration) &&
@@ -11182,10 +11197,12 @@ partial class CSharpToGSharpTranslator {
                     visiting
                 )
             }
+            // A setter also receives the assigned value, which is not an argument operation.
             let MetadataCallbacksMayExpose = (
                 callee IMethodSymbol?,
                 instance IOperation?,
-                arguments ImmutableArray[IArgumentOperation]
+                arguments ImmutableArray[IArgumentOperation],
+                assignedValue IOperation?
             ) -> {
                 if !member.IsStatic || callee == nil || !callee.DeclaringSyntaxReferences.IsDefaultOrEmpty {
                     return false
@@ -11221,6 +11238,18 @@ partial class CSharpToGSharpTranslator {
                         return true
                     }
                 }
+                if assignedValue != nil {
+                    let declaredValue = if modeledCaller {
+                        callee.Parameters.LastOrDefault()?.OriginalDefinition.Type
+                    } else {
+                        default(ITypeSymbol?)
+                    }
+                    return ValueCallbacksMayExpose(
+                        assignedValue,
+                        frameworkCaller,
+                        declaredValue == nil || this.DeclaredTypeMayHoldDelegate(declaredValue)
+                    )
+                }
                 return false
             }
             let ResourcesMayExpose = (resources IOperation) -> {
@@ -11238,7 +11267,12 @@ partial class CSharpToGSharpTranslator {
             // setter means a getter-only auto-property write to its backing field.
             // An own accessor in a constructor graph uses its graph summary, so a setter that stores
             // and then reads is not an exposure.
-            let SetterMayExpose = (target IOperation?) -> target is IPropertyReferenceOperation writtenProp &&
+            // `value` is the assigned value; a compound, increment, or deconstruction write passes the
+            // write itself, whose type is the stored value's static type.
+            let SetterMayExpose = (
+                target IOperation?,
+                value IOperation?
+            ) -> target is IPropertyReferenceOperation writtenProp &&
                 (
                 if callSummary != nil &&
                     !member.IsStatic &&
@@ -11250,9 +11284,21 @@ partial class CSharpToGSharpTranslator {
                         MetadataCallbacksMayExpose(
                         writtenProp.Property.SetMethod,
                         writtenProp.Instance,
-                        writtenProp.Arguments
+                        writtenProp.Arguments,
+                        value
                     )
                 }
+            )
+            // A write stores the member directly, or through an own setter whose graph summary assigns
+            // it; the store still checks the actual value.
+            let StoresMember = (target IOperation?) -> MatchesOwnMember(target) ||
+                (
+                callSummary != nil &&
+                    !member.IsStatic &&
+                    target is IPropertyReferenceOperation ownWrite &&
+                    IsContainingTypeInstance(ownWrite.Instance) &&
+                    ownWrite.Property.SetMethod is {} assigningSetter &&
+                    callSummary(assigningSetter) > 0
             )
             // Phase 0 visits an operation, phase 1 completes it after its operands, and
             // phase 2 starts the conditional value of a `??=` write.
@@ -11318,19 +11364,19 @@ partial class CSharpToGSharpTranslator {
                 if phase == 1 {
                     switch cur {
                         case simple is ISimpleAssignmentOperation {
-                            if Weak() && SetterMayExpose(simple.Target) {
+                            if Weak() && SetterMayExpose(simple.Target, simple.Value) {
                                 exposes = true
-                            } else if store != nil && MatchesOwnMember(simple.Target) {
+                            } else if store != nil && StoresMember(simple.Target) {
                                 assigned = store(simple, assigned)
                             }
                         }
                         case coal is ICoalesceAssignmentOperation {
                             // The value and the setter run only on the null path, so both paths join.
-                            if Weak() && SetterMayExpose(coal.Target) {
+                            if Weak() && SetterMayExpose(coal.Target, coal.Value) {
                                 exposes = true
                             }
                             let joined = saved && assigned
-                            assigned = if store != nil && MatchesOwnMember(coal.Target) {
+                            assigned = if store != nil && StoresMember(coal.Target) {
                                 store(coal, joined)
                             } else {
                                 joined
@@ -11340,7 +11386,7 @@ partial class CSharpToGSharpTranslator {
                             // C# writes the targets left to right, so each setter sees the earlier stores.
                             var stored = false
                             for target in DeconstructionTargets(deconstruct.Target) {
-                                if Weak() && SetterMayExpose(target) {
+                                if Weak() && SetterMayExpose(target, target) {
                                     exposes = true
                                     break
                                 }
@@ -11366,18 +11412,24 @@ partial class CSharpToGSharpTranslator {
                                     MetadataCallbacksMayExpose(
                                     propRef.Property.GetMethod,
                                     propRef.Instance,
-                                    propRef.Arguments
+                                    propRef.Arguments,
+                                    nil
                                 )
                             )
                         }
                         // A compound or increment write reads its target, runs its operator, and then writes.
                         case compound is ICompoundAssignmentOperation {
                             exposes = Weak() &&
-                                (UseMayExpose(compound.OperatorMethod, nil) || SetterMayExpose(compound.Target))
+                                (
+                                UseMayExpose(compound.OperatorMethod, nil) || SetterMayExpose(compound.Target, compound)
+                            )
                         }
                         case increment is IIncrementOrDecrementOperation {
                             exposes = Weak() &&
-                                (UseMayExpose(increment.OperatorMethod, nil) || SetterMayExpose(increment.Target))
+                                (
+                                UseMayExpose(increment.OperatorMethod, nil) ||
+                                    SetterMayExpose(increment.Target, increment)
+                            )
                         }
                         case methodRef is IMethodReferenceOperation {
                             exposes = Weak() &&
@@ -11403,7 +11455,7 @@ partial class CSharpToGSharpTranslator {
                                 exposes = Weak() &&
                                     (
                                     UseMayExpose(inv.TargetMethod, inv.Instance) ||
-                                        MetadataCallbacksMayExpose(inv.TargetMethod, inv.Instance, inv.Arguments)
+                                        MetadataCallbacksMayExpose(inv.TargetMethod, inv.Instance, inv.Arguments, nil)
                                 )
                             }
                         }
@@ -11411,7 +11463,7 @@ partial class CSharpToGSharpTranslator {
                             exposes = Weak() &&
                                 (
                                 UseMayExpose(creation.Constructor, nil) ||
-                                    MetadataCallbacksMayExpose(creation.Constructor, nil, creation.Arguments)
+                                    MetadataCallbacksMayExpose(creation.Constructor, nil, creation.Arguments, nil)
                             )
                         }
                         // A callee body keeps `using`; disposal can call back into the resource type.
