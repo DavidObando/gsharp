@@ -7038,23 +7038,32 @@ partial class CSharpToGSharpTranslator {
             // the branches into the nullable type instead of guessing the non-null
             // one. Restricted to reference-type results (a `Nullable<V>` value
             // result is handled by C#'s own lifting / numeric paths above).
-            if typing.NullArm is {} nullableResult {
-                let nullArmTarget ITypeSymbol? = projectedResultType ?? resultType
-                let adjusted = projectedResultType != nil || typing.ArmContract != nil
-                if (adjusted || !(whenTrue is DefaultValueExpression)) && this.IsNullPreservingConstantArm(
-                    conditional.WhenTrue,
-                    nullArmTarget
-                ) {
-                    whenTrue = DefaultValueExpression(nullableResult)
-                }
-                if (adjusted || !(whenFalse is DefaultValueExpression)) && this.IsNullPreservingConstantArm(
-                    conditional.WhenFalse,
-                    nullArmTarget
-                ) {
-                    whenFalse = DefaultValueExpression(nullableResult)
-                }
-            }
+            whenTrue = this.SharedNullArm(conditional.WhenTrue, whenTrue, typing, resultType) ?? whenTrue
+            whenFalse = this.SharedNullArm(conditional.WhenFalse, whenFalse, typing, resultType) ?? whenFalse
             return (whenTrue, whenFalse)
+        }
+
+        // Issue #4321: the one null-arm decision of conditional and switch arms. A constant
+        // null arm without a user-defined conversion (`null`, `default`, `(T?)null`) takes
+        // the shared null-arm type. An arm that already translated to a default keeps it
+        // unless the shared typing adjusted the result. Nil keeps the translated arm.
+        private func SharedNullArm(
+            arm Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            translated GExpression?,
+            typing(Projected ITypeSymbol?, ArmContract GTypeReference?, NullArm GTypeReference?),
+            resultType ITypeSymbol?
+        ) GExpression? {
+            if typing.NullArm == nil {
+                return nil
+            }
+            let adjusted = typing.Projected != nil || typing.ArmContract != nil
+            if (adjusted || !(translated is DefaultValueExpression)) && this.IsNullPreservingConstantArm(
+                arm,
+                typing.Projected ?? resultType
+            ) {
+                return DefaultValueExpression(typing.NullArm)
+            }
+            return nil
         }
 
         // Issue #4321: the one result typing that every arm of a conditional or switch
@@ -7106,9 +7115,17 @@ partial class CSharpToGSharpTranslator {
         private func IsNullPreservingConstantArm(
             arm Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             targetType ITypeSymbol?
-        ) bool -> this.IsNullCompositeArm(arm) &&
-            !this.context.SemanticModel.GetConversion(arm).IsUserDefined &&
-            this.GetUserDefinedConversionInputOperator(arm, targetType, out _) == nil
+        ) bool -> this.IsNullCompositeArm(arm) && !this.HasUserDefinedArmConversion(arm, targetType)
+
+        private func HasUserDefinedArmConversion(
+            arm Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            targetType ITypeSymbol?
+        ) bool -> this
+            .context
+            .SemanticModel
+            .GetConversion(arm)
+            .IsUserDefined ||
+            this.GetUserDefinedConversionInputOperator(arm, targetType, out _) != nil
 
         // Value targets need conversion calls, including lifted numeric conversions to `T?` (#5676).
         // `as T?` tests the boxed source type instead of converting its value.

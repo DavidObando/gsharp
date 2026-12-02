@@ -323,6 +323,7 @@ class ReferenceResolver : IDisposable {
             return
         }
         ClrTypeUtilities.ClearCache()
+        ClrSignatureMetadata.ClearCache()
         ClrOperatorResolution.ClearCache()
     }
 
@@ -2092,6 +2093,7 @@ class ReferenceResolver : IDisposable {
         internal func ClearAllProcessCaches() {
             ClearTypeSymbolCaches()
             ClrTypeUtilities.ClearCache()
+            ClrSignatureMetadata.ClearCache()
             ClrOperatorResolution.ClearCache()
             FallbackMetadataAssemblyResolver.ClearSharedHostAssemblyBytes()
             ImageTypeNameIndexes.Clear()

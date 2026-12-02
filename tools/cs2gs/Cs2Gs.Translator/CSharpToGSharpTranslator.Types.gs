@@ -701,7 +701,9 @@ partial class CSharpToGSharpTranslator {
                 return analyzerTypeName
             }
             let subject GExpression? = this.TranslateExpression(node.GoverningExpression)
-            let nullableResultType GTypeReference? = this.NullableReferenceSwitchResultType(node)
+            // Issue #4321: every arm of the switch takes the switch's shared result typing.
+            let switchResultType ITypeSymbol? = this.context.GetTypeInfo(node).Type
+            let switchTyping = this.MultiArmResultTyping(node, switchResultType)
             let arms = List[SwitchArm]()
             let guardDeclarations = List[GStatement]()
             var hasTotalArm = false
@@ -757,7 +759,7 @@ partial class CSharpToGSharpTranslator {
                         guardDeclarations
                     )
                     guard_ = prepared.Guard
-                    body = this.TranslateSwitchArmExpression(arm.Expression, nullableResultType)
+                    body = this.TranslateSwitchArmExpression(arm.Expression, switchTyping, switchResultType)
                     body = this.MaterializeMutableSwitchPatternLocals(body, prepared.BodyDeclarations)
                 } finally {
                     for (symbol, _) in bindings {
@@ -814,13 +816,6 @@ partial class CSharpToGSharpTranslator {
             return wrapped
         }
 
-        private func NullableReferenceSwitchResultType(
-            node Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax
-        ) GTypeReference? {
-            // Issue #4321: a null or default arm takes the switch's shared result typing.
-            return this.MultiArmResultTyping(node, this.context.GetTypeInfo(node).Type).NullArm
-        }
-
         // Issue #2412 (round 3): mirrors TranslateValueWithNullForgiveness's
         // ternary-arm handling (Statements.cs, ConditionalExpressionSyntax
         // WhenTrue/WhenFalse) for a switch-EXPRESSION arm's value. Prior to
@@ -836,17 +831,23 @@ partial class CSharpToGSharpTranslator {
         // below is untouched either way).
         private func TranslateSwitchArmExpression(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
-            nullableResultType GTypeReference?
+            typing(Projected ITypeSymbol?, ArmContract GTypeReference?, NullArm GTypeReference?),
+            resultType ITypeSymbol?
         ) GExpression? {
             let (value, statements) = this.TranslateConditionalValueBranch(
                 expression,
                 () -> {
                     let translated = this.TranslateValueWithNullForgiveness(expression)
+                    if this.SharedNullArm(expression, translated, typing, resultType) is {} sharedNullArm {
+                        return sharedNullArm
+                    }
                     if translated is DefaultValueExpression && IsNullOrSuppressedNull(expression) {
                         return translated
                     }
-                    return if nullableResultType != nil && IsNullOrDefaultLiteral(expression) {
-                        cast[GExpression](DefaultValueExpression(nullableResultType))
+                    return if typing.NullArm != nil &&
+                        IsNullOrDefaultLiteral(expression) &&
+                        !this.HasUserDefinedArmConversion(expression, typing.Projected ?? resultType) {
+                        cast[GExpression](DefaultValueExpression(typing.NullArm))
                     } else {
                         this.CoerceSwitchArmValue(expression, translated)!!
                     }

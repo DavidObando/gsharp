@@ -2005,6 +2005,13 @@ public static class Probe
         Target? value = flag ? default(Source) : (Target?)null;
         return (value?.Value ?? -1) * 10 + Source.Calls;
     }
+
+    public static int RunSwitchTypedNull(bool flag)
+    {
+        Source.Calls = 0;
+        Target? value = flag switch { true => default(Source), _ => (Target?)null };
+        return (value?.Value ?? -1) * 10 + Source.Calls;
+    }
 }
 `
             let allRefs = List[MetadataReference](references){MetadataReference.CreateFromFile(producerPath)}
@@ -2057,6 +2064,15 @@ public static class Probe
             Assert.Empty(rTypedNull0.Diagnostics)
             Assert.Null(rTypedNull0.UnhandledException)
             Assert.Equal(-10, rTypedNull0.Value)
+            // A switch arm takes the same null-arm decision: the operator arm still runs.
+            let rSwitch1 = EmittedOracle.Evaluate(text + "\nProbe.RunSwitchTypedNull(true)", evalRefs)
+            Assert.Empty(rSwitch1.Diagnostics)
+            Assert.Null(rSwitch1.UnhandledException)
+            Assert.Equal(421, rSwitch1.Value)
+            let rSwitch0 = EmittedOracle.Evaluate(text + "\nProbe.RunSwitchTypedNull(false)", evalRefs)
+            Assert.Empty(rSwitch0.Diagnostics)
+            Assert.Null(rSwitch0.UnhandledException)
+            Assert.Equal(-10, rSwitch0.Value)
         } finally {
             if Directory.Exists(tempDir) {
                 Directory.Delete(tempDir, recursive: true)

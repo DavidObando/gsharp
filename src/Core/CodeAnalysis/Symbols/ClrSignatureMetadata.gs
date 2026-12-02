@@ -10,10 +10,47 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
+import System.Runtime.CompilerServices
+import System.Threading
 
 /// Reads annotations attached to CLR relationship rows, which reflection omits.
 internal shared class ClrSignatureMetadata {
+    // Rows are immutable metadata of the declaration, so hierarchy walks read each image once.
+    private var interfaceRows ConditionalWeakTable[
+        Type,
+        StrongBox[ImmutableArray[(Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])]]
+    ] = ConditionalWeakTable[
+        Type,
+        StrongBox[ImmutableArray[(Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])]]
+    ]()
+
+    /// Releases rows keyed on (cref:Type) objects of a disposed load context.
+    internal func ClearCache() -> Volatile.Write(
+        &interfaceRows,
+        ConditionalWeakTable[
+            Type,
+            StrongBox[ImmutableArray[(Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])]]
+        ]()
+    )
+
     internal func Interfaces(declaration Type) ImmutableArray[
+        (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
+    ] {
+        let rows = Volatile.Read(&interfaceRows)
+        if rows.TryGetValue(declaration, out var cached) {
+            return cached.Value
+        }
+        let read = ReadInterfaces(declaration)
+        rows.AddOrUpdate(
+            declaration,
+            StrongBox[ImmutableArray[(Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])]](
+                read
+            )
+        )
+        return read
+    }
+
+    private func ReadInterfaces(declaration Type) ImmutableArray[
         (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
     ] {
         using let image = ReferenceResolver.OpenAssemblyImage(declaration.Assembly)

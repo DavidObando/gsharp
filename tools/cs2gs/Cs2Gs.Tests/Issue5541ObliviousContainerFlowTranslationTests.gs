@@ -579,6 +579,81 @@ public static class Use
         )
     }
 
+    /// PR #6265 (abu4 review): a typed null switch arm is a null-preserving constant, so it
+    /// takes the projected shared null-arm type like a `null` or `default` arm. The arm order
+    /// and the selected arm do not change the type, and the results match native C#.
+    @Fact
+    func Switch_Typed_Null_Arm_Takes_The_Projected_Shared_Result_Type() {
+        const source = `#nullable enable
+using Gsharp.Values;
+
+public interface IProducer<out T> { int Value { get; } }
+public sealed class Producer<T> : IProducer<T[][]> { public int Value => 42; }
+public static class Use
+{
+    private static IProducer<T[][]> WrapInterface<T>(T[] source) => new Producer<T>();
+    public static int NullLast(bool flag)
+    {
+        var source = new ManagedRef<int>[1];
+        var selected = flag switch { true => WrapInterface(source), _ => (IProducer<ManagedRef<int>[][]>?)null };
+        return selected == null ? 7 : selected.Value;
+    }
+    public static int NullFirst(bool flag)
+    {
+        var source = new ManagedRef<int>[1];
+        var selected = flag switch { false => ((IProducer<ManagedRef<int>[][]>?)null), _ => WrapInterface(source) };
+        return selected == null ? 7 : selected.Value;
+    }
+}`
+        let managedRefPath = typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location
+        let tree = CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest), path: "Snippet.cs")
+        let consumer = CSharpCompilation.Create(
+            "Use5541SwitchTypedNull",
+            []SyntaxTree{tree},
+            CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(managedRefPath)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        Directory.CreateDirectory(this.directory)
+        let oraclePath = Path.Combine(this.directory, "Use5541SwitchTypedNullCSharp.dll")
+        let oracleEmit = consumer.Emit(oraclePath)
+        Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+        let model = consumer.GetSemanticModel(tree)
+        let document = LoadedDocument("Snippet.cs", tree, model)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                document,
+                TranslationContext(consumer, model, document.FilePath)
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("default: default(IProducer[[][]managed[int32]?]?)", printed, StringComparison.Ordinal)
+        Assert.Contains("case false: default(IProducer[[][]managed[int32]?]?)", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("(nil)", printed, StringComparison.Ordinal)
+        let translated = this.CompileVerifyAndLoad(printed, managedRefPath, "Use5541SwitchTypedNull")
+        let oracle = EmittedFixture.Load(oraclePath)
+        for (method, flag, expected) in[](string, bool, int32){
+            ("NullLast", true, 42),
+            ("NullLast", false, 7),
+            ("NullFirst", true, 42),
+            ("NullFirst", false, 7)
+        } {
+            let native = oracle.GetTypes().Single((type Type) -> type.Name == "Use").GetMethod(method)!!.Invoke(
+                nil,
+                []object? {flag}
+            )
+            Assert.Equal(expected, native)
+            Assert.Equal(
+                native,
+                translated.GetTypes().Single((type Type) -> type.Name == "Use").GetMethod(method)!!.Invoke(
+                    nil,
+                    []object? {flag}
+                )
+            )
+        }
+    }
+
     /// Review of #5571: a construction that states a nullable type argument makes its
     /// element reads nullable even when no storage holds the container.
     @Fact
