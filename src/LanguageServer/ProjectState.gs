@@ -41,8 +41,9 @@ open class ProjectState {
     private var conditionalSymbols HashSet[string] = HashSet[string](StringComparer.Ordinal)
     private var nextReferenceDiscoveryUtc DateTime = DateTime.MinValue
     private var assemblyName string?
-    private var cachedResolver ReferenceResolver?
+    private var cachedResolver RetirableReferenceResolver?
     private var resolverReferences IReadOnlyList[string]?
+    private var retired bool
     private var gsAnalyzerSourceMtimeUtc DateTime = DateTime.MinValue
     // ADR-0227 D2: the built-in code-fix providers and the providers of the project's analyzer
     // assemblies, loaded with the analyzers.
@@ -86,6 +87,7 @@ open class ProjectState {
     prop AssemblyName string? {
         get -> assemblyName
         set {
+            var detached RetirableReferenceResolver? = nil
             lock compilationLock {
                 if !string.Equals(assemblyName, value, StringComparison.Ordinal) {
                     assemblyName = value
@@ -93,11 +95,36 @@ open class ProjectState {
                     // The resolver carries the consumer name for friend checks, and a successor copies its
                     // predecessor's name. So a new name retires the cached compilation (the next GetCompilation
                     // binds from scratch, even when the project has no references and so no resolver) and
-                    // drops the resolver.
+                    // retires the resolver (issue #6325).
                     RetireCompilation_NoLock()
                     compilation = nil
-                    cachedResolver = nil
-                    resolverReferences = nil
+                    detached = DetachResolver_NoLock()
+                }
+            }
+            detached?.Retire()
+        }
+    }
+
+    /// Gets a value indicating whether this project has been retired from its workspace.
+    internal prop IsRetired bool -> Volatile.Read(&retired)
+
+    /// Gets the active resolver holder for lifetime verification tests.
+    internal prop CurrentResolverHolder RetirableReferenceResolver? {
+        get {
+            lock compilationLock {
+                return cachedResolver
+            }
+        }
+    }
+
+    /// Gets the cached compilation if the project is clean and not retired.
+    internal prop CurrentCompilation Compilation? {
+        get {
+            lock compilationLock {
+                return if !Volatile.Read(&retired) && !isDirty {
+                    compilation
+                } else {
+                    default(Compilation?)
                 }
             }
         }
@@ -141,14 +168,17 @@ open class ProjectState {
         get -> references
         set {
             let next = value ?? Array.Empty[string]()
+            var detached RetirableReferenceResolver? = nil
             lock compilationLock {
                 if !ReferenceListsEqual(references, next) {
                     references = next
                     Invalidate()
-                    cachedResolver = nil
-                    resolverReferences = nil
+                    RetireCompilation_NoLock()
+                    compilation = nil
+                    detached = DetachResolver_NoLock()
                 }
             }
+            detached?.Retire()
         }
     }
 
@@ -221,11 +251,107 @@ open class ProjectState {
     /// @param filePath Absolute path to the `.gs` file.
     /// @returns True if the file was found and removed.
     func RemoveFile(filePath string) bool {
-        if syntaxTrees.TryRemove(NormalizePath(filePath), out _) {
+        lock compilationLock {
+            if syntaxTrees.TryRemove(NormalizePath(filePath), out _) {
+                Invalidate()
+                return true
+            }
+            return false
+        }
+    }
+
+    /// Reconciles a source file in this project with its on-disk content (issue #6324).
+    /// Reloads the file when on-disk text or raw bytes differ from the cached tree, or removes it
+    /// when the file does not exist on disk.
+    /// @param filePath Absolute path to the `.gs` file.
+    /// @param removed True when the file was removed because it does not exist on disk.
+    /// @returns True when the project's syntax tree set changed.
+    func ReconcileFileWithDisk(filePath string, out removed bool) bool {
+        removed = false
+        let key = NormalizePath(filePath)
+        lock compilationLock {
+            if Volatile.Read(&retired) || !syntaxTrees.ContainsKey(key) {
+                return false
+            }
+        }
+        // Read disk outside compilationLock so file I/O does not block concurrent readers.
+        var loaded SourceText? = nil
+        var missingOnDisk = false
+        try {
+            loaded = SourceText.Load(filePath)
+        } catch (FileNotFoundException) {
+            missingOnDisk = true
+        } catch (DirectoryNotFoundException) {
+            missingOnDisk = true
+        } catch (IOException) {
+            if !File.Exists(filePath) {
+                missingOnDisk = true
+            } else {
+                return false
+            }
+        } catch (UnauthorizedAccessException) {
+            if !File.Exists(filePath) {
+                missingOnDisk = true
+            } else {
+                return false
+            }
+        }
+        lock compilationLock {
+            if Volatile.Read(&retired) || !syntaxTrees.TryGetValue(key, out var existing) {
+                return false
+            }
+            if missingOnDisk {
+                if syntaxTrees.TryRemove(key, out _) {
+                    RetireCompilation_NoLock()
+                    compilation = nil
+                    Invalidate()
+                    removed = true
+                    return true
+                }
+                return false
+            }
+            let loadedSource SourceText? = loaded
+            if loadedSource == nil {
+                return false
+            }
+            let text = loadedSource.ToString()
+            let rawBytes = loadedSource.RawBytes
+            if existing.Text?.FileName == filePath && existing.Text.ToString() == text &&
+                (
+                if rawBytes == nil {
+                    existing.Text.RawBytes == nil || !HasRawByteEncodingDiagnostic(existing)
+                } else {
+                    existing.Text.RawBytes != nil && rawBytes.SequenceEqual(existing.Text.RawBytes)
+                }
+            ) {
+                return false
+            }
+            syntaxTrees[key] = SyntaxTree.Parse(loadedSource)
+            // Drop the cached compilation immediately so unsaved syntax trees and bound state
+            // are not retained after didClose.
+            RetireCompilation_NoLock()
+            compilation = nil
             Invalidate()
             return true
         }
-        return false
+    }
+
+    /// Retires this project, dropping its cached compilation, trees, and analyzers and scheduling
+    /// safe disposal of its (cref:ReferenceResolver) once in-flight leases complete (issue #6325).
+    func Retire() {
+        var detached RetirableReferenceResolver? = nil
+        lock compilationLock {
+            Volatile.Write(&retired, true)
+            RetireCompilation_NoLock()
+            compilation = nil
+            detached = DetachResolver_NoLock()
+            cachedCodeFixRegistry = nil
+            cachedGsAnalyzers = ImmutableArray[GSharpDiagnosticAnalyzer].Empty
+            gsAnalyzerLoadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
+            syntaxTrees.Clear()
+            isDirty = true
+        }
+        detached?.Retire()
     }
 
     /// Returns whether the project contains the given file.
@@ -243,37 +369,83 @@ open class ProjectState {
         return syntaxTrees.TryGetValue(NormalizePath(filePath), out tree)
     }
 
+    /// Acquires a (cref:CompilationLease) for the project-level (cref:Compilation), pinning its
+    /// (cref:ReferenceResolver) against disposal until the lease is disposed (issue #6325).
+    /// @returns A lease wrapping the current compilation.
+    func AcquireCompilation() CompilationLease {
+        let retiredResolvers = List[RetirableReferenceResolver]()
+        try {
+            lock compilationLock {
+                return AcquireCompilation_NoLock(retiredResolvers)
+            }
+        } finally {
+            RetireResolvers(retiredResolvers)
+        }
+    }
+
     /// Gets the project-level (cref:Compilation) built from all source trees.
     /// The compilation is cached and only rebuilt when a file has changed.
     /// @returns The current compilation.
     func GetCompilation() Compilation {
-        lock compilationLock {
-            RefreshReferencesFromSourceFile_NoLock()
-            if !isDirty && compilation != nil {
-                return compilation!!
-            }
-            let trees = syntaxTrees.Values.ToArray()
-            let resolver ReferenceResolver? = GetOrBuildResolver_NoLock()
-            // Cancel the superseded compilation first, so the successor factory never waits for its build.
-            RetireCompilation_NoLock()
-            // ADR-0105 (Phase 2): when a single file changed, ask the previous compilation for its
-            // successor. A body-only edit reuses the previous global scope and re-binds only the
-            // edited file; any other edit binds from scratch (ADR-0212 §7a).
-            let incremental Compilation? = TryBuildSuccessor_NoLock(trees, resolver)
-            if incremental != nil {
-                compilation = AttachLifetime_NoLock(incremental)
-                isDirty = false
-                return compilation!!
-            }
-            compilation = AttachLifetime_NoLock(
-                if trees.Length == 0 {
-                    NewCompilation_NoLock(resolver, true, SyntaxTree.Parse(string.Empty))
-                } else {
-                    NewCompilation_NoLock(resolver, true, trees)
+        using let lease = AcquireCompilation()
+        return lease.Compilation
+    }
+
+    /// Acquires a (cref:CompilationLease) for a caller-supplied [`snapshotTree`](paramref)
+    /// without mutating this project's cached trees or compilation, pinning its
+    /// (cref:ReferenceResolver) against disposal until the lease is disposed (issue #6325).
+    /// @param filePath Absolute path to the `.gs` file the snapshot belongs to.
+    /// @param snapshotTree The already-parsed snapshot tree to bind.
+    /// @returns A lease wrapping a compilation reflecting [`snapshotTree`](paramref).
+    func AcquireCompilationForSnapshot(filePath string, snapshotTree SyntaxTree) CompilationLease {
+        let key = NormalizePath(filePath)
+        let retiredResolvers = List[RetirableReferenceResolver]()
+        try {
+            lock compilationLock {
+                if Volatile.Read(&retired) {
+                    return CompilationLease.Unmanaged(NewCompilation_NoLock(nil, false, snapshotTree))
                 }
-            )
-            isDirty = false
-            return compilation!!
+                if syntaxTrees.TryGetValue(key, out var current) && object.ReferenceEquals(current, snapshotTree) {
+                    return AcquireCompilation_NoLock(retiredResolvers)
+                }
+                RefreshReferencesFromSourceFile_NoLock(retiredResolvers)
+                let holder RetirableReferenceResolver? = GetOrBuildResolver_NoLock(retiredResolvers)
+                let resolver ReferenceResolver? = holder?.Resolver
+                var trees = syntaxTrees.Values.ToArray()
+                var replaced = false
+                for var i = 0; i < trees.Length; i++ {
+                    let treePath = trees[i].Text?.FileName
+                    if ServerPathIdentity.AreSame(treePath, key) {
+                        trees[i] = snapshotTree
+                        replaced = true
+                        break
+                    }
+                }
+                if !replaced {
+                    trees = trees.Append(snapshotTree).ToArray()
+                }
+                // Never GetCompilation() here: that would re-point symbols off the write gate. A clean cached
+                // compilation answers through the one-shot factory; otherwise bind a throwaway one (ADR-0212 §8).
+                var snapshotCompilation Compilation? = nil
+                if !isDirty && compilation != nil {
+                    for tree in compilation!!.SyntaxTrees {
+                        let treePath = tree.Text?.FileName
+                        if ServerPathIdentity.AreSame(treePath, key) {
+                            snapshotCompilation = compilation!!.WithReplacedSyntaxTree(tree, snapshotTree)
+                            break
+                        }
+                    }
+                }
+                let result = snapshotCompilation ?? NewCompilation_NoLock(resolver, false, trees)
+                let leasedHolder RetirableReferenceResolver? = if holder != nil && holder.TryAcquire() {
+                    holder
+                } else {
+                    default(RetirableReferenceResolver?)
+                }
+                return CompilationLease(result, leasedHolder)
+            }
+        } finally {
+            RetireResolvers(retiredResolvers)
         }
     }
 
@@ -295,38 +467,52 @@ open class ProjectState {
     /// @param snapshotTree The already-parsed snapshot tree to bind.
     /// @returns A (cref:Compilation) reflecting exactly [`snapshotTree`](paramref).
     func GetCompilationForSnapshot(filePath string, snapshotTree SyntaxTree) Compilation {
-        let key = NormalizePath(filePath)
-        lock compilationLock {
-            if syntaxTrees.TryGetValue(key, out var current) && object.ReferenceEquals(current, snapshotTree) {
-                return GetCompilation()
-            }
-            RefreshReferencesFromSourceFile_NoLock()
-            let resolver ReferenceResolver? = GetOrBuildResolver_NoLock()
-            var trees = syntaxTrees.Values.ToArray()
-            var replaced = false
-            for var i = 0; i < trees.Length; i++ {
-                let treePath = trees[i].Text?.FileName
-                if ServerPathIdentity.AreSame(treePath, key) {
-                    trees[i] = snapshotTree
-                    replaced = true
-                    break
-                }
-            }
-            if !replaced {
-                trees = trees.Append(snapshotTree).ToArray()
-            }
-            // Never GetCompilation() here: that would re-point symbols off the write gate. A clean cached
-            // compilation answers through the one-shot factory; otherwise bind a throwaway one (ADR-0212 §8).
-            if !isDirty && compilation != nil {
-                for tree in compilation!!.SyntaxTrees {
-                    let treePath = tree.Text?.FileName
-                    if ServerPathIdentity.AreSame(treePath, key) {
-                        return compilation!!.WithReplacedSyntaxTree(tree, snapshotTree)
-                    }
-                }
-            }
-            return NewCompilation_NoLock(resolver, false, trees)
+        using let lease = AcquireCompilationForSnapshot(filePath, snapshotTree)
+        return lease.Compilation
+    }
+
+    private func AcquireCompilation_NoLock(retiredResolvers List[RetirableReferenceResolver]) CompilationLease {
+        if Volatile.Read(&retired) {
+            return CompilationLease.Unmanaged(NewCompilation_NoLock(nil, false, SyntaxTree.Parse(string.Empty)))
         }
+        RefreshReferencesFromSourceFile_NoLock(retiredResolvers)
+        if !isDirty && compilation != nil {
+            let holder = cachedResolver
+            let leasedHolder RetirableReferenceResolver? = if holder != nil && holder.TryAcquire() {
+                holder
+            } else {
+                default(RetirableReferenceResolver?)
+            }
+            return CompilationLease(compilation!!, leasedHolder)
+        }
+        let trees = syntaxTrees.Values.ToArray()
+        let holder RetirableReferenceResolver? = GetOrBuildResolver_NoLock(retiredResolvers)
+        let resolver ReferenceResolver? = holder?.Resolver
+        // Cancel the superseded compilation first, so the successor factory never waits for its build.
+        RetireCompilation_NoLock()
+        // ADR-0105 (Phase 2): when a single file changed, ask the previous compilation for its
+        // successor. A body-only edit reuses the previous global scope and re-binds only the
+        // edited file; any other edit binds from scratch (ADR-0212 §7a).
+        let incremental Compilation? = TryBuildSuccessor_NoLock(trees, resolver)
+        if incremental != nil {
+            compilation = AttachLifetime_NoLock(incremental)
+            isDirty = false
+        } else {
+            compilation = AttachLifetime_NoLock(
+                if trees.Length == 0 {
+                    NewCompilation_NoLock(resolver, true, SyntaxTree.Parse(string.Empty))
+                } else {
+                    NewCompilation_NoLock(resolver, true, trees)
+                }
+            )
+            isDirty = false
+        }
+        let leasedHolder RetirableReferenceResolver? = if holder != nil && holder.TryAcquire() {
+            holder
+        } else {
+            default(RetirableReferenceResolver?)
+        }
+        return CompilationLease(compilation!!, leasedHolder)
     }
 
     /// Gets the project's G# analyzer set (ADR-0169), parsed from the same
@@ -489,7 +675,7 @@ open class ProjectState {
         return previous.ReplaceSyntaxTree(changedPrevious, changedUpdated)
     }
 
-    private func RefreshReferencesFromSourceFile_NoLock() {
+    private func RefreshReferencesFromSourceFile_NoLock(retiredResolvers List[RetirableReferenceResolver]) {
         if string.IsNullOrEmpty(referenceSourcePath) {
             let now = DateTime.UtcNow
             if now < nextReferenceDiscoveryUtc {
@@ -503,8 +689,9 @@ open class ProjectState {
             referenceSourcePath = discovered.ReferenceSourcePath
             references = discovered.References
             referenceSourceMtimeUtc = DateTime.MinValue
-            cachedResolver = nil
-            resolverReferences = nil
+            RetireCompilation_NoLock()
+            compilation = nil
+            CollectDetachedResolver_NoLock(retiredResolvers)
             Invalidate()
         }
         var currentMtime DateTime
@@ -529,8 +716,9 @@ open class ProjectState {
         SetConditionalSymbols_NoLock(freshSymbols)
         if !ReferenceListsEqual(references, freshRefs) {
             references = freshRefs
-            cachedResolver = nil
-            resolverReferences = nil
+            RetireCompilation_NoLock()
+            compilation = nil
+            CollectDetachedResolver_NoLock(retiredResolvers)
             Invalidate()
         }
     }
@@ -544,7 +732,9 @@ open class ProjectState {
         }
     }
 
-    private func GetOrBuildResolver_NoLock() ReferenceResolver? {
+    private func GetOrBuildResolver_NoLock(
+        retiredResolvers List[RetirableReferenceResolver]
+    ) RetirableReferenceResolver? {
         var effectiveReferences = references
         if effectiveReferences.Count == 0 {
             // ADR-0107: no `.rsp` (fresh clone, or after `dotnet clean` — the
@@ -563,6 +753,7 @@ open class ProjectState {
             }
         }
         if effectiveReferences.Count == 0 {
+            CollectDetachedResolver_NoLock(retiredResolvers)
             return nil
         }
         // The resolver cache is keyed on the project's own `references` identity
@@ -573,10 +764,32 @@ open class ProjectState {
         if cachedResolver != nil && object.ReferenceEquals(resolverReferences, references) {
             return cachedResolver!!
         }
-        cachedResolver = ReferenceResolver.WithReferences(effectiveReferences)
+        CollectDetachedResolver_NoLock(retiredResolvers)
+        let built = ReferenceResolver.WithReferences(effectiveReferences)
+        WarmOrSeedColdStartCache_NoLock(built, effectiveReferences)
+        cachedResolver = RetirableReferenceResolver(built)
         resolverReferences = references
-        WarmOrSeedColdStartCache_NoLock(cachedResolver, effectiveReferences)
         return cachedResolver!!
+    }
+
+    private func DetachResolver_NoLock() RetirableReferenceResolver? {
+        let detached = cachedResolver
+        cachedResolver = nil
+        resolverReferences = nil
+        return detached
+    }
+
+    private func CollectDetachedResolver_NoLock(retiredResolvers List[RetirableReferenceResolver]) {
+        let detached = DetachResolver_NoLock()
+        if detached != nil {
+            retiredResolvers.Add(detached)
+        }
+    }
+
+    private func RetireResolvers(resolvers List[RetirableReferenceResolver]) {
+        for holder in resolvers {
+            holder.Retire()
+        }
     }
 
     // ADR-0107: load the persisted reference-metadata index for this project, or

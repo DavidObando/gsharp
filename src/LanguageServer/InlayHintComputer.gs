@@ -26,12 +26,17 @@ shared class InlayHintComputer {
         let tree = content.SyntaxTree
         let text = tree.Text
         let hints = List[InlayHint]()
-        var compilation Compilation
+        var lease CompilationLease? = nil
         try {
-            compilation = content.Project?.GetCompilation() ?? ServerCompilation.Create(tree)
+            lease = CompilationLease.AcquireFor(content)
         } catch {
             return hints
         }
+        if lease == nil {
+            return hints
+        }
+        using let _ = lease
+        let compilation = lease.Compilation
         if includeParameterNames {
             for call in FindNodes[CallExpressionSyntax](tree.Root) {
                 // Each call resolves a symbol (a potentially expensive cold-cache lookup);

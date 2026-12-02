@@ -71,19 +71,37 @@ shared class SemanticTokensComputer {
         let tree = content.SyntaxTree
         let text = tree.Text
         // Build semantic model if possible for symbol classification
-        var resolvedCompilation Compilation? = compilation
-        var declarationPositions HashSet[int32]? = nil
-        let inactiveSpans = List[TextSpan]()
+        var lease CompilationLease? = nil
         try {
-            resolvedCompilation = resolvedCompilation ?? content.Project?.GetCompilation() ?? ServerCompilation.Create(
-                tree
-            )
-            declarationPositions = BuildDeclarationPositions(tree)
-            CollectInactiveSpans(tree.Root, resolvedCompilation, inactiveSpans, ct)
-        } catch {
-            // Fall back to syntax-only classification
+            var resolvedCompilation Compilation? = compilation
+            var declarationPositions HashSet[int32]? = nil
+            let inactiveSpans = List[TextSpan]()
+            try {
+                if resolvedCompilation == nil {
+                    lease = CompilationLease.AcquireFor(content)
+                    resolvedCompilation = lease.Compilation
+                }
+                declarationPositions = BuildDeclarationPositions(tree)
+                CollectInactiveSpans(tree.Root, resolvedCompilation, inactiveSpans, ct)
+            } catch {
+                // Fall back to syntax-only classification
 
+            }
+            TokenizeWithModel(builder, tree, text, resolvedCompilation, declarationPositions, inactiveSpans, ct)
+        } finally {
+            lease?.Dispose()
         }
+    }
+
+    private func TokenizeWithModel(
+        builder SemanticTokensBuilder,
+        tree SyntaxTree,
+        text SourceText,
+        resolvedCompilation Compilation?,
+        declarationPositions HashSet[int32]?,
+        inactiveSpans List[TextSpan],
+        ct CancellationToken
+    ) {
         inactiveSpans.Sort((left TextSpan, right TextSpan) -> left.Start.CompareTo(right.Start))
         // Use ParseTokens to get ALL tokens including comments (parser filters them out)
         let allTokens = SyntaxTree.ParseTokens(text)
