@@ -7,18 +7,44 @@ package GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Immutable
 import System.IO
+import System.Runtime.InteropServices
+import System.Security.Cryptography
 import System.Text
 
 /// The source text of the compilation target. Represents the document.
 class SourceText {
+    private enum RawByteStorageKind {
+        None,
+        Retained,
+        Utf8NoBom,
+        Utf8Bom,
+        Utf16LeBom,
+        Utf16BeBom,
+        Utf32LeBom,
+        Utf32BeBom
+    }
+
     private let text string
+    private let rawBytesRetained[]?uint8
+    private let rawByteChecksum ImmutableArray[uint8]
+    private let rawByteKind RawByteStorageKind
     private let encodingIsValid Lazy[bool]
 
-    private init(text string, fileName string, rawBytes[]?uint8) {
+    private init(
+        text string,
+        fileName string,
+        rawByteKind RawByteStorageKind,
+        rawByteChecksum ImmutableArray[uint8],
+        rawBytesRetained[]?uint8,
+        isEncodingValid bool
+    ) {
         this.text = text
         FileName = fileName
-        RawBytes = rawBytes
-        encodingIsValid = Lazy[bool](() -> ValidateEncoding(rawBytes))
+        this.rawByteKind = rawByteKind
+        this.rawByteChecksum = rawByteChecksum
+        this.rawBytesRetained = rawBytesRetained
+        // Capture only the precomputed boolean so encoding validation stays lazy without pinning rawBytes (#6323).
+        encodingIsValid = Lazy[bool](() -> isEncodingValid)
         Lines = ParseLines(this, text)
     }
 
@@ -28,10 +54,29 @@ class SourceText {
     /// document hash must be derived from them — not from a re-encoded copy of
     /// the decoded text — for on-disk source resolution to succeed.
     prop RawBytes[]?uint8 {
-        get;
+        get {
+            if rawByteKind == RawByteStorageKind.None {
+                return nil
+            }
+            if rawByteKind == RawByteStorageKind.Retained {
+                return rawBytesRetained
+            }
+            return ReconstructBytes(text, rawByteKind)
+        }
     }
 
     internal prop IsEncodingValid bool -> encodingIsValid.Value
+
+    internal prop HasRetainedRawBytes bool -> rawBytesRetained != nil
+
+    internal func GetChecksumSha256() ImmutableArray[uint8] {
+        if !rawByteChecksum.IsDefault {
+            return rawByteChecksum
+        }
+        return ImmutableCollectionsMarshal.AsImmutableArray(SHA256.HashData(Encoding.UTF8.GetBytes(text)))
+    }
+
+    internal func GetSourceBytes()[]uint8 -> RawBytes ?? Encoding.UTF8.GetBytes(text)
 
     /// Gets the set of lines contained by this document.
     prop Lines ImmutableArray[TextLine] {
@@ -133,35 +178,49 @@ class SourceText {
     func ToString(span TextSpan) string -> ToString(span.Start, span.Length)
 
     shared {
-        /// Loads and decodes one byte snapshot, retaining it for encoding validation and source checksums.
+        private let Utf8BomPreamble[]uint8 = []uint8{0xEF, 0xBB, 0xBF}
+        private let Utf16LeBomPreamble[]uint8 = []uint8{0xFF, 0xFE}
+        private let Utf16BeBomPreamble[]uint8 = []uint8{0xFE, 0xFF}
+        private let Utf32LeBomPreamble[]uint8 = []uint8{0xFF, 0xFE, 0x00, 0x00}
+        private let Utf32BeBomPreamble[]uint8 = []uint8{0x00, 0x00, 0xFE, 0xFF}
+        private let StrictUtf8 Encoding = UTF8Encoding(false, true)
+        private let StrictUtf16Le Encoding = UnicodeEncoding(false, false, true)
+        private let StrictUtf16Be Encoding = UnicodeEncoding(true, false, true)
+        private let StrictUtf32Le Encoding = UTF32Encoding(false, false, true)
+        private let StrictUtf32Be Encoding = UTF32Encoding(true, false, true)
+
+        /// Loads and decodes one byte snapshot, keeping its SHA-256 checksum and encoding
+        /// metadata without retaining full raw disk bytes when the encoding is lossless (#6323).
         /// @param filePath The source file path.
         /// @returns A source document decoded with BOM detection.
         func Load(filePath string) SourceText {
             let bytes = File.ReadAllBytes(filePath)
-            using let stream = MemoryStream(bytes, writable: false)
-            using let reader = StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true)
-            return From(reader.ReadToEnd(), filePath, bytes)
-        }
-
-        private func ValidateEncoding(bytes[]?uint8) bool {
-            if bytes == nil {
-                return true
-            }
-            var encoding Encoding = UTF8Encoding(false, true)
-            if bytes.Length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0 && bytes[3] == 0 {
-                encoding = UTF32Encoding(false, false, true)
-            } else if bytes.Length >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0xFE && bytes[3] == 0xFF {
-                encoding = UTF32Encoding(true, false, true)
-            } else if bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
-                encoding = UnicodeEncoding(false, false, true)
-            } else if bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
-                encoding = UnicodeEncoding(true, false, true)
-            }
+            let checksum = ImmutableCollectionsMarshal.AsImmutableArray(SHA256.HashData(bytes))
+            let kind = DetectBomKind(bytes)
             try {
-                encoding.GetCharCount(bytes)
-                return true
+                let decoded = DecodeStrict(bytes, kind)
+                if CanReconstructByteLength(decoded, kind, bytes.Length) {
+                    return SourceText(decoded, filePath, kind, checksum, rawBytesRetained: nil, isEncodingValid: true)
+                }
+                return SourceText(
+                    decoded,
+                    filePath,
+                    RawByteStorageKind.Retained,
+                    checksum,
+                    rawBytesRetained: bytes,
+                    isEncodingValid: true
+                )
             } catch (_ DecoderFallbackException) {
-                return false
+                using let stream = MemoryStream(bytes, writable: false)
+                using let reader = StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true)
+                return SourceText(
+                    reader.ReadToEnd(),
+                    filePath,
+                    RawByteStorageKind.Retained,
+                    checksum,
+                    rawBytesRetained: bytes,
+                    isEncodingValid: false
+                )
             }
         }
 
@@ -173,7 +232,106 @@ class SourceText {
         /// bytes a debugger hashes.
         /// @returns A hydrated source text instance.
         func From(text string, fileName string = "", rawBytes[]?uint8 = nil) SourceText {
-            return SourceText(text, fileName, rawBytes)
+            if rawBytes == nil {
+                return SourceText(
+                    text,
+                    fileName,
+                    RawByteStorageKind.None,
+                    default(ImmutableArray[uint8]),
+                    rawBytesRetained: nil,
+                    isEncodingValid: true
+                )
+            }
+            let checksum = ImmutableCollectionsMarshal.AsImmutableArray(SHA256.HashData(rawBytes))
+            let kind = DetectBomKind(rawBytes)
+            try {
+                let decoded = DecodeStrict(rawBytes, kind)
+                if string.Equals(decoded, text, StringComparison.Ordinal) &&
+                    CanReconstructByteLength(text, kind, rawBytes.Length) {
+                    return SourceText(text, fileName, kind, checksum, rawBytesRetained: nil, isEncodingValid: true)
+                }
+                return SourceText(
+                    text,
+                    fileName,
+                    RawByteStorageKind.Retained,
+                    checksum,
+                    rawBytesRetained: rawBytes,
+                    isEncodingValid: true
+                )
+            } catch (_ DecoderFallbackException) {
+                return SourceText(
+                    text,
+                    fileName,
+                    RawByteStorageKind.Retained,
+                    checksum,
+                    rawBytesRetained: rawBytes,
+                    isEncodingValid: false
+                )
+            }
+        }
+
+        private func DetectBomKind(bytes[]uint8) RawByteStorageKind {
+            if bytes.Length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0 && bytes[3] == 0 {
+                return RawByteStorageKind.Utf32LeBom
+            }
+            if bytes.Length >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0xFE && bytes[3] == 0xFF {
+                return RawByteStorageKind.Utf32BeBom
+            }
+            if bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+                return RawByteStorageKind.Utf8Bom
+            }
+            if bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+                return RawByteStorageKind.Utf16LeBom
+            }
+            if bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+                return RawByteStorageKind.Utf16BeBom
+            }
+            return RawByteStorageKind.Utf8NoBom
+        }
+
+        private func GetPreamble(kind RawByteStorageKind)[]uint8 -> switch kind {
+            case RawByteStorageKind.Utf8Bom: Utf8BomPreamble
+            case RawByteStorageKind.Utf16LeBom: Utf16LeBomPreamble
+            case RawByteStorageKind.Utf16BeBom: Utf16BeBomPreamble
+            case RawByteStorageKind.Utf32LeBom: Utf32LeBomPreamble
+            case RawByteStorageKind.Utf32BeBom: Utf32BeBomPreamble
+            default: Array.Empty[uint8]()
+        }
+
+        private func GetEncoding(kind RawByteStorageKind) Encoding -> switch kind {
+            case RawByteStorageKind.Utf16LeBom: StrictUtf16Le
+            case RawByteStorageKind.Utf16BeBom: StrictUtf16Be
+            case RawByteStorageKind.Utf32LeBom: StrictUtf32Le
+            case RawByteStorageKind.Utf32BeBom: StrictUtf32Be
+            default: StrictUtf8
+        }
+
+        private func DecodeStrict(bytes[]uint8, kind RawByteStorageKind) string {
+            let preambleLength = GetPreamble(kind).Length
+            return GetEncoding(kind).GetString(bytes, preambleLength, bytes.Length - preambleLength)
+        }
+
+        private func CanReconstructByteLength(text string, kind RawByteStorageKind, expectedLength int32) bool {
+            try {
+                let preambleLength = GetPreamble(kind).Length
+                return preambleLength + GetEncoding(kind).GetByteCount(text) == expectedLength
+            } catch (_ EncoderFallbackException) {
+                return false
+            }
+        }
+
+        private func ReconstructBytes(text string, kind RawByteStorageKind)[]uint8 {
+            let preamble = GetPreamble(kind)
+            let encoding = GetEncoding(kind)
+            let payloadLength = encoding.GetByteCount(text)
+            let result = [preamble.Length + payloadLength]uint8
+            if preamble.Length > 0 {
+                Buffer.BlockCopy(preamble, 0, result, 0, preamble.Length)
+            }
+            if payloadLength > 0 {
+                encoding.GetBytes(text, 0, text.Length, result, preamble.Length)
+            }
+            return result
         }
 
         private func ParseLines(sourceText SourceText, text string) ImmutableArray[TextLine] {
