@@ -8426,6 +8426,258 @@ public sealed class MetadataAccessorNoOpClean : ITaskInt
     }
 
     @Fact
+    func CrossProjectEnvelopeDiagnostic_ChecksNullTestOperandsLiftingAliasIncrementsAndCallbackValues() {
+        AssertEnvelopeRejected("NullTestOperandSetterImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NullTestOperandSetterImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static Task<int> Other { get => null; set { System.Console.WriteLine(new NullTestOperandSetterImpl().Read() == null); } }
+    static bool Test() => T == (Other = null);
+    static NullTestOperandSetterImpl() { System.Console.WriteLine(Test()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NullTestOperandQuietClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static Task<int> Other { get => null; set { } }
+    static bool Test() => T == (Other = null);
+    static NullTestOperandQuietClean() { System.Console.WriteLine(Test()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("LiftedBinaryOperatorImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public struct S { public static S operator +(S a, S b) => new S(); public static S operator -(S a) => new S(); }
+public sealed class LiftedBinaryOperatorImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)((S?)null + (S?)null);
+}
+`)
+        AssertEnvelopeRejected("LiftedUnaryOperatorImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public struct S { public static S operator +(S a, S b) => new S(); public static S operator -(S a) => new S(); }
+public sealed class LiftedUnaryOperatorImpl : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)(-(S?)null);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public struct S { public static S operator +(S a, S b) => new S(); }
+public sealed class UnliftedOperatorClean : ITaskInt
+{
+    public Task<int> Read() => (Task<int>)(object)(new S() + new S());
+}
+`)
+        AssertEnvelopeRejected("OperatorForwardImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Token { public static Task<int> operator +(Token a, Task<int> t) => t; }
+public sealed class OperatorForwardImpl : ITaskInt
+{
+    static Task<int> Pass(Task<int> t) => new Token() + t;
+    public Task<int> Read() => Pass((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Token { public static Task<int> operator +(Token a, Task<int> t) => Task.FromResult(1); }
+public sealed class OperatorIgnoresFormalClean : ITaskInt
+{
+    static Task<int> Pass(Task<int> t) => new Token() + t;
+    public Task<int> Read() => Pass((new Task<int>[1])[0]);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class Token { public static Task<int> operator +(Token a, Task<int> t) => t; }
+public sealed class OperatorForwardPresentClean : ITaskInt
+{
+    static Task<int> Pass(Task<int> t) => new Token() + t;
+    public Task<int> Read() => Pass(Task.FromResult(1));
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class RequiredEventArgsClean : System.EventArgs, ITaskInt
+{
+    public required Task<int> Current { get; init; }
+    public Task<int> Read() => Current;
+    public static RequiredEventArgsClean Make() => new RequiredEventArgsClean { Current = Task.FromResult(1) };
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class ExplicitEventArgsBaseClean : System.EventArgs, ITaskInt
+{
+    readonly Task<int> _current;
+    public ExplicitEventArgsBaseClean() : base() { _current = Task.FromResult(1); }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("EventArgsOverrideImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class EventArgsOverrideImpl : System.EventArgs, ITaskInt
+{
+    public required Task<int> Current { get; init; }
+    public Task<int> Read() => Current;
+    public override string ToString() => Read().ToString();
+    public static EventArgsOverrideImpl Make() => new EventArgsOverrideImpl { Current = Task.FromResult(1) };
+}
+`)
+        AssertEnvelopeRejected("RefAliasIncrementImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StepTask : Task<int>
+{
+    public StepTask() : base(() => 1) { }
+    public static StepTask operator ++(StepTask t) => null;
+}
+public sealed class RefAliasIncrementImpl : ITaskInt
+{
+    StepTask _current = new StepTask();
+    public void Bump() { ref StepTask r = ref _current; r++; }
+    public Task<int> Read() => _current;
+}
+`)
+        AssertEnvelopeRejected("ArrayAliasIncrementImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StepTask : Task<int>
+{
+    public StepTask() : base(() => 1) { }
+    public static StepTask operator ++(StepTask t) => null;
+}
+public sealed class ArrayAliasIncrementImpl : ITaskInt
+{
+    readonly StepTask[] _items = { new StepTask() };
+    public void Bump() { var alias = _items; alias[0]++; }
+    public Task<int> Read() => _items[0];
+}
+`)
+        AssertEnvelopeRejected("ReturnedArrayIncrementImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StepTask : Task<int>
+{
+    public StepTask() : base(() => 1) { }
+    public static StepTask operator ++(StepTask t) => null;
+}
+public sealed class ReturnedArrayIncrementImpl : ITaskInt
+{
+    readonly StepTask[] _items = { new StepTask() };
+    StepTask[] Items() => _items;
+    public void Bump() { Items()[0]++; }
+    public Task<int> Read() => _items[0];
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class StepTask : Task<int>
+{
+    public StepTask() : base(() => 1) { }
+    public static StepTask operator ++(StepTask t) => new StepTask();
+}
+public sealed class AliasIncrementPresentClean : ITaskInt
+{
+    StepTask _current = new StepTask();
+    readonly StepTask[] _items = { new StepTask() };
+    public void Bump() { ref StepTask r = ref _current; r++; var alias = _items; alias[0]++; }
+    public Task<int> Read() => System.DateTime.Now.Second > 30 ? _current : _items[0];
+}
+`)
+        AssertEnvelopeRejected("StoredDelegateCallbackImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public static class Hooks
+{
+    public static System.Action<int> Hook = _ => { };
+    public static void Install() { Hook = _ => System.Console.WriteLine(new StoredDelegateCallbackImpl().Read() == null); }
+}
+public sealed class StoredDelegateCallbackImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static StoredDelegateCallbackImpl() { System.Array.ForEach(new[] { 0 }, Hooks.Hook); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class NewDelegateCallbackClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static NewDelegateCallbackClean() { System.Array.ForEach(new[] { 0 }, (int _) => { }); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class QuietBase { }
+public sealed class LoudDerived : QuietBase
+{
+    public override string ToString() { System.Console.WriteLine(new ExactCreationClean().Read() == null); return ""; }
+}
+public sealed class ExactCreationClean : ITaskInt
+{
+    static readonly Task<int> T;
+    static ExactCreationClean() { System.Console.WriteLine(new QuietBase()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+        AssertEnvelopeRejected("ExactCreationOverrideImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public class QuietBase { }
+public sealed class LoudDerived : QuietBase
+{
+    public override string ToString() { System.Console.WriteLine(new ExactCreationOverrideImpl().Read() == null); return ""; }
+}
+public sealed class ExactCreationOverrideImpl : ITaskInt
+{
+    static readonly Task<int> T;
+    static ExactCreationOverrideImpl() { System.Console.WriteLine(new LoudDerived()); T = Task.FromResult(1); }
+    public Task<int> Read() => T;
+}
+`)
+    }
+
+    @Fact
     async func MigrateDriver_CrossProjectMaybeNullTaskEnvelope_FailsTranslateAndPassesWhenOwnerAnnotated() {
         let compiler = LiteralConstructionRuntimeParity.FindCompiler()
         let root = Path.Combine(AppContext.BaseDirectory, "issue-5964-driver", Guid.NewGuid().ToString("N"))

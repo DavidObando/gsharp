@@ -5500,7 +5500,7 @@ partial class CSharpToGSharpTranslator {
                     ) {
                         return true
                     }
-                    return this.MethodSymbolReturnsNullableEnvelope(operatorMethod, state)
+                    return this.CallResultMayBeNull(operatorMethod, CallActuals(conversion), model, state)
                 }
                 if IsSuppressedNullableSyntax(conversion.Syntax) {
                     return false
@@ -5527,13 +5527,8 @@ partial class CSharpToGSharpTranslator {
                         this.MethodSymbolReturnsNullableEnvelope(outConversion, state) {
                         return true
                     }
-                    if compound.OperatorMethod is {} compoundOperator {
-                        return this.CallResultMayBeNull(
-                            compoundOperator,
-                            []IOperation? {compound.Target, compound.Value},
-                            model,
-                            state
-                        )
+                    if compound.OperatorMethod != nil {
+                        return this.OperatorCallResultMayBeNull(compound, compound.IsLifted, model, state)
                     }
                     return ObliviousNullabilityAnalyzer.IsDirectlyNullable(compound, model, respectNullGuards: true)
                 }
@@ -5545,16 +5540,11 @@ partial class CSharpToGSharpTranslator {
                         this.IncrementResultMayBeNull(increment, model, state)
                     }
                 }
-                case binary is IBinaryOperation{OperatorMethod: {} binaryOperator} {
-                    return this.CallResultMayBeNull(
-                        binaryOperator,
-                        []IOperation? {binary.LeftOperand, binary.RightOperand},
-                        model,
-                        state
-                    )
+                case binary is IBinaryOperation{OperatorMethod: {}} {
+                    return this.OperatorCallResultMayBeNull(binary, binary.IsLifted, model, state)
                 }
-                case unary is IUnaryOperation{OperatorMethod: {} unaryOperator} {
-                    return this.CallResultMayBeNull(unaryOperator, []IOperation? {unary.Operand}, model, state)
+                case unary is IUnaryOperation{OperatorMethod: {}} {
+                    return this.OperatorCallResultMayBeNull(unary, unary.IsLifted, model, state)
                 }
                 case coalesceAssignment is ICoalesceAssignmentOperation {
                     return this.OperationEnvelopeMayBeNull(coalesceAssignment.Target, model, state) &&
@@ -5640,13 +5630,7 @@ partial class CSharpToGSharpTranslator {
                         !this.ExpressionEnvelopeMayBeNull(forwardedArgument, model, state) {
                         return false
                     }
-                    let actuals = [invocation.TargetMethod.Parameters.Length]IOperation?
-                    for argument in invocation.Arguments {
-                        if argument.Parameter is {} formal && formal.Ordinal < actuals.Length {
-                            actuals[formal.Ordinal] = argument.Value
-                        }
-                    }
-                    return this.CallResultMayBeNull(invocation.TargetMethod, actuals, model, state)
+                    return this.CallResultMayBeNull(invocation.TargetMethod, CallActuals(invocation), model, state)
                 }
                 case propertyReference is IPropertyReferenceOperation {
                     // `Task<T>.Result` and `ValueTask<T>.Result` project the payload of their receiver.
@@ -6876,11 +6860,12 @@ partial class CSharpToGSharpTranslator {
                     while pending.Count != 0 {
                         for src in EnumerateEnvelopeOperandSymbols(
                             pending.Dequeue(),
-                            onInvocation: (nested IInvocationOperation) -> {
-                                for nestedOrdinal in Lookup(nested.TargetMethod).ToList() {
-                                    for argument in nested.Arguments {
-                                        if argument.Parameter?.Ordinal == nestedOrdinal {
-                                            pending.Enqueue(argument.Value)
+                            onInvocation: (nested IOperation) -> {
+                                if CallTarget(nested) is {} nestedCallee {
+                                    let nestedActuals = CallActuals(nested)
+                                    for nestedOrdinal in Lookup(nestedCallee).ToList() {
+                                        if nestedOrdinal < nestedActuals.Length {
+                                            pending.Enqueue(nestedActuals[nestedOrdinal])
                                         }
                                     }
                                 }
@@ -7639,8 +7624,8 @@ partial class CSharpToGSharpTranslator {
             model SemanticModel,
             state EnvelopeQueryState?
         ) bool {
-            if increment.OperatorMethod is {} incrementOperator {
-                return this.CallResultMayBeNull(incrementOperator, []IOperation? {increment.Target}, model, state)
+            if increment.OperatorMethod != nil {
+                return this.OperatorCallResultMayBeNull(increment, increment.IsLifted, model, state)
             }
             return IsNullableValueType(increment.Type) && this.OperationEnvelopeMayBeNull(
                 increment.Target,
@@ -8176,7 +8161,7 @@ partial class CSharpToGSharpTranslator {
         private func EnumerateEnvelopeOperandSymbols(
             operation IOperation?,
             includeTupleElements bool = false,
-            onInvocation Action[IInvocationOperation]? = nil,
+            onInvocation Action[IOperation]? = nil,
             onIndexer Action[IPropertyReferenceOperation]? = nil
         ) sequence[ISymbol] {
             if operation == nil {
@@ -8205,6 +8190,14 @@ partial class CSharpToGSharpTranslator {
                 case invocation is IInvocationOperation {
                     onInvocation?.Invoke(invocation)
                     yield invocation.TargetMethod.OriginalDefinition
+                }
+                // A user-defined operator is a call whose result can be one of its operands.
+                case userOperator is IOperation when userOperator is IBinaryOperation or
+                    IUnaryOperation or
+                    IConversionOperation &&
+                    CallTarget(userOperator) is {} operatorMethod {
+                    onInvocation?.Invoke(userOperator)
+                    yield operatorMethod.OriginalDefinition
                 }
                 case cond is IConditionalOperation {
                     for s in EnumerateEnvelopeOperandSymbols(
@@ -8336,25 +8329,82 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        // Issue #5964: one binding for each call: an invocation, or a user-defined operator whose
+        // operands are its actuals in parameter order.
+        private func CallTarget(call IOperation?) IMethodSymbol? -> switch call {
+            case invocation is IInvocationOperation: invocation.TargetMethod
+            case binary is IBinaryOperation: binary.OperatorMethod
+            case unary is IUnaryOperation: unary.OperatorMethod
+            case compound is ICompoundAssignmentOperation: compound.OperatorMethod
+            case increment is IIncrementOrDecrementOperation: increment.OperatorMethod
+            case conversion is IConversionOperation: conversion.OperatorMethod
+            default: default(IMethodSymbol?)
+        }
+
+        private func CallActuals(call IOperation)[]IOperation? {
+            switch call {
+                case invocation is IInvocationOperation {
+                    let actuals = [invocation.TargetMethod.Parameters.Length]IOperation?
+                    for argument in invocation.Arguments {
+                        if argument.Parameter is {} formal && formal.Ordinal < actuals.Length {
+                            actuals[formal.Ordinal] = argument.Value
+                        }
+                    }
+                    return actuals
+                }
+                default {
+                    return switch call {
+                        case binary is IBinaryOperation: []IOperation? {binary.LeftOperand, binary.RightOperand}
+                        case unary is IUnaryOperation: []IOperation? {unary.Operand}
+                        case compound is ICompoundAssignmentOperation: []IOperation? {compound.Target, compound.Value}
+                        case increment is IIncrementOrDecrementOperation: []IOperation? {increment.Target}
+                        case conversion is IConversionOperation: []IOperation? {conversion.Operand}
+                        default: []IOperation? {}
+                    }
+                }
+            }
+        }
+
+        // Issue #5964: a user-defined operator call. A lifted operator with a nullable result
+        // returns null without the call when an operand is null.
+        private func OperatorCallResultMayBeNull(
+            operation IOperation,
+            isLifted bool,
+            model SemanticModel,
+            state EnvelopeQueryState?
+        ) bool {
+            let actuals = CallActuals(operation)
+            if isLifted && IsNullableValueType(operation.Type) && actuals.Any(
+                (actual IOperation?) -> this.OperationEnvelopeMayBeNull(actual, model, state)
+            ) {
+                return true
+            }
+            return CallTarget(operation) is {} callee && this.CallResultMayBeNull(callee, actuals, model, state)
+        }
+
         // Issue #5964: a call result aliases the actual arguments at the formal positions that
         // the callee returns. Each call binds its own actuals, so calls do not share them.
         private func ForEachReturnedActual(
-            call IInvocationOperation,
+            call IOperation,
             aliasSources Dictionary[ISymbol, List[ISymbol]],
             summaries Dictionary[ISymbol, HashSet[int32]],
             sink Action[ISymbol]
         ) {
-            let ordinals = this.ReturnedFormalOrdinals(call.TargetMethod.OriginalDefinition, aliasSources, summaries)
+            if CallTarget(call) is not{} callee {
+                return
+            }
+            let ordinals = this.ReturnedFormalOrdinals(callee.OriginalDefinition, aliasSources, summaries)
             if ordinals.Count == 0 {
                 return
             }
-            for argument in call.Arguments {
-                if argument.Parameter is not{} formal || !ordinals.Contains(formal.Ordinal) {
+            let actuals = CallActuals(call)
+            for ordinal in ordinals {
+                if ordinal >= actuals.Length {
                     continue
                 }
                 for actual in EnumerateEnvelopeOperandSymbols(
-                    argument.Value,
-                    onInvocation: (nested IInvocationOperation) -> this.ForEachReturnedActual(
+                    actuals[ordinal],
+                    onInvocation: (nested IOperation) -> this.ForEachReturnedActual(
                         nested,
                         aliasSources,
                         summaries,
@@ -8455,7 +8505,7 @@ partial class CSharpToGSharpTranslator {
             targetOp IOperation?,
             valueOp IOperation?,
             addAlias Action[ISymbol, ISymbol],
-            addCall Action[ISymbol, IInvocationOperation]
+            addCall Action[ISymbol, IOperation]
         ) {
             var currentTarget = targetOp
             while currentTarget is IConversionOperation conv && conv.OperatorMethod == nil {
@@ -8512,7 +8562,7 @@ partial class CSharpToGSharpTranslator {
                             for src in EnumerateEnvelopeOperandSymbols(
                                 currentValue,
                                 includeTupleElements: true,
-                                onInvocation: (call IInvocationOperation) -> addCall(holder, call)
+                                onInvocation: (call IOperation) -> addCall(holder, call)
                             ) {
                                 if IsArrayOrErasedCarrierSymbol(src) {
                                     addAlias(holder, src)
@@ -8527,7 +8577,7 @@ partial class CSharpToGSharpTranslator {
             for container in this.ArrayContainersOfSlot(currentTarget) {
                 for src in EnumerateEnvelopeOperandSymbols(
                     currentValue,
-                    onInvocation: (call IInvocationOperation) -> addCall(container, call)
+                    onInvocation: (call IOperation) -> addCall(container, call)
                 ) {
                     if IsArrayOrErasedCarrierSymbol(src) {
                         addAlias(container, src)
@@ -8544,7 +8594,7 @@ partial class CSharpToGSharpTranslator {
             if targetSym is {} heldTarget && IsArrayOrErasedCarrierSymbol(heldTarget) {
                 for src in EnumerateEnvelopeOperandSymbols(
                     currentValue,
-                    onInvocation: (call IInvocationOperation) -> addCall(heldTarget, call)
+                    onInvocation: (call IOperation) -> addCall(heldTarget, call)
                 ) {
                     if IsArrayOrErasedCarrierSymbol(src) {
                         addAlias(heldTarget, src)
@@ -8691,16 +8741,14 @@ partial class CSharpToGSharpTranslator {
             let aliasSources = Dictionary[ISymbol, List[ISymbol]](SymbolEqualityComparer.Default)
             let refAliasTargets = Dictionary[ISymbol, List[ISymbol]](SymbolEqualityComparer.Default)
             let elementRefAliasTargets = Dictionary[ISymbol, List[ISymbol]](SymbolEqualityComparer.Default)
-            let localAliasWrites = List[(Alias ISymbol, Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]()
-            let aliasElementWrites = List[(Root ISymbol, Assignment AssignmentExpressionSyntax, Tree SyntaxTree)]()
+            let localAliasWrites = List[(Alias ISymbol, Assignment ExpressionSyntax, Tree SyntaxTree)]()
+            let aliasElementWrites = List[(Root ISymbol, Assignment ExpressionSyntax, Tree SyntaxTree)]()
             let pendingByRefAliases = List[(Alias ISymbol, Tree SyntaxTree)]()
             let pendingEscapes = List[(Symbol ISymbol, Call SyntaxNode?, Tree SyntaxTree)]()
             // Calls whose results flow into a consumer node, an escape, or an element write.
-            let consumerCalls = List[(Consumer ISymbol, Call IInvocationOperation)]()
-            let escapeCalls = List[(Call IInvocationOperation, Escape SyntaxNode?, Tree SyntaxTree)]()
-            let elementCalls = List[
-                (Call IInvocationOperation, Assignment AssignmentExpressionSyntax, Tree SyntaxTree)
-            ]()
+            let consumerCalls = List[(Consumer ISymbol, Call IOperation)]()
+            let escapeCalls = List[(Call IOperation, Escape SyntaxNode?, Tree SyntaxTree)]()
+            let elementCalls = List[(Call IOperation, Assignment ExpressionSyntax, Tree SyntaxTree)]()
             CompilationMeasurements.Count("translation.cross_project_envelope_compilation_index_builds")
             let AddWriteEntry = (key ISymbol, assignment ExpressionSyntax, targetSymbol ISymbol, tree SyntaxTree) -> {
                 if !writes.TryGetValue(key, out var list) {
@@ -8745,7 +8793,7 @@ partial class CSharpToGSharpTranslator {
                 let retOp = GetEnvelopeExpressionOperation(returnExpr, model)
                 for src in EnumerateEnvelopeOperandSymbols(
                     retOp,
-                    onInvocation: (call IInvocationOperation) -> {
+                    onInvocation: (call IOperation) -> {
                         consumerCalls.Add((canonical, call))
                         for slot in EnvelopeDispatchSlots(canonical) {
                             consumerCalls.Add((slot, call))
@@ -8780,7 +8828,7 @@ partial class CSharpToGSharpTranslator {
                 for sym in EnumerateEnvelopeOperandSymbols(
                     op,
                     includeTupleElements: true,
-                    onInvocation: (operandCall IInvocationOperation) -> escapeCalls.Add((operandCall, call, tree))
+                    onInvocation: (operandCall IOperation) -> escapeCalls.Add((operandCall, call, tree))
                 ) {
                     if IsArrayOrErasedCarrierSymbol(sym) {
                         pendingEscapes.Add((sym, call, tree))
@@ -8862,7 +8910,7 @@ partial class CSharpToGSharpTranslator {
                         let initOp = GetEnvelopeExpressionOperation(initValue, owningModel)
                         for src in EnumerateEnvelopeOperandSymbols(
                             initOp,
-                            onInvocation: (call IInvocationOperation) -> consumerCalls.Add((declTarget, call))
+                            onInvocation: (call IOperation) -> consumerCalls.Add((declTarget, call))
                         ) {
                             if IsArrayOrErasedCarrierSymbol(src) {
                                 AddSymbolEdge(aliasSources, declTarget, src)
@@ -8874,7 +8922,7 @@ partial class CSharpToGSharpTranslator {
                         let initOp = GetEnvelopeExpressionOperation(propInit, owningModel)
                         for src in EnumerateEnvelopeOperandSymbols(
                             initOp,
-                            onInvocation: (call IInvocationOperation) -> consumerCalls.Add((propTarget, call))
+                            onInvocation: (call IOperation) -> consumerCalls.Add((propTarget, call))
                         ) {
                             if IsArrayOrErasedCarrierSymbol(src) {
                                 AddSymbolEdge(aliasSources, propTarget, src)
@@ -8937,11 +8985,16 @@ partial class CSharpToGSharpTranslator {
                     if IncrementOperand(candidate) is {} incremented && candidate is ExpressionSyntax increment {
                         if Unparenthesize(incremented) is ElementAccessExpressionSyntax incrementedElement {
                             for arrRoot in EnumerateEnvelopeOperandSymbols(
-                                GetEnvelopeExpressionOperation(incrementedElement.Expression, owningModel)
+                                GetEnvelopeExpressionOperation(incrementedElement.Expression, owningModel),
+                                onInvocation: (call IOperation) -> elementCalls.Add((call, increment, tree))
                             ) {
                                 if arrRoot is IPropertySymbol ||
                                     (arrRoot is IFieldSymbol arrField && !arrField.ContainingType.IsTupleType) {
                                     AddElemEntry(arrRoot, increment, tree)
+                                }
+                                // The same alias queues as an element assignment carry the operator result.
+                                if arrRoot is IMethodSymbol || arrRoot is IPropertySymbol || arrRoot is ILocalSymbol {
+                                    aliasElementWrites.Add((arrRoot, increment, tree))
                                 }
                             }
                         } else if owningModel
@@ -8956,6 +9009,12 @@ partial class CSharpToGSharpTranslator {
                             )
                         ) {
                             AddWriteEntry(incrementedTarget, increment, incrementedTarget, tree)
+                        }
+                        if owningModel
+                            .GetSymbolInfo(incremented)
+                            .Symbol
+                            ?.OriginalDefinition is ILocalSymbol{RefKind: RefKind.Ref} refAlias {
+                            localAliasWrites.Add((refAlias, increment, tree))
                         }
                     }
                     // Every assignment form writes its target; a compound write stores its operator result.
@@ -9000,7 +9059,7 @@ partial class CSharpToGSharpTranslator {
                         if assignment.Left is ElementAccessExpressionSyntax elemAccess {
                             for arrRoot in EnumerateEnvelopeOperandSymbols(
                                 GetEnvelopeExpressionOperation(elemAccess.Expression, owningModel),
-                                onInvocation: (call IInvocationOperation) -> elementCalls.Add((call, assignment, tree))
+                                onInvocation: (call IOperation) -> elementCalls.Add((call, assignment, tree))
                             ) {
                                 if arrRoot is IPropertySymbol ||
                                     (arrRoot is IFieldSymbol arrField && !arrField.ContainingType.IsTupleType) {
@@ -9016,9 +9075,7 @@ partial class CSharpToGSharpTranslator {
                                 for containerRoot in this.ArrayContainersOfSlot(elementStore.Target) {
                                     for inserted in EnumerateEnvelopeOperandSymbols(
                                         elementStore.Value,
-                                        onInvocation: (call IInvocationOperation) -> consumerCalls.Add(
-                                            (containerRoot, call)
-                                        )
+                                        onInvocation: (call IOperation) -> consumerCalls.Add((containerRoot, call))
                                     ) {
                                         if IsArrayOrErasedCarrierSymbol(inserted) {
                                             AddSymbolEdge(aliasSources, containerRoot, inserted)
@@ -9032,7 +9089,7 @@ partial class CSharpToGSharpTranslator {
                             let rhsOp = GetEnvelopeExpressionOperation(assignment.Right, owningModel)
                             for src in EnumerateEnvelopeOperandSymbols(
                                 rhsOp,
-                                onInvocation: (call IInvocationOperation) -> consumerCalls.Add((target, call))
+                                onInvocation: (call IOperation) -> consumerCalls.Add((target, call))
                             ) {
                                 if IsArrayOrErasedCarrierSymbol(src) {
                                     AddSymbolEdge(aliasSources, target, src)
@@ -9243,7 +9300,9 @@ partial class CSharpToGSharpTranslator {
                                 if curFresh && IsFreshLocal(src) {
                                     // A write through one call result does not reach another call's array.
                                     fresh.Add(src)
-                                } else if elemWrite.Assignment.Left is not ElementAccessExpressionSyntax {
+                                } else if elemWrite.Assignment is AssignmentExpressionSyntax{
+                                    Left: TupleExpressionSyntax or DeclarationExpressionSyntax
+                                } {
                                     // A deconstruction value is paired by target symbol, so each source
                                     // of a deconstructed alias element escapes instead.
                                     if IsArrayOrErasedCarrierSymbol(src) {
@@ -10167,6 +10226,66 @@ partial class CSharpToGSharpTranslator {
         // Issue #5964: reports whether a reaching call can read the member or publish `this`.
         // C# binds a virtual call to the least-overridden member, so dispatch stays conservative.
         // The visited set is a reachability set: one exposing callee makes each caller expose.
+        // Issue #5964: metadata code reaches source code of a value only through the overrides and
+        // interface implementations of its runtime types. Trusted framework code names only
+        // framework slots.
+        private func RuntimeTypeCallbacksMayExpose(
+            runtimeTypes List[INamedTypeSymbol],
+            frameworkCaller bool,
+            member ISymbol,
+            setterBackedProperty IPropertySymbol?,
+            visiting HashSet[ISymbol]
+        ) bool {
+            let CallerNames = (slot IMethodSymbol) -> !frameworkCaller || this.IsTrustedFrameworkMember(slot)
+            let RootSlot = (overrider IMethodSymbol) -> {
+                var root = overrider
+                while root.OverriddenMethod is {} next {
+                    root = next
+                }
+                return root
+            }
+            for runtimeType in runtimeTypes {
+                var owner INamedTypeSymbol? = runtimeType
+                while owner != nil && !owner.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                    for overrider in owner.GetMembers().OfType[IMethodSymbol]() {
+                        if !overrider.IsStatic &&
+                            (
+                            (overrider.IsOverride && CallerNames(RootSlot(overrider))) ||
+                                overrider.ExplicitInterfaceImplementations.Any(CallerNames)
+                        ) &&
+                            this.MethodMayExposeMemberBeforeInit(
+                            overrider,
+                            member,
+                            setterBackedProperty,
+                            visiting,
+                            exactDispatch: true
+                        ) {
+                            return true
+                        }
+                    }
+                    owner = owner.BaseType
+                }
+                for contract in runtimeType.AllInterfaces {
+                    for slot in contract.GetMembers().OfType[IMethodSymbol]() {
+                        if CallerNames(slot) && runtimeType.FindImplementationForInterfaceMember(
+                            slot
+                        ) is IMethodSymbol implementation &&
+                            !implementation.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                            this.MethodMayExposeMemberBeforeInit(
+                            implementation,
+                            member,
+                            setterBackedProperty,
+                            visiting,
+                            exactDispatch: true
+                        ) {
+                            return true
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
         private func MethodMayExposeMemberBeforeInit(
             method IMethodSymbol,
             member ISymbol,
@@ -10337,15 +10456,32 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
             }
-            let IsNullCheckOfOwnMember = (op IOperation) -> switch op {
-                case isNull is IIsNullOperation: MatchesOwnMember(isNull.Operand)
-                // An overloaded equality operator is a call, not a null test.
-                case bin is IBinaryOperation when
-                (bin.OperatorKind == BinaryOperatorKind.Equals || bin.OperatorKind == BinaryOperatorKind.NotEquals) &&
-                    bin.OperatorMethod == nil:
-                (MatchesOwnMember(bin.LeftOperand) && IsDefinitelyNullOperation(bin.RightOperand)) ||
-                    (MatchesOwnMember(bin.RightOperand) && IsDefinitelyNullOperation(bin.LeftOperand))
-                default: false
+            // A null test of the member does not read it. Only that member read is exempt: the
+            // other operand still runs in evaluation order. An overloaded equality operator is a
+            // call, not a null test.
+            let NullTestOf = (op IOperation) -> {
+                switch op {
+                    case isNull is IIsNullOperation {
+                        return (MatchesOwnMember(isNull.Operand), default(IOperation?))
+                    }
+                    case bin is IBinaryOperation when
+                    (
+                        bin.OperatorKind == BinaryOperatorKind.Equals ||
+                            bin.OperatorKind == BinaryOperatorKind.NotEquals
+                    ) &&
+                        bin.OperatorMethod == nil {
+                        if MatchesOwnMember(bin.LeftOperand) && IsDefinitelyNullOperation(bin.RightOperand) {
+                            return (true, cast[IOperation?](bin.RightOperand))
+                        }
+                        if MatchesOwnMember(bin.RightOperand) && IsDefinitelyNullOperation(bin.LeftOperand) {
+                            return (true, cast[IOperation?](bin.LeftOperand))
+                        }
+                        return (false, default(IOperation?))
+                    }
+                    default {
+                        return (false, default(IOperation?))
+                    }
+                }
             }
             // One reachability rule decides each used method, accessor, constructor, or field.
             // An instance member is reachable through own-instance calls only. A static member is
@@ -10389,7 +10525,7 @@ partial class CSharpToGSharpTranslator {
             // type-parameter value can be any source type. Only a literal or a creation proves a
             // runtime type. Only a static member is reachable that way; another instance cannot
             // reach `this`.
-            let ValueCallbacksMayExpose = (value IOperation?) -> {
+            let ValueCallbacksMayExpose = (value IOperation?, frameworkCaller bool) -> {
                 var cur = value
                 while cur is IConversionOperation conv && conv.OperatorMethod == nil {
                     cur = conv.Operand
@@ -10409,6 +10545,13 @@ partial class CSharpToGSharpTranslator {
                     valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
                     return false
                 }
+                // A stored delegate can hold any source callback. A new delegate's target is checked
+                // where it is created.
+                if valueType.TypeKind == TypeKind.Delegate {
+                    return cur is not(
+                        IDelegateCreationOperation or IAnonymousFunctionOperation or IMethodReferenceOperation
+                    )
+                }
                 let createdExactly = cur is ILiteralOperation or IObjectCreationOperation
                 let staticTypeIsSource = !valueType.DeclaringSyntaxReferences.IsDefaultOrEmpty
                 if !staticTypeIsSource && (createdExactly || valueType.IsSealed) {
@@ -10418,47 +10561,21 @@ partial class CSharpToGSharpTranslator {
                 if staticTypeIsSource {
                     runtimeTypes.Add(valueType.OriginalDefinition)
                 }
-                if this
+                // A creation has exactly its created type at run time.
+                if !createdExactly &&
+                    this
                     .GetEnvelopeCompilationIndex(nil)
                     .DerivedSourceTypes
                     .TryGetValue(valueType.OriginalDefinition, out var derivedRuntimeTypes) {
                     runtimeTypes.AddRange(derivedRuntimeTypes)
                 }
-                for runtimeType in runtimeTypes {
-                    var owner INamedTypeSymbol? = runtimeType
-                    while owner != nil && !owner.DeclaringSyntaxReferences.IsDefaultOrEmpty {
-                        for overrider in owner.GetMembers().OfType[IMethodSymbol]() {
-                            if !overrider.IsStatic &&
-                                (overrider.IsOverride || !overrider.ExplicitInterfaceImplementations.IsEmpty) &&
-                                this.MethodMayExposeMemberBeforeInit(
-                                overrider,
-                                member,
-                                setterBackedProperty,
-                                visiting,
-                                exactDispatch: true
-                            ) {
-                                return true
-                            }
-                        }
-                        owner = owner.BaseType
-                    }
-                    for contract in runtimeType.AllInterfaces {
-                        for slot in contract.GetMembers().OfType[IMethodSymbol]() {
-                            if runtimeType.FindImplementationForInterfaceMember(slot) is IMethodSymbol implementation &&
-                                !implementation.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-                                this.MethodMayExposeMemberBeforeInit(
-                                implementation,
-                                member,
-                                setterBackedProperty,
-                                visiting,
-                                exactDispatch: true
-                            ) {
-                                return true
-                            }
-                        }
-                    }
-                }
-                return false
+                return this.RuntimeTypeCallbacksMayExpose(
+                    runtimeTypes,
+                    frameworkCaller,
+                    member,
+                    setterBackedProperty,
+                    visiting
+                )
             }
             let MetadataCallbacksMayExpose = (
                 callee IMethodSymbol?,
@@ -10468,17 +10585,18 @@ partial class CSharpToGSharpTranslator {
                 if !member.IsStatic || callee == nil || !callee.DeclaringSyntaxReferences.IsDefaultOrEmpty {
                     return false
                 }
-                if ValueCallbacksMayExpose(instance) {
+                let frameworkCaller = this.IsTrustedFrameworkMember(callee)
+                if ValueCallbacksMayExpose(instance, frameworkCaller) {
                     return true
                 }
                 for argument in arguments {
                     if argument.Value is IArrayCreationOperation{Initializer: {} paramsElements} {
                         for element in paramsElements.ElementValues {
-                            if ValueCallbacksMayExpose(element) {
+                            if ValueCallbacksMayExpose(element, frameworkCaller) {
                                 return true
                             }
                         }
-                    } else if ValueCallbacksMayExpose(argument.Value) {
+                    } else if ValueCallbacksMayExpose(argument.Value, frameworkCaller) {
                         return true
                     }
                 }
@@ -10486,10 +10604,10 @@ partial class CSharpToGSharpTranslator {
             }
             let ResourcesMayExpose = (resources IOperation) -> {
                 if resources is not IVariableDeclarationGroupOperation {
-                    return ValueCallbacksMayExpose(resources)
+                    return ValueCallbacksMayExpose(resources, false)
                 }
                 for declarator in resources.Descendants().OfType[IVariableDeclaratorOperation]() {
-                    if ValueCallbacksMayExpose(declarator.Initializer?.Value) {
+                    if ValueCallbacksMayExpose(declarator.Initializer?.Value, false) {
                         return true
                     }
                 }
@@ -10744,7 +10862,11 @@ partial class CSharpToGSharpTranslator {
                     )
                     continue
                 }
-                if IsNullCheckOfOwnMember(cur) {
+                let (isNullTest, nullSide) = NullTestOf(cur)
+                if isNullTest {
+                    if nullSide != nil {
+                        Visit(nullSide)
+                    }
                     continue
                 }
                 switch cur {
@@ -10871,8 +10993,9 @@ partial class CSharpToGSharpTranslator {
         // Issue #5964: one graph summary for a constructor or accessor that runs on the instance under
         // analysis. It is 1 when the graph assigns the member without an earlier read, 0 when it has
         // no earlier read, and -1 when it can expose the member. An accessor assumes a non-null
-        // `value`; the caller's store checks the actual value. A non-source callee other than
-        // `object()` is -1.
+        // `value`; the caller's store checks the actual value. A trusted framework constructor
+        // reaches source code only through framework slots of the instance under construction:
+        // the member's type or a source type that derives from it. Another non-source callee is -1.
         private func MemberCallSummary(
             callee IMethodSymbol,
             member ISymbol,
@@ -10884,7 +11007,28 @@ partial class CSharpToGSharpTranslator {
                 return 0
             }
             if canonical.ContainingType.DeclaringSyntaxReferences.IsDefaultOrEmpty {
-                return -1
+                if canonical.MethodKind != MethodKind.Constructor || !this.IsTrustedFrameworkMember(canonical) ||
+                    member.ContainingType is not{} constructedType {
+                    return -1
+                }
+                let runtimeTypes = List[INamedTypeSymbol]{constructedType.OriginalDefinition}
+                if this
+                    .GetEnvelopeCompilationIndex(nil)
+                    .DerivedSourceTypes
+                    .TryGetValue(constructedType.OriginalDefinition, out var derivedRuntimeTypes) {
+                    runtimeTypes.AddRange(derivedRuntimeTypes)
+                }
+                return if this.RuntimeTypeCallbacksMayExpose(
+                    runtimeTypes,
+                    true,
+                    member,
+                    setterBackedProperty,
+                    HashSet[ISymbol](SymbolEqualityComparer.Default)
+                ) {
+                    -1
+                } else {
+                    0
+                }
             }
             if canonical.MethodKind == MethodKind.Constructor {
                 if this.ConstructorDefinitelyAssignsMember(
