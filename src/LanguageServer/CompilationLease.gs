@@ -91,14 +91,21 @@ internal class RetirableReferenceResolver {
     }
 }
 
-/// Pins the (cref:ReferenceResolver) backing a (cref:Compilation) for the lifetime of an
-/// in-flight language-server request (issue #6325).
+/// Pins the (cref:ReferenceResolver) backing a (cref:Compilation) and tracks active
+/// compilation leases on the owning (cref:ProjectState) for the lifetime of an in-flight
+/// language-server request (issues #6325, #6326).
 class CompilationLease : IDisposable {
     private var resolverHolder RetirableReferenceResolver?
+    private var ownerProject ProjectState?
 
-    internal init(compilation Compilation, resolverHolder RetirableReferenceResolver?) {
+    internal init(
+        compilation Compilation,
+        resolverHolder RetirableReferenceResolver?,
+        ownerProject ProjectState? = nil
+    ) {
         Compilation = compilation ?? throw ArgumentNullException("compilation")
         this.resolverHolder = resolverHolder
+        this.ownerProject = ownerProject
     }
 
     /// Gets the leased compilation.
@@ -106,10 +113,12 @@ class CompilationLease : IDisposable {
         get;
     }
 
-    /// Releases the resolver lease. Safe to call more than once.
+    /// Releases the resolver and project leases. Safe to call more than once.
     func Dispose() {
         let holder RetirableReferenceResolver? = Interlocked.Exchange(&resolverHolder, nil)
+        let project ProjectState? = Interlocked.Exchange(&ownerProject, nil)
         holder?.Release()
+        project?.ReleaseLease()
     }
 
     shared {

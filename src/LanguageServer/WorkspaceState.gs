@@ -10,9 +10,14 @@ import System.Collections.Generic
 import System.Diagnostics.CodeAnalysis
 import System.IO
 import System.Linq
+import System.Threading
+import SystemObject = System.Object
 
 /// Manages all projects in the workspace and provides file-to-project mapping.
 open class WorkspaceState {
+    /// Default LRU cap on warm unopened projects retained in memory (issue #6326).
+    internal const DefaultMaxWarmUnopenedProjects int32 = 4
+
     private let projects ConcurrentDictionary[string, ProjectState] = ConcurrentDictionary[string, ProjectState](
         StringComparer.OrdinalIgnoreCase
     )
@@ -22,9 +27,52 @@ open class WorkspaceState {
     private let openBuffers ConcurrentDictionary[string, string] = ConcurrentDictionary[string, string](
         StringComparer.OrdinalIgnoreCase
     )
+    private let timeProvider TimeProvider
+    private let trimLock object = SystemObject()
+    private var maxWarmUnopenedProjects int32 = DefaultMaxWarmUnopenedProjects
+    private var idleEvictionTimeoutTicks int64 = TimeSpan.FromMinutes(5).Ticks
+
+    /// Initializes a new instance of the (cref:WorkspaceState) class.
+    init() {
+        timeProvider = TimeProvider.System
+    }
+
+    internal init(timeProvider TimeProvider) {
+        this.timeProvider = timeProvider ?? throw ArgumentNullException("timeProvider")
+    }
 
     /// Gets or sets the workspace root path.
     prop RootPath string?
+
+    /// Gets or sets the maximum number of unopened projects whose bound compilation state is
+    /// retained before least-recently-used unopened projects are evicted (issue #6326).
+    prop MaxWarmUnopenedProjects int32 {
+        get -> Volatile.Read(&maxWarmUnopenedProjects)
+        set {
+            if value < 0 {
+                throw ArgumentOutOfRangeException("value", "MaxWarmUnopenedProjects cannot be negative.")
+            }
+            Volatile.Write(&maxWarmUnopenedProjects, value)
+        }
+    }
+
+    /// Gets or sets the idle duration after which an unopened project's bound compilation state
+    /// becomes eligible for eviction (issue #6326). Set to (cref:Timeout.InfiniteTimeSpan) to
+    /// disable time-based idle eviction while retaining LRU cap eviction.
+    prop IdleEvictionTimeout TimeSpan {
+        get -> TimeSpan.FromTicks(Interlocked.Read(&idleEvictionTimeoutTicks))
+        set {
+            if value < TimeSpan.Zero && value != Timeout.InfiniteTimeSpan {
+                throw ArgumentOutOfRangeException(
+                    "value",
+                    "IdleEvictionTimeout must be non-negative or Timeout.InfiniteTimeSpan."
+                )
+            }
+            Interlocked.Exchange(&idleEvictionTimeoutTicks, value.Ticks)
+        }
+    }
+
+    internal prop TimeProvider TimeProvider -> timeProvider
 
     /// Gets all projects in the workspace.
     prop Projects IReadOnlyCollection[ProjectState] -> projects.Values.ToList()
@@ -34,7 +82,7 @@ open class WorkspaceState {
     /// @returns The created (cref:ProjectState).
     func AddProject(projectFilePath string) ProjectState {
         let normalized = Path.GetFullPath(projectFilePath)
-        let project = ProjectState(normalized)
+        let project = ProjectState(normalized, timeProvider, this)
         while true {
             if projects.TryGetValue(normalized, out var existing) {
                 if projects.TryUpdate(normalized, project, existing) {
@@ -176,11 +224,127 @@ open class WorkspaceState {
             return existing
         }
         if projects.IsEmpty {
-            let project = ProjectState(implicitKey)
+            let project = ProjectState(implicitKey, timeProvider, this)
             projects[implicitKey] = project
             return project
         }
         return nil
+    }
+
+    /// Evicts heavy bound state from unopened projects that have exceeded
+    /// (cref:IdleEvictionTimeout) or exceed (cref:MaxWarmUnopenedProjects) in LRU order
+    /// (issue #6326). Projects with open documents or active compilation leases are never evicted.
+    /// @param additionalPinnedProjects Optional extra projects to treat as pinned (for example,
+    /// projects referenced by open documents in (cref:DocumentContentService)).
+    /// @returns The number of projects whose bound state was evicted.
+    func TrimIdleProjects(additionalPinnedProjects IReadOnlyCollection[ProjectState]? = nil) int32 {
+        return TrimProjectsCore(additionalPinnedProjects, excluding: nil, evictIdleExpired: true)
+    }
+
+    internal func OnProjectHydrated(project ProjectState) {
+        let _ = TrimProjectsCore(additionalPinnedProjects: nil, excluding: project, evictIdleExpired: false)
+    }
+
+    internal func CollectOpenProjects(additionalPinnedProjects IReadOnlyCollection[ProjectState]? = nil) HashSet[
+        ProjectState
+    ] {
+        let openProjects = HashSet[ProjectState](ReferenceEqualityComparer.Instance)
+        if additionalPinnedProjects != nil {
+            for project in additionalPinnedProjects {
+                openProjects.Add(project)
+            }
+        }
+        for filePath in openBuffers.Keys {
+            let project ProjectState? = GetProjectForFile(filePath)
+            if project != nil {
+                openProjects.Add(project)
+            }
+        }
+        return openProjects
+    }
+
+    private func TrimProjectsCore(
+        additionalPinnedProjects IReadOnlyCollection[ProjectState]?,
+        excluding ProjectState?,
+        evictIdleExpired bool
+    ) int32 {
+        lock trimLock {
+            let pinned = CollectOpenProjects(additionalPinnedProjects)
+            let now = timeProvider.GetTimestamp()
+            let timeout = TimeSpan.FromTicks(Interlocked.Read(&idleEvictionTimeoutTicks))
+            let checkIdle = evictIdleExpired && timeout != Timeout.InfiniteTimeSpan
+            let budget = Volatile.Read(&maxWarmUnopenedProjects)
+
+            let warmUnopened = List[(Project ProjectState, Timestamp int64, Order int64, Path string)]()
+            for project in projects.Values {
+                if project.IsRetired || !project.HasBoundState || pinned.Contains(project) {
+                    continue
+                }
+                warmUnopened.Add(
+                    (project, project.LastAccessTimestamp, project.LastAccessOrder, project.ProjectFilePath)
+                )
+            }
+            if warmUnopened.Count == 0 {
+                return 0
+            }
+
+            warmUnopened.Sort(
+                (
+                    a(Project ProjectState, Timestamp int64, Order int64, Path string),
+                    b(Project ProjectState, Timestamp int64, Order int64, Path string)
+                ) -> {
+                    let cmpTime = a.Timestamp.CompareTo(b.Timestamp)
+                    if cmpTime != 0 {
+                        return cmpTime
+                    }
+                    let cmpOrder = a.Order.CompareTo(b.Order)
+                    if cmpOrder != 0 {
+                        return cmpOrder
+                    }
+                    let cmpPath = StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path)
+                    return if cmpPath != 0 {
+                        cmpPath
+                    } else {
+                        StringComparer.Ordinal.Compare(a.Path, b.Path)
+                    }
+                }
+            )
+
+            var evictedCount = 0
+            var remainingWarm = warmUnopened.Count
+            let remainingCandidates = List[(Project ProjectState, Order int64)]()
+
+            for entry in warmUnopened {
+                let project = entry.Project
+                let canEvict = !object.ReferenceEquals(project, excluding) && !project.HasActiveLeases
+                if !canEvict {
+                    continue
+                }
+                if checkIdle && timeProvider.GetElapsedTime(entry.Timestamp, now) >= timeout {
+                    if project.TryEvictBoundState(entry.Order) {
+                        evictedCount++
+                        remainingWarm--
+                    }
+                    continue
+                }
+                remainingCandidates.Add((project, entry.Order))
+            }
+
+            if remainingWarm > budget {
+                let excess = remainingWarm - budget
+                var evictedForBudget = 0
+                for candidate in remainingCandidates {
+                    if evictedForBudget >= excess {
+                        break
+                    }
+                    if candidate.Project.TryEvictBoundState(candidate.Order) {
+                        evictedCount++
+                        evictedForBudget++
+                    }
+                }
+            }
+            return evictedCount
+        }
     }
 
     /// Gets the referenced projects for a given project, resolving `ProjectReference` paths.
@@ -242,6 +406,8 @@ open class WorkspaceState {
     }
 
     shared {
+        internal prop DefaultIdleEvictionTimeout TimeSpan -> TimeSpan.FromMinutes(5)
+
         private func ProjectSpecificity(filePath string, projectFilePath string) int32 {
             let projectDirectory = Path.GetDirectoryName(projectFilePath)
             if string.IsNullOrEmpty(projectDirectory) {
