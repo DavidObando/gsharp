@@ -52,6 +52,7 @@ open class ProjectState {
     private var resolverReferences IReadOnlyList[string]?
     private var retired bool
     private var activeLeases int64 = 0
+    private var hasBoundStateHint int32 = 0
     private var lastAccessTimestamp int64
     private var lastAccessOrder int64
     private var gsAnalyzerSourceMtimeUtc DateTime = DateTime.MinValue
@@ -396,20 +397,57 @@ open class ProjectState {
             gsAnalyzerSourceMtimeUtc = DateTime.MinValue
             syntaxTrees.Clear()
             isDirty = true
+            Volatile.Write(&hasBoundStateHint, 0)
         }
         RetireCompilations(compilationsToRetire)
         detached?.Retire()
     }
 
     /// Records an access to this project so idle and LRU eviction track recent activity
-    /// (issue #6326).
+    /// (issue #6326). Publishes a monotonically non-decreasing timestamp before advancing the
+    /// access order so readers that capture order then timestamp never pair a stale timestamp
+    /// with a newer order.
     internal func MarkAccessed() {
-        Interlocked.Exchange(&lastAccessTimestamp, timeProvider.GetTimestamp())
+        let now = timeProvider.GetTimestamp()
+        while true {
+            let current = Interlocked.Read(&lastAccessTimestamp)
+            if now <= current {
+                break
+            }
+            if Interlocked.CompareExchange(&lastAccessTimestamp, now, current) == current {
+                break
+            }
+        }
         Interlocked.Exchange(&lastAccessOrder, NextAccessOrder())
     }
 
     internal func ReleaseLease() {
         Interlocked.Decrement(&activeLeases)
+    }
+
+    /// Nonblocking check for whether this project currently retains bound state (issue #6326).
+    /// When `compilationLock` is held by another thread, returns `false` immediately without
+    /// blocking and populates [`hasBoundState`](paramref) with the last published hint so callers
+    /// can skip busy projects without stalling `trimLock`.
+    internal func TryGetBoundStateNonBlocking(out hasBoundState bool) bool {
+        if !Monitor.TryEnter(compilationLock) {
+            hasBoundState = !Volatile.Read(&retired) && Volatile.Read(&hasBoundStateHint) != 0
+            return false
+        }
+        try {
+            hasBoundState = !Volatile.Read(&retired) && HasBoundState_NoLock()
+            Volatile.Write(
+                &hasBoundStateHint,
+                if hasBoundState {
+                    1
+                } else {
+                    0
+                }
+            )
+            return true
+        } finally {
+            Monitor.Exit(compilationLock)
+        }
     }
 
     /// Evicts cached bound compilation, reference-resolver, and analyzer state while keeping
@@ -420,10 +458,49 @@ open class ProjectState {
     /// @returns True when bound state was evicted; false when the project is retired, has
     /// active compilation leases, was accessed more recently, or holds no bound state.
     internal func TryEvictBoundState(expectedAccessOrder int64? = nil) bool {
-        var compilationsToRetire List[RetirableCompilation] = List[RetirableCompilation]()
-        var detached RetirableReferenceResolver? = nil
-        var evicted = false
-        lock compilationLock {
+        let compilationsToRetire = List[RetirableCompilation]()
+        let resolversToRetire = List[RetirableReferenceResolver]()
+        let evicted = TryDetachBoundStateForEviction(
+            expectedAccessOrder,
+            nonBlocking: false,
+            compilationsToRetire,
+            resolversToRetire
+        )
+        if evicted {
+            RetireCompilations(compilationsToRetire)
+            RetireResolvers(resolversToRetire)
+        }
+        return evicted
+    }
+
+    /// Nonblocking counterpart to (cref:TryEvictBoundState) used by workspace trim sweeps so
+    /// busy projects are skipped without blocking `trimLock`, and callers can run disposal
+    /// outside `trimLock` (issue #6326).
+    internal func TryDetachBoundStateForEvictionNonBlocking(
+        expectedAccessOrder int64?,
+        compilationsToRetire List[RetirableCompilation],
+        resolversToRetire List[RetirableReferenceResolver]
+    ) bool -> TryDetachBoundStateForEviction(
+        expectedAccessOrder,
+        nonBlocking: true,
+        compilationsToRetire,
+        resolversToRetire
+    )
+
+    private func TryDetachBoundStateForEviction(
+        expectedAccessOrder int64?,
+        nonBlocking bool,
+        compilationsToRetire List[RetirableCompilation],
+        resolversToRetire List[RetirableReferenceResolver]
+    ) bool {
+        if nonBlocking {
+            if !Monitor.TryEnter(compilationLock) {
+                return false
+            }
+        } else {
+            Monitor.Enter(compilationLock)
+        }
+        try {
             if Volatile.Read(&retired) || Interlocked.Read(&activeLeases) > 0 {
                 return false
             }
@@ -431,27 +508,25 @@ open class ProjectState {
                 return false
             }
             if !HasBoundState_NoLock() {
+                Volatile.Write(&hasBoundStateHint, 0)
                 return false
             }
             RetireCompilation_NoLock()
-            compilationsToRetire = DrainCompilationsToRetire_NoLock()
-            detached = DetachResolver_NoLock()
+            let drained = DrainCompilationsToRetire_NoLock()
+            for holder in drained {
+                compilationsToRetire.Add(holder)
+            }
+            CollectDetachedResolver_NoLock(resolversToRetire)
             cachedCodeFixRegistry = nil
             cachedGsAnalyzers = ImmutableArray[GSharpDiagnosticAnalyzer].Empty
             gsAnalyzerLoadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
             gsAnalyzerSourceMtimeUtc = DateTime.MinValue
             isDirty = true
-            evicted = true
+            Volatile.Write(&hasBoundStateHint, 0)
+            return true
+        } finally {
+            Monitor.Exit(compilationLock)
         }
-        // Retire outside compilationLock: activeLeases was verified zero under the lock, so each
-        // RetirableCompilation disposes immediately and clears Compilation.semanticModels
-        // (ConditionalWeakTable[SyntaxTree, SemanticModel]) on the latest, superseded, and
-        // throwaway snapshot compilations. That breaks dependent-handle retention through retained
-        // syntaxTrees. Compilations borrow the resolver (ownsReferences: false), so detached.Retire()
-        // still owns ReferenceResolver disposal.
-        RetireCompilations(compilationsToRetire)
-        detached?.Retire()
-        return evicted
     }
 
     /// Returns whether the project contains the given file.
@@ -662,12 +737,14 @@ open class ProjectState {
     private func SetCurrentCompilation_NoLock(created Compilation) {
         compilation = created
         compilationHolder = RetirableCompilation(created)
+        Volatile.Write(&hasBoundStateHint, 1)
     }
 
     private func DetachCurrentCompilation_NoLock() {
         RetireCompilation_NoLock()
         TrackCurrentCompilation_NoLock()
         compilation = nil
+        UpdateBoundStateHint_NoLock()
     }
 
     private func TrackCurrentCompilation_NoLock() {
@@ -683,7 +760,19 @@ open class ProjectState {
         let holder = RetirableCompilation(snapshot)
         PruneDeadTrackedCompilations_NoLock()
         trackedCompilations.Add(holder)
+        Volatile.Write(&hasBoundStateHint, 1)
         return holder
+    }
+
+    private func UpdateBoundStateHint_NoLock() {
+        Volatile.Write(
+            &hasBoundStateHint,
+            if HasBoundState_NoLock() {
+                1
+            } else {
+                0
+            }
+        )
     }
 
     private func HasLiveTrackedCompilations_NoLock() bool {
@@ -738,6 +827,7 @@ open class ProjectState {
                 // reload when the response file comes back.
                 cachedCodeFixRegistry = nil
                 gsAnalyzerSourceMtimeUtc = DateTime.MinValue
+                UpdateBoundStateHint_NoLock()
                 loadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
                 return ImmutableArray[GSharpDiagnosticAnalyzer].Empty
             }
@@ -762,6 +852,7 @@ open class ProjectState {
                     )
                 )
                 gsAnalyzerSourceMtimeUtc = mtime
+                UpdateBoundStateHint_NoLock()
             }
             loadDiagnostics = gsAnalyzerLoadDiagnostics
             return cachedGsAnalyzers
@@ -776,8 +867,16 @@ open class ProjectState {
         lock compilationLock {
             if cachedCodeFixRegistry == nil {
                 cachedCodeFixRegistry = CodeFixRegistry.CreateDefault()
+                Volatile.Write(&hasBoundStateHint, 1)
             }
             return cachedCodeFixRegistry!!
+        }
+    }
+
+    internal func HoldCompilationLockForTest(entered ManualResetEventSlim, release ManualResetEventSlim) {
+        lock compilationLock {
+            entered.Set()
+            let _ = release.Wait(TimeSpan.FromSeconds(10))
         }
     }
 
@@ -972,6 +1071,7 @@ open class ProjectState {
         WarmOrSeedColdStartCache_NoLock(built, effectiveReferences)
         cachedResolver = RetirableReferenceResolver(built)
         resolverReferences = references
+        Volatile.Write(&hasBoundStateHint, 1)
         return cachedResolver!!
     }
 
@@ -979,6 +1079,7 @@ open class ProjectState {
         let detached = cachedResolver
         cachedResolver = nil
         resolverReferences = nil
+        UpdateBoundStateHint_NoLock()
         return detached
     }
 

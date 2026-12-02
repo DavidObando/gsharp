@@ -641,6 +641,116 @@ open class Issue6326WarmUpAndEvictionTests {
         Assert.Throws[ObjectDisposedException](() -> lease.Compilation.GetDiagnostics())
     }
 
+    @Fact
+    async func TrimIdleProjects_SkipsBusyProjectWithoutBlockingSetOpenBuffer() {
+        let clock = FakeTimeProvider()
+        let workspace = WorkspaceState(clock)
+        workspace.IdleEvictionTimeout = TimeSpan.FromMinutes(5)
+
+        let busyProj = AddInMemoryProject(workspace, "/test/busy/Busy/Busy.gsproj", "Busy", out _)
+        let idleProj = AddInMemoryProject(workspace, "/test/busy/Idle/Idle.gsproj", "Idle", out _)
+        let otherProj = AddInMemoryProject(workspace, "/test/busy/Other/Other.gsproj", "Other", out let otherFile)
+
+        {
+            using let _ = busyProj.AcquireCompilation()
+            using let _ = idleProj.AcquireCompilation()
+        }
+        clock.Advance(TimeSpan.FromMinutes(10))
+
+        using let lockHeld = ManualResetEventSlim(false)
+        using let releaseLock = ManualResetEventSlim(false)
+        let holderTask = Task.Run(() -> busyProj.HoldCompilationLockForTest(lockHeld, releaseLock))
+        try {
+            Assert.True(lockHeld.Wait(TimeSpan.FromSeconds(5)))
+
+            // TrimIdleProjects must skip busyProj without blocking trimLock so SetOpenBuffer on an
+            // unrelated project completes promptly and idleProj is still evicted.
+            let trimTask = Task.Run(() -> workspace.TrimIdleProjects())
+            let evicted = await trimTask.WaitAsync(TimeSpan.FromSeconds(2))
+            Assert.Equal(1, evicted)
+            Assert.False(idleProj.HasBoundState)
+
+            let openTask = Task.Run(() -> workspace.SetOpenBuffer(otherFile, "func F() int32 -> 2\n"))
+            await openTask.WaitAsync(TimeSpan.FromSeconds(2))
+            Assert.True(workspace.TryGetOpenBuffer(otherFile, out _))
+        } finally {
+            releaseLock.Set()
+        }
+        await holderTask.WaitAsync(TimeSpan.FromSeconds(5))
+
+        // Once busyProj finishes its work, a subsequent trim evicts it cleanly.
+        Assert.True(busyProj.HasBoundState)
+        Assert.Equal(1, workspace.TrimIdleProjects())
+        Assert.False(busyProj.HasBoundState)
+        Assert.False(otherProj.IsRetired)
+        workspace.RetireAllProjects()
+    }
+
+    @Fact
+    func ClearOpenBuffer_MarksAccessedInsideTrimLock_PreservesCloseGracePeriod() {
+        let clock = FakeTimeProvider()
+        let workspace = WorkspaceState(clock)
+        workspace.IdleEvictionTimeout = TimeSpan.FromMinutes(5)
+
+        let project = AddInMemoryProject(workspace, "/test/close-grace/App.gsproj", "App", out let filePath)
+        workspace.SetOpenBuffer(filePath, "func F() int32 -> 1\n")
+        {
+            using let _ = project.AcquireCompilation()
+        }
+        Assert.True(project.HasBoundState)
+
+        // Advance well past the idle timeout while the document remains open.
+        clock.Advance(TimeSpan.FromMinutes(10))
+        Assert.Equal(0, workspace.TrimIdleProjects())
+
+        // ClearOpenBuffer alone (before any caller-side post-close work) must record a fresh
+        // access timestamp inside trimLock so an immediate sweep respects the grace period.
+        workspace.ClearOpenBuffer(filePath)
+        Assert.Equal(0, workspace.TrimIdleProjects())
+        Assert.True(project.HasBoundState)
+
+        // After the grace period elapses, trimming evicts the now-idle unopened project.
+        clock.Advance(TimeSpan.FromMinutes(6))
+        Assert.Equal(1, workspace.TrimIdleProjects())
+        Assert.False(project.HasBoundState)
+        workspace.RetireAllProjects()
+    }
+
+    @Fact
+    func TrimIdleProjects_ReadsAccessOrderBeforeTimestamp_DoesNotEvictConcurrentlyAccessedProject() {
+        let clock = FakeTimeProvider()
+        let workspace = WorkspaceState(clock)
+        workspace.IdleEvictionTimeout = TimeSpan.FromMinutes(5)
+
+        let project = AddInMemoryProject(workspace, "/test/order-race/App.gsproj", "App", out _)
+        {
+            using let _ = project.AcquireCompilation()
+        }
+        Assert.True(project.HasBoundState)
+
+        // Make the initial access appear expired, then simulate a request acquiring and releasing
+        // a compilation lease right between reading LastAccessOrder and LastAccessTimestamp.
+        clock.Advance(TimeSpan.FromMinutes(10))
+        var intercepted = false
+        workspace.TestAfterCaptureAccessOrder = (candidate ProjectState) -> {
+            if !intercepted && object.ReferenceEquals(candidate, project) {
+                intercepted = true
+                using let _ = candidate.AcquireCompilation()
+            }
+        }
+
+        Assert.Equal(0, workspace.TrimIdleProjects())
+        workspace.TestAfterCaptureAccessOrder = nil
+        Assert.True(intercepted)
+        Assert.True(project.HasBoundState)
+
+        // Once truly idle again after that intervening access, trimming evicts normally.
+        clock.Advance(TimeSpan.FromMinutes(6))
+        Assert.Equal(1, workspace.TrimIdleProjects())
+        Assert.False(project.HasBoundState)
+        workspace.RetireAllProjects()
+    }
+
     shared {
         @MethodImpl(MethodImplOptions.NoInlining)
         private func WarmAndTrackProject(project ProjectState) TrackedEvictionLifetime {

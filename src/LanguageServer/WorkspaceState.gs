@@ -207,10 +207,15 @@ open class WorkspaceState {
     }
 
     /// Clears the recorded buffer for a file once the client closes it (didClose).
+    /// Records the close access timestamp under (cref:trimLock) before removing the buffer so a
+    /// concurrent trim sweep cannot observe an unpinned project with a stale pre-close timestamp
+    /// (issue #6326).
     /// @param filePath Absolute path to the `.gs` file.
     func ClearOpenBuffer(filePath string) {
         let normalized = Path.GetFullPath(filePath)
         lock trimLock {
+            let project ProjectState? = GetProjectForFile(normalized)
+            project?.MarkAccessed()
             openBuffers.TryRemove(normalized, out _)
         }
     }
@@ -272,90 +277,127 @@ open class WorkspaceState {
     }
 
     internal var TestAfterPinSnapshot(() -> void)?
+    internal var TestAfterCaptureAccessOrder((ProjectState) -> void)?
 
     private func TrimProjectsCore(
         additionalPinnedProjects IReadOnlyCollection[ProjectState]?,
         excluding ProjectState?,
         evictIdleExpired bool
     ) int32 {
-        lock trimLock {
-            let pinned = CollectOpenProjects(additionalPinnedProjects)
-            TestAfterPinSnapshot?()
-            let now = timeProvider.GetTimestamp()
-            let timeout = TimeSpan.FromTicks(Interlocked.Read(&idleEvictionTimeoutTicks))
-            let checkIdle = evictIdleExpired && timeout != Timeout.InfiniteTimeSpan
-            let budget = Volatile.Read(&maxWarmUnopenedProjects)
+        let retiredCompilations = List[RetirableCompilation]()
+        let retiredResolvers = List[RetirableReferenceResolver]()
+        var evictedCount = 0
+        try {
+            lock trimLock {
+                let pinned = CollectOpenProjects(additionalPinnedProjects)
+                TestAfterPinSnapshot?()
+                let now = timeProvider.GetTimestamp()
+                let timeout = TimeSpan.FromTicks(Interlocked.Read(&idleEvictionTimeoutTicks))
+                let checkIdle = evictIdleExpired && timeout != Timeout.InfiniteTimeSpan
+                let budget = Volatile.Read(&maxWarmUnopenedProjects)
 
-            let warmUnopened = List[(Project ProjectState, Timestamp int64, Order int64, Path string)]()
-            for project in projects.Values {
-                if project.IsRetired || !project.HasBoundState || pinned.Contains(project) {
-                    continue
+                let warmUnopened = List[(Project ProjectState, Timestamp int64, Order int64, Path string)]()
+                var busyWarmCount = 0
+                for project in projects.Values {
+                    if project.IsRetired || pinned.Contains(project) {
+                        continue
+                    }
+                    // Issue #6326: never block trimLock waiting on a project's compilationLock
+                    // (which background hydration may hold across reference discovery or cache I/O).
+                    // Skip busy projects cleanly while still counting warm ones toward the budget.
+                    if !project.TryGetBoundStateNonBlocking(out var hasBoundState) {
+                        if hasBoundState {
+                            busyWarmCount++
+                        }
+                        continue
+                    }
+                    if !hasBoundState {
+                        continue
+                    }
+                    // Read access order BEFORE timestamp (matching MarkAccessed's timestamp-then-order
+                    // publication) so any intervening access invalidates the expectedAccessOrder guard
+                    // instead of pairing a stale timestamp with the newer order.
+                    let accessOrder = project.LastAccessOrder
+                    TestAfterCaptureAccessOrder?(project)
+                    let accessTimestamp = project.LastAccessTimestamp
+                    warmUnopened.Add((project, accessTimestamp, accessOrder, project.ProjectFilePath))
                 }
-                warmUnopened.Add(
-                    (project, project.LastAccessTimestamp, project.LastAccessOrder, project.ProjectFilePath)
+                if warmUnopened.Count == 0 {
+                    return 0
+                }
+
+                warmUnopened.Sort(
+                    (
+                        a(Project ProjectState, Timestamp int64, Order int64, Path string),
+                        b(Project ProjectState, Timestamp int64, Order int64, Path string)
+                    ) -> {
+                        let cmpTime = a.Timestamp.CompareTo(b.Timestamp)
+                        if cmpTime != 0 {
+                            return cmpTime
+                        }
+                        let cmpOrder = a.Order.CompareTo(b.Order)
+                        if cmpOrder != 0 {
+                            return cmpOrder
+                        }
+                        let cmpPath = StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path)
+                        return if cmpPath != 0 {
+                            cmpPath
+                        } else {
+                            StringComparer.Ordinal.Compare(a.Path, b.Path)
+                        }
+                    }
                 )
-            }
-            if warmUnopened.Count == 0 {
-                return 0
-            }
 
-            warmUnopened.Sort(
-                (
-                    a(Project ProjectState, Timestamp int64, Order int64, Path string),
-                    b(Project ProjectState, Timestamp int64, Order int64, Path string)
-                ) -> {
-                    let cmpTime = a.Timestamp.CompareTo(b.Timestamp)
-                    if cmpTime != 0 {
-                        return cmpTime
+                var remainingWarm = warmUnopened.Count + busyWarmCount
+                let remainingCandidates = List[(Project ProjectState, Order int64)]()
+
+                for entry in warmUnopened {
+                    let project = entry.Project
+                    let canEvict = !object.ReferenceEquals(project, excluding) && !project.HasActiveLeases
+                    if !canEvict {
+                        continue
                     }
-                    let cmpOrder = a.Order.CompareTo(b.Order)
-                    if cmpOrder != 0 {
-                        return cmpOrder
+                    if checkIdle && timeProvider.GetElapsedTime(entry.Timestamp, now) >= timeout {
+                        if project.TryDetachBoundStateForEvictionNonBlocking(
+                            entry.Order,
+                            retiredCompilations,
+                            retiredResolvers
+                        ) {
+                            evictedCount++
+                            remainingWarm--
+                        }
+                        continue
                     }
-                    let cmpPath = StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path)
-                    return if cmpPath != 0 {
-                        cmpPath
-                    } else {
-                        StringComparer.Ordinal.Compare(a.Path, b.Path)
-                    }
+                    remainingCandidates.Add((project, entry.Order))
                 }
-            )
 
-            var evictedCount = 0
-            var remainingWarm = warmUnopened.Count
-            let remainingCandidates = List[(Project ProjectState, Order int64)]()
-
-            for entry in warmUnopened {
-                let project = entry.Project
-                let canEvict = !object.ReferenceEquals(project, excluding) && !project.HasActiveLeases
-                if !canEvict {
-                    continue
-                }
-                if checkIdle && timeProvider.GetElapsedTime(entry.Timestamp, now) >= timeout {
-                    if project.TryEvictBoundState(entry.Order) {
-                        evictedCount++
-                        remainingWarm--
-                    }
-                    continue
-                }
-                remainingCandidates.Add((project, entry.Order))
-            }
-
-            if remainingWarm > budget {
-                let excess = remainingWarm - budget
-                var evictedForBudget = 0
-                for candidate in remainingCandidates {
-                    if evictedForBudget >= excess {
-                        break
-                    }
-                    if candidate.Project.TryEvictBoundState(candidate.Order) {
-                        evictedCount++
-                        evictedForBudget++
+                if remainingWarm > budget {
+                    let excess = remainingWarm - budget
+                    var evictedForBudget = 0
+                    for candidate in remainingCandidates {
+                        if evictedForBudget >= excess {
+                            break
+                        }
+                        if candidate.Project.TryDetachBoundStateForEvictionNonBlocking(
+                            candidate.Order,
+                            retiredCompilations,
+                            retiredResolvers
+                        ) {
+                            evictedCount++
+                            evictedForBudget++
+                        }
                     }
                 }
             }
-            return evictedCount
+        } finally {
+            for compHolder in retiredCompilations {
+                compHolder.Retire()
+            }
+            for resHolder in retiredResolvers {
+                resHolder.Retire()
+            }
         }
+        return evictedCount
     }
 
     /// Gets the referenced projects for a given project, resolving `ProjectReference` paths.
