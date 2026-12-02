@@ -9237,6 +9237,60 @@ public sealed class ViewLocalLaterAssignmentClearImpl : ITaskInt
     }
 }
 `)
+        AssertEnvelopeRejected("ViewLocalRefAliasWriteImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ViewLocalRefAliasWriteImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        Span<Task<int>> s = default;
+        ref Span<Task<int>> r = ref s;
+        r = arr;
+        s[0] = null;
+        return arr[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("ViewParameterReassignedWriteImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ViewParameterReassignedWriteImpl : ITaskInt
+{
+    static Task<int> Via(Span<Task<int>> view)
+    {
+        var arr = new[] { Task.FromResult(1) };
+        view = arr;
+        view[0] = null;
+        return arr[0];
+    }
+    public Task<int> Read() => Via(default);
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class ViewLocalRefAliasOtherArrayClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        var other = new[] { Task.FromResult(2) };
+        Span<Task<int>> s = default;
+        ref Span<Task<int>> r = ref s;
+        r = other;
+        s[0] = null;
+        return arr[0];
+    }
+}
+`)
         AssertEnvelopeClean(`
 #nullable disable
 using System;
@@ -11265,6 +11319,10 @@ class ViewLaterAssignmentDriverValue : I
 {
     public Task<int> Read() { var items = new[] { Task.FromResult(1) }; Span<Task<int>> view = default; view = items; view.Clear(); return items[0]; }
 }
+class ViewRefAliasDriverValue : I
+{
+    public Task<int> Read() { var arr = new[] { Task.FromResult(1) }; Span<Task<int>> s = default; ref Span<Task<int>> r = ref s; r = arr; s[0] = null; return arr[0]; }
+}
 class GenericCycleDriverValue<T> : I
 {
     static Task<int> current = typeof(T) == typeof(int) ? GenericCycleDriverValue<string>.current : GenericCycleDriverValue<int>.current;
@@ -11322,6 +11380,7 @@ class P
         Console.WriteLine(new ArraySetValueDriverValue().Read() == null);
         Console.WriteLine(new LocalFunctionFormalDriverValue().Read() == null);
         Console.WriteLine(new SegmentNamedArgumentsDriverValue().Read() == null);
+        Console.WriteLine(new ViewRefAliasDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -11351,7 +11410,8 @@ class P
                     "GenericCycleDriverValue<T>.Read",
                     "ArraySetValueDriverValue.Read",
                     "LocalFunctionFormalDriverValue.Read",
-                    "SegmentNamedArgumentsDriverValue.Read"
+                    "SegmentNamedArgumentsDriverValue.Read",
+                    "ViewRefAliasDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -11377,6 +11437,7 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
                             "True",
                             "True",
                             "True",

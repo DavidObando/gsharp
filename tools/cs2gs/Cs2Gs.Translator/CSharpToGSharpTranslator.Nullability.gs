@@ -9046,35 +9046,98 @@ partial class CSharpToGSharpTranslator {
             let index = this.GetOrBuildScopeWriteIndex(scope_, scopeOwner, state)
             using let scopeModel = this.context.UseSemanticModelFor(scope_.SyntaxTree, scopeOwner)
             let viewModel = this.context.SemanticModel
-            if index.ByRefWrites.Contains(canonical) || EnumerateScopeRefAliases(index.RefAliases, canonical).Any() {
+            let writes = this.ViewRootWrites(canonical, scope_, index, viewModel)
+            if !writes.OnlyRead || writes.Values.Count == 0 {
                 return true
             }
-            if !this.ViewLocalUsesAreReads(canonical, scope_, viewModel) {
-                return true
+            for written in writes.Values {
+                if written == nil || this.SpreadOperandHasNullableElement(written, viewModel, state) {
+                    return true
+                }
             }
-            var known = false
-            if index.Initializers.TryGetValue(canonical, out var inits) {
-                for declarator in inits {
-                    known = true
-                    if this.SpreadOperandHasNullableElement(
-                        GetEnvelopeExpressionOperation(declarator.Initializer!!.Value, viewModel),
-                        viewModel,
-                        state
-                    ) {
-                        return true
+            return false
+        }
+
+        // Issue #5964: the values written to a view root (a view local or parameter) and to every scope
+        // `ref` alias that shares its storage, in both alias directions: initializers, simple assignments,
+        // and paired deconstruction elements. A nil value is unknown: a parameter's incoming value, a
+        // `ref` initializer, a by-reference write, or an unpaired deconstruction element. The root is
+        // only read when it has no alias, is not a `ref` variable, and every use of it is a read.
+        private func ViewRootWrites(
+            root ISymbol,
+            scope_ SyntaxNode,
+            index EnvelopeScopeWriteIndex,
+            model SemanticModel
+        )(OnlyRead bool, Values List[IOperation?]) {
+            let component = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let pending = Queue[ISymbol]()
+            component.Add(root)
+            pending.Enqueue(root)
+            while pending.Count != 0 {
+                let current = pending.Dequeue()
+                for edge in index.RefAliases {
+                    if SymbolEqualityComparer.Default.Equals(edge.Key, current) {
+                        for alias in edge.Value {
+                            if component.Add(alias) {
+                                pending.Enqueue(alias)
+                            }
+                        }
+                    } else if edge.Value.Contains(current, SymbolEqualityComparer.Default) && component.Add(edge.Key) {
+                        pending.Enqueue(edge.Key)
                     }
                 }
             }
-            if index.Assignments.TryGetValue(canonical, out var writes) {
-                for write in writes {
-                    known = true
-                    let written = (viewModel.GetOperation(write) as ISimpleAssignmentOperation)?.Value
-                    if written == nil || this.SpreadOperandHasNullableElement(written, viewModel, state) {
-                        return true
+            var onlyRead = component.Count == 1 &&
+                root is ILocalSymbol{RefKind: RefKind.None} or
+                IParameterSymbol{RefKind: RefKind.None}
+            let values = List[IOperation?]()
+            for member in component {
+                if member is IParameterSymbol || index.ByRefWrites.Contains(member) {
+                    values.Add(nil)
+                }
+                if index.ByRefWrites.Contains(member) || !this.ViewLocalUsesAreReads(member, scope_, model) {
+                    onlyRead = false
+                }
+                if index.Initializers.TryGetValue(member, out var inits) {
+                    for declarator in inits {
+                        values.Add(
+                            if Unparenthesize(declarator.Initializer!!.Value) is RefExpressionSyntax {
+                                default(IOperation?)
+                            } else {
+                                GetEnvelopeExpressionOperation(declarator.Initializer!!.Value, model)
+                            }
+                        )
+                    }
+                }
+                if index.Assignments.TryGetValue(member, out var assignments) {
+                    for assignment in assignments {
+                        switch model.GetOperation(assignment) {
+                            case simple is ISimpleAssignmentOperation {
+                                values.Add(simple.Value)
+                            }
+                            case deconstruct is IDeconstructionAssignmentOperation {
+                                this.ForEachDeconstructionPair(
+                                    deconstruct.Target,
+                                    deconstruct.Value,
+                                    (elemTarget IOperation, elemValue IOperation?, elemType ITypeSymbol?) -> {
+                                        if this.DeconstructionElementMatchesSymbol(
+                                            elemTarget,
+                                            member,
+                                            ownReceiverOnly: false
+                                        ) {
+                                            values.Add(elemValue)
+                                        }
+                                    }
+                                )
+                            }
+                            default {
+                                values.Add(nil)
+                            }
+                        }
                     }
                 }
             }
-            return !known
+            return (onlyRead, values)
         }
 
         // Issue #5964: every use of a view local reads it: an element read, a length read, a spread or
@@ -9156,20 +9219,22 @@ partial class CSharpToGSharpTranslator {
         private func ViewLocalIsOnlyRead(
             declarator VariableDeclaratorSyntax,
             model SemanticModel
-        ) bool -> model.GetDeclaredSymbol(declarator) is ILocalSymbol viewLocal && this.ViewLocalSymbolIsOnlyRead(
+        ) bool -> model.GetDeclaredSymbol(declarator) is ILocalSymbol viewLocal && this.ViewRootWritesOf(
             viewLocal,
             model
         )
+            .OnlyRead
 
-        private func ViewLocalSymbolIsOnlyRead(viewLocal ILocalSymbol, model SemanticModel) bool {
-            if !this.IsTrustedArrayViewType(viewLocal.Type) || this.GetNullabilityScope(viewLocal) is not{} viewScope {
-                return false
+        // Issue #5964: the writes of a view-typed local or parameter in its own scope. An unresolved
+        // scope is unknown and not only read.
+        private func ViewRootWritesOf(root ISymbol, model SemanticModel)(OnlyRead bool, Values List[IOperation?]) {
+            let canonical = root.OriginalDefinition
+            if !this.IsTrustedArrayViewType(ObliviousNullabilityAnalyzer.SymbolValueType(canonical)) ||
+                this.GetNullabilityScope(canonical) is not{} viewScope {
+                return (false, List[IOperation?]())
             }
             let index = this.GetOrBuildScopeWriteIndex(viewScope, this.context.Compilation, nil)
-            return !index.ByRefWrites.Contains(viewLocal.OriginalDefinition) && !EnumerateScopeRefAliases(
-                index.RefAliases,
-                viewLocal.OriginalDefinition
-            ).Any() && this.ViewLocalUsesAreReads(viewLocal.OriginalDefinition, viewScope, model)
+            return this.ViewRootWrites(canonical, viewScope, index, model)
         }
 
         // Issue #5964: an element access is written or referenced when its operation is the target of an
@@ -9552,28 +9617,25 @@ partial class CSharpToGSharpTranslator {
                             index.CapturedOrByRefArrayVariables.Add(capturedLocal.OriginalDefinition)
                         }
                     }
-                    // A view local that is not only read can write the arrays of every view written to it.
-                    let writtenView ILocalSymbol? = switch candidate {
-                        case viewDeclarator is VariableDeclaratorSyntax: owningModel.GetDeclaredSymbol(
-                            viewDeclarator
-                        ) as ILocalSymbol
-                        case viewWrite is AssignmentExpressionSyntax when viewWrite.IsKind(
-                            SyntaxKind.SimpleAssignmentExpression
-                        ): owningModel
-                            .GetSymbolInfo(viewWrite.Left).Symbol as ILocalSymbol
-                        default: default(ILocalSymbol?)
+                    // A view root that is not only read can write the arrays of every view written to it or
+                    // to its `ref` aliases.
+                    let viewRoot ISymbol? = switch candidate {
+                        case VariableDeclaratorSyntax or
+                            SingleVariableDesignationSyntax or
+                            ParameterSyntax: owningModel.GetDeclaredSymbol(candidate)
+                        default: default(ISymbol?)
                     }
-                    let writtenViewValue ExpressionSyntax? = switch candidate {
-                        case viewDeclarator is VariableDeclaratorSyntax: viewDeclarator.Initializer?.Value
-                        case viewWrite is AssignmentExpressionSyntax: viewWrite.Right
-                        default: default(ExpressionSyntax?)
-                    }
-                    if writtenView != nil && writtenViewValue != nil && this.IsTrustedArrayViewType(writtenView.Type) &&
-                        !this.ViewLocalSymbolIsOnlyRead(writtenView, owningModel) {
-                        for viewed in this.ViewSourceArrays(
-                            GetEnvelopeExpressionOperation(writtenViewValue, owningModel)
-                        ) {
-                            pendingEscapes.Add((viewed, default(SyntaxNode?), tree))
+                    if viewRoot is {} declaredView &&
+                        declaredView is ILocalSymbol or
+                        IParameterSymbol &&
+                        this.IsTrustedArrayViewType(ObliviousNullabilityAnalyzer.SymbolValueType(declaredView)) {
+                        let viewWrites = this.ViewRootWritesOf(declaredView, owningModel)
+                        if !viewWrites.OnlyRead {
+                            for written in viewWrites.Values {
+                                for viewed in this.ViewSourceArrays(written) {
+                                    pendingEscapes.Add((viewed, default(SyntaxNode?), tree))
+                                }
+                            }
                         }
                     }
                     if candidate is VariableDeclaratorSyntax{Initializer: {Value: {} initValue}} declarator &&
