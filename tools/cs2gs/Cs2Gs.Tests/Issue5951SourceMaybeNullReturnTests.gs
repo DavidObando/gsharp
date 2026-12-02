@@ -8826,6 +8826,69 @@ public sealed class MetadataSetterValueCallbackImpl : ITaskInt
     public Task<int> Read() => T;
 }
 `)
+        AssertEnvelopeRejected("DeconstructedDefaultArrayImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class DeconstructedDefaultArrayImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var (xs, _) = (new Task<int>[1], 0);
+        return xs[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class DeconstructedFilledArrayClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var (xs, _) = (new[] { Task.FromResult(1) }, 0);
+        return xs[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("PatternDefaultArrayImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternDefaultArrayImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        return new Task<int>[1] is var xs ? xs[0] : Task.FromResult(1);
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class PatternFilledArrayClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        return new[] { Task.FromResult(1) } is var xs ? xs[0] : Task.FromResult(2);
+    }
+}
+`)
+        AssertEnvelopeRejected("TypePatternDefaultArrayImpl", `
+#nullable disable
+using System.Threading.Tasks;
+using Library;
+public sealed class TypePatternDefaultArrayImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        object boxed = new Task<int>[1];
+        return boxed is Task<int>[] xs ? xs[0] : Task.FromResult(1);
+    }
+}
+`)
         AssertEnvelopeRejected("PatternAliasClearImpl", `
 #nullable disable
 using System;
@@ -10619,6 +10682,14 @@ class ForEachAliasClearDriverValue : I
 {
     public Task<int> Read() { var items = new[] { Task.FromResult(1) }; foreach (var alias in new[] { items }) Array.Clear(alias, 0, 1); return items[0]; }
 }
+class PatternDefaultArrayDriverValue : I
+{
+    public Task<int> Read() => new Task<int>[1] is var xs ? xs[0] : Task.FromResult(1);
+}
+class DeconstructedDefaultArrayDriverValue : I
+{
+    public Task<int> Read() { var (xs, _) = (new Task<int>[1], 0); return xs[0]; }
+}
 class P
 {
     static void Main()
@@ -10645,6 +10716,8 @@ class P
         Console.WriteLine(new ForEachNestedDefaultDriverValue().Read() == null);
         Console.WriteLine(new ReadOnlySpanIndexDriverValue().Read() == null);
         Console.WriteLine(new ForEachAliasClearDriverValue().Read() == null);
+        Console.WriteLine(new PatternDefaultArrayDriverValue().Read() == null);
+        Console.WriteLine(new DeconstructedDefaultArrayDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -10661,7 +10734,9 @@ class P
                     "PatternVarBlockDriverValue.Read",
                     "ForEachNestedDefaultDriverValue.Read",
                     "ReadOnlySpanIndexDriverValue.Read",
-                    "ForEachAliasClearDriverValue.Read"
+                    "ForEachAliasClearDriverValue.Read",
+                    "PatternDefaultArrayDriverValue.Read",
+                    "DeconstructedDefaultArrayDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -10687,6 +10762,8 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
+                            "True",
                             "True",
                             "True",
                             "True",

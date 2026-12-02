@@ -6183,6 +6183,32 @@ partial class CSharpToGSharpTranslator {
                     ) {
                         return true
                     }
+                    // A pattern variable holds the array that its pattern matched; an unknown input is
+                    // unproven.
+                    if arraySymbol is ILocalSymbol patternArray &&
+                        patternArray.DeclaringSyntaxReferences.FirstOrDefault() is {} patternArrayRef {
+                        using let patternArrayScope = this.context.UseSemanticModelForSymbol(
+                            patternArrayRef.SyntaxTree,
+                            patternArray
+                        )
+                        if patternArrayScope != nil && this.DeclaringPatternOf(
+                            patternArray,
+                            this.context.SemanticModel
+                        ) is {} arrayPattern {
+                            let matched = this.PatternInputOf(arrayPattern, allowNested: false)
+                            if matched == nil {
+                                if this.TypeMayBeDefaultNull((patternArray.Type as IArrayTypeSymbol)?.ElementType) {
+                                    return true
+                                }
+                            } else if this.ArrayReferenceHasNullableElement(
+                                matched,
+                                this.context.SemanticModel,
+                                innerState
+                            ) {
+                                return true
+                            }
+                        }
+                    }
                     if arraySymbol is IFieldSymbol arrayField {
                         for reference in arrayField.DeclaringSyntaxReferences {
                             let syntax = reference.GetSyntax()
@@ -6222,17 +6248,46 @@ partial class CSharpToGSharpTranslator {
                     if index.ByRefWrites.Contains(arraySymbol) || index.ByRefArrayElementWrites.Contains(arraySymbol) {
                         return true
                     }
+                    // A deconstruction writes the value paired with the written symbol; an unpaired
+                    // value is unproven.
+                    let WrittenContentsMayBeNull = (assignment ExpressionSyntax, written ISymbol) -> {
+                        let writeOp = owningModel.GetOperation(assignment)
+                        if writeOp is not IDeconstructionAssignmentOperation deconstruct {
+                            return this.ArrayReferenceHasNullableElement(writeOp, owningModel, innerState)
+                        }
+                        var pairedMayBeNull = false
+                        this.ForEachDeconstructionPair(
+                            deconstruct.Target,
+                            deconstruct.Value,
+                            (elemTarget IOperation, elemValue IOperation?, elemType ITypeSymbol?) -> {
+                                if !pairedMayBeNull && this.DeconstructionElementMatchesSymbol(
+                                    elemTarget,
+                                    written,
+                                    ownReceiverOnly: false
+                                ) {
+                                    pairedMayBeNull = if elemValue == nil {
+                                        this.TypeMayBeDefaultNull(
+                                            (
+                                                ObliviousNullabilityAnalyzer.SymbolDeclaredType(
+                                                    written
+                                                ) as IArrayTypeSymbol
+                                            )?.ElementType
+                                        )
+                                    } else {
+                                        this.ArrayReferenceHasNullableElement(elemValue, owningModel, innerState)
+                                    }
+                                }
+                            }
+                        )
+                        return pairedMayBeNull
+                    }
                     for alias in EnumerateScopeRefAliases(index.RefAliases, arraySymbol) {
                         if index.ByRefWrites.Contains(alias) {
                             return true
                         }
                         if index.Assignments.TryGetValue(alias, out var aliasAssigns) {
                             for assignment in aliasAssigns {
-                                if this.ArrayReferenceHasNullableElement(
-                                    owningModel.GetOperation(assignment),
-                                    owningModel,
-                                    innerState
-                                ) {
+                                if WrittenContentsMayBeNull(assignment, alias) {
                                     return true
                                 }
                             }
@@ -6291,11 +6346,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     if index.Assignments.TryGetValue(arraySymbol, out var assigns) {
                         for assignment in assigns {
-                            if this.ArrayReferenceHasNullableElement(
-                                owningModel.GetOperation(assignment),
-                                owningModel,
-                                innerState
-                            ) {
+                            if WrittenContentsMayBeNull(assignment, arraySymbol) {
                                 return true
                             }
                         }
