@@ -1711,6 +1711,264 @@ Console.WriteLine("${m.Pick[Animal, Dog](a, b).Id},${d.Pick[Animal, Dog](a, b).I
         Assert.Equal("1,2|1,2", output.Trim())
     }
 
+    @Fact
+    func ConstructedInterfaceProjectedNestedNullability_RejectsInvariantBoxNullableMismatch() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6290_projboxnull_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "ProjBoxNull.gs")
+            let dllPath = Path.Combine(tempDir, "ProjBoxNull.dll")
+            File.WriteAllText(srcPath, `package ProjBoxNull6290
+
+open class Animal { }
+
+interface IBox[A] {
+    func Read() A;
+}
+
+interface I[X] {
+    func Pick[T X, U IBox[T]](u U) U;
+}
+
+open class Base : I[Animal] {
+    func Pick[T Animal, U IBox[T]](u U) U -> u
+}
+
+open class Mid : Base {
+    func Pick[T Animal, U IBox[T?]](u U) U -> u
+}
+
+class Derived : Mid, I[Animal] {
+}`)
+            let (exitCode, diagOutput) = RunCompilerRaw(
+                []string{"/out:" + dllPath, "/target:library", "/targetframework:net10.0", srcPath}
+            )
+            Assert.NotEqual(0, exitCode)
+            Assert.Contains("GS0580", diagOutput, StringComparison.Ordinal)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+    }
+
+    @Fact
+    func CrossAssemblyAnnotatedArrayElementNullability_RejectsNullableArrayToNonNullArray() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`#nullable enable
+namespace ExtArrNull6290 {
+    public interface IBound<T> {
+        T Read();
+    }
+
+    public interface IArrNull {
+        T Pick<T>(T a, T b) where T : IBound<string?[]>;
+    }
+
+    public class ExtBase : IArrNull {
+        public T Pick<T>(T a, T b) where T : IBound<string?[]> => a;
+    }
+
+    public class ExtMid : ExtBase {
+        public new T Pick<T>(T a, T b) where T : IBound<string[]> => b;
+    }
+}`, "ExtArrNull6290")
+        let tempDir = Directory.CreateTempSubdirectory("gs_6290_arrnull_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "ArrNull.gs")
+            let dllPath = Path.Combine(tempDir, "ArrNull.dll")
+            File.WriteAllText(srcPath, `package ArrNull6290
+import ExtArrNull6290
+
+class Derived : ExtMid, IArrNull {
+}`)
+            let (exitCode, diagOutput) = RunCompilerRaw(
+                []string{
+                    "/out:" + dllPath,
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/reference:" + extDll,
+                    srcPath
+                }
+            )
+            Assert.NotEqual(0, exitCode)
+            Assert.Contains("GS0580", diagOutput, StringComparison.Ordinal)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+    }
+
+    @Fact
+    func SourceClassImplementingNullableImportedInterface_RejectsNonNullTargetBound() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`#nullable enable
+namespace ExtBoxIface6290 {
+    public interface IValue<T> {
+        T Read();
+    }
+}`, "ExtBoxIface6290")
+        let tempDir = Directory.CreateTempSubdirectory("gs_6290_boxnull_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "BoxNull.gs")
+            let dllPath = Path.Combine(tempDir, "BoxNull.dll")
+            File.WriteAllText(srcPath, `package BoxNull6290
+import ExtBoxIface6290
+
+class Box : IValue[string?] {
+    func Read() string? -> nil
+}
+
+interface I {
+    func Pick[T Box](a T, b T) T;
+}
+
+open class Base : I {
+    func Pick[T Box](a T, b T) T -> a
+}
+
+open class Mid : Base {
+    func Pick[U IValue[string]](a U, b U) U -> b
+}
+
+class Derived : Mid, I {
+}`)
+            let (exitCode, diagOutput) = RunCompilerRaw(
+                []string{
+                    "/out:" + dllPath,
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/reference:" + extDll,
+                    srcPath
+                }
+            )
+            Assert.NotEqual(0, exitCode)
+            Assert.Contains("GS0580", diagOutput, StringComparison.Ordinal)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+    }
+
+    @Fact
+    func CrossAssemblyCovariantArrayConstraint_RebindsWithoutGs0580() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDll = fixture.CompileCSharp(`#nullable enable
+using System.Collections.Generic;
+namespace ExtArrCov6290 {
+    public interface IArrCov {
+        T Pick<T>(T a, T b) where T : IEnumerable<string[]>;
+    }
+
+    public class ExtBase : IArrCov {
+        public T Pick<T>(T a, T b) where T : IEnumerable<string[]> => a;
+    }
+
+    public class ExtMid : ExtBase {
+        public new T Pick<T>(T a, T b) where T : IEnumerable<object[]> => b;
+    }
+}`, "ExtArrCov6290")
+        let source = `package ArrCov6290
+import System
+import System.Collections.Generic
+import ExtArrCov6290
+
+class Derived : ExtMid, IArrCov {
+}
+
+let listA = List[[]string]{[]string{"a"}}
+let listB = List[[]string]{[]string{"b"}}
+let m IArrCov = ExtMid()
+let d IArrCov = Derived()
+Console.WriteLine("${m.Pick[List[[]string]](listA, listB)[0][0]},${d.Pick[List[[]string]](listA, listB)[0][0]}")`
+        let output = CompileVerifyAndRun(source, "ArrCov6290", additionalReferences: []string{extDll})
+        Assert.Equal("a,b", output.Trim())
+    }
+
+    @Fact
+    func FlagAndInterfaceSlotsToUniversalObjectConstraint_RespectsNotNullProof() {
+        let okSource = `package UniversalObj6290
+import System
+
+interface IFoo {
+    prop Tag int32 { get; }
+}
+
+class Foo : IFoo {
+    let tag int32
+    init(tag int32) { this.tag = tag }
+    prop Tag int32 -> tag
+}
+
+interface I {
+    func PickClass[T class](a T, b T) T;
+    func PickNotNull[T notnull](a T, b T) T;
+    func PickStruct[T struct](a T, b T) T;
+    func PickIface[T IFoo](a T, b T) T;
+    func PickNullableClass[T class?](a T, b T) T;
+}
+
+open class Base : I {
+    func PickClass[T class](a T, b T) T -> a
+    func PickNotNull[T notnull](a T, b T) T -> a
+    func PickStruct[T struct](a T, b T) T -> a
+    func PickIface[T IFoo](a T, b T) T -> a
+    func PickNullableClass[T class?](a T, b T) T -> a
+}
+
+open class Mid : Base {
+    func PickClass[U object](a U, b U) U -> b
+    func PickNotNull[U object](a U, b U) U -> b
+    func PickStruct[U object](a U, b U) U -> b
+    func PickIface[U object](a U, b U) U -> b
+    func PickNullableClass[U object?](a U, b U) U -> b
+}
+
+class Derived : Mid, I {
+}
+
+let f1 = Foo(1)
+let f2 = Foo(2)
+let m I = Mid()
+let d I = Derived()
+Console.WriteLine("${m.PickClass[Foo](f1, f2).Tag},${m.PickNotNull[Foo](f1, f2).Tag},${m.PickStruct[int32](1, 2)},${m.PickIface[Foo](f1, f2).Tag},${m.PickNullableClass[Foo](f1, f2).Tag}|${d.PickClass[Foo](f1, f2).Tag},${d.PickNotNull[Foo](f1, f2).Tag},${d.PickStruct[int32](1, 2)},${d.PickIface[Foo](f1, f2).Tag},${d.PickNullableClass[Foo](f1, f2).Tag}")`
+        let output = CompileVerifyAndRun(okSource, "UniversalObj6290")
+        Assert.Equal("1,1,1,1,1|2,2,2,2,2", output.Trim())
+
+        // Negative control: [T class?] must NOT satisfy non-null [U object].
+        let tempDir = Directory.CreateTempSubdirectory("gs_6290_nullobj_").FullName
+        try {
+            let srcPath = Path.Combine(tempDir, "NullClassToObj.gs")
+            let dllPath = Path.Combine(tempDir, "NullClassToObj.dll")
+            File.WriteAllText(srcPath, `package NullClassToObj6290
+
+interface I {
+    func Pick[T class?](a T, b T) T;
+}
+
+open class Base : I {
+    func Pick[T class?](a T, b T) T -> a
+}
+
+open class Mid : Base {
+    func Pick[U object](a U, b U) U -> b
+}
+
+class Derived : Mid, I {
+}`)
+            let (exitCode, diagOutput) = RunCompilerRaw(
+                []string{"/out:" + dllPath, "/target:library", "/targetframework:net10.0", srcPath}
+            )
+            Assert.NotEqual(0, exitCode)
+            Assert.Contains("GS0580", diagOutput, StringComparison.Ordinal)
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+    }
+
     shared {
         private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName
