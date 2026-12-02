@@ -4,6 +4,8 @@
 
 package GSharp.LanguageServer.Tests
 
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import GSharp.LanguageServer
 import GSharp.LanguageServer.Protocol
 import GSharp.LanguageServer.Server
@@ -72,6 +74,42 @@ open class Issue6326WarmUpAndEvictionTests {
         }
 
         prop WeakCompilation WeakReference {
+            get;
+        }
+
+        prop WeakResolver WeakReference {
+            get;
+        }
+    }
+
+    private class TrackedMultiFileEvictionLifetime {
+        init(
+            holder RetirableReferenceResolver,
+            weakSuperseded WeakReference,
+            weakSnapshot WeakReference,
+            weakLatest WeakReference,
+            weakResolver WeakReference
+        ) {
+            Holder = holder
+            WeakSuperseded = weakSuperseded
+            WeakSnapshot = weakSnapshot
+            WeakLatest = weakLatest
+            WeakResolver = weakResolver
+        }
+
+        prop Holder RetirableReferenceResolver {
+            get;
+        }
+
+        prop WeakSuperseded WeakReference {
+            get;
+        }
+
+        prop WeakSnapshot WeakReference {
+            get;
+        }
+
+        prop WeakLatest WeakReference {
             get;
         }
 
@@ -440,6 +478,169 @@ open class Issue6326WarmUpAndEvictionTests {
         Assert.True(project2.IsRetired)
     }
 
+    @Fact
+    func IdleEviction_MultiFileEditAndSnapshot_CollectsSupersededSnapshotAndLatestCompilations() {
+        let clock = FakeTimeProvider()
+        let workspace = WorkspaceState(clock)
+        workspace.IdleEvictionTimeout = TimeSpan.FromMinutes(5)
+        let projPath = "/test/issue6326-multifile/Multi.gsproj"
+        let fileA = "/test/issue6326-multifile/FileA.gs"
+        let fileB = "/test/issue6326-multifile/FileB.gs"
+        let project = workspace.AddProject(projPath)
+        project.AssemblyName = "Multi"
+        project.References = []string{typeof(object).Assembly.Location, typeof(Uri).Assembly.Location}
+        project.UpdateFile(fileA, "package Multi\nimport System\nfunc A() int32 -> B()\n")
+        project.UpdateFile(fileB, "package Multi\nimport System\nfunc B() int32 -> 42\n")
+        workspace.RegisterFile(fileA, project)
+        workspace.RegisterFile(fileB, project)
+
+        let tracked = WarmEditSnapshotAndTrackMultiFileProject(project, fileA, fileB)
+        Assert.True(project.HasBoundState)
+        Assert.False(tracked.Holder.IsDisposed)
+
+        clock.Advance(TimeSpan.FromMinutes(6))
+        Assert.Equal(1, workspace.TrimIdleProjects())
+        Assert.False(project.HasBoundState)
+        Assert.True(tracked.Holder.IsRetired)
+        Assert.True(tracked.Holder.IsDisposed)
+
+        AssertCollected(tracked.WeakSuperseded, "superseded Compilation after single-file edit")
+        AssertCollected(tracked.WeakSnapshot, "throwaway snapshot Compilation")
+        AssertCollected(tracked.WeakLatest, "latest Compilation")
+        AssertCollected(tracked.WeakResolver, "evicted ReferenceResolver")
+
+        // Unchanged and edited trees remain intact and re-hydrate cleanly after eviction.
+        Assert.False(project.IsRetired)
+        Assert.True(project.ContainsFile(fileA))
+        Assert.True(project.ContainsFile(fileB))
+        using let rehydrated = project.AcquireCompilation()
+        Assert.Equal(2, rehydrated.Compilation.SyntaxTrees.Length)
+        Assert.Empty(rehydrated.Compilation.GetDiagnostics())
+
+        workspace.RetireAllProjects()
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    async func DidOpen_InterleavedWithTrimAfterPinSnapshot_NeverEvictsNewlyOpenedProject(hydrationTriggered bool) {
+        let root = Path.Combine(Path.GetTempPath(), "gsharp-issue6326-interleave-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(root)
+        try {
+            let clock = FakeTimeProvider()
+            let workspace = WorkspaceState(clock)
+            workspace.IdleEvictionTimeout = Timeout.InfiniteTimeSpan
+            workspace.MaxWarmUnopenedProjects = 0
+
+            let targetProj = AddDiskProject(
+                workspace,
+                root,
+                "TargetProj",
+                "package TargetProj\nfunc Value() int32 -> 1\n",
+                out let targetFile
+            )
+            let triggerProj = AddDiskProject(
+                workspace,
+                root,
+                "TriggerProj",
+                "package TriggerProj\nfunc Other() int32 -> 2\n",
+                out _
+            )
+
+            // Warm TargetProj while it is still unopened.
+            {
+                using let _ = targetProj.AcquireCompilation()
+            }
+            Assert.True(targetProj.HasBoundState)
+
+            using let reachedPinSnapshot = ManualResetEventSlim(false)
+            using let releaseTrim = ManualResetEventSlim(false)
+            let hookArmed = ConcurrencyTracker()
+            workspace.TestAfterPinSnapshot = () -> {
+                if hookArmed.Enter() == 1 {
+                    reachedPinSnapshot.Set()
+                    let _ = releaseTrim.Wait(TimeSpan.FromSeconds(10))
+                }
+            }
+
+            let sweepInterval = if hydrationTriggered {
+                Timeout.InfiniteTimeSpan
+            } else {
+                TimeSpan.FromMilliseconds(20)
+            }
+            let documents = DocumentContentService()
+            using let server = LspServer(documents, workspace, logger: nil, idleSweepInterval: sweepInterval)
+            let tickDone = TaskCompletionSource[bool](TaskCreationOptions.RunContinuationsAsynchronously)
+            server.TestOnIdleTrimTick = () -> tickDone.TrySetResult(true)
+
+            var trimTask Task
+            if hydrationTriggered {
+                trimTask = Task.Run(
+                    () -> {
+                        using let _ = triggerProj.AcquireCompilation()
+                    }
+                )
+            } else {
+                await server.InitializeAsync(InitializeParams{})
+                using let doc = JsonDocument.Parse("{}")
+                server.Initialized(doc.RootElement.Clone())
+                trimTask = tickDone.Task
+            }
+
+            // Wait until the trim has snapshotted pinned open projects (before TargetProj is open).
+            Assert.True(reachedPinSnapshot.Wait(TimeSpan.FromSeconds(5)))
+
+            let targetUri = DocumentUri.FromFileSystemPath(targetFile)!!
+            let openText = File.ReadAllText(targetFile)
+            let openTask = Task.Run(
+                async () -> {
+                    await server.DidOpenAsync(
+                        DidOpenTextDocumentParams{TextDocument: TextDocumentItem{Uri: targetUri, Text: openText}}
+                    )
+                }
+            )
+
+            // SetOpenBuffer must serialize on trimLock rather than completing before the trim captures
+            // candidate access orders and evicting the newly opened project.
+            let completed = await Task.WhenAny(openTask, Task.Delay(100))
+            Assert.False(
+                object.ReferenceEquals(completed, openTask),
+                "didOpen must block on trimLock while a trim sweep is between pin snapshot and eviction."
+            )
+
+            releaseTrim.Set()
+            await trimTask.WaitAsync(TimeSpan.FromSeconds(5))
+            await openTask.WaitAsync(TimeSpan.FromSeconds(5))
+            workspace.TestAfterPinSnapshot = nil
+
+            // TargetProj is open and must remain warm and usable after both operations complete.
+            Assert.True(targetProj.HasBoundState)
+            using let lease = targetProj.AcquireCompilation()
+            Assert.Empty(lease.Compilation.GetDiagnostics())
+        } finally {
+            DeleteDirectoryBestEffort(root)
+        }
+    }
+
+    @Fact
+    func ProjectRetire_DefersCompilationDisposalUntilInFlightLeaseCompletes() {
+        let project = ProjectState("/test/issue6326-retire-lease/App.gsproj")
+        let filePath = "/test/issue6326-retire-lease/Main.gs"
+        project.References = []string{typeof(object).Assembly.Location}
+        project.UpdateFile(filePath, "package App\nfunc Value() int32 -> 7\n")
+
+        let lease = project.AcquireCompilation()
+        let _ = lease.Compilation.GetDiagnostics()
+
+        // Retiring the project while a lease is active must not dispose the compilation mid-request.
+        project.Retire()
+        Assert.Empty(lease.Compilation.GetDiagnostics())
+
+        // Once the lease completes, the retired compilation is disposed deterministically.
+        lease.Dispose()
+        Assert.Throws[ObjectDisposedException](() -> lease.Compilation.GetDiagnostics())
+    }
+
     shared {
         @MethodImpl(MethodImplOptions.NoInlining)
         private func WarmAndTrackProject(project ProjectState) TrackedEvictionLifetime {
@@ -450,6 +651,46 @@ open class Issue6326WarmUpAndEvictionTests {
             let weakResolver = WeakReference(lease.Compilation.References!!)
             let holder = project.CurrentResolverHolder!!
             return TrackedEvictionLifetime(holder, weakCompilation, weakResolver)
+        }
+
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func WarmEditSnapshotAndTrackMultiFileProject(
+            project ProjectState,
+            fileA string,
+            fileB string
+        ) TrackedMultiFileEvictionLifetime {
+            var weakSuperseded WeakReference
+            var weakSnapshot WeakReference
+            var weakLatest WeakReference
+            var weakResolver WeakReference
+            var holder RetirableReferenceResolver
+            {
+                using let firstLease = project.AcquireCompilation()
+                let _ = firstLease.Compilation.GetDiagnostics()
+                SemanticLookup.WarmUp(firstLease.Compilation)
+                weakSuperseded = WeakReference(firstLease.Compilation)
+            }
+            // Edit only FileA so FileB's SyntaxTree instance remains unchanged across compilations.
+            project.UpdateFile(fileA, "package Multi\nimport System\nfunc A() int32 -> B() + 1\n")
+            {
+                let snapshotTree = SyntaxTree.Parse(
+                    SourceText.From("package Multi\nimport System\nfunc A() int32 -> B() + 99\n", fileA)
+                )
+                using let snapshotLease = project.AcquireCompilationForSnapshot(fileA, snapshotTree)
+                let _ = snapshotLease.Compilation.GetDiagnostics()
+                Assert.True(project.TryGetSyntaxTree(fileB, out var unchangedTreeB))
+                let _ = snapshotLease.Compilation.GetSemanticModel(unchangedTreeB)
+                weakSnapshot = WeakReference(snapshotLease.Compilation)
+            }
+            {
+                using let latestLease = project.AcquireCompilation()
+                let _ = latestLease.Compilation.GetDiagnostics()
+                SemanticLookup.WarmUp(latestLease.Compilation)
+                weakLatest = WeakReference(latestLease.Compilation)
+                weakResolver = WeakReference(latestLease.Compilation.References!!)
+                holder = project.CurrentResolverHolder!!
+            }
+            return TrackedMultiFileEvictionLifetime(holder, weakSuperseded, weakSnapshot, weakLatest, weakResolver)
         }
 
         private func CreateMultiProjectWorkspace(out projectDirs Dictionary[string, string]) string {

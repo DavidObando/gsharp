@@ -195,16 +195,24 @@ open class WorkspaceState {
     /// Issue #1786 follow-up: the background workspace loader consults this so a file the
     /// client already has open is always registered with the client's buffer text, never
     /// stale disk text, regardless of how the two race.
+    /// Synchronized under (cref:trimLock) so a concurrent trim sweep cannot miss a newly opened
+    /// project between snapshotting pins and capturing candidate access orders (issue #6326).
     /// @param filePath Absolute path to the `.gs` file.
     /// @param text The client's current buffer text.
     func SetOpenBuffer(filePath string, text string) {
-        openBuffers[Path.GetFullPath(filePath)] = text
+        let normalized = Path.GetFullPath(filePath)
+        lock trimLock {
+            openBuffers[normalized] = text
+        }
     }
 
     /// Clears the recorded buffer for a file once the client closes it (didClose).
     /// @param filePath Absolute path to the `.gs` file.
     func ClearOpenBuffer(filePath string) {
-        openBuffers.TryRemove(Path.GetFullPath(filePath), out _)
+        let normalized = Path.GetFullPath(filePath)
+        lock trimLock {
+            openBuffers.TryRemove(normalized, out _)
+        }
     }
 
     /// Gets the client's current buffer text for a file, if the client has it open.
@@ -263,6 +271,8 @@ open class WorkspaceState {
         return openProjects
     }
 
+    internal var TestAfterPinSnapshot(() -> void)?
+
     private func TrimProjectsCore(
         additionalPinnedProjects IReadOnlyCollection[ProjectState]?,
         excluding ProjectState?,
@@ -270,6 +280,7 @@ open class WorkspaceState {
     ) int32 {
         lock trimLock {
             let pinned = CollectOpenProjects(additionalPinnedProjects)
+            TestAfterPinSnapshot?()
             let now = timeProvider.GetTimestamp()
             let timeout = TimeSpan.FromTicks(Interlocked.Read(&idleEvictionTimeoutTicks))
             let checkIdle = evictIdleExpired && timeout != Timeout.InfiniteTimeSpan
