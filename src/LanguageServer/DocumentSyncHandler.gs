@@ -52,17 +52,16 @@ shared class DocumentSyncHandler {
         // of its own; calling it off-gate lets a stale snapshot clobber a newer concurrently
         // written tree (issue #1657). Non-mutating requests must use
         // <see cref="ComputeDiagnosticsForSnapshot"/> instead.
-        var compilation Compilation
         var syntaxTree SyntaxTree
         let useProject = project != nil && filePath != nil && project.ContainsFile(filePath)
-        if useProject && project != nil && filePath != nil {
+        using let lease = if useProject && project != nil && filePath != nil {
             syntaxTree = project.UpdateFile(filePath, text)
-            compilation = project.GetCompilation()
+            project.AcquireCompilation()
         } else {
             syntaxTree = SyntaxTree.Parse(text)
-            compilation = ServerCompilation.Create(syntaxTree)
+            CompilationLease.Unmanaged(ServerCompilation.Create(syntaxTree))
         }
-        return BuildResult(syntaxTree, compilation, useProject, skipBinding, project, workspace)
+        return BuildResult(syntaxTree, lease.Compilation, useProject, skipBinding, project, workspace)
     }
 
     /// Read-only counterpart to (cref:ComputeDiagnostics(string, bool, ProjectState, string,
@@ -89,13 +88,12 @@ shared class DocumentSyncHandler {
         workspace WorkspaceState?
     ) DiagnosticComputationResult {
         let useProject = project != nil && !string.IsNullOrEmpty(filePath) && project.ContainsFile(filePath)
-        var compilation Compilation
-        if useProject && project != nil {
-            compilation = project.GetCompilationForSnapshot(filePath, syntaxTree)
+        using let lease = if useProject && project != nil {
+            project.AcquireCompilationForSnapshot(filePath, syntaxTree)
         } else {
-            compilation = ServerCompilation.Create(syntaxTree)
+            CompilationLease.Unmanaged(ServerCompilation.Create(syntaxTree))
         }
-        return BuildResult(syntaxTree, compilation, useProject, skipBinding, project, workspace)
+        return BuildResult(syntaxTree, lease.Compilation, useProject, skipBinding, project, workspace)
     }
 
     private func BuildResult(

@@ -9072,11 +9072,15 @@ partial class Binder {
                     .Symbols
                     .Where((d DelegateTypeSymbol) -> !globalScope.Delegates.Contains(d))
             )
+            let immutableFunctions = functionBodies.ToImmutable()
+            if bodyOptions.Cache != nil && !(workBudget?.CancellationToken.IsCancellationRequested ?? false) {
+                bodyOptions.Cache.RetainOnlyMembers(immutableFunctions)
+            }
             return BoundProgram(
                 globalScope.Package,
                 globalScope.Packages,
                 diagnostics.ToImmutable(),
-                functionBodies.ToImmutable(),
+                immutableFunctions,
                 globalScope.EntryPoint,
                 statement,
                 allStructs,
