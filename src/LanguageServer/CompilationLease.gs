@@ -91,14 +91,109 @@ internal class RetirableReferenceResolver {
     }
 }
 
-/// Pins the (cref:ReferenceResolver) backing a (cref:Compilation) for the lifetime of an
-/// in-flight language-server request (issue #6325).
-class CompilationLease : IDisposable {
-    private var resolverHolder RetirableReferenceResolver?
+/// Tracks active leases for a (cref:Compilation) and disposes it after retirement once all
+/// in-flight users finish (issue #6326).
+/// @remarks Uses a weak reference so tracking superseded or snapshot compilations never pins an
+/// otherwise collectable compilation, while still allowing retirement to call `Compilation.Dispose()`
+/// and clear `Compilation.semanticModels` dependent handles once active leases reach zero.
+internal class RetirableCompilation {
+    private const RetiredFlag int64 = 1L << 60
+    private const CountMask int64 = RetiredFlag - 1L
 
-    internal init(compilation Compilation, resolverHolder RetirableReferenceResolver?) {
+    private let weakCompilation WeakReference[Compilation]
+    private var state int64 = 0
+    private var disposed int32 = 0
+
+    /// Initializes a new instance of the (cref:RetirableCompilation) class.
+    /// @param compilation The compilation tracked by this wrapper.
+    init(compilation Compilation) {
+        if compilation == nil {
+            throw ArgumentNullException("compilation")
+        }
+        this.weakCompilation = WeakReference[Compilation](compilation)
+    }
+
+    /// Gets a value indicating whether retirement has been requested.
+    prop IsRetired bool -> (Volatile.Read(&state) & RetiredFlag) != 0
+
+    /// Gets a value indicating whether the tracked compilation has been disposed.
+    prop IsDisposed bool -> Volatile.Read(&disposed) != 0
+
+    /// Gets the number of active leases currently pinning the compilation.
+    prop ActiveLeases int64 -> Volatile.Read(&state) & CountMask
+
+    /// Gets a value indicating whether the tracked compilation is already disposed or collected.
+    prop IsCollectableOrDisposed bool -> IsDisposed || !weakCompilation.TryGetTarget(out _)
+
+    /// Acquires a lease if retirement has not started.
+    /// @returns True when a lease was acquired; false after retirement.
+    func TryAcquire() bool {
+        while true {
+            let current = Volatile.Read(&state)
+            if (current & RetiredFlag) != 0 {
+                return false
+            }
+            if Interlocked.CompareExchange(&state, current + 1L, current) == current {
+                return true
+            }
+        }
+    }
+
+    /// Releases one active lease and disposes the compilation if it was retired and no leases remain.
+    func Release() {
+        let updated = Interlocked.Decrement(&state)
+        if updated == RetiredFlag {
+            DisposeCompilationOnce()
+        }
+    }
+
+    /// Marks this compilation for retirement and disposes it immediately when no leases are active.
+    func Retire() {
+        var shouldDispose = false
+        while true {
+            let current = Volatile.Read(&state)
+            if (current & RetiredFlag) != 0 {
+                return
+            }
+            let next = current | RetiredFlag
+            if Interlocked.CompareExchange(&state, next, current) == current {
+                shouldDispose = (current & CountMask) == 0
+                break
+            }
+        }
+        if shouldDispose {
+            DisposeCompilationOnce()
+        }
+    }
+
+    private func DisposeCompilationOnce() {
+        if Interlocked.Exchange(&disposed, 1) != 0 {
+            return
+        }
+        if weakCompilation.TryGetTarget(out var target) {
+            target.Dispose()
+        }
+    }
+}
+
+/// Pins the (cref:ReferenceResolver) and (cref:Compilation) backing a request and tracks active
+/// compilation leases on the owning (cref:ProjectState) for the lifetime of an in-flight
+/// language-server request (issues #6325, #6326).
+class CompilationLease : IDisposable {
+    private var compilationHolder RetirableCompilation?
+    private var resolverHolder RetirableReferenceResolver?
+    private var ownerProject ProjectState?
+
+    internal init(
+        compilation Compilation,
+        resolverHolder RetirableReferenceResolver?,
+        ownerProject ProjectState? = nil,
+        compilationHolder RetirableCompilation? = nil
+    ) {
         Compilation = compilation ?? throw ArgumentNullException("compilation")
         this.resolverHolder = resolverHolder
+        this.ownerProject = ownerProject
+        this.compilationHolder = compilationHolder
     }
 
     /// Gets the leased compilation.
@@ -106,10 +201,14 @@ class CompilationLease : IDisposable {
         get;
     }
 
-    /// Releases the resolver lease. Safe to call more than once.
+    /// Releases the compilation, resolver, and project leases. Safe to call more than once.
     func Dispose() {
-        let holder RetirableReferenceResolver? = Interlocked.Exchange(&resolverHolder, nil)
-        holder?.Release()
+        let compHolder RetirableCompilation? = Interlocked.Exchange(&compilationHolder, nil)
+        let resHolder RetirableReferenceResolver? = Interlocked.Exchange(&resolverHolder, nil)
+        let project ProjectState? = Interlocked.Exchange(&ownerProject, nil)
+        compHolder?.Release()
+        resHolder?.Release()
+        project?.ReleaseLease()
     }
 
     shared {
