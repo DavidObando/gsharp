@@ -9,6 +9,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.LanguageServer
 import GSharp.LanguageServer.Protocol
 import GSharp.LanguageServer.Server
+import Range = GSharp.LanguageServer.Protocol.Range
 import System
 import System.Collections.Concurrent
 import System.Collections.Generic
@@ -579,6 +580,70 @@ func Use() int32 {
         Assert.NotNull(lastPublished)
         Assert.Empty(lastPublished!!)
         server.Shutdown()
+    }
+
+    @Fact
+    func ResolveCodeAction_InvalidatesCachedActionWhenResponseFileChanges() {
+        let root = Path.Combine(Path.GetTempPath(), "gsharp-issue6325-rsp-resolve-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(root)
+        try {
+            let projPath = Path.Combine(root, "App.gsproj")
+            let rspPath = Path.Combine(root, "App.rsp")
+            let filePath = Path.Combine(root, "Main.gs")
+            const source = "func f() object? {\n    return null\n}\n"
+            let bclPath = typeof(object).Assembly.Location
+            File.WriteAllText(projPath, "<Project Sdk=\"Gsharp.NET.Sdk\" />")
+            File.WriteAllLines(rspPath, []string{"/r:" + bclPath, "/define:DEBUG"})
+            File.WriteAllText(filePath, source)
+
+            let project = ProjectState(projPath)
+            project.ReferenceSourcePath = rspPath
+            project.References = []string{bclPath}
+            let tree = project.UpdateFile(filePath, source)
+            let lines = List[int32]()
+            for var i = 0; i < source.Length; i++ {
+                if source[i] == '\n' {
+                    lines.Add(i)
+                }
+            }
+            let content = DocumentContent(tree, lines, project, nil, 1)
+            let uri = DocumentUri.FromFileSystemPath(filePath)!!
+            let at = LanguageServerTestHelpers.PositionOf(source, "null")
+            let client = CodeActionClientOptions{SupportsResolveEdit: true}
+
+            let listed = CodeActionComputer
+                .ComputeCodeActions(uri, content, Range(at, at), nil, client)
+                .Single((a CommandOrCodeAction) -> a.CodeAction.Title == "Use 'nil'")
+                .CodeAction
+            Assert.Null(listed.Edit)
+            let maybeOldHolder = project.CurrentResolverHolder
+            Assert.NotNull(maybeOldHolder)
+            let oldHolder = maybeOldHolder!!
+
+            // Rewrite the response file with new references and conditional symbols without touching the buffer.
+            File.WriteAllLines(
+                rspPath,
+                []string{"/r:" + bclPath, "/r:" + typeof(Uri).Assembly.Location, "/define:RELEASE"}
+            )
+            File.SetLastWriteTimeUtc(rspPath, File.GetLastWriteTimeUtc(rspPath).AddSeconds(2.0))
+
+            let resolved = CodeActionComputer.ResolveCodeAction(listed, content, client)
+            Assert.Null(resolved.Edit)
+            Assert.True(oldHolder.IsRetired)
+            Assert.True(oldHolder.IsDisposed)
+
+            // A freshly listed action against the updated response file resolves cleanly.
+            let freshListed = CodeActionComputer
+                .ComputeCodeActions(uri, content, Range(at, at), nil, client)
+                .Single((a CommandOrCodeAction) -> a.CodeAction.Title == "Use 'nil'")
+                .CodeAction
+            Assert.NotNull(CodeActionComputer.ResolveCodeAction(freshListed, content, client).Edit)
+            project.Retire()
+        } finally {
+            try {
+                Directory.Delete(root, recursive: true)
+            } catch (IOException) { }
+        }
     }
 
     private class TrackedProjectLifetime {

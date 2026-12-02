@@ -194,10 +194,12 @@ shared class CodeActionComputer {
         if entry.Version != content.Version || !object.ReferenceEquals(entry.Tree, content.SyntaxTree) {
             return action
         }
-        if entry.ProjectCompilation != nil {
-            if !entry.ProjectCompilation.TryGetTarget(out var expectedCompilation) || !object.ReferenceEquals(
+        let projectCompilationRef WeakReference[Compilation]? = entry.ProjectCompilation
+        if projectCompilationRef != nil {
+            using let lease = content.Project?.AcquireCompilation()
+            if !projectCompilationRef.TryGetTarget(out var expectedCompilation) || !object.ReferenceEquals(
                 expectedCompilation,
-                content.Project?.CurrentCompilation
+                lease?.Compilation
             ) {
                 return action
             }

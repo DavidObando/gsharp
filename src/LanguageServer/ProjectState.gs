@@ -117,19 +117,6 @@ open class ProjectState {
         }
     }
 
-    /// Gets the cached compilation if the project is clean and not retired.
-    internal prop CurrentCompilation Compilation? {
-        get {
-            lock compilationLock {
-                return if !Volatile.Read(&retired) && !isDirty {
-                    compilation
-                } else {
-                    default(Compilation?)
-                }
-            }
-        }
-    }
-
     /// Gets or sets the project's effective `RootNamespace` (ADR-0142,
     /// issue #2200), parsed from the `.gsproj` by (cref:ProjectDiscovery)
     /// (falling back to (cref:AssemblyName) when undeclared, matching
