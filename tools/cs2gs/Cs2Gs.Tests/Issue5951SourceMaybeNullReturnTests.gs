@@ -9291,6 +9291,71 @@ public sealed class ViewLocalRefAliasOtherArrayClean : ITaskInt
     }
 }
 `)
+        AssertEnvelopeRejected("BoxedViewCreationPatternWriteImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class BoxedViewCreationPatternWriteImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        object o = new ArraySegment<Task<int>>(arr);
+        if (o is ArraySegment<Task<int>> seg) seg[0] = null;
+        return arr[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("StaticViewFieldCreationWriteImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class StaticViewFieldCreationWriteImpl : ITaskInt
+{
+    static readonly Task<int>[] items = { Task.FromResult(1) };
+    static ArraySegment<Task<int>> view = new(items);
+    public Task<int> Read()
+    {
+        view[0] = null;
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("StaticViewFieldConversionWriteImpl", `
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class StaticViewFieldConversionWriteImpl : ITaskInt
+{
+    static readonly Task<int>[] items = { Task.FromResult(1) };
+    static ArraySegment<Task<int>> view = items;
+    public Task<int> Read()
+    {
+        view[0] = null;
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Threading.Tasks;
+using Library;
+public sealed class BoxedViewOtherArrayClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        var other = new[] { Task.FromResult(2) };
+        object o = new ArraySegment<Task<int>>(other);
+        if (o is ArraySegment<Task<int>> seg) seg[0] = null;
+        return arr[0];
+    }
+}
+`)
         AssertEnvelopeClean(`
 #nullable disable
 using System;
@@ -11323,6 +11388,16 @@ class ViewRefAliasDriverValue : I
 {
     public Task<int> Read() { var arr = new[] { Task.FromResult(1) }; Span<Task<int>> s = default; ref Span<Task<int>> r = ref s; r = arr; s[0] = null; return arr[0]; }
 }
+class BoxedViewDriverValue : I
+{
+    public Task<int> Read() { var arr = new[] { Task.FromResult(1) }; object o = new ArraySegment<Task<int>>(arr); if (o is ArraySegment<Task<int>> seg) seg[0] = null; return arr[0]; }
+}
+class StaticViewFieldDriverValue : I
+{
+    static readonly Task<int>[] items = { Task.FromResult(1) };
+    static ArraySegment<Task<int>> view = new(items);
+    public Task<int> Read() { view[0] = null; return items[0]; }
+}
 class GenericCycleDriverValue<T> : I
 {
     static Task<int> current = typeof(T) == typeof(int) ? GenericCycleDriverValue<string>.current : GenericCycleDriverValue<int>.current;
@@ -11381,6 +11456,8 @@ class P
         Console.WriteLine(new LocalFunctionFormalDriverValue().Read() == null);
         Console.WriteLine(new SegmentNamedArgumentsDriverValue().Read() == null);
         Console.WriteLine(new ViewRefAliasDriverValue().Read() == null);
+        Console.WriteLine(new BoxedViewDriverValue().Read() == null);
+        Console.WriteLine(new StaticViewFieldDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -11411,7 +11488,9 @@ class P
                     "ArraySetValueDriverValue.Read",
                     "LocalFunctionFormalDriverValue.Read",
                     "SegmentNamedArgumentsDriverValue.Read",
-                    "ViewRefAliasDriverValue.Read"
+                    "ViewRefAliasDriverValue.Read",
+                    "BoxedViewDriverValue.Read",
+                    "StaticViewFieldDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -11437,6 +11516,8 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
+                            "True",
                             "True",
                             "True",
                             "True",

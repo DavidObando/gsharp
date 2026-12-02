@@ -9215,15 +9215,33 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
-        // Issue #5964: a view-typed local whose uses are all reads.
-        private func ViewLocalIsOnlyRead(
-            declarator VariableDeclaratorSyntax,
-            model SemanticModel
-        ) bool -> model.GetDeclaredSymbol(declarator) is ILocalSymbol viewLocal && this.ViewRootWritesOf(
-            viewLocal,
-            model
-        )
-            .OnlyRead
+        // Issue #5964: a view value that its consumer only reads: directly, or as a value written to a view
+        // local or parameter that is only read. Any other consumer, such as a field, a box, or an argument,
+        // keeps the view and can write through it.
+        private func ViewConsumerIsOnlyRead(view ExpressionSyntax, model SemanticModel) bool {
+            if this.ViewValueIsOnlyRead(view, model) {
+                return true
+            }
+            var consumer SyntaxNode = view
+            while consumer.Parent is ParenthesizedExpressionSyntax wrapper {
+                consumer = wrapper
+            }
+            let root ISymbol? = switch consumer.Parent {
+                case EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator}: model.GetDeclaredSymbol(
+                    declarator
+                )
+                case assignment is AssignmentExpressionSyntax when assignment.Right == consumer && assignment.IsKind(
+                    SyntaxKind.SimpleAssignmentExpression
+                ): model
+                    .GetSymbolInfo(assignment.Left).Symbol
+                default: default(ISymbol?)
+            }
+            return root is {} viewRoot && viewRoot is ILocalSymbol or IParameterSymbol && this.ViewRootWritesOf(
+                viewRoot,
+                model
+            )
+                .OnlyRead
+        }
 
         // Issue #5964: the writes of a view-typed local or parameter in its own scope. An unresolved
         // scope is unknown and not only read.
@@ -9314,13 +9332,21 @@ partial class CSharpToGSharpTranslator {
             let isViewFactory = unreduced.Name is ("AsSpan" or "AsMemory") && ownerName == "System.MemoryExtensions"
             let isViewConversion = unreduced.MethodKind == MethodKind.Conversion &&
                 ownerName is (
-                "System.Span`1" or "System.ReadOnlySpan`1" or "System.Memory`1" or "System.ReadOnlyMemory`1"
+                "System.Span`1" or
+                    "System.ReadOnlySpan`1" or
+                    "System.Memory`1" or
+                    "System.ReadOnlyMemory`1" or
+                    "System.ArraySegment`1"
             )
             if !isViewFactory && !isViewConversion {
                 return false
             }
             if unreduced.ReturnType is not INamedTypeSymbol retNamed || this.EffectTypeName(retNamed) is not(
-                "System.Span`1" or "System.ReadOnlySpan`1" or "System.Memory`1" or "System.ReadOnlyMemory`1"
+                "System.Span`1" or
+                    "System.ReadOnlySpan`1" or
+                    "System.Memory`1" or
+                    "System.ReadOnlyMemory`1" or
+                    "System.ArraySegment`1"
             ) {
                 return false
             }
@@ -9376,21 +9402,13 @@ partial class CSharpToGSharpTranslator {
             }
             if call is InvocationExpressionSyntax inv && model.GetSymbolInfo(inv).Symbol is IMethodSymbol callee &&
                 this.IsTrustedFrameworkPureViewOrQueryMethod(callee) {
-                // A view that is only read, directly or through a view local, does not write the array.
-                if !this.IsTrustedFrameworkArrayViewMethod(callee) {
-                    return true
-                }
-                var consumer SyntaxNode = inv
-                while consumer.Parent is ParenthesizedExpressionSyntax wrapper {
-                    consumer = wrapper
-                }
-                return !(
-                    this.ViewValueIsOnlyRead(inv, model) ||
-                        (
-                        consumer.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax viewDeclarator} &&
-                            this.ViewLocalIsOnlyRead(viewDeclarator, model)
-                    )
-                )
+                return !this.IsTrustedFrameworkArrayViewMethod(callee) || !this.ViewConsumerIsOnlyRead(inv, model)
+            }
+            // A view creation retains its source array even though its constructor writes no element.
+            if call is BaseObjectCreationExpressionSyntax creation && this.IsTrustedArrayViewType(
+                model.GetTypeInfo(creation).Type
+            ) {
+                return !this.ViewConsumerIsOnlyRead(creation, model)
             }
             return this.InvocationStorageMayWriteType(call, elementType)
         }
@@ -9615,6 +9633,31 @@ partial class CSharpToGSharpTranslator {
                         let enclosing = owningModel.GetEnclosingSymbol(id.SpanStart)
                         if !SymbolEqualityComparer.Default.Equals(enclosing, capturedLocal.ContainingSymbol) {
                             index.CapturedOrByRefArrayVariables.Add(capturedLocal.OriginalDefinition)
+                        }
+                    }
+                    // An array converted to a view has no call, so its consumer decides as for a view creation.
+                    if candidate is ExpressionSyntax convertedArray && !SyntaxFacts.IsInTypeOnlyContext(
+                        convertedArray
+                    ) &&
+                        (candidate.Parent as MemberAccessExpressionSyntax)?.Name != candidate {
+                        let arrayConversion = owningModel.GetTypeInfo(convertedArray)
+                        let viewSyntax ExpressionSyntax? = if arrayConversion.Type is IArrayTypeSymbol &&
+                            this.IsTrustedArrayViewType(arrayConversion.ConvertedType) {
+                            convertedArray
+                        } else if convertedArray is CastExpressionSyntax cast && this.IsTrustedArrayViewType(
+                            arrayConversion.Type
+                        ) &&
+                            owningModel.GetTypeInfo(cast.Expression).Type is IArrayTypeSymbol {
+                            cast
+                        } else {
+                            nil
+                        }
+                        if viewSyntax != nil && !this.ViewConsumerIsOnlyRead(viewSyntax, owningModel) {
+                            for viewed in this.ViewSourceArrays(
+                                GetEnvelopeExpressionOperation(viewSyntax, owningModel)
+                            ) {
+                                pendingEscapes.Add((viewed, default(SyntaxNode?), tree))
+                            }
                         }
                     }
                     // A view root that is not only read can write the arrays of every view written to it or
