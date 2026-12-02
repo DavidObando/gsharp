@@ -9067,6 +9067,159 @@ public sealed class SpanLocalUnderlyingClearImpl : ITaskInt
     }
 }
 `)
+        AssertEnvelopeRejected("ConditionalExtensionAliasClearImpl", `
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public static class ConditionalArrayExt
+{
+    public static T[] Alias<T>(this T[] a) => a;
+    public static void Mutate(this Task<int>[] a) => a[0] = null;
+}
+public sealed class ConditionalExtensionAliasClearImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        Array.Clear(items?.Alias(), 0, 1);
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("ConditionalExtensionMutateImpl", `
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public static class ConditionalArrayExt
+{
+    public static T[] Alias<T>(this T[] a) => a;
+    public static void Mutate(this Task<int>[] a) => a[0] = null;
+}
+public sealed class ConditionalExtensionMutateImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        items?.Mutate();
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("NestedConditionalExtensionAliasImpl", `
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public static class ConditionalArrayExt
+{
+    public static T[] Alias<T>(this T[] a) => a;
+    public static void Mutate(this Task<int>[] a) => a[0] = null;
+}
+public sealed class NestedConditionalExtensionAliasImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        Array.Clear(items?.Alias()?.Alias(), 0, 1);
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public static class ConditionalArrayExt
+{
+    public static T[] Alias<T>(this T[] a) => a;
+    public static void Mutate(this Task<int>[] a) => a[0] = null;
+}
+public sealed class ConditionalExtensionOtherArrayClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var items = new[] { Task.FromResult(1) };
+        var other = new[] { Task.FromResult(2) };
+        Array.Clear(other?.Alias(), 0, 1);
+        other?.Mutate();
+        return items[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SpanDeconstructWriteImpl", `
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanDeconstructWriteImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        var s = arr.AsSpan();
+        (s[0], _) = (null, 0);
+        return arr[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("SpanDeconstructWriteViewReadImpl", `
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanDeconstructWriteViewReadImpl : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        var s = arr.AsSpan();
+        (s[0], _) = (null, 0);
+        return s[0];
+    }
+}
+`)
+        AssertEnvelopeClean(`
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class SpanDeconstructReadClean : ITaskInt
+{
+    public Task<int> Read()
+    {
+        var arr = new[] { Task.FromResult(1) };
+        var s = arr.AsSpan();
+        var (first, _) = (s[0], 0);
+        return first ?? arr[0];
+    }
+}
+`)
+        AssertEnvelopeRejected("WideFrameworkOriginPatternImpl", `
+#nullable disable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Library;
+public sealed class WideFrameworkOriginPatternImpl : ITaskInt
+{
+    static Task<int> First(List<object> items)
+    {
+        object o = items[0];
+        return o is Task<int>[] arr ? arr[0] : Task.FromResult(0);
+    }
+    public Task<int> Read() => First(new List<object> { new Task<int>[1] });
+}
+`)
         AssertEnvelopeRejected("PatternAliasClearImpl", `
 #nullable disable
 using System;
@@ -10883,6 +11036,23 @@ class SpanLocalClearedDriverValue : I
 {
     public Task<int> Read() { var filled = new[] { Task.FromResult(1) }; Span<Task<int>> view = filled.AsSpan(); view.Clear(); return view[0]; }
 }
+public static class DriverArrayExt
+{
+    public static void Mutate(this Task<int>[] a) => a[0] = null;
+}
+class ConditionalMutateDriverValue : I
+{
+    public Task<int> Read() { var items = new[] { Task.FromResult(1) }; items?.Mutate(); return items[0]; }
+}
+class SpanDeconstructWriteDriverValue : I
+{
+    public Task<int> Read() { var arr = new[] { Task.FromResult(1) }; var s = arr.AsSpan(); (s[0], _) = (null, 0); return arr[0]; }
+}
+class WideFrameworkOriginDriverValue : I
+{
+    static Task<int> Pick(System.Collections.Generic.List<object> items) { object o = items[0]; return o is Task<int>[] arr ? arr[0] : Task.FromResult(0); }
+    public Task<int> Read() => Pick(new System.Collections.Generic.List<object> { new Task<int>[1] });
+}
 class P
 {
     static void Main()
@@ -10914,6 +11084,9 @@ class P
         Console.WriteLine(new ConditionalAccessClearDriverValue().Read() == null);
         Console.WriteLine(new WidenedPatternArrayDriverValue().Read() == null);
         Console.WriteLine(new SpanLocalClearedDriverValue().Read() == null);
+        Console.WriteLine(new ConditionalMutateDriverValue().Read() == null);
+        Console.WriteLine(new SpanDeconstructWriteDriverValue().Read() == null);
+        Console.WriteLine(new WideFrameworkOriginDriverValue().Read() == null);
     }
 }
 `, []string{
@@ -10935,7 +11108,10 @@ class P
                     "DeconstructedDefaultArrayDriverValue.Read",
                     "ConditionalAccessClearDriverValue.Read",
                     "WidenedPatternArrayDriverValue.Read",
-                    "SpanLocalClearedDriverValue.Read"
+                    "SpanLocalClearedDriverValue.Read",
+                    "ConditionalMutateDriverValue.Read",
+                    "SpanDeconstructWriteDriverValue.Read",
+                    "WideFrameworkOriginDriverValue.Read"
                 })
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
@@ -10961,6 +11137,9 @@ class P
                             "1",
                             "True",
                             "1",
+                            "True",
+                            "True",
+                            "True",
                             "True",
                             "True",
                             "True",

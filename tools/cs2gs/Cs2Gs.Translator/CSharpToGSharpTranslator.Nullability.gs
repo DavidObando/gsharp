@@ -6151,11 +6151,20 @@ partial class CSharpToGSharpTranslator {
                     }
                     return false
                 }
+                // A result without an element contract, such as `object`, proves no array contents.
                 case invocation is IInvocationOperation {
-                    return this.MemberReturnsNullableElements(invocation.TargetMethod, invocation.Type, state)
+                    return !this.TypeHasElementContract(invocation.Type) || this.MemberReturnsNullableElements(
+                        invocation.TargetMethod,
+                        invocation.Type,
+                        state
+                    )
                 }
                 case propRef is IPropertyReferenceOperation {
-                    return this.MemberReturnsNullableElements(propRef.Property, propRef.Type, state)
+                    return !this.TypeHasElementContract(propRef.Type) || this.MemberReturnsNullableElements(
+                        propRef.Property,
+                        propRef.Type,
+                        state
+                    )
                 }
             }
             let arraySymbol ISymbol? = switch current {
@@ -6165,10 +6174,16 @@ partial class CSharpToGSharpTranslator {
             }
             if arraySymbol == nil {
                 // Issue #5964: an unknown array source, such as a parameter, may hold null elements.
+                // A value without an element contract, such as an `object` parameter, proves nothing.
                 return current is not ILiteralOperation &&
                     current is not IDefaultValueOperation &&
-                    current?.Type is IArrayTypeSymbol unknownArray &&
-                    this.TypeMayBeDefaultNull(unknownArray.ElementType)
+                    current != nil &&
+                    (
+                    current.Type is IArrayTypeSymbol unknownArray && this.TypeMayBeDefaultNull(
+                        unknownArray.ElementType
+                    ) ||
+                        (current.Type != nil && !this.TypeHasElementContract(current.Type))
+                )
             }
             return this.EvaluateIntrinsicEnvelopeSymbol(
                 arraySymbol,
@@ -6195,19 +6210,10 @@ partial class CSharpToGSharpTranslator {
                             patternArray,
                             this.context.SemanticModel
                         ) is {} arrayPattern {
-                            // A pattern can narrow a wider input; only a resolvable origin proves the
-                            // contents, otherwise the array view's element type decides.
+                            // A pattern can narrow a wider input; the shared contents query proves
+                            // only origins with an element contract.
                             let matched = this.PatternInputOf(arrayPattern, allowNested: false)
-                            var matchedOrigin = matched
-                            while matchedOrigin is IConversionOperation widened && widened.OperatorMethod == nil {
-                                matchedOrigin = widened.Operand
-                            }
-                            let resolvable = matchedOrigin?.Type is IArrayTypeSymbol ||
-                                matchedOrigin is ILocalReferenceOperation or
-                                IFieldReferenceOperation or
-                                IArrayCreationOperation or
-                                ICollectionExpressionOperation
-                            if matched == nil || !resolvable {
+                            if matched == nil {
                                 if this.TypeMayBeDefaultNull((patternArray.Type as IArrayTypeSymbol)?.ElementType) {
                                     return true
                                 }
@@ -8380,6 +8386,17 @@ partial class CSharpToGSharpTranslator {
                     onInvocation?.Invoke(userOperator)
                     yield operatorMethod.OriginalDefinition
                 }
+                case placeholder is IConditionalAccessInstanceOperation {
+                    for s in EnumerateEnvelopeOperandSymbols(
+                        ConditionalAccessReceiverOf(placeholder),
+                        includeTupleElements,
+                        onInvocation,
+                        onIndexer,
+                        valueResult: valueResult
+                    ) {
+                        yield s
+                    }
+                }
                 // `r?.M()` yields what its non-null branch yields; that branch reads the receiver
                 // through the conditional access instance.
                 case conditionalAccess is IConditionalAccessOperation {
@@ -8674,6 +8691,44 @@ partial class CSharpToGSharpTranslator {
                 default: default(IOperation?)
             }
         }
+
+        // Issue #5964: the receiver that a conditional access instance stands for: the operand of
+        // the nearest enclosing conditional access whose non-null branch contains it. A placeholder
+        // in the operand of an inner conditional access belongs to an outer one.
+        private func ConditionalAccessReceiverOf(placeholder IConditionalAccessInstanceOperation) IOperation? {
+            var child IOperation = placeholder
+            var parent = placeholder.Parent
+            while parent != nil {
+                if parent is IConditionalAccessOperation conditionalAccess && object.ReferenceEquals(
+                    conditionalAccess.WhenNotNull,
+                    child
+                ) {
+                    return conditionalAccess.Operation
+                }
+                child = parent
+                parent = parent.Parent
+            }
+            return nil
+        }
+
+        // Issue #5964: the receiver expression of a member binding, by the same rule.
+        private func ConditionalAccessReceiverSyntax(binding SyntaxNode) ExpressionSyntax? {
+            var child = binding
+            var parent = binding.Parent
+            while parent != nil {
+                if parent is ConditionalAccessExpressionSyntax conditionalAccess &&
+                    conditionalAccess.WhenNotNull == child {
+                    return conditionalAccess.Expression
+                }
+                child = parent
+                parent = parent.Parent
+            }
+            return nil
+        }
+
+        // Issue #5964: a type whose values have element contents: an array or a collection type.
+        private func TypeHasElementContract(type ITypeSymbol?) bool -> type is IArrayTypeSymbol ||
+            GetCollectionTargetElementType(type) != nil
 
         // Issue #5964: the element values of an array initializer. A rectangular array nests one
         // initializer for each dimension, so its elements are the leaves.
@@ -8990,7 +9045,7 @@ partial class CSharpToGSharpTranslator {
                     case assignment is AssignmentExpressionSyntax when assignment.Left == use: assignment.IsKind(
                         SyntaxKind.SimpleAssignmentExpression
                     )
-                    default: this.ViewValueIsOnlyRead(use)
+                    default: this.ViewValueIsOnlyRead(use, model)
                 }
                 if !readsOnly {
                     return false
@@ -9000,14 +9055,15 @@ partial class CSharpToGSharpTranslator {
         }
 
         // Issue #5964: a view value that its consumer only reads.
-        private func ViewValueIsOnlyRead(view ExpressionSyntax) bool {
+        private func ViewValueIsOnlyRead(view ExpressionSyntax, model SemanticModel) bool {
             var value SyntaxNode = view
             while value.Parent is ParenthesizedExpressionSyntax wrapper {
                 value = wrapper
             }
             return switch value.Parent {
                 case access is ElementAccessExpressionSyntax when access.Expression == value: !this.IsWrittenOrReferenced(
-                    access
+                    access,
+                    model
                 )
                 case member is MemberAccessExpressionSyntax when member.Expression == value: member
                     .Name
@@ -9068,17 +9124,46 @@ partial class CSharpToGSharpTranslator {
             ).Any() && this.ViewLocalUsesAreReads(viewLocal.OriginalDefinition, viewScope, model)
         }
 
-        // An element access is a write or a reference when it is an assignment or increment target,
-        // or a `ref`, `out`, or `in` operand.
-        private func IsWrittenOrReferenced(access ExpressionSyntax) bool -> switch access.Parent {
-            case assignment is AssignmentExpressionSyntax: assignment.Left == access
-            case prefix is PrefixUnaryExpressionSyntax: prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
-                prefix.IsKind(SyntaxKind.PreDecrementExpression)
-            case postfix is PostfixUnaryExpressionSyntax: postfix.IsKind(SyntaxKind.PostIncrementExpression) ||
-                postfix.IsKind(SyntaxKind.PostDecrementExpression)
-            case refExpr is RefExpressionSyntax: true
-            case argument is ArgumentSyntax: !argument.RefKindKeyword.IsKind(SyntaxKind.None)
-            default: false
+        // Issue #5964: an element access is written or referenced when its operation is the target of an
+        // assignment or deconstruction (through tuple elements), an increment operand, a `ref` or `out`
+        // argument, or a by-reference initializer or expression. An access without an operation counts.
+        private func IsWrittenOrReferenced(access ExpressionSyntax, model SemanticModel) bool {
+            if access.Parent is RefExpressionSyntax {
+                return true
+            }
+            var current = model.GetOperation(access)
+            if current == nil {
+                return true
+            }
+            while current?.Parent is {} parent {
+                switch parent {
+                    case tuple is ITupleOperation {
+                        current = tuple
+                    }
+                    case conversion is IConversionOperation when conversion.OperatorMethod == nil {
+                        current = conversion
+                    }
+                    case assignment is IAssignmentOperation {
+                        return object.ReferenceEquals(assignment.Target, current)
+                    }
+                    case deconstruct is IDeconstructionAssignmentOperation {
+                        return object.ReferenceEquals(deconstruct.Target, current)
+                    }
+                    case IIncrementOrDecrementOperation {
+                        return true
+                    }
+                    case argument is IArgumentOperation {
+                        return argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out
+                    }
+                    case initializer is IVariableInitializerOperation {
+                        return initializer.Parent is IVariableDeclaratorOperation{Symbol: {RefKind: RefKind.Ref}}
+                    }
+                    default {
+                        return false
+                    }
+                }
+            }
+            return false
         }
 
         // Issue #5964: the element indexer of a trusted array view: `Span<T>`, `ReadOnlySpan<T>`, or
@@ -9187,7 +9272,7 @@ partial class CSharpToGSharpTranslator {
                     consumer = wrapper
                 }
                 return !(
-                    this.ViewValueIsOnlyRead(inv) ||
+                    this.ViewValueIsOnlyRead(inv, model) ||
                         (
                         consumer.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax viewDeclarator} &&
                             this.ViewLocalIsOnlyRead(viewDeclarator, model)
@@ -9321,15 +9406,13 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            let EnqueueEscape = (expression ExpressionSyntax, model SemanticModel, tree SyntaxTree) -> {
+            let EnqueueEscapeAt = (
+                expression ExpressionSyntax,
+                call SyntaxNode?,
+                model SemanticModel,
+                tree SyntaxTree
+            ) -> {
                 let op = GetEnvelopeExpressionOperation(expression, model)
-                let call = expression.Ancestors().FirstOrDefault(
-                    (node SyntaxNode) -> node is InvocationExpressionSyntax or
-                        ObjectCreationExpressionSyntax or
-                        ImplicitObjectCreationExpressionSyntax or
-                        ElementAccessExpressionSyntax or
-                        ConstructorInitializerSyntax
-                )
                 for sym in EnumerateEnvelopeOperandSymbols(
                     op,
                     includeTupleElements: true,
@@ -9340,6 +9423,18 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
+            let EnqueueEscape = (expression ExpressionSyntax, model SemanticModel, tree SyntaxTree) -> EnqueueEscapeAt(
+                expression,
+                expression.Ancestors().FirstOrDefault(
+                    (node SyntaxNode) -> node is InvocationExpressionSyntax or
+                        ObjectCreationExpressionSyntax or
+                        ImplicitObjectCreationExpressionSyntax or
+                        ElementAccessExpressionSyntax or
+                        ConstructorInitializerSyntax
+                ),
+                model,
+                tree
+            )
             for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {
                 let tree = root.SyntaxTree
                 using let modelScope = this.context.UseSemanticModelFor(tree, compilation)
@@ -9523,6 +9618,15 @@ partial class CSharpToGSharpTranslator {
                         EnqueueEscape(receiverCall.Expression, owningModel, tree)
                         if this.ByRefExtensionReceiverMayWrite(invocation, owningModel) {
                             RecordCompilationByRef(receiverCall.Expression)
+                        }
+                    } else if candidate is InvocationExpressionSyntax{
+                        Expression: MemberBindingExpressionSyntax
+                    } boundCall &&
+                        this.ConditionalAccessReceiverSyntax(boundCall) is {} conditionalReceiver {
+                        // `r?.M()` calls `M` on the receiver of its conditional access.
+                        EnqueueEscapeAt(conditionalReceiver, boundCall, owningModel, tree)
+                        if this.ByRefExtensionReceiverMayWrite(boundCall, owningModel) {
+                            RecordCompilationByRef(conditionalReceiver)
                         }
                     }
                     // An increment or decrement writes its operator result into its operand.
