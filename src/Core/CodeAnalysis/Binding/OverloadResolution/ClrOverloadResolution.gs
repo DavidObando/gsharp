@@ -8403,8 +8403,13 @@ internal shared class ClrOverloadResolution {
                     // arguments are all CONCRETE (`where T : IEnumerable<string>`)
                     // still goes through: the erasure cannot lose anything
                     // there.
+                    // Issue #6296: allow substituted constraints when every
+                    // generic parameter mentioned by the raw constraint resolved
+                    // to a non-erased argument (for example `where U : IList<T>`
+                    // with `T = string`), while still skipping bounds that depend
+                    // on an erased position (such as `where T : IEquatable<T>`).
                     if interfaceSymbol is TypeParameterSymbol erasedTypeParameter &&
-                        !rawConstraint.ContainsGenericParameters &&
+                        CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgSymbols) &&
                         TypeParameterSatisfiesClrInterfaceBound(erasedTypeParameter, constraint!!) {
                         continue
                     }
@@ -8470,9 +8475,12 @@ internal shared class ClrOverloadResolution {
                 // for on the interface half: `where T : Base<T>` and a
                 // same-compilation `Base<Gs>` both project to `Base<object>`,
                 // so the walk would "prove" an implication that does not hold.
-                if argSymbol is TypeParameterSymbol{ClrType: nil} erasedBoundedParameter &&
+                // Issue #6296: use the same substituted-constraint soundness
+                // check as the interface arm above, and unwrap reference-nullable
+                // wrappers (top-level nullability was already checked above).
+                if unwrappedArgSymbol is TypeParameterSymbol{ClrType: nil} erasedBoundedParameter &&
                     !constraint!!.IsInterface &&
-                    !rawConstraint.ContainsGenericParameters &&
+                    CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgSymbols) &&
                     TypeParameterSatisfiesClrClassBound(erasedBoundedParameter, constraint!!) {
                     continue
                 }
@@ -9075,28 +9083,47 @@ internal shared class ClrOverloadResolution {
         return false
     }
 
-    /// Issue #4041: whether [`symbol`](paramref) reaches the constraint
-    /// check as a placeholder rather than as itself — a same-compilation type
-    /// (no CLR type of its own) or an imported construction one of whose
-    /// symbolic arguments is such a type.
-    /// @param symbol The recovered symbolic type argument.
-    /// @returns `true` when the CLR projection lost information.
-    private func IsErasedForDependentCheck(symbol TypeSymbol?) bool {
-        if symbol == nil {
-            return false
-        }
-        if symbol.ClrType == nil {
+    /// Issue #6296: whether [`rawConstraint`](paramref) can be checked on its
+    /// substituted CLR `Type` without erasure hiding a mismatch.
+    /// @param rawConstraint The unsubstituted declared bound.
+    /// @param typeParams The definition's own generic parameters.
+    /// @param typeArgSymbols The recovered symbolic type arguments.
+    /// @returns `true` when every generic parameter mentioned by [`rawConstraint`](paramref)
+    /// resolved to a known non-erased symbol.
+    private func CanCheckSubstitutedConstraintOnClrType(
+        rawConstraint Type,
+        typeParams[]?Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?]
+    ) bool {
+        if !rawConstraint.ContainsGenericParameters {
             return true
         }
-        if symbol is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} imported {
-            for argument in imported.TypeArguments {
-                if IsErasedForDependentCheck(argument) {
-                    return true
-                }
+        if typeArgSymbols.IsDefaultOrEmpty || typeParams == nil {
+            return false
+        }
+        for var p = 0; p < typeParams.Length; p++ {
+            if !MentionsGenericParameter(rawConstraint, typeParams[p]) {
+                continue
+            }
+            if p >= typeArgSymbols.Length || typeArgSymbols[p] == nil || IsErasedForDependentCheck(typeArgSymbols[p]) {
+                return false
             }
         }
-        return false
+        return true
     }
+
+    /// Issue #4041: whether [`symbol`](paramref) reaches the constraint
+    /// check as a placeholder rather than as itself — a same-compilation type
+    /// (no CLR type of its own) or any wrapper/construction containing one or
+    /// an open type parameter.
+    /// @param symbol The recovered symbolic type argument.
+    /// @returns `true` when the CLR projection lost information.
+    private func IsErasedForDependentCheck(symbol TypeSymbol?) bool -> symbol != nil &&
+        (
+        symbol.ClrType == nil || TypeSymbol.ContainsTypeParameter(symbol) || TypeSymbol.ContainsSameCompilationUserType(
+            symbol
+        )
+    )
 
     /// Issue #4041: whether [`type`](paramref) mentions
     /// [`parameter`](paramref) anywhere in its shape.
@@ -9433,10 +9460,11 @@ internal shared class ClrOverloadResolution {
     /// @param symbol The symbol whose imported projections are wanted.
     /// @returns The imported constructions, nearest first.
     private func EnumerateImportedProjections(symbol TypeSymbol?) sequence[ImportedTypeSymbol] {
-        if symbol is ImportedTypeSymbol self {
+        let unwrapped = UnwrapNullableAndPlatformForProjection(symbol)
+        if unwrapped is ImportedTypeSymbol self {
             yield self
         }
-        if symbol is StructSymbol aggregate {
+        if unwrapped is StructSymbol aggregate {
             for current in aggregate.GetHierarchy() {
                 for implemented in current.ImplementedClrInterfaces {
                     if implemented is ImportedTypeSymbol importedInterface {
@@ -9453,11 +9481,43 @@ internal shared class ClrOverloadResolution {
                 }
             }
         }
-        if symbol is InterfaceSymbol declaredInterface {
+        if unwrapped is InterfaceSymbol declaredInterface {
             for projection in EnumerateInterfaceProjections(declaredInterface) {
                 yield projection
             }
         }
+        if unwrapped is TypeParameterSymbol typeParameter {
+            for parameter in GSharp.Core.CodeAnalysis.Binding.Binder.EnumerateForwardedParameterChain(typeParameter) {
+                let clrInterface = UnwrapNullableAndPlatformForProjection(parameter.ClrInterfaceConstraint)
+                if clrInterface is ImportedTypeSymbol importedInterface {
+                    yield importedInterface
+                }
+                if parameter.InterfaceConstraint is {} userInterface {
+                    for projection in EnumerateInterfaceProjections(userInterface) {
+                        yield projection
+                    }
+                }
+                let classBound = UnwrapNullableAndPlatformForProjection(parameter.ClassConstraint)
+                if classBound is ImportedTypeSymbol importedClass {
+                    yield importedClass
+                } else if classBound is StructSymbol userClass {
+                    for projection in EnumerateImportedProjections(userClass) {
+                        yield projection
+                    }
+                }
+            }
+        }
+    }
+
+    private func UnwrapNullableAndPlatformForProjection(symbol TypeSymbol?) TypeSymbol? {
+        if symbol == nil {
+            return nil
+        }
+        let stripped = PlatformTypeSymbol.StripTopLevel(symbol)
+        if stripped is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
+            return PlatformTypeSymbol.StripTopLevel(nullable.UnderlyingType)
+        }
+        return stripped
     }
 
     /// Review finding (#4068): the imported interfaces a G#-declared interface
