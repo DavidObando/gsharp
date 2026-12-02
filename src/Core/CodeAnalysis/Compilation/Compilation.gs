@@ -673,6 +673,8 @@ open class Compilation : IDisposable {
                 // #6177: the body bind reports these; a diagnostic of the declarations keeps its phase.
                 Diagnostic.StampPhase(bp.Diagnostics, DiagnosticPhase.Body)
                 Volatile.Write[BoundProgram?](&this.boundProgram, bp)
+                Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
+                Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
                 return bp
             } finally {
                 buildGate.Release()
@@ -749,6 +751,10 @@ open class Compilation : IDisposable {
             bound.FailedCalls = recordedFailedCalls
         }
         WorkBudget.CancellationToken.ThrowIfCancellationRequested()
+        if reused == nil {
+            // #6322: a full declaration bind mints fresh symbols, so no prior cache entry can match.
+            bodyCache?.Clear()
+        }
         // #6177: the declaration bind reports these. A reused scope keeps the phase of its first bind.
         Diagnostic.StampPhase(bound.Diagnostics, DiagnosticPhase.Declaration)
         Volatile.Write[BoundGlobalScope?](&this.globalScope, bound)

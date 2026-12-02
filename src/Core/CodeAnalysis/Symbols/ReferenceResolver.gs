@@ -275,7 +275,7 @@ class ReferenceResolver : IDisposable {
             if !File.Exists(fullPath) {
                 throw FileNotFoundException("Could not load file or assembly '$fullPath'.", fullPath)
             }
-            let bytes = File.ReadAllBytes(fullPath)
+            let bytes = FallbackMetadataAssemblyResolver.GetOrReadSharedReferenceBytes(fullPath)
             let assembly = LoadFromStream(MemoryStream(bytes, writable: false))
             ReferenceResolver.RegisterAssemblyOriginalPath(assembly, fullPath)
             ReferenceResolver.AssemblyImages.AddOrUpdate(assembly, bytes)
@@ -1360,7 +1360,7 @@ class ReferenceResolver : IDisposable {
                         let bytes = if shared.Contains(fullPath) {
                             SharedHostAssemblyBytes.GetOrAdd(fullPath, ReadAssemblyBytes)
                         } else {
-                            ReadAssemblyBytes(fullPath)
+                            GetOrReadSharedReferenceBytes(fullPath)
                         }
                         using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
                         if !pe.HasMetadata {
@@ -1414,10 +1414,8 @@ class ReferenceResolver : IDisposable {
                 ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, GetImage)
                 originalPath = assemblyPaths[assemblyNamesByPath[Path.GetFullPath(path)]]
             } else {
-                // Fallback: read from disk with sharing flags.
-                using let fs = FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
-                let buffer = [int32(fs.Length)]uint8
-                fs.ReadExactly(buffer)
+                // Fallback: read from disk without holding file locks (#853, #6323).
+                let buffer = GetOrReadSharedReferenceBytes(Path.GetFullPath(path))
                 asm = context.LoadFromByteArray(buffer)
                 ReferenceResolver.RegisterAssemblyContentFingerprint(asm, buffer, GetImage)
             }
@@ -1497,13 +1495,150 @@ class ReferenceResolver : IDisposable {
             return nil
         }
 
+        private class SharedReferenceImageEntry {
+            init(fileLength int64, lastWriteUtcTicks int64, image WeakReference[[]uint8], lastAccess int64) {
+                FileLength = fileLength
+                LastWriteUtcTicks = lastWriteUtcTicks
+                Image = image
+                LastAccess = lastAccess
+            }
+
+            prop FileLength int64 {
+                get;
+            }
+
+            prop LastWriteUtcTicks int64 {
+                get;
+            }
+
+            prop Image WeakReference[[]uint8] {
+                get;
+            }
+
+            var LastAccess int64
+        }
+
         shared {
+            private const MaxSharedReferenceImageEntries int32 = 1024
+            private const SharedReferencePruneInterval int32 = 64
             private let SharedHostAssemblyBytes ConcurrentDictionary[string, []uint8] = ConcurrentDictionary[
                 string,
                 []uint8
             ](StringComparer.Ordinal)
+            // #6323: weak-value, file-fingerprinted cache deduplicating immutable non-host
+            // reference assembly buffers across resolvers without holding file locks (ADR-0209).
+            private let SharedReferenceGate object = SystemObject()
+            private let SharedReferenceAssemblyBytes Dictionary[string, SharedReferenceImageEntry] = Dictionary[
+                string,
+                SharedReferenceImageEntry
+            ](
+                if OperatingSystem.IsWindows() {
+                    StringComparer.OrdinalIgnoreCase
+                } else {
+                    StringComparer.Ordinal
+                }
+            )
+            private var sharedReferenceAccessCounter int64 = 0
+            private var sharedReferenceInsertsSincePrune int32 = 0
 
-            internal func ClearSharedHostAssemblyBytes() -> SharedHostAssemblyBytes.Clear()
+            internal prop SharedReferenceImageCacheCount int32 {
+                get {
+                    lock SharedReferenceGate {
+                        return SharedReferenceAssemblyBytes.Count
+                    }
+                }
+            }
+
+            internal func ClearSharedHostAssemblyBytes() {
+                SharedHostAssemblyBytes.Clear()
+                lock SharedReferenceGate {
+                    SharedReferenceAssemblyBytes.Clear()
+                    sharedReferenceInsertsSincePrune = 0
+                }
+            }
+
+            internal func GetOrReadSharedReferenceBytes(fullPath string)[]uint8 {
+                let beforeInfo = FileInfo(fullPath)
+                if !beforeInfo.Exists {
+                    return ReadAssemblyBytes(fullPath)
+                }
+                let expectedLength = beforeInfo.Length
+                let expectedTicks = beforeInfo.LastWriteTimeUtc.Ticks
+                lock SharedReferenceGate {
+                    if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var existing) &&
+                        existing.FileLength == expectedLength &&
+                        existing.LastWriteUtcTicks == expectedTicks &&
+                        existing.Image.TryGetTarget(out var cached) {
+                        sharedReferenceAccessCounter++
+                        existing.LastAccess = sharedReferenceAccessCounter
+                        return cached
+                    }
+                }
+                // Read outside the lock so disk I/O never blocks other resolvers and no handle stays open.
+                let bytes = ReadAssemblyBytes(fullPath)
+                let afterInfo = FileInfo(fullPath)
+                let isStable = afterInfo.Exists &&
+                    afterInfo.Length == expectedLength &&
+                    afterInfo.LastWriteTimeUtc.Ticks == expectedTicks &&
+                    int64(bytes.Length) == expectedLength
+                if !isStable {
+                    return bytes
+                }
+                lock SharedReferenceGate {
+                    if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var raced) &&
+                        raced.FileLength == expectedLength &&
+                        raced.LastWriteUtcTicks == expectedTicks &&
+                        raced.Image.TryGetTarget(out var racedBytes) {
+                        sharedReferenceAccessCounter++
+                        raced.LastAccess = sharedReferenceAccessCounter
+                        return racedBytes
+                    }
+                    sharedReferenceAccessCounter++
+                    SharedReferenceAssemblyBytes[fullPath] = SharedReferenceImageEntry(
+                        expectedLength,
+                        expectedTicks,
+                        WeakReference[[]uint8](bytes),
+                        sharedReferenceAccessCounter
+                    )
+                    sharedReferenceInsertsSincePrune++
+                    if sharedReferenceInsertsSincePrune >= SharedReferencePruneInterval ||
+                        SharedReferenceAssemblyBytes.Count > MaxSharedReferenceImageEntries {
+                        PruneSharedReferenceImages_Locked()
+                    }
+                }
+                return bytes
+            }
+
+            private func PruneSharedReferenceImages_Locked() {
+                sharedReferenceInsertsSincePrune = 0
+                var deadKeys List[string]? = nil
+                for kv in SharedReferenceAssemblyBytes {
+                    if !kv.Value.Image.TryGetTarget(out _) {
+                        if deadKeys == nil {
+                            deadKeys = List[string]()
+                        }
+                        deadKeys.Add(kv.Key)
+                    }
+                }
+                if deadKeys != nil {
+                    for deadKey in deadKeys {
+                        SharedReferenceAssemblyBytes.Remove(deadKey)
+                    }
+                }
+                if SharedReferenceAssemblyBytes.Count <= MaxSharedReferenceImageEntries {
+                    return
+                }
+                let targetCount = MaxSharedReferenceImageEntries / 2
+                let evictCount = SharedReferenceAssemblyBytes.Count - targetCount
+                let oldest = SharedReferenceAssemblyBytes
+                    .OrderBy((kv KeyValuePair[string, SharedReferenceImageEntry]) -> kv.Value.LastAccess)
+                    .Take(evictCount)
+                    .Select((kv KeyValuePair[string, SharedReferenceImageEntry]) -> kv.Key)
+                    .ToArray()
+                for key in oldest {
+                    SharedReferenceAssemblyBytes.Remove(key)
+                }
+            }
 
             private func ReadAssemblyBytes(path string)[]uint8 {
                 using let stream = FileStream(
@@ -1626,6 +1761,11 @@ class ReferenceResolver : IDisposable {
             }
             return false
         }
+
+        internal func TryGetLoadedAssemblyImage(assembly Assembly, @NotNullWhen(true) out bytes[]?uint8) bool ->
+        AssemblyImages.TryGetValue(assembly, out bytes)
+
+        internal prop SharedReferenceImageCacheCount int32 -> FallbackMetadataAssemblyResolver.SharedReferenceImageCacheCount
 
         internal func OpenAssemblyImage(assembly Assembly) Stream? {
             if AssemblyImages.TryGetValue(assembly, out var image) {

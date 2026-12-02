@@ -17,6 +17,7 @@ import System.IO
 import System.Linq
 import System.Reflection
 import System.Reflection.PortableExecutable
+import System.Runtime.CompilerServices
 import Xunit
 
 /// Tests for (cref:ReferenceResolver), the seam that `import`
@@ -787,7 +788,107 @@ public static class Probe {
         Assert.NotSame(typeof(Console), consoleType)
     }
 
+    @Fact
+    func Issue6323_NonHostReferenceImages_ShareBytes_InvalidateOnUpdate_AndPruneDeadEntries() {
+        let directory = Path.Combine(AppContext.BaseDirectory, "shared-ref-6323", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        try {
+            let libPath = Path.Combine(directory, "SharedRefLib6323.dll")
+            EmitSimpleAssembly(
+                libPath,
+                "SharedRefLib6323",
+                "namespace SharedRef6323 { public static class Marker { public static int V1() => 1; } }"
+            )
+
+            // Two independent resolvers loading the same non-host DLL share one immutable byte[] buffer.
+            using let first = ReferenceResolver.WithReferences([]string{libPath})
+            using let second = ReferenceResolver.WithReferences([]string{libPath})
+            Assert.True(first.TryResolveType("SharedRef6323.Marker", out var firstMarker))
+            Assert.True(second.TryResolveType("SharedRef6323.Marker", out var secondMarker))
+            Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(firstMarker.Assembly, out var firstBytes))
+            Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(secondMarker.Assembly, out var secondBytes))
+            Assert.Same(firstBytes, secondBytes)
+
+            // ADR-0209 / #853: file stays unlocked while resolvers are alive, and updating on disk invalidates cache.
+            let prevWriteTime = File.GetLastWriteTimeUtc(libPath)
+            EmitSimpleAssembly(
+                libPath,
+                "SharedRefLib6323",
+                "namespace SharedRef6323 { public static class Marker { public static int V2() => 2; } }"
+            )
+            File.SetLastWriteTimeUtc(libPath, prevWriteTime.AddSeconds(2))
+            using let updated = ReferenceResolver.WithReferences([]string{libPath})
+            Assert.True(updated.TryResolveType("SharedRef6323.Marker", out var updatedMarker))
+            Assert.NotNull(updatedMarker.GetMethod("V2"))
+            Assert.Null(updatedMarker.GetMethod("V1"))
+            Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(updatedMarker.Assembly, out var updatedBytes))
+            Assert.NotSame(firstBytes, updatedBytes)
+
+            // Weak-value caching: dropping all resolvers allows the shared byte[] to be GC'd.
+            let weakPath = Path.Combine(directory, "WeakReleaseLib6323.dll")
+            File.Copy(libPath, weakPath)
+            let weakImageRef = LoadAndDropSingleReferenceImage(weakPath)
+            for var i = 0; i < 4; i++ {
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+                GC.WaitForPendingFinalizers()
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+            }
+            Assert.False(weakImageRef.IsAlive, "Shared reference image cache pinned a disposed resolver's byte[].")
+
+            // Bounded dead-entry cleanup: many transient distinct paths do not accumulate indefinitely.
+            let tempPaths = List[string](70)
+            for var i = 0; i < 70; i++ {
+                let copyPath = Path.Combine(directory, "Transient6323_${i}.dll")
+                File.Copy(libPath, copyPath)
+                tempPaths.Add(copyPath)
+                using let transient = ReferenceResolver.WithReferences([]string{copyPath})
+                Assert.True(transient.TryResolveType("SharedRef6323.Marker", out _))
+            }
+            for var i = 0; i < 4; i++ {
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+                GC.WaitForPendingFinalizers()
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+            }
+            let triggerPath = Path.Combine(directory, "Transient6323_Trigger.dll")
+            File.Copy(libPath, triggerPath)
+            using let trigger = ReferenceResolver.WithReferences([]string{triggerPath})
+            Assert.True(trigger.TryResolveType("SharedRef6323.Marker", out _))
+            Assert.True(
+                ReferenceResolver.SharedReferenceImageCacheCount < 70,
+                "Expected dead shared reference image entries to be pruned, got ${ReferenceResolver.SharedReferenceImageCacheCount}."
+            )
+            GC.KeepAlive(first)
+            GC.KeepAlive(second)
+            GC.KeepAlive(updated)
+            GC.KeepAlive(trigger)
+        } finally {
+            if Directory.Exists(directory) {
+                Directory.Delete(directory, recursive: true)
+            }
+        }
+    }
+
+    @MethodImpl(MethodImplOptions.NoInlining)
+    private func LoadAndDropSingleReferenceImage(path string) WeakReference {
+        using let resolver = ReferenceResolver.WithReferences([]string{path})
+        Assert.True(resolver.TryResolveType("SharedRef6323.Marker", out var marker))
+        Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(marker.Assembly, out var bytes))
+        return WeakReference(bytes)
+    }
+
     shared {
+        private func EmitSimpleAssembly(path string, assemblyName string, source string) {
+            let compilation = CSharpCompilation.Create(
+                assemblyName,
+                []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
+                []PortableExecutableReference{MetadataReference.CreateFromFile(typeof(object).Assembly.Location)},
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            )
+            using let stream = File.Create(path)
+            let result = compilation.Emit(stream)
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
+        }
+
         private func EmitCollisionAssembly(directory string, assemblyName string, accessibility string) string {
             let path = Path.Combine(directory, assemblyName + ".dll")
             let compilation = CSharpCompilation.Create(

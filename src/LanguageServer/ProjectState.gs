@@ -187,9 +187,9 @@ open class ProjectState {
                 existing.Text.ToString() == text &&
                 (
                 if rawBytes == nil {
-                    existing.Text.RawBytes == nil || !HasRawByteEncodingDiagnostic(existing)
+                    !HasRawByteEncodingDiagnostic(existing) || existing.Text.RawBytes == nil
                 } else {
-                    existing.Text.RawBytes != nil && rawBytes.SequenceEqual(existing.Text.RawBytes)
+                    existing.Text.RawBytes is {} existingRaw && rawBytes.SequenceEqual(existingRaw)
                 }
             ) {
                 return existing
@@ -208,7 +208,21 @@ open class ProjectState {
     func AddFileFromDisk(filePath string) SyntaxTree? {
         try {
             let source = SourceText.Load(filePath)
-            return UpdateFile(filePath, source.ToString(), source.RawBytes)
+            lock compilationLock {
+                let key = NormalizePath(filePath)
+                if syntaxTrees.TryGetValue(key, out var existing) &&
+                    existing.Text?.FileName == filePath &&
+                    existing.Text.ToString() == source.ToString() &&
+                    existing.Text.RawBytes is {} existingRaw &&
+                    source.RawBytes is {} incomingRaw &&
+                    incomingRaw.SequenceEqual(existingRaw) {
+                    return existing
+                }
+                let tree = SyntaxTree.Parse(source)
+                syntaxTrees[key] = tree
+                Invalidate()
+                return tree
+            }
         } catch (IOException) {
             return nil
         } catch (UnauthorizedAccessException) {
