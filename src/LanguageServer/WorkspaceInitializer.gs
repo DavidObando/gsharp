@@ -86,7 +86,8 @@ shared class WorkspaceInitializer {
                                 if cancellationToken.IsCancellationRequested {
                                     return
                                 }
-                                let compilation = project.GetCompilation()
+                                using let lease = project.AcquireCompilation()
+                                let compilation = lease.Compilation
                                 // ADR-0212 §7a: the diagnostics query is the warm-up; it binds the
                                 // declarations and the bodies and keeps the answer.
                                 let _ = compilation.GetDiagnostics(cancellationToken)
