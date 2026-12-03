@@ -99,6 +99,8 @@ internal partial class MethodBodyEmitter {
     private var fixedReturnLabel LabelHandle?
     private let isRuntimeAsync bool
     private let runtimeAsyncAwaitSlots Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]?
+    private let runtimeAsyncStructThisCopySlot int32
+    private let runtimeAsyncStructThisType StructSymbol?
 
     // Issue #503 follow-up: when this MethodBodyEmitter is emitting the Invoke
     // method of a synthesized closure class, captures of the *enclosing*
@@ -173,7 +175,9 @@ internal partial class MethodBodyEmitter {
         fixedReturnSlot int32 = -1,
         recordLocalSequencePoint((int32, SyntaxNode?) -> void)? = nil,
         isRuntimeAsync bool = false,
-        runtimeAsyncAwaitSlots Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]? = nil
+        runtimeAsyncAwaitSlots Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]? = nil,
+        runtimeAsyncStructThisCopySlot int32 = -1,
+        runtimeAsyncStructThisType StructSymbol? = nil
     ) {
         this.coordinator = outer
         this.recordLocalSequencePoint = recordLocalSequencePoint
@@ -203,6 +207,8 @@ internal partial class MethodBodyEmitter {
         this.fixedReturnSlot = fixedReturnSlot
         this.isRuntimeAsync = isRuntimeAsync
         this.runtimeAsyncAwaitSlots = runtimeAsyncAwaitSlots
+        this.runtimeAsyncStructThisCopySlot = runtimeAsyncStructThisCopySlot
+        this.runtimeAsyncStructThisType = runtimeAsyncStructThisType
     }
 
     private func ResolveCurrentStateMachineFieldToken(field FieldSymbol) EntityHandle {
@@ -255,6 +261,12 @@ internal partial class MethodBodyEmitter {
     }
 
     func EmitMethodBody(body BoundBlockStatement, alwaysAppendRet bool) {
+        if this.runtimeAsyncStructThisCopySlot >= 0 && this.runtimeAsyncStructThisType != nil {
+            this.il.OpCode(ILOpCode.Ldarg_0)
+            this.il.OpCode(ILOpCode.Ldobj)
+            this.il.Token(this.outer.userTokens.GetStructTypeToken(this.runtimeAsyncStructThisType!!))
+            this.il.StoreLocal(this.runtimeAsyncStructThisCopySlot)
+        }
         this.EmitBlock(body)
         let emitFallthroughGuard = !alwaysAppendRet && !this.currentPositionEndsInTerminator
         var fallthroughGuardLabel LabelHandle? = nil

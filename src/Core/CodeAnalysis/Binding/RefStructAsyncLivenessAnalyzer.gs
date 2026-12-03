@@ -2929,13 +2929,23 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             // By-ref-like locals stay async-only (issue #2350's own scope; a
             // plain iterator still blanket-rejects them elsewhere) — only
             // native ref-alias locals (#4222) are interesting in an iterator
-            // that isn't also async.
+            // that isn't also async. Track a by-ref-like `this` receiver too so
+            // a `ref struct` async method cannot read or mutate `this` across
+            // suspension (ECMA-335 §I.8.4.5 clears byref-like locals at await).
+            let byRefLikeReceiver ParameterSymbol? = if enclosing.IsAsyncOrSuspending &&
+                enclosing.IsInstanceMethod &&
+                TypeSymbol.IsByRefLike(enclosing.ReceiverType) {
+                enclosing.ThisParameter
+            } else {
+                default(ParameterSymbol?)
+            }
             AnalyzeScope(
                 body,
                 diagnostics,
                 collectByRefLikeLocals: enclosing.IsAsyncOrSuspending,
                 references,
-                includeOperandTemporaries
+                includeOperandTemporaries,
+                byRefLikeReceiver: byRefLikeReceiver
             )
         }
         let finder = AsyncLambdaScopeFinder(diagnostics, references, includeOperandTemporaries)
@@ -3010,10 +3020,14 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         diagnostics DiagnosticBag,
         collectByRefLikeLocals bool,
         references ReferenceResolver?,
-        includeOperandTemporaries bool
+        includeOperandTemporaries bool,
+        byRefLikeReceiver ParameterSymbol? = nil
     ) {
         let collector = InterestingLocalCollector(collectByRefLikeLocals)
         collector.VisitStatement(body)
+        if byRefLikeReceiver != nil {
+            collector.Locals.Add(byRefLikeReceiver)
+        }
         let reporting = ReportingContext(diagnostics)
         if collector.Locals.Count != 0 {
             AnalyzeRegion(
@@ -3035,6 +3049,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             let spilledBody = AsyncStateMachineRewriter.PrepareBody(prunedBody, preparationReferences)
             let spilledCollector = InterestingLocalCollector(collectByRefLikeLocals: true)
             spilledCollector.VisitStatement(spilledBody)
+            if byRefLikeReceiver != nil {
+                spilledCollector.Locals.Add(byRefLikeReceiver)
+            }
             spilledCollector.Locals.ExceptWith(reporting.Crossing)
             if spilledCollector.Locals.Count == 0 {
                 return
@@ -7287,6 +7304,12 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 bag.ReportByRefCannotEscape(
                     location,
                     "the top-level pointer variable '${v.Name}' cannot remain live across $article '$suspensionKeyword' suspension point; restructure the code so its value is no longer needed after the '$suspensionKeyword'"
+                )
+            } else if v is ParameterSymbol ps && ps.IsReceiverParameter {
+                bag.ReportByRefLikeEscape(
+                    location,
+                    v.Type,
+                    "remain live as 'this' across $article '$suspensionKeyword' suspension point in $suspensionContext; copy the needed fields into locals before the '$suspensionKeyword'"
                 )
             } else {
                 // Inference can renumber synthesized locals; keep their diagnostics tied to source, not spill ordinals.

@@ -1214,6 +1214,9 @@ internal class MethodBodyPlanner {
             }
             let result = List[LocalInfo](locals.Count)
             for kvp in locals {
+                if kvp.Key is ParameterSymbol {
+                    continue
+                }
                 var name = kvp.Key.Name ?? string.Empty
                 let isGenerated = name.Length == 0 || name[0] == '<' || name[0] == '$' || name.Contains('$')
                 if isGenerated && name.Length == 0 {
