@@ -26,6 +26,14 @@ shared class AsyncStateMachineRewriter {
         return SpillSequenceSpiller.Rewrite(exhRewritten)
     }
 
+    // Runs the shared Runtime Async preparation passes while keeping native try/finally and direct awaits (ADR-0232 D3).
+    internal func PrepareRuntimeAsyncBody(body BoundBlockStatement, references ReferenceResolver?) BoundBlockStatement {
+        let channelAwaited = ChannelOperationRewriter.Rewrite(body, references)
+        let exhRewritten = AsyncExceptionHandlerRewriter.Rewrite(channelAwaited, preserveFinallyAcrossSuspension: true)
+        let spilled = SpillSequenceSpiller.RewriteForRuntimeAsync(exhRewritten)
+        return RefInitializationHoister.Rewrite(spilled)
+    }
+
     private class AwaitStateCollector : BoundTreeWalker {
         private let allocator ResumableStateAllocator = ResumableStateAllocator()
         private let states ImmutableDictionary[BoundAwaitExpression, int32].Builder = ImmutableDictionary.CreateBuilder[
@@ -98,7 +106,12 @@ shared class AsyncStateMachineRewriter {
                 continue
             }
             if RuntimeAsyncEligibility.IsEligible(program, function, pair.Value, runtimeAsyncCapabilities) {
-                if RuntimeAsyncMethodPlan.TryCreate(function, pair.Value, references) is {} runtimePlan {
+                let preparedBody = PrepareRuntimeAsyncBody(pair.Value, references)
+                if RuntimeAsyncEligibility.IsPreparedBodyEligible(preparedBody) && RuntimeAsyncMethodPlan.TryCreate(
+                    function,
+                    preparedBody,
+                    references
+                ) is {} runtimePlan {
                     function.StateMachineType = nil
                     function.IsRuntimeAsyncEmitted = true
                     runtimeAsyncPlans.Add(runtimePlan)
@@ -144,6 +157,35 @@ shared class AsyncStateMachineRewriter {
             runtimeAsyncPlans.ToImmutable(),
             runtimeAsyncCapabilities
         )
+    }
+
+    /// Builds a Runtime Async plan for a single async lambda or local function (ADR-0232 D4, #6355).
+    /// @param literalFunction The original bound lambda or local-function symbol.
+    /// @param kickoffFunction The emitted method symbol (the lambda itself or a closure `Invoke` method).
+    /// @param body The lowered lambda body (already closure-rewritten if captures exist).
+    /// @param references The compilation reference resolver.
+    /// @param capabilities The probed corlib capabilities, or `null` when Runtime Async is disabled.
+    /// @returns A Runtime Async plan, or `null` to fall back to an ADR-0023 state machine.
+    internal func RewriteSingleRuntimeAsync(
+        literalFunction FunctionSymbol,
+        kickoffFunction FunctionSymbol,
+        body BoundBlockStatement,
+        references ReferenceResolver?,
+        capabilities RuntimeAsyncCapabilities?
+    ) RuntimeAsyncMethodPlan? {
+        if !RuntimeAsyncEligibility.IsEligibleLambda(literalFunction, kickoffFunction, body, capabilities) {
+            return nil
+        }
+        let preparedBody = PrepareRuntimeAsyncBody(body, references)
+        if !RuntimeAsyncEligibility.IsPreparedBodyEligible(preparedBody) {
+            return nil
+        }
+        if RuntimeAsyncMethodPlan.TryCreate(kickoffFunction, preparedBody, references) is {} runtimePlan {
+            kickoffFunction.StateMachineType = nil
+            kickoffFunction.IsRuntimeAsyncEmitted = true
+            return runtimePlan
+        }
+        return nil
     }
 
     /// Builds a state-machine plan for a single async lambda function.

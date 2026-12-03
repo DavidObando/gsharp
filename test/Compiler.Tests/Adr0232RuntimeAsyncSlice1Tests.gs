@@ -334,7 +334,7 @@ public async func Main() int32 {
     }
 
     @Fact
-    func AwaitInsideExpressionBlock_FallsBackToStateMachine_AndPreservesStructReceiverSafety() {
+    func AwaitInsideExpressionBlock_EmitsRuntimeAsync_AndPreservesStructReceiverSafety() {
         using let work = Workspace()
         let source = `package Probe.ExprBlock
 
@@ -379,22 +379,23 @@ public async func Main() int32 {
     return 0
 }`
         let appPath = work.CompileApp("Probe.ExprBlock.dll", "ExprBlock.gs", source, runtimeAsync: true)
-        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "StructArgBlockExpressionAsync", expected: false)
-        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "TopLevelBlockExpressionAsync", expected: false)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "StructArgBlockExpressionAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "TopLevelBlockExpressionAsync", expected: true)
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "PendingAsync", expected: true)
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
-        Assert.NotEmpty(StateMachineTypeNames(appPath))
+        Assert.Empty(StateMachineTypeNames(appPath))
+        Assert.False(HasCustomAttribute(appPath, "System.Runtime.CompilerServices.AsyncStateMachineAttribute"))
         IlVerifier.Verify(
             appPath,
             Array.Empty[string](),
             ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "PendingAsync|\\.Main$"
+            ignoredErrorScope: "StructArgBlockExpressionAsync|TopLevelBlockExpressionAsync|PendingAsync|\\.Main$"
         )
         Assert.Equal("22,18" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
     @Fact
-    func ByRefTypeSymbolLocal_AddressOfAcrossAwait_FallsBackToStateMachine_AndReturnsCorrectValue() {
+    func ByRefTypeSymbolLocal_AddressOfAcrossAwait_EmitsRuntimeAsync_AndReturnsCorrectValue() {
         using let work = Workspace()
         let source = `package Probe.ByRefLocal
 
@@ -414,14 +415,15 @@ public async func Main() int32 {
     return 0
 }`
         let appPath = work.CompileApp("Probe.ByRefLocal.dll", "ByRefLocal.gs", source, runtimeAsync: true)
-        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "AddressOfLocalAcrossAwaitAsync", expected: false)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "AddressOfLocalAcrossAwaitAsync", expected: true)
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
-        Assert.NotEmpty(StateMachineTypeNames(appPath))
+        Assert.Empty(StateMachineTypeNames(appPath))
+        Assert.False(HasCustomAttribute(appPath, "System.Runtime.CompilerServices.AsyncStateMachineAttribute"))
         IlVerifier.Verify(
             appPath,
             Array.Empty[string](),
             ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "\\.Main$"
+            ignoredErrorScope: "AddressOfLocalAcrossAwaitAsync|\\.Main$"
         )
         Assert.Equal("42" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
@@ -808,7 +810,7 @@ Console.WriteLine("tls-$v")`
     }
 
     @Fact
-    func IneligibleAndSlice1DeferredMethods_FallBackSilentlyToStateMachines_AndCoexistWithRuntimeAsync() {
+    func PermanentFallbacks_FallBackSilentlyToStateMachines_AndCoexistWithRuntimeAsync() {
         using let work = Workspace()
         let source = `package Probe.Fallbacks
 
@@ -833,7 +835,7 @@ class Mixed {
         return v
     }
 
-    public async func TryCatchFallbackAsync() int32 {
+    public async func TryCatchAsync() int32 {
         try {
             await Task.Yield()
             return 11
@@ -842,7 +844,7 @@ class Mixed {
         }
     }
 
-    public async func CompoundAwaitFallbackAsync() int32 {
+    public async func CompoundAwaitAsync() int32 {
         return await Task.FromResult(20) + await Task.FromResult(22)
     }
 
@@ -889,8 +891,8 @@ public async func Main() int32 {
     var s = CounterStruct{Value: 5}
     let r0 = await m.EligibleRuntimeAsync(9)
     let r1 = await s.StructInstanceAsync()
-    let r2 = await m.TryCatchFallbackAsync()
-    let r3 = await m.CompoundAwaitFallbackAsync()
+    let r2 = await m.TryCatchAsync()
+    let r3 = await m.CompoundAwaitAsync()
     let r4 = await m.SynchronizedFallbackAsync()
     let r5 = await m.StackAllocFallbackAsync()
     let tcs = TaskCompletionSource[int32]()
@@ -907,19 +909,18 @@ public async func Main() int32 {
 }`
         let appPath = work.CompileApp("Probe.Fallbacks.dll", "Fallbacks.gs", source, runtimeAsync: true)
 
-        // Eligible sibling uses Runtime Async; all permanent and Slice 1 deferred shapes fall back cleanly.
+        // Eligible methods (including Slice 2 promoted shapes) use Runtime Async; permanent fallbacks stay on ADR-0023.
         AssertHasRuntimeAsyncFlag(appPath, "Mixed", "EligibleRuntimeAsync", expected: true)
-        AssertHasRuntimeAsyncFlag(appPath, "CounterStruct", "StructInstanceAsync", expected: false)
-        AssertHasRuntimeAsyncFlag(appPath, "Mixed", "TryCatchFallbackAsync", expected: false)
-        AssertHasRuntimeAsyncFlag(appPath, "Mixed", "CompoundAwaitFallbackAsync", expected: false)
+        AssertHasRuntimeAsyncFlag(appPath, "CounterStruct", "StructInstanceAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "Mixed", "TryCatchAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "Mixed", "CompoundAwaitAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "Mixed", "AsyncLambdaHostAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
         AssertHasRuntimeAsyncFlag(appPath, "Mixed", "SynchronizedFallbackAsync", expected: false)
         AssertHasRuntimeAsyncFlag(appPath, "Mixed", "StackAllocFallbackAsync", expected: false)
         AssertHasRuntimeAsyncFlag(appPath, "Mixed", "AsyncVoidFallback", expected: false)
         AssertHasRuntimeAsyncFlag(appPath, "Mixed", "AsyncIteratorFallback", expected: false)
-        AssertHasRuntimeAsyncFlag(appPath, "Mixed", "AsyncLambdaHostAsync", expected: false)
         AssertHasRuntimeAsyncFlag(appPath, "Mixed", "SuspendFuncFallback", expected: false)
-        // Main contains await for (which lowers to try/finally), so Main also falls back cleanly.
-        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: false)
         Assert.NotEmpty(StateMachineTypeNames(appPath))
 
         let stdout = work.Run(appPath, expectedExitCode: 0)

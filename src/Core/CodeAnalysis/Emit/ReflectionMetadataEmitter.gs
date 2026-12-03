@@ -4273,6 +4273,9 @@ internal class ReflectionMetadataEmitter {
         for plan in this.stateMachines.AsyncStateMachinePlans {
             collector.Visit(plan.LoweredBody)
         }
+        for plan in this.stateMachines.RuntimeAsyncPlans {
+            collector.Visit(plan.LoweredBody)
+        }
         for closureClass in this.closures.SynthesizedClosureClasses {
             for m in closureClass.Methods {
                 if this.lambdaBodies.TryGetValue(m, out var closureBody) {
@@ -4433,6 +4436,8 @@ internal class ReflectionMetadataEmitter {
         private let nullableCoalesceSpillSlots Dictionary[BoundBinaryExpression, int32]
         private let constValues Dictionary[VariableSymbol, object]
         private var runtimeAsyncAwaitSlots Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]?
+        private var runtimeAsyncStructThisCopySlot int32 = -1
+        private var runtimeAsyncStructThisType StructSymbol?
         private var hasFixedReturns bool
         private var fixedReturnSlot int32 = -1
 
@@ -4497,13 +4502,18 @@ internal class ReflectionMetadataEmitter {
         /// `const` bindings here, so no method body can plan a region without them.
         /// @param body The bound body region contributing locals/labels.
         /// @param function The owning function, or `null` for synthesized bodies.
-        func Plan(body BoundBlockStatement, function FunctionSymbol? = nil) {
+        func Plan(body BoundBlockStatement, function FunctionSymbol? = nil, isRuntimeAsync bool = false) {
             MethodBodyPlanner.CollectConstValues(body, this.constValues)
-            if TryGetFixedReturnType(body, out var fixedReturnType) {
+            if TryGetFixedReturnType(body, out var fixedReturnType, includeProtectedTryRegions: isRuntimeAsync) {
                 this.hasFixedReturns = true
-                if fixedReturnType != nil && this.fixedReturnSlot < 0 {
+                let effectiveReturnType = if isRuntimeAsync && function != nil && function.Type != TypeSymbol.Void {
+                    function.Type
+                } else {
+                    fixedReturnType
+                }
+                if effectiveReturnType != nil && this.fixedReturnSlot < 0 {
                     this.fixedReturnSlot = this.localTypes.Count
-                    this.localTypes.Add(fixedReturnType)
+                    this.localTypes.Add(effectiveReturnType)
                 }
             }
             this
@@ -4570,8 +4580,24 @@ internal class ReflectionMetadataEmitter {
             }
         }
 
+        /// Allocates a value-type local slot that snapshots `*this` in the prologue of a Runtime Async
+        /// struct instance method and binds `thisParameter` to that local (ADR-0232 D4, #6355).
+        func PlanRuntimeAsyncStructThisCopy(thisParameter ParameterSymbol, receiverStruct StructSymbol) {
+            let slot = this.localTypes.Count
+            this.localTypes.Add(receiverStruct)
+            this.locals[thisParameter] = slot
+            this.runtimeAsyncStructThisCopySlot = slot
+            this.runtimeAsyncStructThisType = receiverStruct
+        }
+
         private class RuntimeAsyncAwaitCollector : BoundTreeWalker {
             internal let Awaits List[BoundAwaitExpression] = List[BoundAwaitExpression]()
+
+            protected override func VisitGoStatement(node BoundGoStatement) {
+                if node.Sink != nil {
+                    VisitExpression(node.Sink)
+                }
+            }
 
             protected override func VisitAwaitExpression(node BoundAwaitExpression) {
                 this.Awaits.Add(node)
@@ -4662,7 +4688,9 @@ internal class ReflectionMetadataEmitter {
                 fixedReturnSlot: this.fixedReturnSlot,
                 recordLocalSequencePoint: recordLocalSequencePoint,
                 isRuntimeAsync: isRuntimeAsync,
-                runtimeAsyncAwaitSlots: this.runtimeAsyncAwaitSlots
+                runtimeAsyncAwaitSlots: this.runtimeAsyncAwaitSlots,
+                runtimeAsyncStructThisCopySlot: this.runtimeAsyncStructThisCopySlot,
+                runtimeAsyncStructThisType: this.runtimeAsyncStructThisType
             )
             emitter.SuppressNativeProtocolValidation = suppressNativeProtocolValidation
             emitter.EmitNativeProtocolParameterValidation()
@@ -4672,29 +4700,47 @@ internal class ReflectionMetadataEmitter {
         shared {
             private func TryGetFixedReturnType(
                 statement BoundStatement,
-                @NotNullWhen(true) out returnType TypeSymbol?
+                @NotNullWhen(true) out returnType TypeSymbol?,
+                includeProtectedTryRegions bool = false
             ) bool {
                 var foundType TypeSymbol? = nil
-                let Find = func (current BoundStatement, insideFixed bool) bool {
+                let Find = func (current BoundStatement, insideProtected bool) bool {
                     switch current {
-                        case returnStatement is BoundReturnStatement when insideFixed {
+                        case returnStatement is BoundReturnStatement when insideProtected {
                             foundType ??= returnStatement.Expression?.Type
                             return true
                         }
                         case block is BoundBlockStatement {
                             var found = false
                             for nested in block.Statements {
-                                found |= Find(nested, insideFixed)
+                                found |= Find(nested, insideProtected)
                             }
                             return found
                         }
                         case fixedStatement is BoundFixedStatement {
                             return Find(fixedStatement.Body, true)
                         }
+                        case tryStatement is BoundTryStatement when includeProtectedTryRegions {
+                            var found = Find(tryStatement.TryBlock, true)
+                            for clause in tryStatement.CatchClauses {
+                                found |= Find(clause.Body, true)
+                            }
+                            if tryStatement.FinallyBlock != nil {
+                                found |= Find(tryStatement.FinallyBlock, true)
+                            }
+                            return found
+                        }
+                        case ifStatement is BoundIfStatement when includeProtectedTryRegions {
+                            var found = Find(ifStatement.ThenStatement, insideProtected)
+                            if ifStatement.ElseStatement != nil {
+                                found |= Find(ifStatement.ElseStatement, insideProtected)
+                            }
+                            return found
+                        }
                         case switchStatement is BoundPatternSwitchStatement {
                             var switchFound = false
                             for arm in switchStatement.Arms {
-                                switchFound |= Find(arm.Body, insideFixed)
+                                switchFound |= Find(arm.Body, insideProtected)
                             }
                             return switchFound
                         }

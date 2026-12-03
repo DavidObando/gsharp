@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Lowering
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -948,7 +949,14 @@ shared class BaseCallForwarderRewriter {
     /// synthesized forwarders, returning the updated program.
     /// @param program The bound program to transform.
     /// @returns The updated program, or the original when no base call required forwarding.
-    func Rewrite(program BoundProgram) BoundProgram {
+    func Rewrite(program BoundProgram) BoundProgram -> Rewrite(program, runtimeAsyncCapabilities: nil)
+
+    /// Rewrites state-machine and nested-closure `base.M(...)` calls in [`program`](paramref)
+    /// through synthesized forwarders, bypassing direct base calls in Runtime Async class methods (ADR-0232 D3).
+    /// @param program The bound program to transform.
+    /// @param runtimeAsyncCapabilities The probed corlib capabilities when Runtime Async is enabled, or `null`.
+    /// @returns The updated program, or the original when no base call required forwarding.
+    internal func Rewrite(program BoundProgram, runtimeAsyncCapabilities RuntimeAsyncCapabilities?) BoundProgram {
         // Forwarders shared across the whole program, keyed by (containing class
         // definition, base method) so repeated base calls reuse one forwarder.
         let forwarders = Dictionary[
@@ -968,10 +976,17 @@ shared class BaseCallForwarderRewriter {
             if function.ReceiverType is not StructSymbol containingType {
                 continue
             }
-            // A state-machine body forwards every base call; any other
-            // instance member forwards only the base calls nested in its
-            // function literals, whose `this` is a captured field.
-            let isStateMachine = function.IsAsyncOrSuspending || IteratorDetection.ContainsYield(body)
+            // Runtime Async class methods keep `this` in arg 0, so direct base calls do not need forwarders
+            // while nested lambdas and `go` bodies still forward (ADR-0232 D3). Struct methods copy `*this`
+            // into a local slot and keep base-call forwarding so non-virtual calls stay verifiable.
+            let isRuntimeAsyncClassBody = containingType.IsClass && RuntimeAsyncEligibility.IsEligible(
+                program,
+                function,
+                body,
+                runtimeAsyncCapabilities
+            )
+            let isStateMachine = (!isRuntimeAsyncClassBody && function.IsAsyncOrSuspending) ||
+                IteratorDetection.ContainsYield(body)
             let classDef = containingType.Definition ?? containingType
             let rewriter = BaseCallForwarderRewriter.Rewriter(
                 classDef,
