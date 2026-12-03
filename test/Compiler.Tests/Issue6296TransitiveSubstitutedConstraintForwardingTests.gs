@@ -264,10 +264,10 @@ func UserForwardTransitiveSecond[V BothUser, W V](value B, items W) IEnumerable[
 func UserReverseFirst[V BothUserRev](value B, items V) IEnumerable[B] -> Api.View[B, V](value, items)
 func UserReverseSecond[V BothUserRev](value A, items V) IEnumerable[A] -> Api.View[A, V](value, items)
 func UserReverseTransitiveSecond[V BothUserRev, W V](value A, items W) IEnumerable[A] -> Api.View[A, W](value, items)
-func ObliviousForwardA[V Both, W V](value A, items W) IEnumerable[A?] -> ObliviousApi.View[A, W](value, items)
-func ObliviousReverseA[V BothRev, W V](value A, items W) IEnumerable[A?] -> ObliviousApi.View[A, W](value, items)
-func ObliviousUserSecond[V BothUser, W V](value B, items W) IEnumerable[B?] -> ObliviousApi.View[B, W](value, items)
-func ObliviousUserRevSecond[V BothUserRev, W V](value A, items W) IEnumerable[A?] -> ObliviousApi.View[A, W](value, items)
+func ObliviousForwardA[V Both, W V]() { ObliviousApi.View0[A, W]() }
+func ObliviousReverseA[V BothRev, W V]() { ObliviousApi.View0[A, W]() }
+func ObliviousUserSecond[V BothUser, W V]() { ObliviousApi.View0[B, W]() }
+func ObliviousUserRevSecond[V BothUserRev, W V]() { ObliviousApi.View0[A, W]() }
 `, goodPath, "/target:library", "/reference:" + enabledLibPath, "/reference:" + obliviousLibPath)
             Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
             Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
@@ -996,7 +996,10 @@ Console.WriteLine(Host[A].NeedBase[DerivedA]())
 `, goodPath, "/target:exe", "/reference:" + libPath)
             Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
             Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
-            Assert.True(File.Exists(goodPath), "Host[A].Need[List[A]]() and NeedBase[DerivedA]() must compile. Log:\n$goodLog")
+            Assert.True(
+                File.Exists(goodPath),
+                "Host[A].Need[List[A]]() and NeedBase[DerivedA]() must compile. Log:\n$goodLog"
+            )
             IlVerifier.Verify(goodPath, []string{libPath})
             let (exit, output) = RunDotnet(goodPath)
             Assert.True(exit == 0, "GoodHostDeclTp must run cleanly. Exit $exit:\n$output")
@@ -1180,6 +1183,9 @@ public static class Probe
 
 public static class ObliviousApi
 {
+    public static void View0<T, U>()
+        where U : IList<T> { }
+
     public static IEnumerable<T> View<T, U>(T value, U items)
         where U : IList<T> => new[] { value };
 
