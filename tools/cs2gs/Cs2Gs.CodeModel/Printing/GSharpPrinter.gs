@@ -582,12 +582,35 @@ shared class GSharpPrinter {
     ) bool -> expression is ConversionExpression conversion &&
         (conversion.IsCheckedReferenceCast || RequiresCastIntrinsicTarget(conversion.TargetType))
 
-    // Issue #4350 (review): a first-class Index/Range expression used as the
-    // target of member access, a call, or an index keeps its grouping —
-    // `(^i).Value` would otherwise print `^i.Value` (parsed `^(i.Value)`), and
-    // `(1..3).Start` would print `1..3.Start`.
-    private func RenderPostfixTarget(target GExpression?, indent int32) string -> if target is FromEndIndexExpression ||
-        target is RangeIndexExpression {
+    // Postfix member access, calls, and indexing bind tighter than non-primary operators.
+    // Bare numeric literals cannot take a postfix chain (ADR-0054).
+    // Empty array allocations (`[n]T.M`) parse `.M` as a qualified type tail.
+    // Keep `ConditionalAccessExpression` bare so `config?.Pointer->Value` and `w?.Value!!` preserve syntax.
+    // Static and bare extension receivers wrap `IConditionalAccessOperation` explicitly.
+    // See issues #2821, #4350, and #6308.
+    private func NeedsPostfixTargetParentheses(target GExpression?) bool -> switch target {
+        case BinaryExpression,
+        UnaryExpression,
+        AwaitExpression,
+        LambdaExpression,
+        WithExpression,
+        ThrowExpression,
+        FromEndIndexExpression,
+        RangeIndexExpression,
+        IncrementDecrementExpression,
+        IfExpression,
+        IfLetExpression,
+        SwitchExpression,
+        BlockExpression: true
+        case patternTest is PatternTestExpression: patternTest.Pattern is not BinaryPattern
+        case arrayAllocation is ArrayAllocationExpression: arrayAllocation.Elements.Count == 0
+        case literal is LiteralExpression: literal.Kind is LiteralKind.Int or LiteralKind.Float
+        default: false
+    }
+
+    private func RenderPostfixTarget(target GExpression?, indent int32) string -> if NeedsPostfixTargetParentheses(
+        target
+    ) {
         "(${RenderExpression(target, indent)})"
     } else {
         RenderExpression(target, indent)
@@ -880,12 +903,7 @@ shared class GSharpPrinter {
                 }
             }
             case nonNull is NonNullAssertionExpression {
-                let asserted = RenderExpression(nonNull.Operand, indent, UnaryPrecedence)
-                return if (nonNull.Operand is IfExpression or IfLetExpression or SwitchExpression or BlockExpression) {
-                    "($asserted)!!"
-                } else {
-                    "$asserted!!"
-                }
+                return "${RenderPostfixTarget(nonNull.Operand, indent)}!!"
             }
             case incDec is IncrementDecrementExpression {
                 return if incDec.IsPrefix {
@@ -994,7 +1012,7 @@ shared class GSharpPrinter {
                 return string.Empty
             }
             case conditionalAccess is ConditionalAccessExpression {
-                return "${RenderExpression(conditionalAccess.Target, indent)}?${RenderExpression(conditionalAccess.WhenNotNull, indent)}"
+                return "${RenderPostfixTarget(conditionalAccess.Target, indent)}?${RenderExpression(conditionalAccess.WhenNotNull, indent)}"
             }
             case interpolated is InterpolatedStringExpression {
                 return RenderInterpolatedString(interpolated, indent)
