@@ -732,7 +732,6 @@ internal partial class ExpressionBinder {
     private func BindSelectedImportedExtensionIndexerWriteBack(
         variable VariableSymbol,
         selectedReadCall BoundImportedCallExpression,
-        sharedIndex BoundExpression,
         boundValue BoundExpression,
         diagnosticLocation TextLocation,
         receiverCapabilitySource BoundExpression?,
@@ -741,22 +740,17 @@ internal partial class ExpressionBinder {
         let rawTarget = BuildNarrowedVariableRead(variable, diagnosticLocation)
         let checkedTarget = PlatformCoercion.InsertCheck(rawTarget, diagnosticLocation, "an indexer receiver")
         let extIndexer = selectedReadCall.Function.AssociatedExtensionIndexer!!
-        if extIndexer.Setter is not{} openSetter {
+        let readMethod = selectedReadCall.Function.Method
+        let symbolicArgs = selectedReadCall.TypeArgumentSymbols
+        let closedSetter = CloseSiblingAccessor(
+            this.memberLookup.GetVisibleExtensionIndexerSetter(extIndexer),
+            readMethod,
+            symbolicArgs
+        )
+        if closedSetter == nil {
             Diagnostics.ReportTypeNotIndexable(diagnosticLocation, checkedTarget.Type)
             return BoundErrorExpression(nil)
         }
-        let readMethod = selectedReadCall.Function.Method
-        let closedSetter = if openSetter.IsGenericMethodDefinition && readMethod.IsGenericMethod {
-            let typeArgs = readMethod.GetGenericArguments()
-            if openSetter.GetGenericArguments().Length == typeArgs.Length {
-                openSetter.MakeGenericMethod(typeArgs)
-            } else {
-                openSetter
-            }
-        } else {
-            openSetter
-        }
-        let symbolicArgs = selectedReadCall.TypeArgumentSymbols
         let capabilitySource = receiverCapabilitySource ?? checkedTarget
         let isReadOnlyReceiver = RefCapabilities.IsReadOnlyValueReference(capabilitySource)
         let setterParams = closedSetter.GetParameters()
@@ -797,18 +791,31 @@ internal partial class ExpressionBinder {
         }
         let resultLocal = DeclareExtensionTemp("extIdxVal", valueType, convertedValue, statements)
         let resultRead = BoundVariableExpression(nil, resultLocal)
-        let indexRefKind = if !selectedReadCall.ArgumentRefKinds.IsDefault &&
-            selectedReadCall.ArgumentRefKinds.Length >= 2 {
-            selectedReadCall.ArgumentRefKinds[1]
-        } else {
-            RefKind.None
+        let indexArgCount = selectedReadCall.Arguments.Length - 1
+        let callArgs = ImmutableArray.CreateBuilder[BoundExpression](2 + indexArgCount)
+        callArgs.Add(preparedReceiver)
+        for var i = 1; i < selectedReadCall.Arguments.Length; i++ {
+            callArgs.Add(selectedReadCall.Arguments[i])
         }
+        callArgs.Add(resultRead)
+        let callRefKinds = ImmutableArray.CreateBuilder[RefKind](2 + indexArgCount)
+        callRefKinds.Add(receiverRefKind)
+        for var i = 1; i < selectedReadCall.Arguments.Length; i++ {
+            callRefKinds.Add(
+                if !selectedReadCall.ArgumentRefKinds.IsDefault && i < selectedReadCall.ArgumentRefKinds.Length {
+                    selectedReadCall.ArgumentRefKinds[i]
+                } else {
+                    RefKind.None
+                }
+            )
+        }
+        callRefKinds.Add(RefKind.None)
         let setterCall = BuildDirectExtensionCall(
             extIndexer.HolderType,
             closedSetter,
             symbolicArgs,
-            ImmutableArray.Create[BoundExpression](preparedReceiver, sharedIndex, resultRead),
-            ImmutableArray.Create(receiverRefKind, indexRefKind, RefKind.None),
+            callArgs.MoveToImmutable(),
+            callRefKinds.MoveToImmutable(),
             checkedTarget.Type,
             syntax: nil,
             autoDereference: false,

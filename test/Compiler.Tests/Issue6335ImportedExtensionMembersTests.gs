@@ -1067,6 +1067,63 @@ func Main() {
     }
 
     @Fact
+    func ReviewRound10Regressions_CompoundIndexerSetterVisibilityAndOptionalDefaultArg_ExecuteAndVerify() {
+        let dir = CreateWorkDir("review-round10-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+
+            // Finding 2: extension indexer this[int i, int j = 0] works with b[1] += 5 and b[1]++ (all 4 setter args).
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6335R10
+import System
+import ExtDemo6335
+
+func Main() {
+    let opt = OptArgIdxBox()
+    opt[1] += 5
+    Console.WriteLine(opt.LastLog)
+    let prev = opt[1]++
+    Console.WriteLine(prev)
+    Console.WriteLine(opt.LastLog)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Round-10 optional-arg compound indexer must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"set:1,0=15", "15", "set:1,0=16"}, NonEmptyLines(output))
+
+            // Finding 1: public getter + private/non-friend internal setter must be rejected on b[0] += 1 and b[0]++.
+            for (tag, expr) in[](string, string){
+                ("priv-compound", "b[0] += 1"),
+                ("priv-inc", "b[0]++"),
+                ("internal-compound", "b[true] += 1"),
+                ("internal-inc", "b[true]++")
+            } {
+                let negPath = Path.Combine(dir, tag + ".dll")
+                let negSrc = `package NegR10
+import ExtDemo6335
+
+func Main() {
+    let b = RestrictedSetterIdxBox()
+    ` + expr + `
+}
+`
+                let negLog = Compile(dir, tag + ".gs", negSrc, negPath, "/target:exe", "/reference:" + libPath)
+                Assert.False(
+                    File.Exists(negPath),
+                    "Inaccessible extension indexer setter must be rejected for " + tag + ":\n" + negLog
+                )
+                Assert.Contains("GS0116", ErrorIds(negLog))
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -1473,6 +1530,17 @@ public class DefaultIdxBox
     public int Last;
 }
 
+public class OptArgIdxBox
+{
+    public int Value = 10;
+    public string LastLog = "";
+}
+
+public class RestrictedSetterIdxBox
+{
+    public int Value = 10;
+}
+
 public static class Helper6335
 {
     public static string Convert(int x) => "int:" + x;
@@ -1771,6 +1839,33 @@ public static class BasicExtensions
         {
             get => b.Last + i;
             set => b.Last = i * 10 + value;
+        }
+    }
+
+    extension(OptArgIdxBox b)
+    {
+        public int this[int i, int j = 0]
+        {
+            get => b.Value;
+            set
+            {
+                b.Value = value;
+                b.LastLog = "set:" + i + "," + j + "=" + value;
+            }
+        }
+    }
+
+    extension(RestrictedSetterIdxBox b)
+    {
+        public int this[int i]
+        {
+            get => b.Value + i;
+            private set => b.Value = value;
+        }
+        public int this[bool flag]
+        {
+            get => flag ? b.Value : -b.Value;
+            internal set => b.Value = value;
         }
     }
 

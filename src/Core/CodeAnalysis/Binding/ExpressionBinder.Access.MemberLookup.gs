@@ -3424,11 +3424,10 @@ internal partial class ExpressionBinder {
             let BindCompoundWriteBack = func (newValue BoundExpression) BoundExpression {
                 if selectedExtensionIndexerCall is {} extCall &&
                     extCall.Function.AssociatedExtensionIndexer != nil &&
-                    sharedIndex != nil {
+                    extCall.Arguments.Length >= 2 {
                     return BindSelectedImportedExtensionIndexerWriteBack(
                         tempVar,
                         extCall,
-                        sharedIndex,
                         newValue,
                         diagnosticLocation,
                         boundReceiver,
@@ -3682,13 +3681,20 @@ internal partial class ExpressionBinder {
                 ){MethodTypeArguments = userIndex.MethodTypeArguments}
                 return true
             }
-            case importedExtIndex is BoundImportedCallExpression when importedExtIndex.Arguments.Length == 2 {
-                requiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(importedExtIndex.Arguments[1])
-                capturedIndex = CaptureUserIndexerArgument(importedExtIndex.Arguments[1], statements)
+            case importedExtIndex is BoundImportedCallExpression when importedExtIndex.Arguments.Length >= 2 &&
+                importedExtIndex.Function.AssociatedExtensionIndexer != nil {
+                let updatedArgs = importedExtIndex.Arguments.ToBuilder()
+                for var i = 1; i < updatedArgs.Count; i++ {
+                    if RequiresSuspensionFreeAddressCapture(updatedArgs[i]) {
+                        requiresSuspensionFreeCapture = true
+                    }
+                    updatedArgs[i] = CaptureUserIndexerArgument(updatedArgs[i], statements)
+                }
+                capturedIndex = updatedArgs[1]
                 indexRead = BoundImportedCallExpression(
                     nil,
                     importedExtIndex.Function,
-                    importedExtIndex.Arguments.SetItem(1, capturedIndex!!),
+                    updatedArgs.MoveToImmutable(),
                     importedExtIndex.ArgumentRefKinds,
                     importedExtIndex.TypeArgumentSymbols,
                     importedExtIndex.StaticContainerType
@@ -3696,15 +3702,22 @@ internal partial class ExpressionBinder {
                 return true
             }
             case BoundDereferenceExpression{Operand: BoundImportedCallExpression importedExtRefIndex} when
-            importedExtRefIndex.Arguments.Length == 2 {
-                requiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(importedExtRefIndex.Arguments[1])
-                capturedIndex = CaptureUserIndexerArgument(importedExtRefIndex.Arguments[1], statements)
+            importedExtRefIndex.Arguments.Length >= 2 &&
+                importedExtRefIndex.Function.AssociatedExtensionIndexer != nil {
+                let updatedArgs = importedExtRefIndex.Arguments.ToBuilder()
+                for var i = 1; i < updatedArgs.Count; i++ {
+                    if RequiresSuspensionFreeAddressCapture(updatedArgs[i]) {
+                        requiresSuspensionFreeCapture = true
+                    }
+                    updatedArgs[i] = CaptureUserIndexerArgument(updatedArgs[i], statements)
+                }
+                capturedIndex = updatedArgs[1]
                 indexRead = BoundDereferenceExpression(
                     nil,
                     BoundImportedCallExpression(
                         nil,
                         importedExtRefIndex.Function,
-                        importedExtRefIndex.Arguments.SetItem(1, capturedIndex!!),
+                        updatedArgs.MoveToImmutable(),
                         importedExtRefIndex.ArgumentRefKinds,
                         importedExtRefIndex.TypeArgumentSymbols,
                         importedExtRefIndex.StaticContainerType
