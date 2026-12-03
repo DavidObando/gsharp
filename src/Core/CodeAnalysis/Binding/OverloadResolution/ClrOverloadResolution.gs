@@ -6502,6 +6502,12 @@ internal shared class ClrOverloadResolution {
         var candidate = rawCandidate
         var paramTypeRewrite((Type) -> Type)? = nil
         var resolvedTypeArgSymbols = default(ImmutableArray[TypeSymbol?])
+        let rawParameters = rawCandidate.GetParameters()
+        let rawIgnoredTrailingParameters = Math.Clamp(
+            trailingParameterCountToIgnore?(rawCandidate) ?? 0,
+            0,
+            rawParameters.Length
+        )
         // Issue #506 follow-up: close open generic candidates before applicability
         // classification. Explicit type arguments win; otherwise infer from the
         // supplied positional/named args (trailing positionals beyond the params
@@ -6571,7 +6577,8 @@ internal shared class ClrOverloadResolution {
                 deferredInferenceArgs,
                 methodGroupInference,
                 methodGroupArgumentCheck,
-                out typeArgs
+                out typeArgs,
+                trailingParameterCountToIgnore: rawIgnoredTrailingParameters
             ) &&
                 !TryRecoverErasedTypeArguments(mi, symbolicTypeArgs, projectTypeArgument, out typeArgs) {
                 return
@@ -6820,10 +6827,14 @@ internal shared class ClrOverloadResolution {
         deferredInferenceArgs IReadOnlyList[bool]?,
         methodGroupInference((int32, IReadOnlyList[Type]) -> (Parameters[]Type, Return Type)?)?,
         methodGroupArgumentCheck((int32) -> bool)?,
-        @NotNullWhen(true) out typeArgs[]?Type
+        @NotNullWhen(true) out typeArgs[]?Type,
+        trailingParameterCountToIgnore int32 = 0
     ) bool {
         typeArgs = nil
-        let parameters = openMethod.GetParameters()
+        var parameters = openMethod.GetParameters()
+        if trailingParameterCountToIgnore > 0 {
+            parameters = parameters[.. ^Math.Min(trailingParameterCountToIgnore, parameters.Length)]
+        }
         if parameters.Length == 0 {
             return false
         }

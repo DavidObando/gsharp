@@ -340,6 +340,14 @@ partial class SemanticModel {
                 ReferencedImportedSymbol(importedPropertyCall) is {} importedPropertySymbol {
                 return SymbolInfo(importedPropertySymbol)
             }
+            if current is BoundImportedCallExpression importedExtCall &&
+                (
+                importedExtCall.Function.AssociatedExtensionProperty != nil ||
+                    importedExtCall.Function.AssociatedExtensionIndexer != nil
+            ) &&
+                ReferencedImportedSymbol(importedExtCall) is {} importedExtSymbol {
+                return SymbolInfo(importedExtSymbol)
+            }
             if current is BoundClrPropertyAccessExpression clrAccess &&
                 ReferencedImportedSymbol(clrAccess) is {} importedMemberSymbol {
                 return SymbolInfo(importedMemberSymbol)

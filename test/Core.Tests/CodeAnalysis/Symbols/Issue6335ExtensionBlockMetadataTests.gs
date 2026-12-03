@@ -148,6 +148,7 @@ import ExtMeta6335
 
 func Inspect(b Box) {
     let v = b.Doubled
+    b.MutableValue = v
     Console.WriteLine(v)
 }`
             let tree = SyntaxTree.Parse(SourceText.From(source, "SemTest6335.gs"))
@@ -164,6 +165,22 @@ func Inspect(b Box) {
             Assert.Equal(TypeSymbol.Int32, doubled.Type)
             Assert.True(doubled.HasGetter)
             Assert.False(doubled.HasSetter)
+
+            // Finding 3: GetSymbolInfo on `b.Doubled` and the `Doubled` token must return PropertySymbol, not get_Doubled.
+            let doubledToken = tree.Root.FindToken(offset)!!
+            Assert.Equal("Doubled", doubledToken.ValueText)
+            let tokenSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(doubledToken).Symbol)
+            Assert.Equal("Doubled", tokenSym.Name)
+            Assert.Equal(TypeSymbol.Int32, tokenSym.Type)
+            let accessorExpr = Assert.IsType[AccessorExpressionSyntax](doubledToken.Parent?.Parent)
+            let exprSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(accessorExpr).Symbol)
+            Assert.Equal("Doubled", exprSym.Name)
+            Assert.Equal(TypeSymbol.Int32, exprSym.Type)
+            let mutableOffset = source.IndexOf("b.MutableValue", StringComparison.Ordinal) + 2
+            let mutableToken = tree.Root.FindToken(mutableOffset)!!
+            let mutableSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(mutableToken).Symbol)
+            Assert.Equal("MutableValue", mutableSym.Name)
+            Assert.True(mutableSym.HasSetter)
 
             let nullableLabel = Assert.Single(
                 members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "NullableLabel")

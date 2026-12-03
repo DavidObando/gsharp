@@ -1068,6 +1068,18 @@ partial class SemanticModel {
             AssociatedSymbol: PropertySymbol property
         } function &&
             object.ReferenceEquals(property.GetterSymbol, function): property
+        case call is BoundImportedCallExpression when call.Function.AssociatedExtensionProperty is {} extProp:
+        ImportedExtensionPropertySymbol(
+            call.Function.AssociatedExtensionReceiverType ?? call.Function.SignatureReceiver ?? TypeSymbol.Error,
+            extProp,
+            call.TypeArgumentSymbols
+        )
+        case call is BoundImportedCallExpression when call.Function.AssociatedExtensionIndexer is {} extIdx:
+        ImportedExtensionIndexerSymbol(
+            call.Function.AssociatedExtensionReceiverType ?? call.Function.SignatureReceiver ?? TypeSymbol.Error,
+            extIdx,
+            call.TypeArgumentSymbols
+        )
         case call is BoundCallOperationExpression: call.CalledFunction
         case baseCall is BoundBaseClassCallExpression: baseCall.Method ?? cast[Symbol?](baseCall.Property)
         case property is BoundPropertyReferenceOperationExpression: property.ReferencedProperty
@@ -1176,6 +1188,16 @@ partial class SemanticModel {
             clrCall.ConstrainedInterfaceType ?? clrCall.NonVirtualBaseTargetType ?? clrCall.Receiver.Type,
             associatedProperty
         )
+        case block is BoundBlockExpression when block.Statements.Length > 0 &&
+            block.Statements[^1] is BoundExpressionStatement{
+            Expression: BoundImportedCallExpression{Function: {AssociatedExtensionProperty: not nil}} extSetter
+        }: ReferencedImportedSymbol(extSetter)
+        case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression{
+            Function: {AssociatedExtensionProperty: not nil}
+        } extRefGetter: ReferencedImportedSymbol(extRefGetter)
+        case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundBlockExpression{
+            Expression: BoundImportedCallExpression{Function: {AssociatedExtensionProperty: not nil}} extRefGetterBlock
+        }: ReferencedImportedSymbol(extRefGetterBlock)
         default: default(Symbol?)
     }
 
@@ -1214,6 +1236,22 @@ partial class SemanticModel {
                     instanceCall.NonVirtualBaseTargetType ??
                     instanceCall.Receiver.Type,
                 associatedProperty
+            )
+            case extCall is BoundImportedCallExpression when extCall.Function.AssociatedExtensionProperty is {} extProp:
+            ImportedExtensionPropertySymbol(
+                extCall.Function.AssociatedExtensionReceiverType ??
+                    extCall.Function.SignatureReceiver ??
+                    TypeSymbol.Error,
+                extProp,
+                extCall.TypeArgumentSymbols
+            )
+            case extCall is BoundImportedCallExpression when extCall.Function.AssociatedExtensionIndexer is {} extIdx:
+            ImportedExtensionIndexerSymbol(
+                extCall.Function.AssociatedExtensionReceiverType ??
+                    extCall.Function.SignatureReceiver ??
+                    TypeSymbol.Error,
+                extIdx,
+                extCall.TypeArgumentSymbols
             )
             // The callee symbol keeps the call's own return type, which reflection erases.
             case call is BoundCallOperationExpression when call is BoundImportedInstanceCallExpression or

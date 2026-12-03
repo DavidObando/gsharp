@@ -70,13 +70,14 @@ internal partial class ExpressionBinder {
             // Write-only extension property: match normal CLR write-only property read (GS0158).
             return false
         }
+        let accessSyntax SyntaxNode = name.Parent as AccessorExpressionSyntax ?? cast[SyntaxNode](name)
         result = BuildExtensionPropertyGetterCall(
             receiver,
             resolved.Property,
             closedGetter,
             resolved.SymbolicTypeArgs,
             name.IdentifierToken.Location,
-            name
+            accessSyntax
         )
         return true
     }
@@ -289,7 +290,8 @@ internal partial class ExpressionBinder {
                     ImmutableArray.Create(refRecvKind),
                     checkedReceiver.Type,
                     syntax: nil,
-                    autoDereference: false
+                    autoDereference: false,
+                    associatedProperty: resolved.Property
                 )
                 return BindRefReturningExtensionCompoundAssignment(
                     syntax,
@@ -332,7 +334,8 @@ internal partial class ExpressionBinder {
             ImmutableArray.Create(getterReceiverRefKind),
             checkedReceiver.Type,
             syntax: nil,
-            autoDereference: true
+            autoDereference: true,
+            associatedProperty: resolved.Property
         )
         ApplySubExpressionNarrowingEffects(memberNameSyntax, leftRead)
         let boundRhs = BindExpression(syntax.Value)
@@ -374,7 +377,8 @@ internal partial class ExpressionBinder {
             ImmutableArray.Create(setterReceiverRefKind, RefKind.None),
             checkedReceiver.Type,
             syntax: nil,
-            autoDereference: false
+            autoDereference: false,
+            associatedProperty: resolved.Property
         )
         statements.Add(BoundExpressionStatement(syntax, setterCall))
         let tail BoundExpression = previousValue ?? resultRead
@@ -471,7 +475,8 @@ internal partial class ExpressionBinder {
             callRefKinds.MoveToImmutable(),
             checkedTarget.Type,
             syntax: nil,
-            autoDereference: true
+            autoDereference: true,
+            associatedIndexer: resolved.Indexer
         )
         result = if statements.Count == 0 {
             getterCall
@@ -581,7 +586,8 @@ internal partial class ExpressionBinder {
                     refCallKinds.MoveToImmutable(),
                     checkedTarget.Type,
                     syntax: nil,
-                    autoDereference: false
+                    autoDereference: false,
+                    associatedIndexer: resolved.Indexer
                 )
                 let pointeeType = if getterExpr.Type is ByRefTypeSymbol byRef {
                     byRef.PointeeType
@@ -713,7 +719,8 @@ internal partial class ExpressionBinder {
             callRefKinds.MoveToImmutable(),
             checkedTarget.Type,
             syntax: nil,
-            autoDereference: false
+            autoDereference: false,
+            associatedIndexer: resolved.Indexer
         )
         statements.Add(BoundExpressionStatement(nil, setterCall))
         result = BoundBlockExpression(nil, statements.ToImmutable(), resultRead)
@@ -800,7 +807,8 @@ internal partial class ExpressionBinder {
                     refCallKinds.MoveToImmutable(),
                     checkedTarget.Type,
                     syntax: nil,
-                    autoDereference: false
+                    autoDereference: false,
+                    associatedIndexer: resolved.Indexer
                 )
                 return BindRefReturningExtensionCompoundAssignment(
                     syntax,
@@ -869,7 +877,8 @@ internal partial class ExpressionBinder {
             getterKinds.MoveToImmutable(),
             checkedTarget.Type,
             syntax: nil,
-            autoDereference: true
+            autoDereference: true,
+            associatedIndexer: resolved.Indexer
         )
         let previousValue = CapturePostfixCompoundValue(
             syntax.ReturnsPreviousValue,
@@ -933,7 +942,8 @@ internal partial class ExpressionBinder {
             setterKinds.MoveToImmutable(),
             checkedTarget.Type,
             syntax: nil,
-            autoDereference: false
+            autoDereference: false,
+            associatedIndexer: resolved.Indexer
         )
         statements.Add(BoundExpressionStatement(syntax, setterCall))
         let tail BoundExpression = previousValue ?? resultRead
@@ -972,6 +982,7 @@ internal partial class ExpressionBinder {
             return false
         }
         let targetType = GetStaticExtensionTargetType(classSymbol)
+        let accessSyntax SyntaxNode = name.Parent as AccessorExpressionSyntax ?? cast[SyntaxNode](name)
         result = BuildDirectExtensionCall(
             resolved.Property.HolderType,
             closedGetter,
@@ -979,8 +990,9 @@ internal partial class ExpressionBinder {
             ImmutableArray[BoundExpression].Empty,
             default(ImmutableArray[RefKind]),
             targetType,
-            name,
-            autoDereference: true
+            accessSyntax,
+            autoDereference: true,
+            associatedProperty: resolved.Property
         )
         return true
     }
@@ -1029,7 +1041,8 @@ internal partial class ExpressionBinder {
                     default(ImmutableArray[RefKind]),
                     targetType,
                     syntax: nil,
-                    autoDereference: false
+                    autoDereference: false,
+                    associatedProperty: resolved.Property
                 )
                 let pointeeType = if getterExpr.Type is ByRefTypeSymbol byRef {
                     byRef.PointeeType
@@ -1070,7 +1083,8 @@ internal partial class ExpressionBinder {
             ImmutableArray.Create(RefKind.None),
             targetType,
             syntax: nil,
-            autoDereference: false
+            autoDereference: false,
+            associatedProperty: resolved.Property
         )
         statements.Add(BoundExpressionStatement(nil, setterCall))
         result = BoundBlockExpression(nil, statements.ToImmutable(), resultRead)
@@ -1121,7 +1135,8 @@ internal partial class ExpressionBinder {
                     default(ImmutableArray[RefKind]),
                     targetType,
                     syntax: nil,
-                    autoDereference: false
+                    autoDereference: false,
+                    associatedProperty: resolved.Property
                 )
                 return BindRefReturningExtensionCompoundAssignment(
                     syntax,
@@ -1145,7 +1160,8 @@ internal partial class ExpressionBinder {
             default(ImmutableArray[RefKind]),
             targetType,
             syntax: nil,
-            autoDereference: true
+            autoDereference: true,
+            associatedProperty: resolved.Property
         )
         ApplySubExpressionNarrowingEffects(memberNameSyntax, leftRead)
         let boundRhs = BindExpression(syntax.Value)
@@ -1187,7 +1203,8 @@ internal partial class ExpressionBinder {
             ImmutableArray.Create(RefKind.None),
             targetType,
             syntax: nil,
-            autoDereference: false
+            autoDereference: false,
+            associatedProperty: resolved.Property
         )
         statements.Add(BoundExpressionStatement(syntax, setterCall))
         let tail BoundExpression = previousValue ?? resultRead
@@ -1630,7 +1647,8 @@ internal partial class ExpressionBinder {
                     method,
                     default(ImmutableArray[TypeSymbol]),
                     symbolicArgs,
-                    isExpanded
+                    isExpanded,
+                    trailingParameterCountToIgnore: trailingIgnored(method)
                 ),
                 constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(boundIndices, argumentOffset: 1),
                 erasedArgumentMismatchCheck: (index int32, targetClr Type) -> if index == 0 {
@@ -1672,7 +1690,8 @@ internal partial class ExpressionBinder {
                     bestAccessor,
                     default(ImmutableArray[TypeSymbol]),
                     symbolicArgs,
-                    resolution.IsExpanded
+                    resolution.IsExpanded,
+                    trailingParameterCountToIgnore: trailingIgnored(bestAccessor)
                 )
                 if writeOnlySetters.Contains(openBest) {
                     let visSetter = if this.memberLookup.GetVisibleExtensionIndexerSetter(matchedIndexer) != nil {
@@ -1746,7 +1765,8 @@ internal partial class ExpressionBinder {
                     method,
                     default(ImmutableArray[TypeSymbol]),
                     symbolicArgs,
-                    isExpanded
+                    isExpanded,
+                    trailingParameterCountToIgnore: trailingIgnored(method)
                 ),
                 structuralProjectionArgumentCheck: (index int32, target Type) -> index == 0 &&
                     (
@@ -2282,9 +2302,17 @@ internal partial class ExpressionBinder {
     private func UnifyStaticExtensionSymbolicPattern(pattern Type, actual TypeSymbol, bindings[]TypeSymbol?) bool {
         if pattern.IsGenericParameter && pattern.DeclaringMethod == nil {
             let pos = pattern.GenericParameterPosition
-            if pos >= 0 && pos < bindings.Length && bindings[pos] == nil {
-                bindings[pos] = actual
+            if pos < 0 || pos >= bindings.Length {
+                return false
             }
+            if bindings[pos] is {} existing {
+                // Reject conflicting repeated type-parameter slots (e.g. `Pair[A, B]` vs `Pair<T, T>`) (#6335).
+                return existing.Equals(actual) || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    existing,
+                    actual
+                )
+            }
+            bindings[pos] = actual
             return true
         }
         if !pattern.ContainsGenericParameters {
@@ -2412,7 +2440,8 @@ internal partial class ExpressionBinder {
             ImmutableArray.Create(receiverRefKind),
             receiver.Type,
             syntax,
-            autoDereference
+            autoDereference,
+            associatedProperty: property
         )
         return if statements.Count == 0 {
             call
@@ -2441,7 +2470,8 @@ internal partial class ExpressionBinder {
             ImmutableArray.Create(receiverRefKind, RefKind.None),
             preparedReceiver.Type,
             syntax: nil,
-            autoDereference: false
+            autoDereference: false,
+            associatedProperty: property
         )
         statements.Add(BoundExpressionStatement(nil, setterCall))
         return BoundBlockExpression(nil, statements.ToImmutable(), resultRead)
@@ -2455,7 +2485,9 @@ internal partial class ExpressionBinder {
         refKinds ImmutableArray[RefKind],
         receiverType TypeSymbol,
         syntax SyntaxNode?,
-        autoDereference bool
+        autoDereference bool,
+        associatedProperty ImportedExtensionProperty? = nil,
+        associatedIndexer ImportedExtensionIndexer? = nil
     ) BoundExpression {
         let importedClass = $scope.CreateImportedClassSymbol(holderType, syntax as ExpressionSyntax)
         let mergedTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(closedMethod, symbolicTypeArgs)
@@ -2468,6 +2500,9 @@ internal partial class ExpressionBinder {
             syntax as ExpressionSyntax,
             returnType
         )
+        function.AssociatedExtensionProperty = associatedProperty
+        function.AssociatedExtensionIndexer = associatedIndexer
+        function.AssociatedExtensionReceiverType = receiverType
         let call BoundExpression = BoundImportedCallExpression(syntax, function, arguments, refKinds, symbolicTypeArgs)
         return if autoDereference {
             ConversionClassifier.AutoDereferenceRefReturn(call)
@@ -3329,6 +3364,71 @@ internal partial class ExpressionBinder {
             argumentOffset: 0,
             nativeConversions: conversions
         )
+        // Map every already-closed generic-block candidate to its saved symbolic type arguments so
+        // parameter classification checks substituted source-defined types during applicability (#6335).
+        let symByMethod = Dictionary[MethodInfo, ImmutableArray[TypeSymbol?]](ReferenceEqualityComparer.Instance)
+        for item in matchedCandidates {
+            if !item.SymbolicArgs.IsDefaultOrEmpty {
+                symByMethod[item.Method] = item.SymbolicArgs
+            }
+        }
+        let targetTypeSym = TypeSymbol.FromClrTypeWithoutNullability(targetClrType, NullabilityFreeReason.TypeStructure)
+        let effectiveClassifier = (
+            index int32,
+            targetClr Type,
+            parameter ParameterInfo,
+            resolvedTypeArgSymbols ImmutableArray[TypeSymbol?]
+        ) -> {
+            var effectiveSymArgs = resolvedTypeArgSymbols
+            if effectiveSymArgs.IsDefaultOrEmpty &&
+                parameter.Member is MethodInfo memberMethod &&
+                symByMethod.TryGetValue(memberMethod, out var savedSym) {
+                effectiveSymArgs = savedSym
+            }
+            if !effectiveSymArgs.IsDefaultOrEmpty &&
+                index >= 0 &&
+                index < arguments.Length &&
+                parameter.Member is MethodInfo closedMember {
+                var projectedTarget = MemberLookup.GetClrMethodParameterTypeSymbol(
+                    targetTypeSym,
+                    closedMember,
+                    parameter.Position,
+                    effectiveSymArgs
+                )
+                if targetClr.IsByRef && projectedTarget is ByRefTypeSymbol byRefProj {
+                    projectedTarget = byRefProj.PointeeType
+                }
+                if parameter.ParameterType.IsArray && !ClrTypeUtilities.AreSame(parameter.ParameterType, targetClr) &&
+                    projectedTarget.GetElementPositions() is {Length: 1} elemPos {
+                    projectedTarget = elemPos[0]
+                }
+                if !targetClr.IsByRef && TypeSymbol.ContainsSameCompilationUserType(projectedTarget) {
+                    let sourceArgType = arguments[index].Type
+                    let symConv = Conversion.ClassifyNonStructural(sourceArgType, projectedTarget)
+                    if symConv.IsIdentity ||
+                        (
+                        symConv.IsImplicit && TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            sourceArgType,
+                            projectedTarget
+                        )
+                    ) {
+                        return ClrOverloadResolution.ImplicitConversionKind.Identity
+                    }
+                    if symConv.IsImplicit {
+                        return if Conversion.IsReferenceLikeTarget(sourceArgType.StripToBareShape()) {
+                            ClrOverloadResolution.ImplicitConversionKind.Reference
+                        } else {
+                            ClrOverloadResolution.ImplicitConversionKind.Boxing
+                        }
+                    }
+                    if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceArgType, projectedTarget) {
+                        return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                    }
+                    return ClrOverloadResolution.ImplicitConversionKind.None
+                }
+            }
+            return symbolicClassifier?(index, targetClr, parameter, effectiveSymArgs)
+        }
         let ResolveMethods = func (methods List[MethodInfo]) ClrOverloadResolution.Result[MethodInfo] {
             return ClrOverloadResolution.Resolve(
                 methods,
@@ -3349,7 +3449,7 @@ internal partial class ExpressionBinder {
                     targetClr
                 ),
                 symbolicArgTypes: argSymbols,
-                symbolicArgumentConversionClassifier: symbolicClassifier
+                symbolicArgumentConversionClassifier: effectiveClassifier
             )
         }
         // Check if all candidates share the same receiver pattern and closed receiver type.
@@ -3371,10 +3471,8 @@ internal partial class ExpressionBinder {
         }
         if allSameReceiver {
             let methods = List[MethodInfo](matchedCandidates.Count)
-            let symByMethod = Dictionary[MethodInfo, ImmutableArray[TypeSymbol?]](ReferenceEqualityComparer.Instance)
             for item in matchedCandidates {
                 methods.Add(item.Method)
-                symByMethod[item.Method] = item.SymbolicArgs
             }
             let direct = ResolveMethods(methods)
             if direct.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
@@ -3457,7 +3555,7 @@ internal partial class ExpressionBinder {
                 conv = ClrOverloadResolution.ImplicitConversionKind.ConstantNarrowing
             }
             if paramInfo != nil &&
-                symbolicClassifier?(argIndex, targetType, paramInfo, symArgs) is {} symConv &&
+                effectiveClassifier(argIndex, targetType, paramInfo, symArgs) is {} symConv &&
                 symConv != ClrOverloadResolution.ImplicitConversionKind.None {
                 conv = symConv
             }
@@ -3485,13 +3583,8 @@ internal partial class ExpressionBinder {
                 Resolution ClrOverloadResolution.Result[MethodInfo]
             )
         ) bool {
-            // Normal form always beats expanded params form (C# §7.5.3.2).
-            if !left.Resolution.IsExpanded && right.Resolution.IsExpanded {
-                return true
-            }
-            if left.Resolution.IsExpanded && !right.Resolution.IsExpanded {
-                return false
-            }
+            // Compare complete (receiver, arg_0, ..., arg_{n-1}) conversion vectors BEFORE normal-vs-expanded
+            // tie-breakers so an expanded params candidate with better conversions still wins (#6335).
             var leftBetter = false
             var rightBetter = false
             let recvConvCmp = CompareStaticExtensionReceiverConversion(
@@ -3534,7 +3627,14 @@ internal partial class ExpressionBinder {
                 // Conflicting positions across receiver and arguments remain ambiguous.
                 return false
             }
-            // All conversions (receiver + arguments) tied: apply standard tie-breakers then open receiver pattern.
+            // All conversions (receiver + arguments) tied: prefer normal form over expanded params,
+            // then standard overload tie-breakers, then open receiver pattern specificity.
+            if !left.Resolution.IsExpanded && right.Resolution.IsExpanded {
+                return true
+            }
+            if left.Resolution.IsExpanded && !right.Resolution.IsExpanded {
+                return false
+            }
             let pair = ResolveMethods(List[MethodInfo]{left.Item.Method, right.Item.Method})
             if pair.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved {
                 return object.ReferenceEquals(pair.Best, leftMethod)
@@ -3655,24 +3755,36 @@ internal partial class ExpressionBinder {
             return 0
         }
         if left.IsGenericType && right.IsGenericType {
-            let lArgs = left.GetGenericArguments()
-            let rArgs = right.GetGenericArguments()
-            if lArgs.Length == rArgs.Length {
-                var leftBetter = false
-                var rightBetter = false
-                for var i = 0; i < lArgs.Length; i++ {
-                    let cmp = CompareStaticExtensionPatternSpecificity(lArgs[i], rArgs[i])
-                    if cmp < 0 {
-                        leftBetter = true
-                    } else if cmp > 0 {
-                        rightBetter = true
+            let lDef = if left.IsGenericTypeDefinition {
+                left
+            } else {
+                left.GetGenericTypeDefinition()
+            }
+            let rDef = if right.IsGenericTypeDefinition {
+                right
+            } else {
+                right.GetGenericTypeDefinition()
+            }
+            if ClrTypeUtilities.AreSame(lDef, rDef) {
+                let lArgs = left.GetGenericArguments()
+                let rArgs = right.GetGenericArguments()
+                if lArgs.Length == rArgs.Length {
+                    var leftBetter = false
+                    var rightBetter = false
+                    for var i = 0; i < lArgs.Length; i++ {
+                        let cmp = CompareStaticExtensionPatternSpecificity(lArgs[i], rArgs[i])
+                        if cmp < 0 {
+                            leftBetter = true
+                        } else if cmp > 0 {
+                            rightBetter = true
+                        }
                     }
-                }
-                if leftBetter && !rightBetter {
-                    return -1
-                }
-                if rightBetter && !leftBetter {
-                    return 1
+                    if leftBetter && !rightBetter {
+                        return -1
+                    }
+                    if rightBetter && !leftBetter {
+                        return 1
+                    }
                 }
             }
         }

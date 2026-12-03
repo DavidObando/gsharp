@@ -71,6 +71,21 @@ class ImportedFunctionSymbol : Symbol {
         set;
     }
 
+    internal prop AssociatedExtensionProperty ImportedExtensionProperty? {
+        get;
+        set;
+    }
+
+    internal prop AssociatedExtensionIndexer ImportedExtensionIndexer? {
+        get;
+        set;
+    }
+
+    internal prop AssociatedExtensionReceiverType TypeSymbol? {
+        get;
+        set;
+    }
+
     internal prop SignatureReceiver TypeSymbol? -> SignatureReceiverType ?? ImportedClass.ConstructedReceiver
 
     /// Gets a parameter's declared type at this symbol's constructed receiver.

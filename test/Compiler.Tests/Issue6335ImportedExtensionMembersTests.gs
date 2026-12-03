@@ -876,6 +876,88 @@ func Main() {
     }
 
     @Fact
+    func ReviewRound7Regressions_WriteOnlyGenericParamsRepeatedSlotClosedBlockSymAndParamsVsBase_ExecuteAndVerify() {
+        let dir = CreateWorkDir("review-round7-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+
+            // Positive execution checks: Findings 1, 2 (matching), 4, and 5.
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6335R7
+import System
+import System.Collections.Generic
+import ExtDemo6335
+
+class MyGsA { }
+class MyGsB { }
+
+func Main() {
+    // Finding 1: write-only generic params extension indexer on List[int32] accepts expanded args.
+    let xs = List[int32]()
+    xs[1, 2, 3] = "v"
+    Console.WriteLine(ListParamsLog.LastWrite)
+
+    // Finding 2 (positive control): matching Pair[MyGsA, MyGsA] binds extension<T>(InvariantPair<T, T>).
+    Console.WriteLine(InvariantPair[MyGsA, MyGsA].SamePair)
+
+    // Finding 4: closed generic-block static extension uses saved symbolic args during applicability.
+    Console.WriteLine(List[MyGsA].PickParam(MyGsB()))
+    Console.WriteLine(List[MyGsA].PickParam(MyGsA()))
+
+    // Finding 5: expanded params candidate with better conversion vector beats normal base-object candidate.
+    Console.WriteLine(RankDerived.ParamsVsObj("x"))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Round-7 positive suite must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{"Int32:1,2,3=v", "MyGsA", "obj:0", "typed:MyGsA", "derived-params:x"},
+                NonEmptyLines(output)
+            )
+
+            // Finding 2 negative: Pair[MyGsA, MyGsB] must NOT match extension<T>(InvariantPair<T, T>).
+            let pairPath = Path.Combine(dir, "MismatchPair.dll")
+            const pairSrc = `package MismatchPair6335
+import System
+import ExtDemo6335
+
+class MyGsA { }
+class MyGsB { }
+
+func Main() {
+    Console.WriteLine(InvariantPair[MyGsA, MyGsB].SamePair)
+}
+`
+            let pairLog = Compile(dir, "MismatchPair.gs", pairSrc, pairPath, "/target:exe", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(pairPath),
+                "Pair[MyGsA, MyGsB] must not match extension<T>(Pair<T, T>):\n" + pairLog
+            )
+            Assert.Contains("GS0158", ErrorIds(pairLog))
+
+            // Finding 6 negative: unrelated generic interfaces IA<List<T>> vs IB<T> remain ambiguous.
+            let dualPath = Path.Combine(dir, "DualIface.dll")
+            const dualSrc = `package DualIface6335
+import System
+import ExtDemo6335
+
+func Main() {
+    Console.WriteLine(DualImpl.DualPick())
+}
+`
+            let dualLog = Compile(dir, "DualIface.gs", dualSrc, dualPath, "/target:exe", "/reference:" + libPath)
+            Assert.False(File.Exists(dualPath), "IA<List<T>> vs IB<T> must remain ambiguous:\n" + dualLog)
+            Assert.Contains("GS0160", ErrorIds(dualLog))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -1205,6 +1287,17 @@ public class ParamsIdxBox
     public string Log { get; set; } = "";
 }
 
+public static class ListParamsLog
+{
+    public static string LastWrite { get; set; } = "";
+}
+
+public class InvariantPair<A, B> { }
+
+public interface IUnrelA<T> { }
+public interface IUnrelB<T> { }
+public class DualImpl : IUnrelA<List<int>>, IUnrelB<int> { }
+
 public class NumericIndexBox
 {
     public string Log { get; set; } = "";
@@ -1505,9 +1598,20 @@ public static class BasicExtensions
         public static string ObjVsGeneric => "from-obj";
     }
 
-    extension<T>(List<T>)
+    extension<T>(List<T> xs)
     {
         public static string ObjVsGeneric => "from-generic:" + typeof(T).Name;
+        public string this[params int[] indices]
+        {
+            set => ListParamsLog.LastWrite = typeof(T).Name + ":" + string.Join(",", indices) + "=" + value;
+        }
+        public static string PickParam(T x) => "typed:" + typeof(T).Name;
+        public static string PickParam(object x, int tag = 0) => "obj:" + tag;
+    }
+
+    extension<T>(InvariantPair<T, T>)
+    {
+        public static string SamePair => typeof(T).Name;
     }
 
     extension<K, V>(Dictionary<K, V>)
@@ -1519,11 +1623,13 @@ public static class BasicExtensions
     extension(RankDerived)
     {
         public static string CrossRank(RankBase a, RankDerived b) => "derived-ext";
+        public static string ParamsVsObj(params string[] xs) => "derived-params:" + string.Join(",", xs);
     }
 
     extension(RankBase)
     {
         public static string CrossRank(RankDerived a, RankBase b) => "base-ext";
+        public static string ParamsVsObj(object x) => "base-obj";
     }
 
     extension(ParamsIdxBox b)
@@ -1630,6 +1736,22 @@ public static class StaticPickGenericListHolder
     extension<T>(List<T>)
     {
         public static string PickSpecific() => "from-List";
+    }
+}
+
+public static class DualPickAHolder
+{
+    extension<T>(IUnrelA<List<T>>)
+    {
+        public static string DualPick() => "A";
+    }
+}
+
+public static class DualPickBHolder
+{
+    extension<T>(IUnrelB<T>)
+    {
+        public static string DualPick() => "B";
     }
 }
 `

@@ -3259,14 +3259,16 @@ internal class MemberLookup {
             explicitTypeArgSymbols ImmutableArray[TypeSymbol],
             symbolicArgTypes ImmutableArray[TypeSymbol],
             isExpanded bool = false,
-            argumentNames IReadOnlyList[string?]? = nil
+            argumentNames IReadOnlyList[string?]? = nil,
+            trailingParameterCountToIgnore int32 = 0
         ) ImmutableArray[TypeSymbol?] -> BuildSymbolicMethodTypeArgs(
             closed,
             explicitTypeArgSymbols,
             symbolicArgTypes,
             isExpanded,
             argumentNames,
-            methodGroupArgumentSlots: default(ImmutableArray[bool])
+            methodGroupArgumentSlots: default(ImmutableArray[bool]),
+            trailingParameterCountToIgnore: trailingParameterCountToIgnore
         )
 
         /// Issue #4133 (hot-core translation guard finding): overload that also
@@ -3292,7 +3294,8 @@ internal class MemberLookup {
             symbolicArgTypes ImmutableArray[TypeSymbol],
             isExpanded bool,
             argumentNames IReadOnlyList[string?]?,
-            methodGroupArgumentSlots ImmutableArray[bool]
+            methodGroupArgumentSlots ImmutableArray[bool],
+            trailingParameterCountToIgnore int32 = 0
         ) ImmutableArray[TypeSymbol?] {
             if closed == nil || !closed.IsGenericMethod {
                 return default(ImmutableArray[TypeSymbol?])
@@ -3390,7 +3393,8 @@ internal class MemberLookup {
                     orderedSymbolicArgTypes,
                     isExpanded,
                     orderedMethodGroupArgumentSlots,
-                    out requiresRecoveredInference
+                    out requiresRecoveredInference,
+                    trailingParameterCountToIgnore
                 )
             } else {
                 inferred = [arity]TypeSymbol?
@@ -9081,7 +9085,8 @@ internal class MemberLookup {
             symbolicArgTypes ImmutableArray[TypeSymbol?],
             isExpanded bool,
             methodGroupArgumentSlots ImmutableArray[bool],
-            out requiresRecoveredInference bool
+            out requiresRecoveredInference bool,
+            trailingParameterCountToIgnore int32 = 0
         )[]TypeSymbol? {
             requiresRecoveredInference = false
             if openMethod == nil || !openMethod.IsGenericMethodDefinition {
@@ -9098,7 +9103,10 @@ internal class MemberLookup {
                     SymbolicInferenceBoundKind.Lower
                 }
             }
-            let openParams = openMethod.GetParameters()
+            var openParams = openMethod.GetParameters()
+            if trailingParameterCountToIgnore > 0 {
+                openParams = openParams[.. ^Math.Min(trailingParameterCountToIgnore, openParams.Length)]
+            }
             let argumentCount = if symbolicArgTypes.IsDefault {
                 0
             } else {
