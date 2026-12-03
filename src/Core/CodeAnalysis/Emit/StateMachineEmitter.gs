@@ -2062,6 +2062,8 @@ internal class StateMachineEmitter {
     func SynthesizeAsyncLambdaStateMachines(literals List[BoundFunctionLiteralExpression], hostPackage PackageSymbol) {
         let packageName = hostPackage?.Name ?? this.emitCtx.Program.PackageName ?? string.Empty
         let plans = this.AsyncStateMachinePlans.ToBuilder()
+        let runtimePlans = this.RuntimeAsyncPlans.ToBuilder()
+        var addedRuntimePlan = false
         for literal in literals {
             if !literal.Function.IsAsync {
                 continue
@@ -2087,6 +2089,19 @@ internal class StateMachineEmitter {
             // Lambda bodies are not pre-lowered (the Lowerer doesn't descend into
             // BoundFunctionLiteralExpression). Lower before the async pipeline.
             body = cast[BoundBlockStatement](Lowerer.Lower(body!!))
+            if AsyncStateMachineRewriter.RewriteSingleRuntimeAsync(
+                literal.Function,
+                kickoffFunction,
+                body,
+                this.emitCtx.References,
+                this.emitCtx.RuntimeAsyncCapabilities
+            ) is {} runtimePlan {
+                runtimePlans.Add(runtimePlan)
+                this.lambdaBodies[kickoffFunction] = runtimePlan.LoweredBody
+                addedRuntimePlan = true
+                continue
+            }
+            kickoffFunction.IsRuntimeAsyncEmitted = false
             let plan AsyncStateMachinePlan? = AsyncStateMachineRewriter.RewriteSingle(
                 kickoffFunction,
                 body,
@@ -2105,6 +2120,9 @@ internal class StateMachineEmitter {
             plans.Add(plan)
         }
         this.AsyncStateMachinePlans = plans.ToImmutable()
+        if addedRuntimePlan {
+            this.RuntimeAsyncPlans = runtimePlans.ToImmutable()
+        }
     }
 
     /// Emits the `MoveNext()` method body for an async state machine, using

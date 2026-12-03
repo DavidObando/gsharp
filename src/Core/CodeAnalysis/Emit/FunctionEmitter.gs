@@ -453,10 +453,16 @@ internal class FunctionEmitter {
                 let isRuntimeAsyncBody = runtimeAsyncPlan != nil
                 let il = InstructionEncoder(BlobBuilder(), ControlFlowBuilder())
                 using let session = ReflectionMetadataEmitter.MethodBodyEmitSession(this.outer, il, pooled: true)
-                session.Plan(body, function)
+                session.Plan(body, function, isRuntimeAsync: isRuntimeAsyncBody)
                 if isRuntimeAsyncBody {
                     session.PlanRuntimeAsyncAwaits(body)
                 }
+                // Runtime Async struct instance methods snapshot `*this` into a value-type local
+                // in the prologue (ADR-0232 D4) so mutations affect only the copy and arg 0 clearing
+                // at suspension points never invalidates `this`.
+                let usesRuntimeAsyncStructThisCopy = isRuntimeAsyncBody &&
+                    function.IsInstanceMethod &&
+                    function.ReceiverType is StructSymbol{IsClass: false}
                 // For instance methods, IL slot 0 is the implicit `this`, so user
                 // parameters shift up by one. Both the synthesized `ThisParameter`
                 // (slot 0) and the user parameters are registered so emit sites
@@ -468,13 +474,16 @@ internal class FunctionEmitter {
                     0
                 }
                 if function.IsInstanceMethod {
-                    parameters[
-                        Invariant.Required(
-                            function.ThisParameter,
-                            "an instance function has an instance receiver",
-                            expression: "function.ThisParameter"
-                        )
-                    ] = 0
+                    let thisParam = Invariant.Required(
+                        function.ThisParameter,
+                        "an instance function has an instance receiver",
+                        expression: "function.ThisParameter"
+                    )
+                    if usesRuntimeAsyncStructThisCopy && function.ReceiverType is StructSymbol recvStructForCopy {
+                        session.PlanRuntimeAsyncStructThisCopy(thisParam, recvStructForCopy)
+                    } else {
+                        parameters[thisParam] = 0
+                    }
                 }
                 var emittedParameterIndex = 0
                 let emittedParameters = function.EmittedParameters
@@ -495,7 +504,8 @@ internal class FunctionEmitter {
                 // BodyEmitter knows arg0 is already a managed pointer (ref T) and
                 // emits ldarg.0 instead of ldarga.0 when accessing fields via this.
                 var structThis ParameterSymbol? = nil
-                if function.IsInstanceMethod &&
+                if !usesRuntimeAsyncStructThisCopy &&
+                    function.IsInstanceMethod &&
                     function.ReceiverType is StructSymbol recvStruct &&
                     !recvStruct.IsClass {
                     structThis = Invariant.Required(
@@ -924,7 +934,7 @@ internal class FunctionEmitter {
             bodyEmission.Constants,
             bodyEmission.CodeSize,
             bodyEmission.LocalsSignature,
-            function.Declaration?.SyntaxTree
+            function.Declaration?.SyntaxTree ?? function.LocalDeclaration?.SyntaxTree
         )
     }
 
@@ -1548,7 +1558,10 @@ internal class FunctionEmitter {
         ) string {
             let methodName = if isEntryPoint && (function.Declaration == nil || isSynthesizedEntryPointStub) {
                 "<Main>$$"
-            } else if isRuntimeAsyncMethod && !isSynthesizedEntryPointStub && function.Declaration == nil {
+            } else if isRuntimeAsyncMethod &&
+                !isSynthesizedEntryPointStub &&
+                function.Declaration == nil &&
+                function.IsTopLevelEntryPoint {
                 "<Main>$$Async"
             } else {
                 (
@@ -1579,7 +1592,10 @@ internal class FunctionEmitter {
             }
             let visibility = if isEntryPoint && (function.Declaration == nil || isSynthesizedEntryPointStub) {
                 MethodAttributes.Public
-            } else if isRuntimeAsyncMethod && !isSynthesizedEntryPointStub && function.Declaration == nil {
+            } else if isRuntimeAsyncMethod &&
+                !isSynthesizedEntryPointStub &&
+                function.Declaration == nil &&
+                function.IsTopLevelEntryPoint {
                 MethodAttributes.Private
             } else {
                 AccessibilityMap.ToMethodVisibility(

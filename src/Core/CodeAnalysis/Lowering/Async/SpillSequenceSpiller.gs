@@ -148,6 +148,7 @@ shared class SpillSequenceSpiller {
         private let controlFlowInBlockMemo Dictionary[BoundNode, bool] = Dictionary[BoundNode, bool]()
         private let includeYieldInBlockExpressions bool
         private let includeControlFlowInBlockExpressions bool
+        private let preserveDirectAwaits bool
 
         // Issue #3592: each spiller pass names its temps in its own domain
         // ("c" = control-flow block lifting, "y" = iterator block lifting,
@@ -159,9 +160,14 @@ shared class SpillSequenceSpiller {
 
         private var spillOrdinal int32
 
-        init(includeYieldInBlockExpressions bool = false, includeControlFlowInBlockExpressions bool = false) {
+        init(
+            includeYieldInBlockExpressions bool = false,
+            includeControlFlowInBlockExpressions bool = false,
+            preserveDirectAwaits bool = false
+        ) {
             this.includeYieldInBlockExpressions = includeYieldInBlockExpressions
             this.includeControlFlowInBlockExpressions = includeControlFlowInBlockExpressions
+            this.preserveDirectAwaits = preserveDirectAwaits
             this.spillTempDomain = if includeControlFlowInBlockExpressions {
                 "c"
             } else {
@@ -263,11 +269,18 @@ shared class SpillSequenceSpiller {
             decl BoundVariableDeclaration,
             builder ImmutableArray[BoundStatement].Builder
         ) bool {
-            if decl.Initializer == nil || !HasAwait(decl.Initializer) {
+            let initializer = decl.Initializer
+            if initializer == nil || !HasAwait(initializer) {
                 builder.Add(decl)
                 return false
             }
-            let spilled = SpillExpression(decl.Initializer)
+            if preserveDirectAwaits &&
+                initializer is BoundAwaitExpression directAwait &&
+                !HasAwait(directAwait.Expression) {
+                builder.Add(decl)
+                return false
+            }
+            let spilled = SpillExpression(initializer)
             FlushSideEffects(spilled, builder)
             builder.Add(BoundVariableDeclaration(decl.Syntax, decl.Variable, spilled.Value))
             return true
@@ -309,7 +322,14 @@ shared class SpillSequenceSpiller {
             ret BoundReturnStatement,
             builder ImmutableArray[BoundStatement].Builder
         ) bool {
-            if ret.Expression == nil || !HasAwait(ret.Expression) {
+            let returnExpr = ret.Expression
+            if returnExpr == nil || !HasAwait(returnExpr) {
+                builder.Add(ret)
+                return false
+            }
+            if preserveDirectAwaits &&
+                returnExpr is BoundAwaitExpression directAwait &&
+                !HasAwait(directAwait.Expression) {
                 builder.Add(ret)
                 return false
             }
@@ -318,7 +338,7 @@ shared class SpillSequenceSpiller {
             // recognize the await as a top-level variable-declaration shape.
             // Leaving a BoundAwaitExpression as the direct return expression
             // would leak an un-rewritten await to the emitter (issue #132).
-            let spilled = SpillExpression(ret.Expression)
+            let spilled = SpillExpression(returnExpr)
             FlushSideEffects(spilled, builder)
             builder.Add(BoundReturnStatement(ret.Syntax, spilled.Value))
             return true
@@ -4253,6 +4273,20 @@ shared class SpillSequenceSpiller {
             return body
         }
         let spiller = Spiller()
+        let result = spiller.RewriteBlock(body)
+        MarkCrossSuspensionFixedBufferLocals(result)
+        return result
+    }
+
+    /// Rewrites [`body`](paramref) for Runtime Async emission while preserving direct
+    /// statement/declaration/return awaits without extra spill locals (ADR-0232 D3).
+    /// @param body The exception-handler-rewritten Runtime Async method body.
+    /// @returns The spilled body ready for `RefInitializationHoister` and direct IL emission.
+    internal func RewriteForRuntimeAsync(body BoundBlockStatement) BoundBlockStatement {
+        if !AsyncBoundTreeQueries.HasAwait(body) {
+            return body
+        }
+        let spiller = Spiller(preserveDirectAwaits: true)
         let result = spiller.RewriteBlock(body)
         MarkCrossSuspensionFixedBufferLocals(result)
         return result
