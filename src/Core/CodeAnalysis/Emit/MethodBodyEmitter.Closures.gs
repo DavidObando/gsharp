@@ -80,6 +80,13 @@ internal partial class MethodBodyEmitter {
         // ctor already arrives with `symbolicTargetCtorRef`.
         let targetIsNaturalShape = targetIsDelegateBase || this.IsNaturalDelegateShapeOf(targetDelegateType, sourceFn)
         let constructSymbolicNaturalShape = sourceNeedsSymbolic && targetIsNaturalShape
+        if source is BoundBlockExpression{Expression: BoundFunctionLiteralExpression blockLiteral} blockSource {
+            for stmt in blockSource.Statements {
+                this.EmitStatement(stmt)
+            }
+            this.EmitFunctionToDelegateConversion(blockLiteral, sourceFn, targetDelegateHostType, symbolicTargetCtorRef)
+            return
+        }
         if source is BoundFunctionLiteralExpression literal {
             if (symbolicTargetCtorRef != nil) {
                 this.EmitFunctionLiteral(

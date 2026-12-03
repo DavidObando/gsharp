@@ -1956,6 +1956,84 @@ func Probe() {
                 "ref-readonly return assigned to mutable ref-return Getter must not emit. Log:\n$badReadOnlyLog"
             )
             Assert.Contains("error GS", badReadOnlyLog, StringComparison.Ordinal)
+
+            // Value-type first formal (`BorrowVal<T>(this T)` with `T = int32`):
+            // CLR Delegate.CreateDelegate cannot close over a value-type first formal, so
+            // it must lower through a ref-preserving adapter (evaluating receiver once and
+            // mutating through the returned ref). Reference-type first formal (`this object`)
+            // receiving a boxed int32 expression must also succeed and mutate.
+            let valFormalPath = Path.Combine(tempDir, "GoodRefReturnValFormal.dll")
+            let valFormalLog = Compile(tempDir, "GoodRefReturnValFormal.gs", `package P
+import System
+import ForwardingControl
+
+var evals = 0
+
+func GetReceiver() int32 {
+    evals = evals + 1
+    return 7
+}
+
+func Run() string {
+    ListExt.BorrowValSlot = 10
+    ListExt.BorrowObjSlot = 20
+    let getVal IntGetter = GetReceiver().BorrowVal
+    let objVal = 1
+    let getObj IntGetter = objVal.BorrowObj
+    let ref valSlot = getVal()
+    valSlot = 55
+    let ref valSlot2 = getVal()
+    valSlot2 = valSlot2 + 1
+    let ref objSlot = getObj()
+    objSlot = 88
+    let a = ListExt.BorrowValSlot
+    let b = ListExt.BorrowObjSlot
+    return "$evals|$a|$b"
+}
+
+Console.WriteLine(Run())
+`, valFormalPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", valFormalLog, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(valFormalPath),
+                "Value-type first-formal ref-return method group must compile. Log:\n$valFormalLog"
+            )
+            IlVerifier.Verify(valFormalPath, []string{libPath})
+            let (valExit, valOutput) = RunDotnet(valFormalPath)
+            Assert.True(valExit == 0, "GoodRefReturnValFormal must run cleanly. Exit $valExit:\n$valOutput")
+            Assert.Equal([]string{"1|56|88"}, SplitLines(valOutput))
+
+            // Reference-type first formal with by-value input requiring boxing (`int32 -> object`)
+            // and ref return (`ref int`): Delegate.CreateDelegate cannot box ordinary delegate
+            // arguments, so it must lower through a ref-preserving adapter that boxes `marker`
+            // and returns the managed reference.
+            let boxedArgPath = Path.Combine(tempDir, "GoodRefReturnBoxedArg.dll")
+            let boxedArgLog = Compile(tempDir, "GoodRefReturnBoxedArg.gs", `package P
+import System
+import ForwardingControl
+
+func Run() string {
+    let cell = Cell[int32]()
+    cell.Value = 5
+    let getter MarkerGetter = cell.BorrowWithMarker
+    let ref slot = getter(123)
+    slot = 91
+    let v = cell.Value
+    let m = ListExt.LastMarker
+    return "$v|$m"
+}
+
+Console.WriteLine(Run())
+`, boxedArgPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", boxedArgLog, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(boxedArgPath),
+                "Ref-return method group with boxed input argument must compile. Log:\n$boxedArgLog"
+            )
+            IlVerifier.Verify(boxedArgPath, []string{libPath})
+            let (boxedExit, boxedOutput) = RunDotnet(boxedArgPath)
+            Assert.True(boxedExit == 0, "GoodRefReturnBoxedArg must run cleanly. Exit $boxedExit:\n$boxedOutput")
+            Assert.Equal([]string{"91|123"}, SplitLines(boxedOutput))
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }
@@ -2013,6 +2091,10 @@ public sealed class Cell<T>
 
 public delegate ref T Getter<T>();
 
+public delegate ref int IntGetter();
+
+public delegate ref int MarkerGetter(int marker);
+
 public static class ListExt
 {
     public static T Ext<T, U>(this U items, T value) where U : IList<T> => value;
@@ -2050,6 +2132,22 @@ public static class ListExt
     public static ref T Borrow<T>(this Cell<T> cell) => ref cell.Value;
 
     public static ref readonly T BorrowReadOnly<T>(this Cell<T> cell) => ref cell.Value;
+
+    public static int BorrowValSlot;
+
+    public static ref int BorrowVal<T>(this T receiver) => ref BorrowValSlot;
+
+    public static int BorrowObjSlot;
+
+    public static ref int BorrowObj(this object receiver) => ref BorrowObjSlot;
+
+    public static object? LastMarker;
+
+    public static ref int BorrowWithMarker(this Cell<int> cell, object marker)
+    {
+        LastMarker = marker;
+        return ref cell.Value;
+    }
 }
 
 public static class Api
