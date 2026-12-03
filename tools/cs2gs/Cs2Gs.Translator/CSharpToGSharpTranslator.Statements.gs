@@ -338,8 +338,20 @@ partial class CSharpToGSharpTranslator {
                         this.typeMapper.MapExplicitType(storedType, this.context, declaration!!.Type.GetLocation()),
                         containerLocal
                     )
-                    // The outer nullability keeps the existing inferred-local decision.
-                    if this.InferredLocalDeclarationIsNullable(containerLocal) &&
+                    // The outer nullability keeps the existing inferred-local decision
+                    // and any direct null/default branch in an enabled conditional or switch initializer.
+                    if (
+                        this.InferredLocalDeclarationIsNullable(containerLocal) ||
+                            (
+                            containerLocal
+                                .Type
+                                .NullableAnnotation == Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .Annotated &&
+                                InitializerHasDirectNullBranch(declarator.Initializer!!.Value)
+                        )
+                    ) &&
                         !this.InferredContainerCastIsExplicitlyNonNull(containerLocal, declarator.Initializer!!.Value) {
                         type = MakeNullable(type)
                     }
@@ -7028,6 +7040,8 @@ partial class CSharpToGSharpTranslator {
                         armContract
                     )
                 }
+                whenTrue = this.CoerceCovariantArrayConversion(conditional.WhenTrue, whenTrue, effectiveResultType)
+                whenFalse = this.CoerceCovariantArrayConversion(conditional.WhenFalse, whenFalse, effectiveResultType)
             }
             // A `null` arm (`cond ? value : null`) carries no type of its own, so
             // G# infers the conditional's type purely from the non-null arm — the
@@ -7194,7 +7208,58 @@ partial class CSharpToGSharpTranslator {
                 return translated
             }
             let info = this.context.GetTypeInfo(expression)
-            return this.CoerceCovariantArrayConversion(expression, translated, info.ConvertedType)
+            var targetType ITypeSymbol? = info.ConvertedType
+            // Roslyn's `ConvertedType` for an identity array conversion (`string[]` -> `string?[]`)
+            // can retain the source's `NotAnnotated` element instead of the target slot's `Annotated`
+            // element. Recover the target slot's declared array type from the enclosing sink.
+            if targetType is not IArrayTypeSymbol{
+                ElementType: {NullableAnnotation: Microsoft.CodeAnalysis.NullableAnnotation.Annotated}
+            } {
+                let sinkArrayType = this.ResolveAnnotatedArraySinkType(expression)
+                if sinkArrayType != nil {
+                    targetType = sinkArrayType
+                }
+            }
+            return this.CoerceCovariantArrayConversion(expression, translated, targetType)
+        }
+
+        private func ResolveAnnotatedArraySinkType(expression ExpressionSyntax) IArrayTypeSymbol? {
+            var current SyntaxNode = expression
+            while current.Parent is ParenthesizedExpressionSyntax {
+                current = current.Parent!!
+            }
+            let candidate ITypeSymbol? = switch current.Parent {
+                case arg is ArgumentSyntax: (this.context.SemanticModel.GetOperation(arg) as IArgumentOperation)
+                    ?.Parameter
+                    ?.Type
+                case assignment is AssignmentExpressionSyntax when assignment.IsKind(
+                    SyntaxKind.SimpleAssignmentExpression
+                ) &&
+                    assignment.Right == current: this.context.GetTypeInfo(assignment.Left).Type
+                case equals is EqualsValueClauseSyntax: switch equals.Parent {
+                    case decl is VariableDeclaratorSyntax: (
+                        this.context.GetDeclaredSymbol(decl) as ILocalSymbol
+                    )?.Type ??
+                        (this.context.GetDeclaredSymbol(decl) as IFieldSymbol)?.Type
+                    case prop is PropertyDeclarationSyntax: (
+                        this.context.GetDeclaredSymbol(prop) as IPropertySymbol
+                    )?.Type
+                    default: default(ITypeSymbol?)
+                }
+                case ret is ReturnStatementSyntax: (
+                    this.context.SemanticModel.GetEnclosingSymbol(ret.SpanStart) as IMethodSymbol
+                )?.ReturnType
+                case arrow is ArrowExpressionClauseSyntax: switch this
+                    .context
+                    .SemanticModel
+                    .GetEnclosingSymbol(arrow.Expression.SpanStart) {
+                    case method is IMethodSymbol: method.ReturnType
+                    case prop is IPropertySymbol: prop.Type
+                    default: default(ITypeSymbol?)
+                }
+                default: default(ITypeSymbol?)
+            }
+            return candidate as IArrayTypeSymbol
         }
 
         private func CoerceCovariantArrayConversion(
@@ -7202,6 +7267,10 @@ partial class CSharpToGSharpTranslator {
             translated GExpression?,
             targetType ITypeSymbol?
         ) GExpression? {
+            if expression.Parent is ArgumentSyntax argSyntax && !argSyntax.RefKindKeyword.IsKind(SyntaxKind.None) ||
+                this.IsWithinExpressionTreeLambda(expression) {
+                return translated
+            }
             let info = this.context.GetTypeInfo(expression)
             if info.Type is IArrayTypeSymbol source &&
                 targetType is IArrayTypeSymbol target &&
@@ -7211,12 +7280,176 @@ partial class CSharpToGSharpTranslator {
                 target.ElementType is {IsReferenceType: true} targetElement &&
                 sourceElement.TypeKind != TypeKind.Error &&
                 targetElement.TypeKind != TypeKind.Error &&
-                !SymbolEqualityComparer.Default.Equals(sourceElement, targetElement) &&
                 this.context.Compilation.ClassifyConversion(source, target).IsImplicit {
-                let targetRef GTypeReference? = this.typeMapper.Map(target, this.context, expression.GetLocation())
-                return ConversionExpression(targetRef, translated, isCheckedReferenceCast: true)
+                // Issue #6351 / #6352 / #6353: G# forbids converting `[]T` to `[]T?` (and `[]D` to
+                // `[]B?`) because arrays are invariant in element nullability (#4321).
+                // Project through `System.Linq.Enumerable.ToArray[TargetElem?]` when the
+                // target slot is explicitly `T?[]` (or sibling-promoted `[]T?`) and the
+                // translated array does not already carry a nullable or platform element.
+                let (directSink, directPrefix) = this.DirectValueSink(expression)
+                let siblingSinkPromotesElement = directPrefix == "" &&
+                    directSink != nil &&
+                    this.SiblingDeclaredContainerPositions(directSink, this.context.Compilation)?.Contains("0") == true
+                if (
+                    targetElement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                        siblingSinkPromotesElement
+                ) &&
+                    sourceElement.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    if !this.TranslatedArrayAlreadyHasNullableElement(expression, translated) {
+                        var targetElementRef GTypeReference? = this.typeMapper.Map(
+                            targetElement,
+                            this.context,
+                            expression.GetLocation()
+                        )
+                        if targetElementRef != nil {
+                            if !targetElementRef.IsNullable {
+                                targetElementRef = MakeNullable(targetElementRef)
+                            }
+                            let toArray = func (operand GExpression) GExpression {
+                                return InvocationExpression(
+                                    MemberAccessExpression(IdentifierExpression("System.Linq.Enumerable"), "ToArray"),
+                                    List[GExpression]{operand},
+                                    List[GTypeReference]{targetElementRef!!}
+                                )
+                            }
+                            if this.ArrayReferenceMayBeNil(expression, source) {
+                                let targetArrayRef = ArrayTypeReference(targetElementRef!!, 1){IsNullable = true}
+                                let itemName = this.PickArrayProjectionPatternName(expression)
+                                return SwitchExpression(
+                                    translated!!,
+                                    List[SwitchArm]{
+                                        SwitchArm(
+                                            PropertyPattern(List[PropertyPatternField](), designator: itemName),
+                                            toArray(IdentifierExpression(itemName))
+                                        ),
+                                        SwitchArm(nil, DefaultValueExpression(targetArrayRef))
+                                    }
+                                )
+                            }
+                            return toArray(translated!!)
+                        }
+                    }
+                    return translated
+                }
+                if !SymbolEqualityComparer.Default.Equals(sourceElement, targetElement) {
+                    let targetRef GTypeReference? = this.typeMapper.Map(target, this.context, expression.GetLocation())
+                    return ConversionExpression(targetRef, translated, isCheckedReferenceCast: true)
+                }
             }
             return translated
+        }
+
+        private func TranslatedArrayAlreadyHasNullableElement(
+            expression ExpressionSyntax,
+            translated GExpression?
+        ) bool {
+            if translated is LiteralExpression{Kind: LiteralKind.Null} || translated is DefaultValueExpression {
+                return true
+            }
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil ||
+                IsNullOrDefaultLiteral(unwrapped) ||
+                IsNullOrSuppressedNull(unwrapped) ||
+                unwrapped is ArrayCreationExpressionSyntax ||
+                unwrapped is ImplicitArrayCreationExpressionSyntax ||
+                unwrapped is CollectionExpressionSyntax ||
+                unwrapped is InitializerExpressionSyntax {
+                return true
+            }
+            if unwrapped is ConditionalExpressionSyntax conditional {
+                return this.TranslatedArrayAlreadyHasNullableElement(conditional.WhenTrue, nil) &&
+                    this.TranslatedArrayAlreadyHasNullableElement(conditional.WhenFalse, nil)
+            }
+            if unwrapped is SwitchExpressionSyntax switchExpr && switchExpr.Arms.Count > 0 {
+                return switchExpr.Arms.All(
+                    (arm SwitchExpressionArmSyntax) -> this.TranslatedArrayAlreadyHasNullableElement(
+                        arm.Expression,
+                        nil
+                    )
+                )
+            }
+            if this.ObliviousValuePositions(expression) is {} valuePositions &&
+                (valuePositions.Nullable.Contains("0") || valuePositions.Platform.Contains("0")) {
+                return true
+            }
+            if this.ArrayExpressionHasNullableReferenceLikeElement(expression) {
+                return true
+            }
+            if unwrapped is InvocationExpressionSyntax invocation &&
+                translated is InvocationExpression{TypeArguments: {} emittedTypeArgs} &&
+                emittedTypeArgs.Count > 0 &&
+                this.context.SemanticModel.GetOperation(invocation) is IInvocationOperation invOp &&
+                invOp.TargetMethod.IsGenericMethod &&
+                invOp
+                .TargetMethod
+                .OriginalDefinition
+                .ReturnType is IArrayTypeSymbol{ElementType: ITypeParameterSymbol retTypeParam} {
+                let typeParams = invOp.TargetMethod.OriginalDefinition.TypeParameters
+                for var i = 0; i < typeParams.Length && i < emittedTypeArgs.Count; i++ {
+                    if SymbolEqualityComparer.Default.Equals(typeParams[i], retTypeParam) {
+                        return emittedTypeArgs[i].IsNullable
+                    }
+                }
+            }
+            return false
+        }
+
+        private func ArrayReferenceMayBeNil(expression ExpressionSyntax, source IArrayTypeSymbol) bool {
+            if source.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return !this.IsGSharpFlowNarrowedLocal(expression)
+            }
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped != nil &&
+                this.context.GetSymbolInfo(unwrapped).Symbol is {} sym &&
+                this.ShouldPromoteToNullableReference(sym) {
+                return !this.IsGSharpFlowNarrowedLocal(expression)
+            }
+            return this.NullableReferenceValueMayBeNull(expression)
+        }
+
+        private func InitializerHasDirectNullBranch(expression ExpressionSyntax?) bool {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return false
+            }
+            if IsNullOrDefaultLiteral(unwrapped) || IsNullOrSuppressedNull(unwrapped) {
+                return true
+            }
+            if unwrapped is ConditionalExpressionSyntax conditional {
+                return InitializerHasDirectNullBranch(conditional.WhenTrue) ||
+                    InitializerHasDirectNullBranch(conditional.WhenFalse)
+            }
+            if unwrapped is SwitchExpressionSyntax switchExpression {
+                return switchExpression.Arms.Any(
+                    (arm SwitchExpressionArmSyntax) -> InitializerHasDirectNullBranch(arm.Expression)
+                )
+            }
+            return false
+        }
+
+        private func PickArrayProjectionPatternName(expression ExpressionSyntax) string {
+            let bodyScope = this.state.CurrentBodyScope ??
+                expression.Ancestors().OfType[MemberDeclarationSyntax]().FirstOrDefault()
+            let used = HashSet[string](System.StringComparer.Ordinal)
+            if bodyScope != nil {
+                for id in bodyScope.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                    used.Add(id.Identifier.ValueText)
+                }
+                for declarator in bodyScope.DescendantNodes().OfType[VariableDeclaratorSyntax]() {
+                    used.Add(declarator.Identifier.ValueText)
+                }
+                for param in bodyScope.DescendantNodes().OfType[ParameterSyntax]() {
+                    used.Add(param.Identifier.ValueText)
+                }
+            }
+            if !used.Contains("items") {
+                return "items"
+            }
+            var suffix = 1
+            while used.Contains("items" + suffix.ToString(CultureInfo.InvariantCulture)) {
+                suffix++
+            }
+            return "items" + suffix.ToString(CultureInfo.InvariantCulture)
         }
 
         private func IntegralConstantFits(expression ExpressionSyntax, targetType SpecialType) bool {

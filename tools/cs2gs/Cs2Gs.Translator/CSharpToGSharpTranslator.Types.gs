@@ -348,6 +348,11 @@ partial class CSharpToGSharpTranslator {
                             EnsureNonNullAssertion(expressionBody),
                             invoke
                         )
+                    } else if this.LambdaFeedsEfCollectionThenInclude(lambda, bodyExpression) {
+                        // Issue #6353: EF Core collection `ThenInclude` requires non-null
+                        // `IEnumerable<TPreviousProperty>`. G# erases reference `!!` inside
+                        // expression trees, so the runtime navigation tree stays unchanged.
+                        expressionBody = EnsureNonNullAssertion(expressionBody)
                     } else if !this.LambdaResultFlowsToNullableSink(lambda) && !this.LambdaResultFeedsUnobservedTaskRun(
                         bodyExpression
                     ) &&
@@ -391,6 +396,86 @@ partial class CSharpToGSharpTranslator {
                 this.state.PendingSpillPrologue = outerSpillPrologue
                 this.state.FunctionArgumentOutDeclarations = outerOutDeclarations
                 this.state.CurrentBodyScope = previousBodyScope
+            }
+        }
+
+        private func LambdaFeedsEfCollectionThenInclude(
+            lambda AnonymousFunctionExpressionSyntax,
+            bodyExpression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+        ) bool {
+            let bodyType ITypeSymbol? = this.context.GetTypeInfo(bodyExpression).Type
+            if bodyType == nil || !bodyType.IsReferenceType {
+                return false
+            }
+            let bodyUnwrapped = Unparenthesize(bodyExpression)
+            let bodySymbol ISymbol? = if bodyUnwrapped != nil {
+                this.context.GetSymbolInfo(bodyUnwrapped).Symbol
+            } else {
+                default(ISymbol?)
+            }
+            let bodyIsNullable = bodyType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.IsNullablePromotedValue(bodyExpression) ||
+                (
+                bodySymbol != nil &&
+                    (
+                    this.ShouldPromoteToNullableReference(bodySymbol) ||
+                        (
+                        bodyType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                            ObliviousNullabilityAnalyzer.IsTainted(
+                            this.context.Compilation,
+                            bodySymbol,
+                            this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                        )
+                    )
+                )
+            )
+            if !bodyIsNullable {
+                return false
+            }
+            var current SyntaxNode? = lambda
+            while current?.Parent is ParenthesizedExpressionSyntax {
+                current = current.Parent
+            }
+            if current?.Parent is not ArgumentSyntax argNode ||
+                argNode.Parent is not ArgumentListSyntax argList ||
+                argList.Parent is not InvocationExpressionSyntax includeCall {
+                return false
+            }
+            if this.context.GetSymbolInfo(includeCall).Symbol is not IMethodSymbol includeMethod {
+                return false
+            }
+            let includeDecl = includeMethod.ReducedFrom ?? includeMethod
+            if (includeDecl.Name != "Include" && includeDecl.Name != "ThenInclude") ||
+                includeDecl
+                .ContainingType
+                ?.ToDisplayString() != "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions" {
+                return false
+            }
+            var chainNode SyntaxNode = includeCall
+            while chainNode.Parent is ParenthesizedExpressionSyntax {
+                chainNode = chainNode.Parent!!
+            }
+            if chainNode.Parent is not MemberAccessExpressionSyntax memberAccess ||
+                memberAccess.Expression != chainNode ||
+                memberAccess.Parent is not InvocationExpressionSyntax nextCall {
+                return false
+            }
+            if this.context.GetSymbolInfo(nextCall).Symbol is not IMethodSymbol nextMethod {
+                return false
+            }
+            let nextDecl = (nextMethod.ReducedFrom ?? nextMethod).OriginalDefinition
+            if nextDecl.Name != "ThenInclude" ||
+                nextDecl
+                .ContainingType
+                ?.ToDisplayString() != "Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions" ||
+                nextDecl.Parameters.IsEmpty {
+                return false
+            }
+            return nextDecl
+                .Parameters[0]
+                .Type is INamedTypeSymbol{Name: "IIncludableQueryable", TypeArguments: {Length: 2}} includable &&
+                includable.TypeArguments[1] is INamedTypeSymbol{
+                OriginalDefinition: {SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T}
             }
         }
 

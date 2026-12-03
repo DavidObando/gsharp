@@ -809,6 +809,10 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return this.AwaitedReceiverValueIsPromotedNullable(awaitedTask!!)
             }
+            if Unparenthesize(expression) is Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax directAwait &&
+                this.AwaitedReceiverValueIsPromotedNullable(directAwait.Expression) {
+                return true
+            }
             if this.IsNullableInitializer(expression) {
                 return true
             }
@@ -1170,31 +1174,320 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            if nullablePositions.Count == 0 {
-                return type
-            }
             let parameterTypes = List[GTypeReference](arrow.ParameterTypes.Count)
+            let returnTypes = List[GTypeReference](arrow.ReturnTypes)
             var changed = false
-            for var i = 0; i < arrow.ParameterTypes.Count; i++ {
-                var parameterType GTypeReference? = arrow.ParameterTypes[i]
-                let invokeParameterType = invoke!!.Parameters[i].Type
-                if nullablePositions.Contains(i) &&
-                    !parameterType!!.IsNullable &&
-                    invokeParameterType != nil &&
-                    invokeParameterType.IsReferenceType == true &&
-                    invokeParameterType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
-                    parameterType = MakeNullable(parameterType)
-                    changed = true
+            if nullablePositions.Count > 0 {
+                for var i = 0; i < arrow.ParameterTypes.Count; i++ {
+                    var parameterType GTypeReference? = arrow.ParameterTypes[i]
+                    let invokeParameterType = invoke!!.Parameters[i].Type
+                    if nullablePositions.Contains(i) &&
+                        !parameterType!!.IsNullable &&
+                        invokeParameterType != nil &&
+                        invokeParameterType.IsReferenceType == true &&
+                        invokeParameterType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                        parameterType = MakeNullable(parameterType)
+                        changed = true
+                    }
+                    parameterTypes.Add(parameterType!!)
                 }
-                parameterTypes.Add(parameterType!!)
+            } else {
+                for parameterType in arrow.ParameterTypes {
+                    parameterTypes.Add(parameterType)
+                }
+            }
+            if returnTypes.Count == 1 &&
+                arrow.IsAsync &&
+                !returnTypes[0].IsNullable &&
+                this.ShouldPromoteDelegateParameterReturn(symbol, invoke!!, arrow.IsAsync) {
+                returnTypes[0] = MakeNullable(returnTypes[0])!!
+                changed = true
             }
             return if changed {
                 cast[GTypeReference](
-                    ArrowTypeReference(parameterTypes, arrow.ReturnTypes, arrow.IsAsync){IsNullable = arrow.IsNullable}
+                    ArrowTypeReference(parameterTypes, returnTypes, arrow.IsAsync){IsNullable = arrow.IsNullable}
                 )
             } else {
                 type
             }
+        }
+
+        private func ShouldPromoteDelegateParameterReturn(
+            symbol IParameterSymbol,
+            invoke IMethodSymbol,
+            isAsync bool
+        ) bool {
+            let effectiveReturn ITypeSymbol? = if isAsync {
+                if invoke.ReturnType is INamedTypeSymbol taskLike && IsGenericTaskLike(taskLike) {
+                    taskLike.TypeArguments[0]
+                } else {
+                    default(ITypeSymbol?)
+                }
+            } else {
+                invoke.ReturnType
+            }
+            if effectiveReturn == nil ||
+                !effectiveReturn.IsReferenceType ||
+                effectiveReturn.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None ||
+                !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(effectiveReturn) {
+                return false
+            }
+            if symbol.ContainingSymbol is not IMethodSymbol ownerMethod ||
+                ownerMethod.OverriddenMethod != nil ||
+                !ownerMethod.ExplicitInterfaceImplementations.IsEmpty ||
+                !PartialPartnerAllowsObliviousPromotion(symbol) {
+                return false
+            }
+            let ownerDefinition = ownerMethod.OriginalDefinition
+            var sawNullableReturn = false
+            let compilations = List[CSharpCompilation]{this.context.Compilation}
+            let siblings = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            if siblings != nil {
+                for sibling in siblings {
+                    if sibling != nil && !compilations.Any(
+                        (existing CSharpCompilation) -> object.ReferenceEquals(existing, sibling)
+                    ) {
+                        compilations.Add(sibling)
+                    }
+                }
+            }
+            for comp in compilations {
+                for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
+                    let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
+                    for argument in TranslationContext.GetEffectiveNodes(root, comp).OfType[ArgumentSyntax]() {
+                        if model.GetOperation(argument) is not IArgumentOperation argOp || argOp.Parameter == nil {
+                            continue
+                        }
+                        let argParam = argOp.Parameter!!
+                        if argParam.Ordinal != symbol.Ordinal ||
+                            argParam.ContainingSymbol is not IMethodSymbol calledMethod ||
+                            !SymbolEqualityComparer.Default.Equals(calledMethod.OriginalDefinition, ownerDefinition) {
+                            continue
+                        }
+                        let argExpr = Unparenthesize(argument.Expression)
+                        if argExpr == nil || IsNullOrDefaultLiteral(argExpr) {
+                            continue
+                        }
+                        let argReturnsNullable = this.DelegateArgumentReturnsNullable(argExpr, model, isAsync)
+                        if argReturnsNullable {
+                            sawNullableReturn = true
+                        } else if isAsync && this.DelegateArgumentHasFixedNonNullTaskReturn(argExpr, model) {
+                            return false
+                        }
+                    }
+                }
+            }
+            return sawNullableReturn
+        }
+
+        private func DelegateArgumentReturnsNullable(
+            expression ExpressionSyntax,
+            model SemanticModel,
+            isAsync bool
+        ) bool {
+            if expression is AnonymousFunctionExpressionSyntax lambda {
+                let lambdaIsAsync = lambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword)
+                for result in LambdaResults(lambda) {
+                    if isAsync && !lambdaIsAsync {
+                        if this.TaskExpressionHasPromotedNullableResult(result, model) {
+                            return true
+                        }
+                    } else if this.ExpressionReturnsNullableInOblivious(result, model) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if model.GetSymbolInfo(expression).Symbol is IMethodSymbol methodGroup {
+                return if isAsync {
+                    this.TaskReturningMethodHasPromotedNullableResult(methodGroup)
+                } else {
+                    methodGroup.ReturnType.IsReferenceType &&
+                        (
+                        methodGroup
+                            .ReturnType
+                            .NullableAnnotation == Microsoft
+                            .CodeAnalysis
+                            .NullableAnnotation
+                            .Annotated ||
+                            (
+                            methodGroup
+                                .ReturnType
+                                .NullableAnnotation == Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .None &&
+                                ObliviousNullabilityAnalyzer.IsTainted(
+                                this.context.Compilation,
+                                methodGroup,
+                                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                            )
+                        )
+                    )
+                }
+            }
+            return false
+        }
+
+        private func DelegateArgumentHasFixedNonNullTaskReturn(expression ExpressionSyntax, model SemanticModel) bool {
+            if expression is AnonymousFunctionExpressionSyntax lambda {
+                if lambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword) {
+                    return false
+                }
+                for result in LambdaResults(lambda) {
+                    if !IsNullOrDefaultLiteral(result) && !this.TaskExpressionHasPromotedNullableResult(result, model) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if model.GetSymbolInfo(expression).Symbol is IMethodSymbol methodGroup {
+                return !this.TaskReturningMethodHasPromotedNullableResult(methodGroup)
+            }
+            return true
+        }
+
+        private func TaskExpressionHasPromotedNullableResult(expression ExpressionSyntax, model SemanticModel) bool {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return false
+            }
+            if model.GetTypeInfo(unwrapped).Type is INamedTypeSymbol taskType &&
+                IsGenericTaskLike(taskType) &&
+                taskType.TypeArguments[0].NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return true
+            }
+            if unwrapped is InvocationExpressionSyntax invocation && model.GetSymbolInfo(invocation)
+                .Symbol is IMethodSymbol invoked {
+                return this.TaskReturningMethodHasPromotedNullableResult(invoked)
+            }
+            return false
+        }
+
+        private func TaskReturningMethodHasPromotedNullableResult(method IMethodSymbol) bool {
+            let unreduced = method.ReducedFrom ?? method
+            if unreduced.ReturnType is not INamedTypeSymbol taskType || !IsGenericTaskLike(taskType) {
+                return false
+            }
+            let inner = taskType.TypeArguments[0]
+            if inner.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return true
+            }
+            return this.AwaitedReturnIsTainted(inner, unreduced)
+        }
+
+        private func ExpressionReturnsNullableInOblivious(expression ExpressionSyntax, model SemanticModel) bool {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return false
+            }
+            if IsNullOrDefaultLiteral(unwrapped) {
+                return true
+            }
+            let exprType ITypeSymbol? = model.GetTypeInfo(unwrapped).Type
+            if exprType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return true
+            }
+            if exprType?.IsReferenceType == true &&
+                exprType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                model.GetSymbolInfo(unwrapped).Symbol is {} sym {
+                return ObliviousNullabilityAnalyzer.IsTainted(
+                    this.context.Compilation,
+                    sym,
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                )
+            }
+            return false
+        }
+
+        private func ObliviousTaskEventHasPromotedNullableResult(symbol IEventSymbol?) bool {
+            if !this.IsObliviousCompilation() ||
+                symbol == nil ||
+                symbol.OverriddenEvent != nil ||
+                !symbol.ExplicitInterfaceImplementations.IsEmpty ||
+                symbol.Type is not INamedTypeSymbol delegateType ||
+                delegateType.TypeKind != TypeKind.Delegate ||
+                delegateType.DelegateInvokeMethod is not{} invoke ||
+                invoke.ReturnType is not INamedTypeSymbol taskLike ||
+                !IsGenericTaskLike(taskLike) {
+                return false
+            }
+            let inner = taskLike.TypeArguments[0]
+            if !inner.IsReferenceType ||
+                inner.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None ||
+                !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(inner) {
+                return false
+            }
+            let eventDefinition = symbol.OriginalDefinition
+            var sawNullableSubscriber = false
+            let compilations = List[CSharpCompilation]{this.context.Compilation}
+            let siblings = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            if siblings != nil {
+                for sibling in siblings {
+                    if sibling != nil && !compilations.Any(
+                        (existing CSharpCompilation) -> object.ReferenceEquals(existing, sibling)
+                    ) {
+                        compilations.Add(sibling)
+                    }
+                }
+            }
+            for comp in compilations {
+                for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
+                    let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
+                    for assignment in TranslationContext.GetEffectiveNodes(root, comp)
+                        .OfType[AssignmentExpressionSyntax]() {
+                        if !assignment.IsKind(SyntaxKind.AddAssignmentExpression) && !assignment.IsKind(
+                            SyntaxKind.SubtractAssignmentExpression
+                        ) {
+                            continue
+                        }
+                        if model.GetSymbolInfo(assignment.Left).Symbol is not IEventSymbol targetEvent ||
+                            !SymbolEqualityComparer.Default.Equals(targetEvent.OriginalDefinition, eventDefinition) {
+                            continue
+                        }
+                        let rhs = Unparenthesize(assignment.Right)
+                        if rhs == nil || IsNullOrDefaultLiteral(rhs) {
+                            continue
+                        }
+                        if this.DelegateArgumentReturnsNullable(rhs, model, isAsync: true) {
+                            sawNullableSubscriber = true
+                        } else if this.DelegateArgumentHasFixedNonNullTaskReturn(rhs, model) {
+                            return false
+                        }
+                    }
+                }
+            }
+            return sawNullableSubscriber
+        }
+
+        private func PromoteObliviousTaskEventType(type GTypeReference?, symbol IEventSymbol?) GTypeReference? {
+            if type == nil || !this.ObliviousTaskEventHasPromotedNullableResult(symbol) {
+                return type
+            }
+            if type is NamedTypeReference named && named.TypeArguments.Count > 0 {
+                let lastIndex = named.TypeArguments.Count - 1
+                if named.TypeArguments[lastIndex] is NamedTypeReference taskRef &&
+                    taskRef.TypeArguments.Count == 1 &&
+                    !taskRef.TypeArguments[0].IsNullable {
+                    let updatedTask = NamedTypeReference(
+                        taskRef.Name,
+                        []GTypeReference{MakeNullable(taskRef.TypeArguments[0])!!}
+                    ){IsNullable = taskRef.IsNullable}
+                    let updatedArgs = List[GTypeReference](named.TypeArguments)
+                    updatedArgs[lastIndex] = updatedTask
+                    return NamedTypeReference(named.Name, updatedArgs){IsNullable = named.IsNullable}
+                }
+            } else if type is ArrowTypeReference arrow &&
+                arrow.IsAsync &&
+                arrow.ReturnTypes.Count == 1 &&
+                !arrow.ReturnTypes[0].IsNullable {
+                return ArrowTypeReference(
+                    arrow.ParameterTypes,
+                    []GTypeReference{MakeNullable(arrow.ReturnTypes[0])!!},
+                    true
+                ){IsNullable = arrow.IsNullable}
+            }
+            return type
         }
 
         // Issue #3682: the element type of an array / slice literal that
@@ -3986,19 +4279,39 @@ partial class CSharpToGSharpTranslator {
             /// symbols share the SAME (cref:ParameterSyntax) declaration).
             /// Any other symbol is returned unchanged.
             private func NormalizePositionalRecordProperty(symbol ISymbol?) ISymbol? {
-                if symbol is IPropertySymbol{ContainingType: {IsRecord: true} owner} property &&
-                    property
-                    .DeclaringSyntaxReferences
-                    .FirstOrDefault()
-                    ?.GetSyntax() is ParameterSyntax declaringParameter {
-                    for constructor in owner.InstanceConstructors {
-                        for parameter in constructor.Parameters {
-                            if parameter.Name == property.Name &&
-                                parameter
-                                .DeclaringSyntaxReferences
-                                .FirstOrDefault()
-                                ?.GetSyntax() == declaringParameter {
-                                return parameter
+                if symbol is IPropertySymbol{ContainingType: {IsRecord: true} owner} property {
+                    if property
+                        .DeclaringSyntaxReferences
+                        .FirstOrDefault()
+                        ?.GetSyntax() is ParameterSyntax declaringParameter {
+                        for constructor in owner.InstanceConstructors {
+                            for parameter in constructor.Parameters {
+                                if parameter.Name == property.Name &&
+                                    parameter
+                                    .DeclaringSyntaxReferences
+                                    .FirstOrDefault()
+                                    ?.GetSyntax() == declaringParameter {
+                                    return parameter
+                                }
+                            }
+                        }
+                    } else if property.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                        // Cross-project positional record properties have no local syntax
+                        // reference; match the non-copy constructor parameter with the same name and type.
+                        for constructor in owner.InstanceConstructors {
+                            if constructor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(
+                                constructor.Parameters[0].Type,
+                                owner
+                            ) {
+                                continue
+                            }
+                            for parameter in constructor.Parameters {
+                                if parameter.Name == property.Name && SymbolEqualityComparer.Default.Equals(
+                                    parameter.Type,
+                                    property.Type
+                                ) {
+                                    return parameter
+                                }
                             }
                         }
                     }

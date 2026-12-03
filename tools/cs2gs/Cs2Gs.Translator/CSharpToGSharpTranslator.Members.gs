@@ -581,7 +581,7 @@ partial class CSharpToGSharpTranslator {
             // field-like event is nil-initialized; ADR-0115 §B).
             for declarator in node.Declaration.Variables {
                 let symbol IEventSymbol? = this.context.GetDeclaredSymbol(declarator) as IEventSymbol
-                let type GTypeReference? = if symbol != nil {
+                var type GTypeReference? = if symbol != nil {
                     this.typeMapper.MapEventType(
                         symbol.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
                         this.context,
@@ -590,6 +590,7 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     this.MapTypeSyntax(node.Declaration.Type)
                 }
+                type = this.PromoteObliviousTaskEventType(type, symbol)
                 let declaration = EventDeclaration(
                     this.EmittedName(symbol, declarator.Identifier.ValueText),
                     type,

@@ -900,12 +900,27 @@ internal class SignatureEncoder {
     // is a missed conversion site and worth surfacing.
     private func ResolveDelegateArgClrType(type TypeSymbol) Type {
         // Issue #1518: a nullable value-type slot (T?) must materialise as
-        // Nullable<T> on the delegate shape, not the bare underlying T. The
-        // symbol's ClrType is the bare underlying, so lift through
-        // NullableLifting.GetEffectiveClrType (identity for everything else)
-        // to keep the emitted Func/Action delegate in agreement with the
-        // instantiation overload-resolution inferred.
-        return this.MapToReferenceClrType(NullableLifting.GetEffectiveClrType(type)) ?? this.emitCtx.CoreObjectType
+        // Nullable<T> on the delegate shape, not the bare underlying T.
+        // Issue #6353: reify constructed imported generics (such as `Task[string?]`
+        // or `Task[[]?uint8]`) so delegate ctors do not emit the binding-time
+        // erased `Task<object>` shape against a reified `Task<T>` signature.
+        return this.MapToReferenceClrType(ResolveEffectiveDelegateArgClrType(type)) ?? this.emitCtx.CoreObjectType
+    }
+
+    private func ResolveEffectiveDelegateArgClrType(type TypeSymbol?) Type? {
+        return switch type {
+            case nil: default(Type?)
+            case imported is ImportedTypeSymbol: imported.ReifyClosedClrType()
+            case nullable is NullableTypeSymbol when !nullable
+                .UnderlyingType
+                .IsValueType: ResolveEffectiveDelegateArgClrType(nullable.UnderlyingType)
+            case platform is PlatformTypeSymbol when !platform
+                .UnderlyingType
+                .IsValueType: ResolveEffectiveDelegateArgClrType(platform.UnderlyingType)
+            case annotated is NullabilityAnnotatedTypeSymbol: ResolveEffectiveDelegateArgClrType(annotated.BaseType)
+            case slice is SliceTypeSymbol: ResolveEffectiveDelegateArgClrType(slice.ElementType)?.MakeArrayType()
+            default: NullableLifting.GetEffectiveClrType(type)
+        }
     }
 
     /// ADR-0087 §3 R6: encodes a (cref:FunctionTypeSymbol) whose

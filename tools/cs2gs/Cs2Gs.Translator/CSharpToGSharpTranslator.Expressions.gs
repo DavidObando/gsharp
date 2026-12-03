@@ -1373,18 +1373,33 @@ partial class CSharpToGSharpTranslator {
             let anonymousProperties = anonymousType?.GetMembers().OfType[IPropertySymbol]().ToList() ??
                 List[IPropertySymbol]()
             var mappedPropertyTypes = anonymousProperties.Select(
-                (property IPropertySymbol, index int32) -> this.typeMapper.Map(
-                    if index < anonymous.Initializers.Count {
-                        this.GetManagedReferenceArrayProjectedExpressionType(
-                            anonymous.Initializers[index].Expression
-                        ) ??
+                (property IPropertySymbol, index int32) -> {
+                    let mappedType = this.typeMapper.Map(
+                        if index < anonymous.Initializers.Count {
+                            this.GetManagedReferenceArrayProjectedExpressionType(
+                                anonymous.Initializers[index].Expression
+                            ) ??
+                                property.Type
+                        } else {
                             property.Type
-                    } else {
-                        property.Type
-                    },
-                    this.context,
-                    anonymous.GetLocation()
-                )!!
+                        },
+                        this.context,
+                        anonymous.GetLocation()
+                    )!!
+                    if index < anonymous.Initializers.Count && this.ObliviousPositionsOf(
+                        anonymous.Initializers[index].Expression,
+                        this.context.SemanticModel,
+                        this.ObliviousContainerFlowState()
+                    ) is {} initPositions &&
+                        initPositions.Nullable.Count > 0 {
+                        let nested = HashSet[string](initPositions.Nullable, System.StringComparer.Ordinal)
+                        nested.Remove("")
+                        if nested.Count > 0 {
+                            return PromoteNestedPositions(mappedType, property.Type, nested, "")!!
+                        }
+                    }
+                    return mappedType
+                }
             )
                 .ToList()
             let nullablePropertyFlags = mappedPropertyTypes.Select(
@@ -24794,13 +24809,31 @@ partial class CSharpToGSharpTranslator {
 
         private func AwaitedReceiverValueIsPromotedNullable(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
-        ) bool -> ObliviousNullabilityAnalyzer
-            .AwaitedExpressionResultIsNullable(
-            this.context.Compilation,
-            expression,
-            this.context.SemanticModel,
-            this.context.SiblingCompilations
-        )
+        ) bool {
+            if ObliviousNullabilityAnalyzer.AwaitedExpressionResultIsNullable(
+                this.context.Compilation,
+                expression,
+                this.context.SemanticModel,
+                this.context.SiblingCompilations
+            ) {
+                return true
+            }
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped is InvocationExpressionSyntax invocation {
+                let targetExpr = switch invocation.Expression {
+                    case memberAccess is MemberAccessExpressionSyntax when memberAccess
+                        .Name
+                        .Identifier
+                        .ValueText == "Invoke": memberAccess.Expression
+                    default: invocation.Expression
+                }
+                if this.context.GetSymbolInfo(targetExpr).Symbol is IEventSymbol eventSymbol &&
+                    this.ObliviousTaskEventHasPromotedNullableResult(eventSymbol) {
+                    return true
+                }
+            }
+            return false
+        }
 
         // Issue #2164: true when <paramref name="recv"/> reads a nullable
         // (`T?`) field/property that is lazily initialized under a dominating

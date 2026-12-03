@@ -1,0 +1,535 @@
+// <copyright file="Issue6351NightlyInnerNullabilityTranslationTests.cs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Tests
+
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import GSharp.Core.Tests
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import System
+import System.Collections.Generic
+import System.Linq
+import Xunit
+
+/// Regressions from #6351 (`code-exploder`), #6352 (`gsharp-csharp`), and #6353 (`oahu`):
+/// array element nullability widening, local array-creation promotion, invariant generic
+/// argument preservation, EF Core collection `ThenInclude` navigation assertions, oblivious
+/// `Func<..., Task<T>>` parameters and events, `Task.FromResult(FirstOrDefault)`, and
+/// cross-project oblivious sibling container flow.
+open class Issue6351NightlyInnerNullabilityTranslationTests {
+    @Fact
+    func ArrayElementNullabilityWidening_StringJoin_Assignment_And_ImmutableArrayTernary_BindCleanly() {
+        let rendered = Render(`#nullable enable
+using System;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Reflection;
+
+namespace Corpus.Issue6351
+{
+    public static class Sample
+    {
+        public static string JoinPrefix(string[] segments)
+        {
+            return segments.Length == 1 ? "" : string.Join('/', segments, 0, segments.Length - 1);
+        }
+
+        public static Type?[] ReadTypes(Assembly asm)
+        {
+            Type?[] definedTypes;
+            try
+            {
+                definedTypes = asm.GetTypes();
+            }
+            catch (ReflectionTypeLoadException ex)
+            {
+                definedTypes = ex.Types;
+            }
+            return definedTypes;
+        }
+
+        public static string?[] Choose(ImmutableArray<string> explicitArgs, bool useExplicit)
+        {
+            var result = useExplicit
+                ? explicitArgs.ToArray()
+                : new string?[] { null };
+            return result;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains("System.Linq.Enumerable.ToArray[string?](segments)", rendered, StringComparison.Ordinal)
+        Assert.Contains("System.Linq.Enumerable.ToArray[Type?](asm.GetTypes())", rendered, StringComparison.Ordinal)
+        Assert.Contains(
+            "System.Linq.Enumerable.ToArray[string?](explicitArgs.ToArray())",
+            rendered,
+            StringComparison.Ordinal
+        )
+        AssertBinds(rendered)
+    }
+
+    @Fact
+    func ArrayCreationLocalFlowingToAnnotatedNullableArraySink_PromotesLocalWithoutCopy() {
+        let rendered = Render(`#nullable enable
+using System;
+using System.Reflection;
+
+namespace Corpus.Issue6352
+{
+    public static class Sample
+    {
+        public static bool Copy(string[] source, out string?[] target)
+        {
+            var identity = new string[source.Length];
+            for (var i = 0; i < source.Length; i++)
+            {
+                identity[i] = source[i];
+            }
+            target = identity;
+            return true;
+        }
+
+        public static object? Run(MethodInfo entryPoint)
+        {
+            var arguments = entryPoint.GetParameters().Length == 0
+                ? null
+                : new object[] { Array.Empty<string>() };
+            return entryPoint.Invoke(null, arguments);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", rendered, StringComparison.Ordinal)
+        Assert.Contains("default([]?object?)", rendered, StringComparison.Ordinal)
+        Assert.Contains("[]object?{", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+    }
+
+    @Fact
+    func ObliviousAsyncDelegateParameterAndTaskEvent_PromoteTaskReturnAndBind() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353
+{
+    public static class Downloader
+    {
+        public static async Task<byte[]> DownloadAsync(string url)
+        {
+            await Task.Yield();
+            if (url == null)
+            {
+                return default;
+            }
+            byte[] data = new byte[1];
+            return data;
+        }
+    }
+
+    public class Library
+    {
+        public async Task AddCoversAsync(Func<string, Task<byte[]>> downloadFunc)
+        {
+            string url = null;
+            byte[] img = await downloadFunc(url);
+            if (img == null)
+            {
+                return;
+            }
+            _ = img.Length;
+        }
+
+        public async Task RunAsync()
+        {
+            await AddCoversAsync(url => Downloader.DownloadAsync(url));
+        }
+    }
+
+    public class ViewModel
+    {
+        public event Func<string, Task<string>> BrowseFolderRequested;
+
+        public string DownloadDirectory { get; set; }
+
+        public async Task BrowseAsync()
+        {
+            if (BrowseFolderRequested != null)
+            {
+                string path = await BrowseFolderRequested.Invoke("Pick");
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    DownloadDirectory = path;
+                }
+            }
+        }
+    }
+
+    public class View
+    {
+        public void Attach(ViewModel vm)
+        {
+            vm.BrowseFolderRequested += BrowseFolderAsync;
+            vm.BrowseFolderRequested -= BrowseFolderAsync;
+        }
+
+        private async Task<string> BrowseFolderAsync(string title)
+        {
+            await Task.Yield();
+            if (string.IsNullOrEmpty(title))
+            {
+                return null;
+            }
+            return title;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("downloadFunc async (string?) -> []?uint8", rendered, StringComparison.Ordinal)
+        Assert.Contains("event BrowseFolderRequested Func[string, Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("DownloadDirectory = path!!", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+    }
+
+    @Fact
+    func TaskFromResultWithFirstOrDefault_SpellsNullableTypeArgument() {
+        let rendered = Render(`#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353
+{
+    public sealed class Session
+    {
+        public string Alias { get; init; } = "";
+    }
+
+    public sealed class Service
+    {
+        private readonly List<Session> sessions = new();
+
+        public Task<Session?> GetActiveAsync(string? activeAlias)
+        {
+            return Task.FromResult(sessions.FirstOrDefault(s => s.Alias == activeAlias));
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains("Task.FromResult[Session?]", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+    }
+
+    @Fact
+    func EfCoreNullableCollectionIncludeThenInclude_EmitsNonNullAssertionInExpressionTree() {
+        let efStubSource = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore.Query;
+
+namespace Microsoft.EntityFrameworkCore.Query
+{
+    public interface IIncludableQueryable<out TEntity, out TProperty> : IQueryable<TEntity> { }
+}
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public static class EntityFrameworkQueryableExtensions
+    {
+        public static IIncludableQueryable<TEntity, TProperty> Include<TEntity, TProperty>(
+            this IQueryable<TEntity> source,
+            Expression<Func<TEntity, TProperty>> navigationPropertyPath) where TEntity : class => throw new NotImplementedException();
+
+        public static IIncludableQueryable<TEntity, TProperty> ThenInclude<TEntity, TPreviousProperty, TProperty>(
+            this IIncludableQueryable<TEntity, IEnumerable<TPreviousProperty>> source,
+            Expression<Func<TPreviousProperty, TProperty>> navigationPropertyPath) where TEntity : class => throw new NotImplementedException();
+
+        public static IIncludableQueryable<TEntity, TProperty> ThenInclude<TEntity, TPreviousProperty, TProperty>(
+            this IIncludableQueryable<TEntity, TPreviousProperty> source,
+            Expression<Func<TPreviousProperty, TProperty>> navigationPropertyPath) where TEntity : class => throw new NotImplementedException();
+    }
+}
+`
+        let querySource = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.EntityFrameworkCore;
+
+namespace Corpus.Issue6353
+{
+    public sealed class Genre { }
+    public sealed class Rung { public Genre? Genre { get; set; } }
+    public sealed class Ladder { public ICollection<Rung>? Rungs { get; set; } }
+    public sealed class Book { public ICollection<Ladder>? Ladders { get; set; } }
+
+    public static class Query
+    {
+        public static IQueryable<Book> Load(IQueryable<Book> books) =>
+            books
+                .Include(b => b.Ladders)
+                .ThenInclude(l => l.Rungs)
+                .ThenInclude(r => r.Genre);
+    }
+}
+`
+        using let efFixture = CSharpFixture(efStubSource, assemblyName: "EfStub6353")
+        let efRef = MetadataReference.CreateFromFile(efFixture.AssemblyPath)
+        let project = LoadProject(querySource, "EfQuery6353", NullableContextOptions.Enable, []MetadataReference{efRef})
+        let doc = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, doc.SemanticModel, doc.FilePath)
+        let unit = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        let rendered = GSharpPrinter.Print(unit)
+        Assert.Contains(".Include((b Book) -> b.Ladders!!)", rendered, StringComparison.Ordinal)
+        Assert.Contains(".ThenInclude((l Ladder) -> l.Rungs!!)", rendered, StringComparison.Ordinal)
+        Assert.Contains(".ThenInclude((r Rung) -> r.Genre)", rendered, StringComparison.Ordinal)
+        using let resolver = efFixture.RuntimeReferences()
+        let result = TranslationTestValidation.AssertBinds(resolver, rendered)!!
+        Assert.True(
+            result.Success,
+            "Translated EF Core query must bind cleanly. Errors:\n" + string.Join("\n", result.Errors) +
+                "\n\nPrinted:\n" +
+                rendered
+        )
+    }
+
+    @Fact
+    func CrossProjectObliviousSiblingScalarAndContainerFlow_PropagatesAcrossProjects() {
+        let dataSource = `using System.Collections.Generic;
+using System.Linq;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract System.Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace Data
+{
+    using Microsoft.EntityFrameworkCore;
+
+    public class Book
+    {
+        public string Asin { get; set; }
+        public virtual ICollection<Author> Authors { get; } = new List<Author>();
+    }
+
+    public class Author
+    {
+        public string Name { get; set; }
+    }
+
+    public class BooksDbContext : DbContext
+    {
+        public DbSet<Book> Books { get; set; }
+        public DbSet<Author> Authors { get; set; }
+    }
+}
+`
+        let coreSource = `using System.Collections.Generic;
+using System.Linq;
+using Data;
+
+namespace Core
+{
+    public record AccountAlias(string AccountId, string Alias);
+
+    internal record BookCompositeLists(List<string> BookAsins);
+
+    public class Library
+    {
+        public IEnumerable<AccountAlias> GetAliases()
+        {
+            string alias = null;
+            return new[] { new AccountAlias("1", alias) };
+        }
+
+        public void Load(BooksDbContext db)
+        {
+            var bcl = new BookCompositeLists(db.Books.Select(b => b.Asin).ToList());
+            _ = bcl.BookAsins.Count;
+        }
+    }
+}
+`
+        let appSource = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Core;
+using Data;
+
+namespace App
+{
+    public sealed record LibraryItem
+    {
+        public string[] Authors { get; init; } = Array.Empty<string>();
+    }
+
+    public sealed class Service
+    {
+        public Dictionary<string, string> ReadAliases(Library lib)
+        {
+            var aliases = lib.GetAliases()?.ToDictionary(a => a.AccountId, a => a.Alias, StringComparer.Ordinal)
+                ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            return aliases;
+        }
+
+        public LibraryItem Map(Book book)
+        {
+            return new LibraryItem
+            {
+                Authors = book.Authors?.Select(a => a.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToArray()
+                    ?? Array.Empty<string>(),
+            };
+        }
+    }
+}
+`
+        let serverSource = `#nullable enable
+using App;
+
+namespace Server
+{
+    public static class Mapper
+    {
+        public static object ToDto(LibraryItem item) => new { authors = item.Authors };
+
+        public static LibraryItem Make(string[] authors) => new LibraryItem { Authors = authors };
+
+        public static LibraryItem MakeLiteral() => new LibraryItem { Authors = new[] { "A" } };
+    }
+}
+`
+        let dataProject = LoadProject(dataSource, "Data6353", NullableContextOptions.Disable, nil)
+        let dataRef = dataProject.Compilation.ToMetadataReference()
+        let coreProject = LoadProject(
+            coreSource,
+            "Core6353",
+            NullableContextOptions.Disable,
+            []MetadataReference{dataRef}
+        )
+        let coreRef = coreProject.Compilation.ToMetadataReference()
+        let appProject = LoadProject(
+            appSource,
+            "App6353",
+            NullableContextOptions.Enable,
+            []MetadataReference{dataRef, coreRef}
+        )
+        let appRef = appProject.Compilation.ToMetadataReference()
+        let serverProject = LoadProject(
+            serverSource,
+            "Server6353",
+            NullableContextOptions.Enable,
+            []MetadataReference{dataRef, coreRef, appRef}
+        )
+        let allCompilations = []CSharpCompilation{
+            dataProject.Compilation,
+            coreProject.Compilation,
+            appProject.Compilation,
+            serverProject.Compilation
+        }
+        let TranslateOne = func (project LoadedCSharpProject) string {
+            let doc = Assert.Single(project.Documents)
+            let context = TranslationContext(
+                project.Compilation,
+                doc.SemanticModel,
+                doc.FilePath,
+                siblingCompilations: allCompilations
+            )
+            let unit = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+            Assert.DoesNotContain(
+                context.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+            )
+            return GSharpPrinter.Print(unit)
+        }
+        let coreGs = TranslateOne(coreProject)
+        let appGs = TranslateOne(appProject)
+        let serverGs = TranslateOne(serverProject)
+        Assert.Contains("BookAsins List[string?]", coreGs, StringComparison.Ordinal)
+        Assert.Contains("Dictionary[string, string?](StringComparer.Ordinal)", appGs, StringComparison.Ordinal)
+        Assert.Contains("Array.Empty[string?]()", appGs, StringComparison.Ordinal)
+        Assert.Contains("prop Authors []string?", appGs, StringComparison.Ordinal)
+        Assert.Contains("Authors: []string?{\"A\"}", serverGs, StringComparison.Ordinal)
+        Assert.Contains("System.Linq.Enumerable.ToArray[string?](authors)", serverGs, StringComparison.Ordinal)
+        Assert.Contains("authors []string?", serverGs, StringComparison.Ordinal)
+    }
+
+    shared {
+        private func AssertBinds(rendered string) {
+            let result = TranslationTestValidation.AssertBinds(rendered)!!
+            Assert.True(
+                result.Success,
+                "Translated G# must bind cleanly. Errors:\n" + string.Join("\n", result.Errors) +
+                    "\n\nPrinted:\n" +
+                    rendered
+            )
+        }
+
+        private func LoadProject(
+            source string,
+            assemblyName string,
+            nullable NullableContextOptions,
+            extraReferences IReadOnlyList[MetadataReference]?
+        ) LoadedCSharpProject {
+            let references IReadOnlyList[MetadataReference] = if extraReferences == nil {
+                CSharpProjectLoader.RuntimeReferences()
+            } else {
+                cast[IReadOnlyList[MetadataReference]](
+                    CSharpProjectLoader.RuntimeReferences().Concat(extraReferences).ToList()
+                )
+            }
+            let baseProject = CSharpProjectLoader.LoadInMemory(
+                [](string, source string){(assemblyName + ".cs", source)},
+                references,
+                assemblyName
+            )
+            let project = if nullable == NullableContextOptions.Disable {
+                baseProject
+            } else {
+                let enabledComp = baseProject.Compilation.WithOptions(
+                    baseProject.Compilation.Options.WithNullableContextOptions(nullable)
+                )
+                let doc = Assert.Single(baseProject.Documents)
+                let tree = doc.SyntaxTree
+                LoadedCSharpProject(
+                    enabledComp,
+                    []LoadedDocument{LoadedDocument(doc.FilePath, tree, enabledComp.GetSemanticModel(tree))},
+                    enabledComp.GetDiagnostics()
+                )
+            }
+            Assert.True(
+                project.BoundWithoutErrors,
+                "$assemblyName should bind with no C# errors: " + string.Join(
+                    Environment.NewLine,
+                    project.ErrorDiagnostics
+                )
+            )
+            return project
+        }
+
+        private func Render(source string, nullable NullableContextOptions) string {
+            let project = LoadProject(source, "Test6351", nullable, nil)
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
+            Assert.DoesNotContain(
+                context.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+            )
+            return GSharpPrinter.Print(unit)
+        }
+    }
+}

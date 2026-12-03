@@ -117,6 +117,69 @@ func Main() {
     }
 
     @Fact
+    func AsyncDelegateAndEvent_ReifyNullableTaskReturn_VerifyAndExecute() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        let refArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
+        const source = `import System
+import System.Threading.Tasks
+
+class Host {
+    event BrowseRequested Func[string, Task[string?]]
+
+    async func RunAsync() string {
+        let a = await InvokeDownload((url string) -> DownloadAsync(url))
+        let handler = BrowseRequested
+        let b = if handler != nil {
+            await handler("dir")
+        } else {
+            default(string?)
+        }
+        return "$a|${b ?? "nil"}"
+    }
+
+    async func InvokeDownload(downloadFunc async (string?) -> []?uint8) string {
+        let empty = await downloadFunc(nil)
+        let data = await downloadFunc("hit")
+        let first = if empty == nil { "nil" } else { empty.Length.ToString() }
+        let second = if data == nil { "nil" } else { data.Length.ToString() }
+        return "$first|$second"
+    }
+
+    async func DownloadAsync(url string?) []?uint8 {
+        await Task.Yield()
+        return if url == nil { default([]?uint8) } else { []uint8{ 1, 2 } }
+    }
+
+    async func BrowseAsync(title string) string? {
+        await Task.Yield()
+        return if title == "empty" { default(string?) } else { "ok" }
+    }
+
+    func Wire() {
+        BrowseRequested += BrowseAsync
+    }
+
+    func Unwire() {
+        BrowseRequested -= BrowseAsync
+    }
+}
+
+func Main() {
+    let host = Host()
+    let before = host.RunAsync().GetAwaiter().GetResult()
+    host.Wire()
+    let after = host.RunAsync().GetAwaiter().GetResult()
+    host.Unwire()
+    let unwired = host.RunAsync().GetAwaiter().GetResult()
+    Console.Write("$before|$after|$unwired")
+}`
+        let dll = fixture.Compile(source, "ReifiedAsyncDelegate6353", executable: true, refArgs)
+        IlVerifier.Verify(dll, runtimeReferences)
+        Assert.Equal(Encoding.UTF8.GetBytes("nil|2|nil|nil|2|ok|nil|2|nil"), fixture.RunBytes(dll))
+    }
+
+    @Fact
     func SwitchTupleNameMerge_DropsCrossPositionDuplicateNames() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let runtimeReferences = RuntimeReferences()
