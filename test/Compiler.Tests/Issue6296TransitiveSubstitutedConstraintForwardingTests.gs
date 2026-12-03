@@ -188,31 +188,32 @@ func Bad[X, V IEnumerable[X], W IList[V]](value X, items W) IEnumerable[X] ->
                 "Expected exact GS0159 span for oblivious nested variant type parameter. Log:\n$badVariantLog"
             )
 
-            let goodPath = Path.Combine(tempDir, "GoodObliviousNested.dll")
-            let goodLog = Compile(tempDir, "GoodObliviousNested.gs", `package P
+            let enabledLibPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "GoodEnabledNested.dll")
+            let goodLog = Compile(tempDir, "GoodEnabledNested.gs", `package P
 import System
 import System.Collections.Generic
-import ObliviousForwardingControl
+import ForwardingControl
 
 class GsItem(Name string) {
     public prop Label string -> Name
 }
 
 func Good[X, V IList[IList[X]], W V](value X, items W) IEnumerable[X] ->
-    ObliviousApi.Nested[X, W](value, items)
+    Api.Nested[X, W](value, items)
 
 let item = GsItem("nested-ok")
 let rows = List[IList[GsItem]]{}
 for x in Good[GsItem, List[IList[GsItem]], List[IList[GsItem]]](item, rows) {
     Console.WriteLine(x.Label)
 }
-`, goodPath, "/target:exe", "/reference:" + libPath)
+`, goodPath, "/target:exe", "/reference:" + enabledLibPath)
             Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
             Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
             Assert.True(File.Exists(goodPath), "Exact IList[IList[X]] transitive bound must compile. Log:\n$goodLog")
-            IlVerifier.Verify(goodPath, []string{libPath})
+            IlVerifier.Verify(goodPath, []string{enabledLibPath})
             let (exit, output) = RunDotnet(goodPath)
-            Assert.True(exit == 0, "GoodObliviousNested must run cleanly. Exit $exit:\n$output")
+            Assert.True(exit == 0, "GoodEnabledNested must run cleanly. Exit $exit:\n$output")
             Assert.Equal([]string{"nested-ok"}, SplitLines(output))
             Assert.Equal(producerHashBefore, Sha256Hex(libPath))
         } finally {
@@ -381,28 +382,29 @@ func Bad[X, V ObliviousBox[X], W V](box W) object? ->
     func ClosedImportedInnerArgument_ObliviousDictionaryWithErasedKey_CompilesAndVerifies() {
         let tempDir = Directory.CreateTempSubdirectory("gs_6296_closed_inner_").FullName
         try {
-            let libPath = CompileCSharpObliviousProducer(tempDir)
-            let producerHashBefore = Sha256Hex(libPath)
+            let enabledLibPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let producerHashBefore = Sha256Hex(enabledLibPath)
 
             let goodPath = Path.Combine(tempDir, "GoodClosedInner.dll")
             let goodLog = Compile(tempDir, "GoodClosedInner.gs", `package P
 import System
 import System.Collections.Generic
-import ObliviousForwardingControl
+import ForwardingControl
 
 class Key {
 }
 
 let dict = Dictionary[Key, List[string]]{}
-Console.WriteLine(ObliviousApi.NeedDict[Key, string, Dictionary[Key, List[string]]](dict))
-`, goodPath, "/target:exe", "/reference:" + libPath)
+Console.WriteLine(Api.NeedDict[Key, string, Dictionary[Key, List[string]]](dict))
+`, goodPath, "/target:exe", "/reference:" + enabledLibPath)
             Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
             Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
             Assert.True(
                 File.Exists(goodPath),
                 "Closed List[string] inside Dictionary[Key, List[string]] must compile. Log:\n$goodLog"
             )
-            IlVerifier.Verify(goodPath, []string{libPath})
+            IlVerifier.Verify(goodPath, []string{enabledLibPath})
             let (exit, output) = RunDotnet(goodPath)
             Assert.True(exit == 0, "GoodClosedInner must run cleanly. Exit $exit:\n$output")
             Assert.Equal([]string{"0"}, SplitLines(output))
@@ -416,7 +418,7 @@ class Key {
 
 func Bad(dict Dictionary[Key, List[string]]) int32 ->
     ObliviousApi.NeedDict[Key, int32, Dictionary[Key, List[string]]](dict)
-`, badPath, "/target:library", "/reference:" + libPath)
+`, badPath, "/target:library", "/reference:" + obliviousLibPath)
             Assert.False(File.Exists(badPath), "List[string] must not satisfy List<int32>. Log:\n$badLog")
             Assert.DoesNotContain("GS9998", badLog, StringComparison.Ordinal)
             Assert.True(
@@ -426,7 +428,7 @@ func Bad(dict Dictionary[Key, List[string]]) int32 ->
                 ),
                 "Expected exact GS0159 span for mismatched closed List[string] vs List<int32>. Log:\n$badLog"
             )
-            Assert.Equal(producerHashBefore, Sha256Hex(libPath))
+            Assert.Equal(producerHashBefore, Sha256Hex(enabledLibPath))
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }
@@ -982,17 +984,23 @@ import ForwardingControl
 class A {
 }
 
+class DerivedA : Box[A] {
+    init(v A) : base(v) {
+    }
+}
+
 Console.WriteLine(Host[A].Need[List[A]]())
 let h = Host[A]()
 Console.WriteLine(h.NeedInstance[List[A]]())
+Console.WriteLine(Host[A].NeedBase[DerivedA]())
 `, goodPath, "/target:exe", "/reference:" + libPath)
             Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
             Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
-            Assert.True(File.Exists(goodPath), "Host[A].Need[List[A]]() must compile. Log:\n$goodLog")
+            Assert.True(File.Exists(goodPath), "Host[A].Need[List[A]]() and NeedBase[DerivedA]() must compile. Log:\n$goodLog")
             IlVerifier.Verify(goodPath, []string{libPath})
             let (exit, output) = RunDotnet(goodPath)
             Assert.True(exit == 0, "GoodHostDeclTp must run cleanly. Exit $exit:\n$output")
-            Assert.Equal([]string{"List`1", "List`1"}, SplitLines(output))
+            Assert.Equal([]string{"List`1", "List`1", "DerivedA"}, SplitLines(output))
 
             let badPath = Path.Combine(tempDir, "BadHostDeclTp.dll")
             let badLog = Compile(tempDir, "BadHostDeclTp.gs", `import System.Collections.Generic
@@ -1014,6 +1022,65 @@ func Bad() string -> Host[A].Need[List[B]]()
                     StringComparison.Ordinal
                 ),
                 "Expected exact GS0159 span for Host[A].Need[List[B]](). Log:\n$badLog"
+            )
+
+            let badBasePath = Path.Combine(tempDir, "BadHostDeclTpBase.dll")
+            let badBaseLog = Compile(tempDir, "BadHostDeclTpBase.gs", `import ForwardingControl
+
+class A {
+}
+
+class B {
+}
+
+class DerivedB : Box[B] {
+    init(v B) : base(v) {
+    }
+}
+
+func Bad() string -> Host[A].NeedBase[DerivedB]()
+`, badBasePath, "/target:library", "/reference:" + libPath)
+            Assert.False(File.Exists(badBasePath), "Host[A].NeedBase[DerivedB]() must be rejected. Log:\n$badBaseLog")
+            Assert.DoesNotContain("GS9998", badBaseLog, StringComparison.Ordinal)
+            Assert.True(
+                badBaseLog.Contains(
+                    "BadHostDeclTpBase.gs(14,30,14,50): error GS0159: Cannot find function NeedBase.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for Host[A].NeedBase[DerivedB](). Log:\n$badBaseLog"
+            )
+            Assert.Equal(producerHashBefore, Sha256Hex(libPath))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ObliviousMutableTarget_NonNullCandidate_PutNullIsRejected() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_putnull_").FullName
+        try {
+            let libPath = CompileCSharpObliviousProducer(tempDir)
+            let producerHashBefore = Sha256Hex(libPath)
+
+            let badPath = Path.Combine(tempDir, "BadPutNull.dll")
+            let badLog = Compile(tempDir, "BadPutNull.gs", `import System.Collections.Generic
+import ObliviousForwardingControl
+
+func Bad[V IList[string], W V](items W) {
+    ObliviousApi.PutNull[W](items)
+}
+`, badPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badPath),
+                "Non-null IList[string] must not satisfy oblivious mutable IList<string!> (PutNull can write null). Log:\n$badLog"
+            )
+            Assert.DoesNotContain("GS9998", badLog, StringComparison.Ordinal)
+            Assert.True(
+                badLog.Contains(
+                    "BadPutNull.gs(5,18,5,35): error GS0159: Cannot find function PutNull.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for PutNull mutable platform target. Log:\n$badLog"
             )
             Assert.Equal(producerHashBefore, Sha256Hex(libPath))
         } finally {
@@ -1052,6 +1119,7 @@ public class Host<T>
 {
     public static string Need<U>() where U : IList<T> => typeof(U).Name;
     public string NeedInstance<U>() where U : IList<T> => typeof(U).Name;
+    public static string NeedBase<U>() where U : Box<T> => typeof(U).Name;
 }
 
 public static class Api
@@ -1061,6 +1129,9 @@ public static class Api
 
     public static IEnumerable<T> Nested<T, U>(T value, U items)
         where U : IList<IList<T>> => new[] { value };
+
+    public static int NeedDict<K, T, U>(U dict)
+        where U : IDictionary<K, List<T>> => dict.Count;
 
     public static void NeedEnumerable<T, U>()
         where U : IEnumerable<T> { }
@@ -1117,6 +1188,9 @@ public static class ObliviousApi
 
     public static int NeedStringList<U>(U items)
         where U : IList<string> => items.Count;
+
+    public static void PutNull<U>(U items)
+        where U : IList<string> => items[0] = null;
 
     public static T NeedsBox<T, U>(U box)
         where U : ObliviousBox<T> => box.Value;

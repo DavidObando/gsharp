@@ -8326,6 +8326,9 @@ internal shared class ClrOverloadResolution {
                 let rawConstraint = constraint
                 let deferredToReceiverAwareValidation = !typeParams.Any((tp Type) -> tp.DeclaringMethod == nil) &&
                     OpenMethodConstraintMentionsDeclaringTypeParameter(param, c)
+                if deferredToReceiverAwareValidation {
+                    continue
+                }
                 try {
                     for var p = 0; p < typeParams.Length; p++ {
                         constraint = SubstituteClrType(constraint!!, typeParams[p], typeArgs[p])
@@ -8367,8 +8370,7 @@ internal shared class ClrOverloadResolution {
                 // invariant positions, inner nullability preserved).
                 // Defer when the constraint mentions a declaring-type parameter
                 // whose actual receiver bindings are not yet in `typeParams`.
-                if !deferredToReceiverAwareValidation &&
-                    rawConstraint.IsGenericType &&
+                if rawConstraint.IsGenericType &&
                     (
                     AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols) ||
                         IsErasedForDependentCheck(argSymbol)
@@ -8431,8 +8433,11 @@ internal shared class ClrOverloadResolution {
                 if constraint!!.IsInterface &&
                     unwrappedArgSymbol is {} interfaceSymbol &&
                     interfaceSymbol.ClrType == nil {
-                    let targetExactOnClr = !deferredToReceiverAwareValidation &&
-                        CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgSymbols)
+                    let targetExactOnClr = CanCheckSubstitutedConstraintOnClrType(
+                        rawConstraint,
+                        typeParams,
+                        typeArgSymbols
+                    )
                     if ErasedSymbolSatisfiesInterfaceConstraint(
                         interfaceSymbol,
                         constraint!!,
@@ -9441,15 +9446,7 @@ internal shared class ClrOverloadResolution {
             return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(actualArg, expectedArg) &&
                 Conversion.HaveIdenticalTypeArgumentContracts(actualArg, expectedArg)
         }
-        if GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(actualArg, expectedArg) {
-            return true
-        }
-        // Never strip platform wrappers from `actualArg` (preserves `string!`
-        // rejections against non-null `object`). Only allow a non-null actual
-        // argument to satisfy an oblivious target slot (`PlatformTypeSymbol`).
-        return actualArg.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
-            expectedArg is PlatformTypeSymbol expectedPlatform &&
-            GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(actualArg, expectedPlatform.UnderlyingType)
+        return GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(actualArg, expectedArg)
     }
 
     /// Issue #4041 / #4063: answers a BARE dependent bound (`where TDerived : TBase`)
