@@ -48,7 +48,9 @@ class LspServer : IDisposable {
         }
 
         func Start(dueTime TimeSpan, period TimeSpan) {
-            this.timer = Timer((_ object?) -> this.OnTick(), nil, dueTime, period)
+            let created = Timer((_ object?) -> this.OnTick(), nil, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan)
+            let _ = Interlocked.Exchange(&this.timer, created)
+            created.Change(dueTime, period)
         }
 
         func Dispose() {
@@ -58,7 +60,7 @@ class LspServer : IDisposable {
 
         private func OnTick() {
             if this.weakServer.TryGetTarget(out var server) {
-                server.OnIdleTrimTick()
+                let _ = server.OnIdleTrimTick()
             } else {
                 this.Dispose()
             }
@@ -106,6 +108,7 @@ class LspServer : IDisposable {
     internal prop CodeActionOptions CodeActionClientOptions -> codeActionClientOptions
     private var refreshTimer Timer?
     private var idleTrimHandle WeakIdleTrimHandle?
+    private var idleTrimTickInProgress int32
     private var initializationOptions LanguageServerInitializationOptions = LanguageServerInitializationOptions()
     private var pendingWorkspaceRootPath string?
     private var backgroundLoadCts CancellationTokenSource?
@@ -290,13 +293,13 @@ class LspServer : IDisposable {
 
     @JsonRpcMethod("shutdown")
     func Shutdown() object? {
-        this.shutdownRequested = true
+        Volatile.Write(&this.shutdownRequested, true)
         this.CleanupResources()
         return nil
     }
 
     func Dispose() {
-        this.shutdownRequested = true
+        Volatile.Write(&this.shutdownRequested, true)
         this.CleanupResources()
     }
 
@@ -313,7 +316,7 @@ class LspServer : IDisposable {
             return
         }
         lock this.idleTrimLock {
-            if this.shutdownRequested || this.idleTrimHandle != nil {
+            if Volatile.Read(&this.shutdownRequested) || this.idleTrimHandle != nil {
                 return
             }
             let handle = WeakIdleTrimHandle(this)
@@ -322,16 +325,34 @@ class LspServer : IDisposable {
         }
     }
 
-    private func OnIdleTrimTick() {
-        if this.shutdownRequested {
-            return
+    internal func OnIdleTrimTick() bool {
+        if Volatile.Read(&this.shutdownRequested) {
+            return false
         }
+        // Issue #6350: skip overlapping periodic ticks so slow sweeps do not queue ThreadPool callbacks on trimLock.
+        if Interlocked.CompareExchange(&this.idleTrimTickInProgress, 1, 0) != 0 {
+            return false
+        }
+        var completed = false
         try {
+            if Volatile.Read(&this.shutdownRequested) {
+                return false
+            }
             let _ = this.TrimIdleProjects()
-            this.TestOnIdleTrimTick?()
+            completed = true
         } catch (ex Exception) {
             LogHandlerException("OnIdleTrimTick", ex)
+        } finally {
+            Volatile.Write(&this.idleTrimTickInProgress, 0)
         }
+        if completed {
+            try {
+                this.TestOnIdleTrimTick?()
+            } catch (ex Exception) {
+                LogHandlerException("OnIdleTrimTick", ex)
+            }
+        }
+        return true
     }
 
     private func CollectPinnedProjects() HashSet[ProjectState] {
