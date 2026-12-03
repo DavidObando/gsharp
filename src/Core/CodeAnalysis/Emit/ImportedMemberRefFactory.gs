@@ -1851,6 +1851,14 @@ internal class ImportedMemberRefFactory {
     // `.ctor(object, IntPtr)` parented at the `Func<...,Task<T>>` TypeSpec;
     // otherwise return null so the caller keeps the reflection path.
     internal func TryGetSymbolicAsyncDelegateCtorRef(fnType FunctionTypeSymbol, function FunctionSymbol) EntityHandle? {
+        if this.outer.stateMachines.TryGetRuntimeAsyncPlan(function, out var runtimePlan) {
+            let asyncFn = FunctionTypeSymbol.Get(fnType.ParameterTypes, runtimePlan.PhysicalReturnType)
+            return if this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(asyncFn) {
+                this.GetFunctionDelegateCtorRef(asyncFn)
+            } else {
+                default(EntityHandle?)
+            }
+        }
         var plan AsyncStateMachinePlan? = nil
         for p in this.outer.stateMachines.AsyncStateMachinePlans {
             if p.KickoffMethod == function {

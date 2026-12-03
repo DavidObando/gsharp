@@ -88,6 +88,8 @@
       <_GsharpCoreCompileInputsToHash Include="$(WarningsNotAsErrors)" />
       <_GsharpCoreCompileInputsToHash Include="$(OutputType)" />
       <_GsharpCoreCompileInputsToHash Include="$(Optimize)" />
+      <_GsharpCoreCompileInputsToHash Include="GSharpRuntimeAsync=$(GSharpRuntimeAsync)" />
+      <_GsharpCoreCompileInputsToHash Include="Features=$(Features)" />
       <_GsharpCoreCompileInputsToHash Include="$(SourceLink)" />
       <_GsharpCoreCompileInputsToHash Include="$(EmbedAllSources)" />
       <_GsharpCoreCompileInputsToHash Include="$(ProduceReferenceAssembly)" />
@@ -137,6 +139,8 @@
         TargetFramework="$(TargetFramework)"
         BasePath="$(MSBuildProjectDirectory)"
         Optimization="$(Optimize)"
+        RuntimeAsync="$(GSharpRuntimeAsync)"
+        Features="$(Features)"
         DebugType="$(DebugType)"
         PdbFile="@(_DebugSymbolsIntermediatePath)"
         DocumentationFile="$(DocumentationFile)"

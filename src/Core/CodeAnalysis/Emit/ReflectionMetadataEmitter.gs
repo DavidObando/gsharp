@@ -535,7 +535,15 @@ internal class ReflectionMetadataEmitter {
     private prop EntryPointNeedsSeparateStub bool {
         get {
             let entryPoint = this.emitCtx.Program.EntryPoint
-            if !(entryPoint != nil && entryPoint.Declaration != nil && entryPoint.IsAsync == true) {
+            if !(entryPoint != nil && entryPoint.IsAsync == true) {
+                return false
+            }
+            // ADR-0232 D2: Runtime Async entry points always emit a synchronous `<Main>$` stub
+            // calling either the authored `Main` or the private `<Main>$Async` top-level helper.
+            if this.stateMachines.TryGetRuntimeAsyncPlan(entryPoint, out _) {
+                return true
+            }
+            if entryPoint.Declaration == nil {
                 return false
             }
             for plan in this.stateMachines.AsyncStateMachinePlans {
@@ -925,7 +933,7 @@ internal class ReflectionMetadataEmitter {
         let needsPdb = (format == DebugInformationFormat.Portable && this.emitCtx.PdbStream != nil) ||
             format == DebugInformationFormat.Embedded
         if needsPdb {
-            this.emitCtx.Pdb = PortablePdbEmitter(this.emitCtx.DebugInformation)
+            this.emitCtx.Pdb = PortablePdbEmitter(this.emitCtx.DebugInformation, this.emitCtx.RuntimeAsync)
             // #217: Wire per-file import information so the PDB emitter can
             // produce per-tree ImportScope rows. Group only the explicit
             // (user-written) imports — implicit ones have a null Declaration
@@ -1201,6 +1209,8 @@ internal class ReflectionMetadataEmitter {
     ) {
         if asyncRewriteResult != nil {
             this.stateMachines.AsyncStateMachinePlans = asyncRewriteResult.StateMachines
+            this.stateMachines.RuntimeAsyncPlans = asyncRewriteResult.RuntimeAsyncMethods
+            this.emitCtx.RuntimeAsyncCapabilities = asyncRewriteResult.RuntimeAsyncCapabilities
         }
         if iteratorRewriteResult != nil {
             this.stateMachines.IteratorPlans = iteratorRewriteResult.Plans
@@ -4422,6 +4432,7 @@ internal class ReflectionMetadataEmitter {
         private let liftedBinarySlots Dictionary[BoundExpression, LiftedBinarySlots]
         private let nullableCoalesceSpillSlots Dictionary[BoundBinaryExpression, int32]
         private let constValues Dictionary[VariableSymbol, object]
+        private var runtimeAsyncAwaitSlots Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]?
         private var hasFixedReturns bool
         private var fixedReturnSlot int32 = -1
 
@@ -4521,6 +4532,53 @@ internal class ReflectionMetadataEmitter {
             )
         }
 
+        /// Plans scratch local slots for duck-typed awaits inside a Runtime Async body (ADR-0232 D4, #6340).
+        func PlanRuntimeAsyncAwaits(body BoundBlockStatement) {
+            let slots = Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]()
+            let collector = RuntimeAsyncAwaitCollector()
+            collector.Visit(body)
+            for awaitExpr in collector.Awaits {
+                let operandType = awaitExpr.Expression.Type
+                let bare = PlatformTypeSymbol.StripTopLevel(operandType)
+                let clr = bare.ClrType
+                if clr == nil || MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(
+                    clr,
+                    this.outer.emitCtx.RuntimeAsyncCapabilities,
+                    out _
+                ) {
+                    continue
+                }
+                let shape = AwaitableShape.Resolve(clr)
+                if shape == nil {
+                    continue
+                }
+                var awaitableSlot = -1
+                if clr.IsValueTypeSafe() || bare is TypeParameterSymbol {
+                    awaitableSlot = this.localTypes.Count
+                    this.localTypes.Add(bare)
+                }
+                let awaiterTypeSymbol = awaitExpr.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
+                    shape.AwaiterType,
+                    NullabilityFreeReason.EmitShape
+                )
+                let awaiterSlot = this.localTypes.Count
+                this.localTypes.Add(awaiterTypeSymbol)
+                slots[awaitExpr] = (awaitableSlot, awaiterSlot)
+            }
+            if slots.Count > 0 {
+                this.runtimeAsyncAwaitSlots = slots
+            }
+        }
+
+        private class RuntimeAsyncAwaitCollector : BoundTreeWalker {
+            internal let Awaits List[BoundAwaitExpression] = List[BoundAwaitExpression]()
+
+            protected override func VisitAwaitExpression(node BoundAwaitExpression) {
+                this.Awaits.Add(node)
+                base.VisitAwaitExpression(node)
+            }
+        }
+
         /// Plans the proven primitive body without accessing the coordinator or metadata.
         /// @remarks It records the `const` bindings of the body, as (cref:Plan) does.
         func PlanIndependent(body BoundBlockStatement) {
@@ -4569,7 +4627,8 @@ internal class ReflectionMetadataEmitter {
             enclosingClosure ClosureEmitter.ClosureInfo? = nil,
             isolated bool = false,
             recordLocalSequencePoint((int32, SyntaxNode?) -> void)? = nil,
-            suppressNativeProtocolValidation bool = false
+            suppressNativeProtocolValidation bool = false,
+            isRuntimeAsync bool = false
         ) MethodBodyEmitter {
             let emitter = MethodBodyEmitter(
                 if isolated {
@@ -4601,7 +4660,9 @@ internal class ReflectionMetadataEmitter {
                 stackAllocResultSlots: this.stackAllocResultSlots,
                 hasFixedReturns: this.hasFixedReturns,
                 fixedReturnSlot: this.fixedReturnSlot,
-                recordLocalSequencePoint: recordLocalSequencePoint
+                recordLocalSequencePoint: recordLocalSequencePoint,
+                isRuntimeAsync: isRuntimeAsync,
+                runtimeAsyncAwaitSlots: this.runtimeAsyncAwaitSlots
             )
             emitter.SuppressNativeProtocolValidation = suppressNativeProtocolValidation
             emitter.EmitNativeProtocolParameterValidation()
@@ -4665,6 +4726,23 @@ internal class ReflectionMetadataEmitter {
         } else {
             this.signatures.EncodeTypeSymbol(encoder.Type(), returnType)
         }
+    }
+
+    /// Encodes the CLR return type for a Runtime Async method (ADR-0232 D4, #6340).
+    internal func EncodeAsyncReturnType(encoder ReturnTypeEncoder, plan RuntimeAsyncMethodPlan) -> this
+        .signatures
+        .EncodeTypeSymbol(encoder.Type(), plan.PhysicalReturnType)
+
+    /// Gets the physical return type for a Runtime Async method.
+    internal func GetAsyncReturnTypeSymbol(plan RuntimeAsyncMethodPlan) TypeSymbol -> plan.PhysicalReturnType
+
+    /// Gets nullable flags for a Runtime Async method's physical return type.
+    internal func GetAsyncReturnNullableFlags(plan RuntimeAsyncMethodPlan) ImmutableArray[uint8] {
+        if plan.UsesValueTask && plan.Function.Type != TypeSymbol.Void && NullableFlagsBuilder.Build(plan.Function.Type)
+            .IsEmpty {
+            return ImmutableArray[uint8].Empty
+        }
+        return NullableFlagsBuilder.Build(plan.PhysicalReturnType)
     }
 
     /// Gets the physical return type shared by async kickoff signature and
@@ -5166,13 +5244,15 @@ internal class ReflectionMetadataEmitter {
             targetFrameworkMoniker string? = nil,
             embeddedResources IReadOnlyList[(Name string, Data[]uint8, IsPublic bool)]? = nil,
             optimize bool = true,
-            workBudget CompilationWorkBudget? = nil
+            workBudget CompilationWorkBudget? = nil,
+            runtimeAsync bool = false
         ) {
             let emitter = ReflectionMetadataEmitter(program, references, assemblyName, metadataOnly, embeddedResources)
             emitter.workBudget = workBudget ?? CompilationWorkBudget()
             emitter.emitCtx.AssemblyVersionOverride = assemblyVersion
             emitter.emitCtx.TargetFrameworkMoniker = targetFrameworkMoniker
             emitter.emitCtx.Optimize = optimize
+            emitter.emitCtx.RuntimeAsync = runtimeAsync
             emitter.emitCtx.DebugInformation = debugInformation ?? DebugInformationOptions()
             emitter.emitCtx.PdbStream = pdbStream
             // Lazy data signatures must use source vectors, not emission-scoped

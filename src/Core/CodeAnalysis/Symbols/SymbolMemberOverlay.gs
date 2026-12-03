@@ -100,6 +100,10 @@ internal class SymbolMemberOverlay {
         FunctionSymbol,
         StateMachineBox
     ](ReferenceEqualityComparer.Instance)
+    private let runtimeAsyncFlags ConcurrentDictionary[FunctionSymbol, bool] = ConcurrentDictionary[
+        FunctionSymbol,
+        bool
+    ](ReferenceEqualityComparer.Instance)
 
     private let materializeGate System.Object = System.Object()
     private let inProgressByOriginal Dictionary[Symbol, Symbol] = Dictionary[Symbol, Symbol](
@@ -304,6 +308,17 @@ internal class SymbolMemberOverlay {
 
     internal func SetStateMachineType(function FunctionSymbol, value object?) {
         stateMachineTypes[function] = StateMachineBox(value)
+    }
+
+    internal func TryGetRuntimeAsyncEmitted(function FunctionSymbol)(HasValue bool, Value bool) {
+        if runtimeAsyncFlags.TryGetValue(function, out var value) {
+            return (true, value)
+        }
+        return (false, false)
+    }
+
+    internal func SetRuntimeAsyncEmitted(function FunctionSymbol, value bool) {
+        runtimeAsyncFlags[function] = value
     }
 
     internal func UnwrapSymbol(symbol Symbol?) Symbol? {

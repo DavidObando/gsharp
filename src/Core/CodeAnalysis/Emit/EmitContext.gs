@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Emit
 
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
@@ -156,6 +157,12 @@ internal class EmitContext {
             _optimize = value
         }
     }
+
+    /// Gets or sets whether .NET 11 Runtime Async emission is enabled (ADR-0232, #6340).
+    prop RuntimeAsync bool
+
+    /// Gets or sets the probed corlib capabilities when Runtime Async is enabled.
+    prop RuntimeAsyncCapabilities RuntimeAsyncCapabilities?
 
     /// Gets the ECMA-335 metadata builder used to assemble the PE's metadata
     /// tables for this emit.

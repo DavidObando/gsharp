@@ -1182,6 +1182,7 @@ class InterfaceSymbol : TypeSymbol {
             substMethod.IsSpecialName = m.IsSpecialName
             substMethod.IsInitOnlySetter = m.IsInitOnlySetter
             substMethod.StateMachineType = m.StateMachineType
+            substMethod.IsRuntimeAsyncEmitted = m.IsRuntimeAsyncEmitted
             if m.HasUnscopedRef {
                 substMethod.MarkUnscopedRef()
             }

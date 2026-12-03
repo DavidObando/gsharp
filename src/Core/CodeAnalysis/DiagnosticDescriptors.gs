@@ -2673,6 +2673,16 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "'{0}' is not supported by the language because it requires compiler feature '{1}'."
     )
+    internal let RuntimeAsyncUnsupportedByTargetFramework DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0645",
+        DiagnosticSeverity.Error,
+        "Runtime Async emission ('/runtime-async+') is not supported by the target framework because its core libraries do not provide 'System.Runtime.CompilerServices.AsyncHelpers' and 'MethodImplOptions.Async' (0x2000). Target '.NET 11' or newer, or disable '/runtime-async+'."
+    )
+    internal let MethodImplAsyncNotAllowed DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0646",
+        DiagnosticSeverity.Error,
+        "'MethodImplOptions.Async' (0x2000) cannot be applied manually with '@MethodImpl'; only the compiler's Runtime Async emitter may set this flag."
+    )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",
         DiagnosticSeverity.Error,

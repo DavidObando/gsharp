@@ -15,6 +15,7 @@ import System
 import System.Collections
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.Globalization
 import System.Reflection
 import System.Reflection.Metadata
@@ -217,6 +218,42 @@ internal class StateMachineEmitter {
         internal set {
             _asyncStateMachinePlans = value
         }
+    }
+
+    /// Gets or sets the Runtime Async method plans produced by `AsyncStateMachineRewriter` (ADR-0232, #6340).
+    private var _runtimeAsyncPlans ImmutableArray[RuntimeAsyncMethodPlan] = ImmutableArray[RuntimeAsyncMethodPlan].Empty
+
+    prop RuntimeAsyncPlans ImmutableArray[RuntimeAsyncMethodPlan] {
+        get {
+            return _runtimeAsyncPlans
+        }
+        internal set {
+            _runtimeAsyncPlans = value
+        }
+    }
+
+    /// Finds the Runtime Async plan for [`function`](paramref), if any.
+    internal func TryGetRuntimeAsyncPlan(
+        function FunctionSymbol?,
+        @NotNullWhen(true) out plan RuntimeAsyncMethodPlan?
+    ) bool {
+        plan = nil
+        if function == nil || this._runtimeAsyncPlans.IsDefaultOrEmpty {
+            return false
+        }
+        for candidate in this._runtimeAsyncPlans {
+            if candidate.Function == function ||
+                (
+                function.Declaration != nil && object.ReferenceEquals(
+                    candidate.Function.Declaration,
+                    function.Declaration
+                )
+            ) {
+                plan = candidate
+                return true
+            }
+        }
+        return false
     }
 
     /// Gets or sets the iterator state-machine plans produced by

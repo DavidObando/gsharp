@@ -33,11 +33,13 @@ internal class PortablePdbEmitter {
     private let documentsByTree Dictionary[SyntaxTree, DocumentHandle] = Dictionary[SyntaxTree, DocumentHandle]()
     private let recordedMethods Dictionary[int32, RecordedMethod] = Dictionary[int32, RecordedMethod]()
     private let options DebugInformationOptions
+    private let runtimeAsync bool
     private var importsPerTree IReadOnlyDictionary[SyntaxTree, ImmutableArray[ImportSymbol]]?
     private var referenceInfos ImmutableArray[ReferenceInfo]
 
-    init(options DebugInformationOptions) {
+    init(options DebugInformationOptions, runtimeAsync bool = false) {
         this.options = options ?? DebugInformationOptions()
+        this.runtimeAsync = runtimeAsync
     }
 
     /// Supplies the per-file explicit imports that will be encoded into
@@ -355,6 +357,9 @@ internal class PortablePdbEmitter {
         WriteCompilationOption(optionsBlob, "compiler-version", compilerVersion)
         WriteCompilationOption(optionsBlob, "language", "GSharp")
         WriteCompilationOption(optionsBlob, "language-version", "1.0")
+        if this.runtimeAsync {
+            WriteCompilationOption(optionsBlob, "runtime-async", "on")
+        }
         this.pdbMetadata.AddCustomDebugInformation(
             parent: moduleHandle,
             kind: this.pdbMetadata.GetOrAddGuid(CompilationOptionsKind),
