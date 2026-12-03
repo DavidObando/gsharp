@@ -830,25 +830,25 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=11 sha256=DC9E68882BFF7878"
+      "rows=13 sha256=7304C26ABB7C9D23"
     ],
     "FieldDef": [
       "rows=5 sha256=42DCB762A0F4E9FF"
     ],
     "MemberRef": [
-      "rows=6 sha256=FD27F965444FB52A"
+      "rows=8 sha256=97417498763BD048"
     ],
     "MethodBodies": [
-      "rows=9 sha256=C3075DB97739B734"
+      "rows=9 sha256=741F617AAC18B79E"
     ],
     "MethodDef": [
-      "rows=9 sha256=337F539A8ACEF34B"
+      "rows=9 sha256=F08246FD91927D5D"
     ],
     "TypeDef": [
-      "rows=6 sha256=BDD5F7E4491E3412"
+      "rows=6 sha256=3F9937751A76AFC1"
     ],
     "TypeRef": [
-      "rows=7 sha256=C417E9D113E261C4"
+      "rows=9 sha256=2742C36E69F84714"
     ]
   },
   "samples/Enum.gs": {

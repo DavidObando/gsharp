@@ -1,0 +1,995 @@
+// Copyright (C) GSharp Authors. All rights reserved.
+
+package GSharp.Compiler.Tests
+
+import GSharp.Compiler
+import GSharp.Core.CodeAnalysis.Symbols
+import System
+import System.Collections.Generic
+import System.Diagnostics
+import System.IO
+import System.Linq
+import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
+import Xunit
+
+/// Verifies C# 15 closed-hierarchy import exhaustiveness and G# closed-hierarchy emit interop (#6361).
+class Issue6361ClosedHierarchiesTests {
+    @Fact
+    func ImportedCSharp15ClosedHierarchy_ExhaustiveSwitchExprAndStmt_VerifyAndRun() {
+        using let env = ClosedInteropEnv("cs15-exhaustive")
+        let csLib = env.CompileCSharp15(ClosedFixtureSource, "ClosedFixture6361")
+        let program = env.CompileGSharpNet11(`import System
+import ClosedFixture6361
+
+func DescribeExpr(state GateState) string {
+    return switch state {
+        case _ is Closed: "closed"
+        case o is Open: "open:" + o.Percent.ToString()
+    }
+}
+
+func DescribeStmt(state GateState) string {
+    var result = ""
+    switch state {
+        case _ is Closed { result = "stmt-closed" }
+        case o is Open { result = "stmt-open:" + o.Percent.ToString() }
+    }
+    return result
+}
+
+func DescribeGenericConstraint[X GateState](state X) string {
+    return switch state {
+        case _ is Closed: "c"
+        case _ is Open: "o"
+    }
+}
+
+Console.WriteLine(DescribeExpr(Closed()))
+Console.WriteLine(DescribeExpr(Open(50)))
+Console.WriteLine(DescribeStmt(Closed()))
+Console.WriteLine(DescribeStmt(Open(75)))
+Console.WriteLine(DescribeGenericConstraint[GateState](Closed()))
+`, "consumer-exhaustive", executable: true, []string{csLib})
+        IlVerifier.Verify(program, []string{csLib})
+        Assert.Equal("closed\nopen:50\nstmt-closed\nstmt-open:75\nc\n", env.RunExecutable(program))
+    }
+
+    @Fact
+    func ImportedCSharp15ClosedHierarchy_MissingSubtype_ReportsNonExhaustive() {
+        using let env = ClosedInteropEnv("cs15-missing")
+        let csLib = env.CompileCSharp15(ClosedFixtureSource, "ClosedFixture6361")
+        let (exprCode, exprOut) = env.TryCompileGSharpNet11(`import ClosedFixture6361
+func Describe(state GateState) string {
+    return switch state {
+        case _ is Closed: "closed"
+    }
+}
+`, "missing-expr", executable: false, []string{csLib})
+        Assert.NotEqual(0, exprCode)
+        Assert.Contains("GS0177", exprOut, StringComparison.Ordinal)
+        Assert.Contains("Open", exprOut, StringComparison.Ordinal)
+
+        let (stmtCode, stmtOut) = env.TryCompileGSharpNet11(`import ClosedFixture6361
+func Describe(state GateState) {
+    switch state {
+        case _ is Closed { }
+    }
+}
+`, "missing-stmt", executable: false, []string{csLib})
+        Assert.NotEqual(0, stmtCode)
+        Assert.Contains("GS0178", stmtOut, StringComparison.Ordinal)
+        Assert.Contains("Open", stmtOut, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ImportedCSharp15ClosedHierarchy_NonTransitivityAndNestedClosedIntermediate() {
+        using let env = ClosedInteropEnv("cs15-nontransitive")
+        let csLib = env.CompileCSharp15(ClosedFixtureSource, "ClosedFixture6361")
+
+        // Covering LeafUnderOpen without OpenMid must NOT be exhaustive because OpenMid is open.
+        let (badCode, badOut) = env.TryCompileGSharpNet11(`import ClosedFixture6361
+func Classify(x TransitiveBase) int32 {
+    return switch x {
+        case _ is LeafUnderMid: 1
+        case _ is LeafUnderOpen: 2
+    }
+}
+`, "nontransitive-bad", executable: false, []string{csLib})
+        Assert.NotEqual(0, badCode)
+        Assert.Contains("GS0177", badOut, StringComparison.Ordinal)
+        Assert.Contains("OpenMid", badOut, StringComparison.Ordinal)
+
+        // Covering LeafUnderMid (via closed MidClosed) and OpenMid directly IS exhaustive.
+        let program = env.CompileGSharpNet11(`import System
+import ClosedFixture6361
+func Classify(x TransitiveBase) int32 {
+    return switch x {
+        case _ is LeafUnderMid: 1
+        case _ is OpenMid: 2
+    }
+}
+Console.WriteLine(Classify(LeafUnderMid()))
+Console.WriteLine(Classify(LeafUnderOpen()))
+`, "nontransitive-ok", executable: true, []string{csLib})
+        IlVerifier.Verify(program, []string{csLib})
+        Assert.Equal("1\n2\n", env.RunExecutable(program))
+    }
+
+    @Fact
+    func ImportedCSharp15ClosedHierarchy_InaccessibleSubtype_RequiresDefaultUnlessFriendAssembly() {
+        using let env = ClosedInteropEnv("cs15-accessibility")
+        let csLib = env.CompileCSharp15(ClosedFixtureSource, "ClosedFixture6361")
+
+        // Non-friend consumer cannot see internal IntSub -> missing variant without default.
+        let (nonFriendCode, nonFriendOut) = env.TryCompileGSharpNet11(`import ClosedFixture6361
+func Check(x HasInternal) int32 {
+    return switch x {
+        case _ is PubSub: 1
+    }
+}
+`, "nonfriend-missing", executable: false, []string{csLib}, "/assemblyname:Stranger")
+        Assert.NotEqual(0, nonFriendCode)
+        Assert.Contains("GS0177", nonFriendOut, StringComparison.Ordinal)
+
+        // Non-friend consumer with default arm compiles and runs.
+        let withDefault = env.CompileGSharpNet11(`import System
+import ClosedFixture6361
+func Check(x HasInternal) int32 {
+    return switch x {
+        case _ is PubSub: 1
+        default: 2
+    }
+}
+Console.WriteLine(Check(PubSub()))
+Console.WriteLine(Check(HasInternal.CreateInternal()))
+`, "nonfriend-default", executable: true, []string{csLib}, "/assemblyname:Stranger")
+        IlVerifier.Verify(withDefault, []string{csLib})
+        Assert.Equal("1\n2\n", env.RunExecutable(withDefault))
+
+        // Friend consumer (InternalsVisibleTo("ClosedFriendConsumer")) can cover PubSub + IntSub exhaustively.
+        let friendProg = env.CompileGSharpNet11(`import System
+import ClosedFixture6361
+func Check(x HasInternal) int32 {
+    return switch x {
+        case _ is PubSub: 1
+        case _ is IntSub: 2
+    }
+}
+Console.WriteLine(Check(PubSub()))
+Console.WriteLine(Check(HasInternal.CreateInternal()))
+`, "friend-ok", executable: true, []string{csLib}, "/assemblyname:ClosedFriendConsumer")
+        IlVerifier.Verify(friendProg, []string{csLib})
+        Assert.Equal("1\n2\n", env.RunExecutable(friendProg))
+    }
+
+    @Fact
+    func ImportedCSharp15ClosedHierarchy_GenericInstantiationsAndZeroSubtypeQuirk() {
+        using let env = ClosedInteropEnv("cs15-generics")
+        let csLib = env.CompileCSharp15(ClosedFixtureSource, "ClosedFixture6361")
+
+        // GenericClosed<string>: only GenLeaf<string> is possible (IntLeaf and ArrLeaf are impossible).
+        // GenericClosed<int>: both GenLeaf<int> and IntLeaf are required.
+        // GenericClosed<int[]>: both GenLeaf<int[]> and ArrLeaf<int> are required.
+        let okProg = env.CompileGSharpNet11(`import System
+import ClosedFixture6361
+
+func OnString(x GenericClosed[string]) int32 {
+    return switch x {
+        case _ is GenLeaf[string]: 10
+    }
+}
+
+func OnInt(x GenericClosed[int32]) int32 {
+    return switch x {
+        case _ is GenLeaf[int32]: 20
+        case _ is IntLeaf: 21
+    }
+}
+
+func OnIntArray(x GenericClosed[[]int32]) int32 {
+    return switch x {
+        case _ is GenLeaf[[]int32]: 30
+        case _ is ArrLeaf[int32]: 31
+    }
+}
+
+Console.WriteLine(OnString(GenLeaf[string]()))
+Console.WriteLine(OnInt(GenLeaf[int32]()))
+Console.WriteLine(OnInt(IntLeaf()))
+Console.WriteLine(OnIntArray(ArrLeaf[int32]()))
+`, "generic-ok", executable: true, []string{csLib})
+        IlVerifier.Verify(okProg, []string{csLib})
+        Assert.Equal("10\n20\n21\n31\n", env.RunExecutable(okProg))
+
+        // GenericClosed<int> missing IntLeaf must fail with GS0177.
+        let (missIntCode, missIntOut) = env.TryCompileGSharpNet11(`import ClosedFixture6361
+func OnInt(x GenericClosed[int32]) int32 {
+    return switch x {
+        case _ is GenLeaf[int32]: 20
+    }
+}
+`, "generic-miss-int", executable: false, []string{csLib})
+        Assert.NotEqual(0, missIntCode)
+        Assert.Contains("GS0177", missIntOut, StringComparison.Ordinal)
+        Assert.Contains("IntLeaf", missIntOut, StringComparison.Ordinal)
+
+        // GenericClosed<X> for unconstrained type parameter X: ArrLeaf/IntLeaf may match some X -> not exhaustive.
+        let (tpCode, tpOut) = env.TryCompileGSharpNet11(`import ClosedFixture6361
+func OnAny[X any](x GenericClosed[X]) int32 {
+    return switch x {
+        case _ is GenLeaf[X]: 1
+    }
+}
+`, "generic-tp-miss", executable: false, []string{csLib})
+        Assert.NotEqual(0, tpCode)
+        Assert.Contains("GS0177", tpOut, StringComparison.Ordinal)
+
+        // Zero-subtype closed class: empty switch is not exhaustive per C# 15 spec.
+        let (emptyCode, emptyOut) = env.TryCompileGSharpNet11(`import ClosedFixture6361
+func OnEmpty(x EmptyClosed) int32 {
+    return switch x { }
+}
+`, "empty-closed", executable: false, []string{csLib})
+        Assert.NotEqual(0, emptyCode)
+        Assert.Contains("GS0177", emptyOut, StringComparison.Ordinal)
+
+        // Property-pattern refinement must not falsely exhaust a closed subtype.
+        let (propCode, propOut) = env.TryCompileGSharpNet11(`import ClosedFixture6361
+func CheckProp(x GateState) int32 {
+    return switch x {
+        case _ is Closed: 1
+        case _ is Open{ Percent: 50 }: 2
+    }
+}
+`, "prop-pattern-miss", executable: false, []string{csLib})
+        Assert.NotEqual(0, propCode)
+        Assert.Contains("GS0177", propOut, StringComparison.Ordinal)
+        Assert.Contains("Open", propOut, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ImportedClosedClass_DerivationRejectedEvenWithoutCompilerFeatureRequired() {
+        using let env = ClosedInteropEnv("cs15-derive-reject")
+        let noCfrClosed = env.EmitClosedClassWithoutCfr("ClosedNoCfr6361")
+
+        let (deriveCode, deriveOut) = env.TryCompileGSharpNet11(`import ClosedNoCfr6361
+class IllegalSub : NoCfrClosed { }
+`, "derive-no-cfr", executable: false, []string{noCfrClosed})
+        Assert.NotEqual(0, deriveCode)
+        Assert.Contains("GS0181", deriveOut, StringComparison.Ordinal)
+
+        // Exhaustive switch over the same library still works.
+        let okProg = env.CompileGSharpNet11(`import System
+import ClosedNoCfr6361
+func Tag(x NoCfrClosed) int32 {
+    return switch x {
+        case _ is LeafA: 1
+        case _ is LeafB: 2
+    }
+}
+Console.WriteLine(Tag(LeafA()))
+Console.WriteLine(Tag(LeafB()))
+`, "switch-no-cfr", executable: true, []string{noCfrClosed})
+        IlVerifier.Verify(okProg, []string{noCfrClosed})
+        Assert.Equal("1\n2\n", env.RunExecutable(okProg))
+    }
+
+    @Fact
+    func GSharpEmittedClosedHierarchies_EmitMetadataAndInteropWithCSharp15AndGSharp() {
+        using let env = ClosedInteropEnv("gs-emit-closed")
+        let gsLib = env.CompileGSharpNet11(`package GSharpClosedLib
+
+public abstract sealed class Expr {
+    public open func Eval() int32;
+}
+
+public class Lit(Value int32) : Expr {
+    public override func Eval() int32 -> Value
+}
+
+public class Neg(Inner Expr) : Expr {
+    public override func Eval() int32 -> -Inner.Eval()
+}
+
+public abstract sealed data class Tagged(Tag int32) { }
+public data class TaggedInt(Tag int32, Value int32) : Tagged(Tag) { }
+
+public enum Shape {
+    Circle(Radius int32);
+    Square(Side int32);
+    Empty
+}
+
+public sealed class ConcreteSealed(Tag int32) { }
+public class ConcreteLeaf(Tag int32) : ConcreteSealed(Tag) { }
+`, "GSharpClosedLib", executable: false, Array.Empty[string]())
+        IlVerifier.Verify(gsLib)
+
+        // Verify emitted metadata on net11.0 via MetadataReader.
+        VerifyEmittedClosedMetadata(
+            gsLib,
+            "GSharpClosedLib.Expr",
+            expectClosed: true,
+            expectCfrOnCtors: true,
+            expectedDerived: []string{"GSharpClosedLib.Lit", "GSharpClosedLib.Neg"}
+        )
+        VerifyEmittedClosedMetadata(
+            gsLib,
+            "GSharpClosedLib.Tagged",
+            expectClosed: true,
+            expectCfrOnCtors: true,
+            expectedDerived: []string{"GSharpClosedLib.TaggedInt"}
+        )
+        VerifyEmittedClosedMetadata(
+            gsLib,
+            "GSharpClosedLib.Shape",
+            expectClosed: true,
+            expectCfrOnCtors: true,
+            expectedDerived: []string{"GSharpClosedLib.Circle", "GSharpClosedLib.Empty", "GSharpClosedLib.Square"}
+        )
+        VerifyEmittedClosedMetadata(
+            gsLib,
+            "GSharpClosedLib.ConcreteSealed",
+            expectClosed: false,
+            expectCfrOnCtors: false,
+            expectedDerived: Array.Empty[string]()
+        )
+
+        // Cross-assembly G# consumer: exhaustive switches, constructing cases & concrete sealed class, zero GS0644!
+        let gsConsumer = env.CompileGSharpNet11(`import System
+import GSharpClosedLib
+
+func DescribeExpr(e Expr) int32 {
+    return switch e {
+        case l is Lit: l.Eval()
+        case n is Neg: n.Eval()
+    }
+}
+
+func DescribeShape(s Shape) int32 {
+    return switch s {
+        case c is Circle: c.Radius
+        case sq is Square: sq.Side
+        case _ is Empty: 0
+    }
+}
+
+let cs = ConcreteSealed(99)
+Console.WriteLine(DescribeExpr(Lit(7)))
+Console.WriteLine(DescribeExpr(Neg(Lit(4))))
+Console.WriteLine(DescribeShape(Circle(3)))
+Console.WriteLine(DescribeShape(Square(5)))
+Console.WriteLine(DescribeShape(Empty{}))
+Console.WriteLine(cs.Tag)
+`, "GSharpConsumer", executable: true, []string{gsLib})
+        IlVerifier.Verify(gsConsumer, []string{gsLib})
+        Assert.Equal("7\n-4\n3\n5\n0\n99\n", env.RunExecutable(gsConsumer))
+
+        // Real C# 15 consumer (LangVersion=15, -warnaserror+) gets exhaustive switches over G# Expr & Shape!
+        let csConsumer = env.CompileCSharp15(`using System;
+using GSharpClosedLib;
+
+public static class CSharp15Consumer {
+    public static int RunExpr(Expr e) => e switch {
+        Lit l => l.Eval(),
+        Neg n => n.Eval(),
+    };
+
+    public static int RunShape(Shape s) => s switch {
+        Circle c => c.Radius,
+        Square sq => sq.Side,
+        Empty => 0,
+    };
+
+    public static int Main() {
+        Console.WriteLine(RunExpr(new Lit(10)));
+        Console.WriteLine(RunExpr(new Neg(new Lit(3))));
+        Console.WriteLine(RunShape(new Circle(4)));
+        Console.WriteLine(RunShape(new Square(6)));
+        Console.WriteLine(RunShape(new Empty()));
+        return 0;
+    }
+}
+`, "CSharp15Consumer", executable: true, warnAsError: true, []string{gsLib})
+        Assert.Equal("10\n-3\n4\n6\n0\n", env.RunExecutable(csConsumer))
+
+        // Real C# 15 consumer missing a case produces CS8509!
+        let (csMissCode, csMissOut) = env.TryCompileCSharp15(`using GSharpClosedLib;
+public static class MissingCase {
+    public static int Bad(Shape s) => s switch {
+        Circle => 1,
+        Square => 2,
+    };
+}
+`, "CSharp15Missing", executable: false, warnAsError: true, []string{gsLib})
+        Assert.NotEqual(0, csMissCode)
+        Assert.Contains("CS8509", csMissOut, StringComparison.Ordinal)
+
+        // Real C# 15 consumer attempting to derive from G# closed base produces CS9382!
+        let (csDeriveCode, csDeriveOut) = env.TryCompileCSharp15(`using GSharpClosedLib;
+public class Illegal : Shape { }
+`, "CSharp15Derive", executable: false, warnAsError: true, []string{gsLib})
+        Assert.NotEqual(0, csDeriveCode)
+        Assert.Contains("CS9382", csDeriveOut, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func GSharpClosedHierarchy_OnNet10Target_OmitsIsClosedTypeAttribute() {
+        using let env = ClosedInteropEnv("gs-net10-no-closed-attr")
+        let gsLibNet10 = env.CompileGSharpNet10(`package Net10Closed
+public abstract sealed class Expr { }
+public class Lit : Expr { }
+public enum Union { A(x int32); B }
+`, "Net10Closed")
+        VerifyEmittedClosedMetadata(
+            gsLibNet10,
+            "Net10Closed.Expr",
+            expectClosed: false,
+            expectCfrOnCtors: false,
+            expectedDerived: Array.Empty[string]()
+        )
+        VerifyEmittedClosedMetadata(
+            gsLibNet10,
+            "Net10Closed.Union",
+            expectClosed: false,
+            expectCfrOnCtors: false,
+            expectedDerived: Array.Empty[string]()
+        )
+    }
+
+    shared {
+        private const ClosedFixtureSource string = `using System;
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("ClosedFriendConsumer")]
+
+namespace ClosedFixture6361 {
+    public closed class GateState { }
+    public sealed class Closed : GateState { }
+    public sealed class Open : GateState {
+        public int Percent { get; }
+        public Open(int percent) => Percent = percent;
+    }
+
+    public closed class EmptyClosed { }
+
+    public closed class TransitiveBase { }
+    public closed class MidClosed : TransitiveBase { }
+    public sealed class LeafUnderMid : MidClosed { }
+    public class OpenMid : TransitiveBase { }
+    public sealed class LeafUnderOpen : OpenMid { }
+
+    public closed class HasInternal {
+        public static HasInternal CreateInternal() => new IntSub();
+    }
+    public sealed class PubSub : HasInternal { }
+    internal sealed class IntSub : HasInternal { }
+
+    public closed class GenericClosed<T> { }
+    public sealed class GenLeaf<U> : GenericClosed<U> { }
+    public sealed class ArrLeaf<V> : GenericClosed<V[]> { }
+    public sealed class IntLeaf : GenericClosed<int> { }
+}
+`
+
+        private func VerifyEmittedClosedMetadata(
+            assemblyPath string,
+            fullName string,
+            expectClosed bool,
+            expectCfrOnCtors bool,
+            expectedDerived[]string
+        ) {
+            let bytes = File.ReadAllBytes(assemblyPath)
+            using let pe = PEReader(System.Collections.Immutable.ImmutableArray.Create(bytes))
+            let reader = pe.GetMetadataReader()
+            var targetHandle = default(TypeDefinitionHandle)
+            for tdHandle in reader.TypeDefinitions {
+                let td = reader.GetTypeDefinition(tdHandle)
+                let ns = reader.GetString(td.Namespace)
+                let name = reader.GetString(td.Name)
+                let combined = if string.IsNullOrEmpty(ns) {
+                    name
+                } else {
+                    ns + "." + name
+                }
+                if combined == fullName {
+                    targetHandle = tdHandle
+                    break
+                }
+            }
+            Assert.False(targetHandle.IsNil, "Type '$fullName' not found in '$assemblyPath'.")
+            let targetDef = reader.GetTypeDefinition(targetHandle)
+            var foundIsClosed = false
+            var decodedDerived = System.Collections.Immutable.ImmutableArray[string].Empty
+            for caHandle in reader.GetCustomAttributes(targetHandle) {
+                let ca = reader.GetCustomAttribute(caHandle)
+                if GetCustomAttributeFullName(reader, ca) == ClosedTypeMetadata.AttributeFullName {
+                    foundIsClosed = true
+                    Assert.True(
+                        ClosedTypeMetadata.TryDecodeDerivedTypesBlob(
+                            reader.GetBlobBytes(ca.Value),
+                            out var hasProp,
+                            out decodedDerived
+                        )
+                    )
+                    Assert.True(hasProp)
+                }
+            }
+            Assert.Equal(expectClosed, foundIsClosed)
+            if expectClosed {
+                Assert.True((targetDef.Attributes & TypeAttributes.Abstract) != 0)
+                Assert.True((targetDef.Attributes & TypeAttributes.Sealed) == 0)
+                Assert.Equal(expectedDerived, decodedDerived.ToArray())
+            }
+            var ctorCount = 0
+            for mdHandle in targetDef.GetMethods() {
+                let md = reader.GetMethodDefinition(mdHandle)
+                if reader.GetString(md.Name) != ".ctor" {
+                    continue
+                }
+                ctorCount++
+                var hasClosedCfr = false
+                for caHandle in reader.GetCustomAttributes(mdHandle) {
+                    let ca = reader.GetCustomAttribute(caHandle)
+                    if GetCustomAttributeFullName(reader, ca) == CompilerFeatureRequiredMetadata.AttributeFullName &&
+                        CompilerFeatureRequiredMetadata.TryDecodeBlob(
+                        reader.GetBlobBytes(ca.Value),
+                        out var featureName,
+                        out var isOptional
+                    ) &&
+                        !isOptional &&
+                        featureName == ClosedTypeMetadata.ClosedClassesFeatureName {
+                        hasClosedCfr = true
+                    }
+                }
+                Assert.Equal(expectCfrOnCtors, hasClosedCfr)
+            }
+            Assert.True(ctorCount > 0)
+        }
+
+        private func GetCustomAttributeFullName(reader MetadataReader, ca CustomAttribute) string {
+            if ca.Constructor.Kind == HandleKind.MemberReference {
+                let mref = reader.GetMemberReference(cast[MemberReferenceHandle](ca.Constructor))
+                if mref.Parent.Kind == HandleKind.TypeReference {
+                    let tref = reader.GetTypeReference(cast[TypeReferenceHandle](mref.Parent))
+                    return reader.GetString(tref.Namespace) + "." + reader.GetString(tref.Name)
+                }
+            }
+            return string.Empty
+        }
+    }
+
+    private class ClosedInteropEnv : IDisposable {
+        internal init(prefix string) {
+            DirectoryPath = Path.Combine(
+                AppContext.BaseDirectory,
+                "out",
+                "test-artifacts",
+                prefix + "-" + Guid.NewGuid().ToString("N")
+            )
+            Directory.CreateDirectory(DirectoryPath)
+            Net11RefPaths = LocateNet11ReferencePaths()
+            CscPath = LocateNet11CscDll()
+        }
+
+        internal prop DirectoryPath string
+        internal prop Net11RefPaths[]string
+        internal prop CscPath string
+
+        internal func CompileCSharp15(
+            source string,
+            assemblyName string,
+            executable bool = false,
+            warnAsError bool = false,
+            references[]?string = nil
+        ) string {
+            let (code, output) = TryCompileCSharp15(source, assemblyName, executable, warnAsError, references)
+            Assert.True(code == 0, output)
+            let outputPath = Path.Combine(DirectoryPath, assemblyName + ".dll")
+            if executable {
+                WriteRuntimeConfig(outputPath)
+            }
+            return outputPath
+        }
+
+        internal func TryCompileCSharp15(
+            source string,
+            assemblyName string,
+            executable bool = false,
+            warnAsError bool = false,
+            references[]?string = nil
+        )(Code int32, Output string) {
+            let sourcePath = Path.Combine(DirectoryPath, assemblyName + ".cs")
+            let outputPath = Path.Combine(DirectoryPath, assemblyName + ".dll")
+            File.WriteAllText(sourcePath, source)
+            let rspPath = Path.Combine(DirectoryPath, assemblyName + ".rsp")
+            let lines = List[string]{
+                if executable {
+                    "-target:exe"
+                } else {
+                    "-target:library"
+                },
+                "-langversion:15",
+                "-nullable:enable",
+                "-deterministic",
+                "-nostdlib+",
+                "-out:" + outputPath
+            }
+            if warnAsError {
+                lines.Add("-warnaserror+")
+            }
+            for refPath in Net11RefPaths {
+                lines.Add("-r:" + refPath)
+            }
+            if references is {} extraRefs {
+                for r in extraRefs {
+                    lines.Add("-r:" + r)
+                }
+            }
+            lines.Add(sourcePath)
+            File.WriteAllLines(rspPath, lines)
+            return RunDotnet("exec \"" + CscPath + "\" @\"" + rspPath + "\"")
+        }
+
+        internal func CompileGSharpNet11(
+            source string,
+            name string,
+            executable bool,
+            references[]string,
+            extra ...string
+        ) string {
+            let (code, output) = TryCompileGSharpNet11(source, name, executable, references, extra)
+            Assert.True(code == 0, output)
+            return Path.Combine(DirectoryPath, name + ".dll")
+        }
+
+        internal func TryCompileGSharpNet11(
+            source string,
+            name string,
+            executable bool,
+            references[]string,
+            extra ...string
+        )(Code int32, Output string) {
+            let sourceFile = Path.Combine(DirectoryPath, name + ".gs")
+            File.WriteAllText(sourceFile, source)
+            let args = List[string]{
+                "/out:" + Path.Combine(DirectoryPath, name + ".dll"),
+                if executable {
+                    "/target:exe"
+                } else {
+                    "/target:library"
+                },
+                "/targetframework:net11.0"
+            }
+            for refPath in Net11RefPaths {
+                args.Add("/r:" + refPath)
+            }
+            for r in references {
+                args.Add("/r:" + r)
+            }
+            for e in extra {
+                args.Add(e)
+            }
+            args.Add(sourceFile)
+            using let output = StringWriter()
+            let stdout = Console.Out
+            let stderr = Console.Error
+            Console.SetOut(output)
+            Console.SetError(output)
+            try {
+                return (Program.Main(args.ToArray()), output.ToString())
+            } finally {
+                Console.SetOut(stdout)
+                Console.SetError(stderr)
+            }
+        }
+
+        internal func CompileGSharpNet10(source string, name string) string {
+            let sourceFile = Path.Combine(DirectoryPath, name + ".gs")
+            File.WriteAllText(sourceFile, source)
+            let outputPath = Path.Combine(DirectoryPath, name + ".dll")
+            let args = List[string]{"/out:" + outputPath, "/target:library", "/targetframework:net10.0"}
+            for refPath in LocateNet10ReferencePaths() {
+                args.Add("/r:" + refPath)
+            }
+            args.Add(sourceFile)
+            using let output = StringWriter()
+            let stdout = Console.Out
+            let stderr = Console.Error
+            Console.SetOut(output)
+            Console.SetError(output)
+            try {
+                let code = Program.Main(args.ToArray())
+                Assert.True(code == 0, output.ToString())
+            } finally {
+                Console.SetOut(stdout)
+                Console.SetError(stderr)
+            }
+            return outputPath
+        }
+
+        internal func EmitClosedClassWithoutCfr(assemblyName string) string {
+            let outputPath = Path.Combine(DirectoryPath, assemblyName + ".dll")
+            let metadata = MetadataBuilder()
+            let ilStream = BlobBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString(assemblyName + ".dll"),
+                metadata.GetOrAddGuid(Guid.Parse("22222222-3333-4444-5555-666666666666")),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.Sha1
+            )
+            let sysRuntimeRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(11, 0, 0, 0),
+                default(StringHandle),
+                metadata.GetOrAddBlob([]uint8{0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a}),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let objTypeRef = metadata.AddTypeReference(
+                sysRuntimeRef,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let isClosedTypeRef = metadata.AddTypeReference(
+                sysRuntimeRef,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("IsClosedTypeAttribute")
+            )
+            let voidCtorSig = BlobBuilder()
+            BlobEncoder(voidCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (_ ParametersEncoder) -> { }
+            )
+            let voidCtorSigHandle = metadata.GetOrAddBlob(voidCtorSig)
+            let objCtorRef = metadata.AddMemberReference(
+                objTypeRef,
+                metadata.GetOrAddString(".ctor"),
+                voidCtorSigHandle
+            )
+            let isClosedCtorRef = metadata.AddMemberReference(
+                isClosedTypeRef,
+                metadata.GetOrAddString(".ctor"),
+                voidCtorSigHandle
+            )
+            let methodBodyEncoder = MethodBodyStreamEncoder(ilStream)
+            let EmitChainingCtor = func (baseCtor EntityHandle) int32 {
+                let il = InstructionEncoder(BlobBuilder())
+                il.LoadArgument(0)
+                il.OpCode(ILOpCode.Call)
+                il.Token(baseCtor)
+                il.OpCode(ILOpCode.Ret)
+                return methodBodyEncoder.AddMethodBody(il, maxStack: 1)
+            }
+
+            metadata.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                metadata.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let baseBody = EmitChainingCtor(objCtorRef)
+            let baseCtorDef = metadata.AddMethodDefinition(
+                MethodAttributes.Family | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                metadata.GetOrAddString(".ctor"),
+                voidCtorSigHandle,
+                baseBody,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let baseTypeDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class | TypeAttributes.BeforeFieldInit,
+                metadata.GetOrAddString(assemblyName),
+                metadata.GetOrAddString("NoCfrClosed"),
+                objTypeRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                baseCtorDef
+            )
+            let attrBlob = BlobBuilder()
+            attrBlob.WriteUInt16(0x0001)
+            attrBlob.WriteUInt16(1)
+            attrBlob.WriteByte(0x54)
+            attrBlob.WriteByte(0x1D)
+            attrBlob.WriteByte(0x50)
+            attrBlob.WriteSerializedString("DerivedTypes")
+            attrBlob.WriteInt32(2)
+            attrBlob.WriteSerializedString(assemblyName + ".LeafA")
+            attrBlob.WriteSerializedString(assemblyName + ".LeafB")
+            metadata.AddCustomAttribute(baseTypeDef, isClosedCtorRef, metadata.GetOrAddBlob(attrBlob))
+
+            let leafABody = EmitChainingCtor(baseCtorDef)
+            let leafACtorDef = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                metadata.GetOrAddString(".ctor"),
+                voidCtorSigHandle,
+                leafABody,
+                MetadataTokens.ParameterHandle(1)
+            )
+            metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.Class | TypeAttributes.BeforeFieldInit,
+                metadata.GetOrAddString(assemblyName),
+                metadata.GetOrAddString("LeafA"),
+                baseTypeDef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                leafACtorDef
+            )
+
+            let leafBBody = EmitChainingCtor(baseCtorDef)
+            let leafBCtorDef = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                metadata.GetOrAddString(".ctor"),
+                voidCtorSigHandle,
+                leafBBody,
+                MetadataTokens.ParameterHandle(1)
+            )
+            metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.Class | TypeAttributes.BeforeFieldInit,
+                metadata.GetOrAddString(assemblyName),
+                metadata.GetOrAddString("LeafB"),
+                baseTypeDef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                leafBCtorDef
+            )
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                ilStream
+            )
+            let peBlob = BlobBuilder()
+            peBuilder.Serialize(peBlob)
+            using let fs = File.Create(outputPath)
+            peBlob.WriteContentTo(fs)
+            return outputPath
+        }
+
+        internal func RunExecutable(executablePath string) string {
+            let (code, output) = RunDotnet("\"" + executablePath + "\"")
+            Assert.True(code == 0, output)
+            return output
+        }
+
+        func Dispose() {
+            try {
+                if Directory.Exists(DirectoryPath) {
+                    Directory.Delete(DirectoryPath, recursive: true)
+                }
+            } catch { }
+        }
+
+        private func WriteRuntimeConfig(assemblyPath string) {
+            let configPath = Path.ChangeExtension(assemblyPath, ".runtimeconfig.json")
+            File.WriteAllText(configPath, `{
+  "runtimeOptions": {
+    "tfm": "net11.0",
+    "framework": {
+      "name": "Microsoft.NETCore.App",
+      "version": "11.0.0"
+    }
+  }
+}`)
+        }
+
+        private func RunDotnet(arguments string)(Code int32, Output string) {
+            let info = ProcessStartInfo("dotnet", arguments){
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            }
+            using let process = Process.Start(info)!!
+            let stdout = process.StandardOutput.ReadToEnd()
+            let stderr = process.StandardError.ReadToEnd()
+            process.WaitForExit()
+            return (process.ExitCode, stdout + stderr)
+        }
+
+        shared {
+            private func CandidateDotnetRoots() List[string] {
+                let candidates = List[string]()
+                let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+                if !string.IsNullOrEmpty(dotnetRoot) {
+                    candidates.Add(dotnetRoot)
+                }
+                let processPath = Environment.ProcessPath
+                if !string.IsNullOrEmpty(processPath) {
+                    let processDir = Path.GetDirectoryName(processPath)
+                    if !string.IsNullOrEmpty(processDir) {
+                        candidates.Add(processDir)
+                    }
+                }
+                candidates.Add("/usr/local/share/dotnet")
+                candidates.Add("/opt/homebrew/Cellar/dotnet/11.0.100/libexec")
+                candidates.Add("/usr/share/dotnet")
+                return candidates
+            }
+
+            private func LocateNet10ReferencePaths()[]string {
+                let home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+                let nugetRoot = Path.Combine(home, ".nuget", "packages", "microsoft.netcore.app.ref")
+                if Directory.Exists(nugetRoot) {
+                    for dir in Directory.GetDirectories(nugetRoot, "10.*").OrderByDescending(
+                        (d string) -> d,
+                        StringComparer.Ordinal
+                    ) {
+                        let refDir = Path.Combine(dir, "ref", "net10.0")
+                        if Directory.Exists(refDir) {
+                            return Directory.GetFiles(refDir, "*.dll")
+                        }
+                    }
+                }
+                for root in CandidateDotnetRoots() {
+                    let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
+                    if !Directory.Exists(packRoot) {
+                        continue
+                    }
+                    for dir in Directory.GetDirectories(packRoot, "10.*").OrderByDescending(
+                        (d string) -> d,
+                        StringComparer.Ordinal
+                    ) {
+                        let refDir = Path.Combine(dir, "ref", "net10.0")
+                        if Directory.Exists(refDir) {
+                            return Directory.GetFiles(refDir, "*.dll")
+                        }
+                    }
+                }
+                throw InvalidOperationException("Could not locate .NET 10 reference assemblies.")
+            }
+
+            private func LocateNet11ReferencePaths()[]string {
+                for root in CandidateDotnetRoots() {
+                    let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
+                    if !Directory.Exists(packRoot) {
+                        continue
+                    }
+                    for dir in Directory.GetDirectories(packRoot, "11.*").OrderByDescending(
+                        (d string) -> d,
+                        StringComparer.Ordinal
+                    ) {
+                        let refDir = Path.Combine(dir, "ref", "net11.0")
+                        if Directory.Exists(refDir) {
+                            return Directory.GetFiles(refDir, "*.dll")
+                        }
+                    }
+                }
+                throw InvalidOperationException("Could not locate .NET 11 reference assemblies.")
+            }
+
+            private func LocateNet11CscDll() string {
+                for root in CandidateDotnetRoots() {
+                    let sdkRoot = Path.Combine(root, "sdk")
+                    if !Directory.Exists(sdkRoot) {
+                        continue
+                    }
+                    for dir in Directory.GetDirectories(sdkRoot, "11.*").OrderByDescending(
+                        (d string) -> d,
+                        StringComparer.Ordinal
+                    ) {
+                        let csc = Path.Combine(dir, "Roslyn", "bincore", "csc.dll")
+                        if File.Exists(csc) {
+                            return csc
+                        }
+                    }
+                }
+                throw InvalidOperationException("Could not locate .NET 11 csc.dll.")
+            }
+        }
+    }
+}

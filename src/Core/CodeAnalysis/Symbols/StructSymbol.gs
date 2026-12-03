@@ -1288,7 +1288,8 @@ class StructSymbol : TypeSymbol {
     /// uninstantiable (a migrated C# `abstract class` with only concrete
     /// members). Such a class is inheritable: the binder gives it
     /// (cref:IsOpen).
-    internal prop IsDeclaredAbstract bool -> IsClass && (Declaration?.IsAbstract ?? false)
+    internal prop IsDeclaredAbstract bool -> IsClass &&
+        ((Declaration?.IsAbstract ?? false) || (Declaration?.IsPayloadEnumBase ?? false))
 
     /// Gets a value indicating whether the class was declared with the
     /// `shared` modifier (ADR-0195 / issue #4674): emitted CLR

@@ -83,6 +83,8 @@ internal class WellKnownReferences {
     private var isExternalInitTypeRef EntityHandle?
 
     private var isByRefLikeAttributeCtorRef MemberReferenceHandle?
+    private var isClosedTypeAttributeCtorRef MemberReferenceHandle?
+    private var compilerFeatureRequiredAttributeCtorRef MemberReferenceHandle?
     private var obsoleteAttributeStringBoolCtorRef MemberReferenceHandle?
 
     // ADR-0101 / issue #799: cached MemberRef for the parameterless
@@ -520,6 +522,72 @@ internal class WellKnownReferences {
             this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
         )
         return this.isByRefLikeAttributeCtorRef!!
+    }
+
+    /// Returns the MemberRef for `System.Runtime.CompilerServices.IsClosedTypeAttribute..ctor()`, or `default`
+    /// when the target reference closure does not define the attribute (#6361).
+    func GetIsClosedTypeAttributeCtorRef() MemberReferenceHandle {
+        if this.isClosedTypeAttributeCtorRef != nil {
+            return this.isClosedTypeAttributeCtorRef!!
+        }
+        if !this.emitCtx.TryResolveType(
+            ClosedTypeMetadata.AttributeFullName,
+            requireExternalVisibility: false,
+            out var attrType
+        ) ||
+            attrType == nil ||
+            this.emitCtx.References.IsHostFallback(attrType) {
+            this.isClosedTypeAttributeCtorRef = default(MemberReferenceHandle)
+            return default(MemberReferenceHandle)
+        }
+        let attrTypeRef = this.getTypeReference(attrType)
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (_ ParametersEncoder) -> { }
+        )
+        this.isClosedTypeAttributeCtorRef = this
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            attrTypeRef,
+            this.emitCtx.Metadata.GetOrAddString(".ctor"),
+            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+        )
+        return this.isClosedTypeAttributeCtorRef!!
+    }
+
+    /// Returns the MemberRef for `System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute..ctor(string)`.
+    func GetCompilerFeatureRequiredAttributeCtorRef() MemberReferenceHandle {
+        if this.compilerFeatureRequiredAttributeCtorRef != nil {
+            return this.compilerFeatureRequiredAttributeCtorRef!!
+        }
+        let attrType = if this.emitCtx.TryResolveType(
+            CompilerFeatureRequiredMetadata.AttributeFullName,
+            requireExternalVisibility: false,
+            out var resolved
+        ) {
+            resolved
+        } else {
+            typeof(System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute)
+        }
+        let attrTypeRef = this.getTypeReference(attrType)
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (ps ParametersEncoder) -> ps.AddParameter().Type().String()
+        )
+        this.compilerFeatureRequiredAttributeCtorRef = this
+            .emitCtx
+            .MetadataRows
+            .AddMemberReference(
+            attrTypeRef,
+            this.emitCtx.Metadata.GetOrAddString(".ctor"),
+            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+        )
+        return this.compilerFeatureRequiredAttributeCtorRef!!
     }
 
     /// Issue #792 / ADR-0084. Returns the cached MemberRef for the

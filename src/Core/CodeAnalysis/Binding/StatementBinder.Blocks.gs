@@ -307,7 +307,8 @@ internal partial class StatementBinder {
             switchType,
             boundArms,
             $scope.GetDeclaredStructs(),
-            Diagnostics
+            Diagnostics,
+            $scope.ConsumerAssemblyName
         )
         Diagnostics.PopPremiseIf(exhaustivenessPushed)
         let result = BoundPatternSwitchStatement(syntax, discriminant, boundArms, isExhaustive)
