@@ -2013,6 +2013,16 @@ class Math {
         "}\n",
         "}\n\nclass String {\n}\n"
     )
+    @InlineData(
+        "package P\n\nimport System\n\nfunc Use[T]() {\n    let f = func (x bool = true) bool {\n        return x\n    }\n    let bad int32 = f()\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use[T]() {\n    let f = func (x int32) int32 {\n        return x\n    }\n    let bad bool = f(1)\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
     func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
         prefix string,
         closer string,
@@ -2582,6 +2592,20 @@ class Math {
         "",
         "\nclass MemberNotNullAttribute(m string) : System.Attribute {\n}\n",
         "GS0536",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nfunc Use[T]() {\n    let f = func (x bool = Math.PI) bool {\n        return x\n    }\n    f()\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n",
+        "GS0144",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nfunc Use() {\n    let f = func (x bool = Math.PI) bool {\n        return x\n    }\n    f()\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n",
+        "GS0144",
         false
     )
     func ImplicitDisposalAndVoidReturnFinality_MatchWitnessAndChainedCuts(

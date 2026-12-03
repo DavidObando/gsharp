@@ -4428,6 +4428,17 @@ internal shared class PrefixBindingContext {
             return false
         }
         for parameter in literal.Parameters {
+            if !AnnotationsAreIndependent(
+                parameter.Annotations,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth - 1
+            ) {
+                return false
+            }
             if parameter.Type is not{} type || ResolveTypeClause(
                 type,
                 context.TypeParameters,
@@ -4437,6 +4448,10 @@ internal shared class PrefixBindingContext {
                 context.Index,
                 depth
             ).Kind != LaterTypeKind.Keyword {
+                return false
+            }
+            if parameter.DefaultValue is {} defaultValue &&
+                !IsPureConstantExpression(defaultValue, context.ActiveCode) {
                 return false
             }
         }
