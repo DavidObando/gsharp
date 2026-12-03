@@ -24831,6 +24831,20 @@ partial class CSharpToGSharpTranslator {
                     this.ObliviousTaskEventHasPromotedNullableResult(eventSymbol) {
                     return true
                 }
+                if this.context.GetSymbolInfo(targetExpr).Symbol is IParameterSymbol paramSymbol &&
+                    paramSymbol.Type is INamedTypeSymbol paramDelegate &&
+                    paramDelegate.TypeKind == TypeKind.Delegate &&
+                    paramDelegate.DelegateInvokeMethod is {} paramInvoke &&
+                    paramInvoke.ReturnType is INamedTypeSymbol paramTask &&
+                    IsGenericTaskLike(paramTask) &&
+                    this.ShouldPromoteDelegateParameterReturn(
+                    paramSymbol,
+                    paramInvoke,
+                    isAsync: true,
+                    reportUnsupported: false
+                ) {
+                    return true
+                }
             }
             return false
         }

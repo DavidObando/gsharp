@@ -1212,10 +1212,249 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
+        private func IsSystemFuncDelegate(
+            delegateType INamedTypeSymbol
+        ) bool -> delegateType.TypeKind == TypeKind.Delegate &&
+            delegateType.Name == "Func" &&
+            delegateType.ContainingType == nil &&
+            delegateType.ContainingNamespace?.ToDisplayString() == "System" && delegateType.Arity >= 1
+
+        private func AllSignatureCompilations() List[CSharpCompilation] {
+            let compilations = List[CSharpCompilation]{this.context.Compilation}
+            let siblings = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            if siblings != nil {
+                for sibling in siblings {
+                    if sibling != nil && !compilations.Any(
+                        (existing CSharpCompilation) -> object.ReferenceEquals(existing, sibling)
+                    ) {
+                        compilations.Add(sibling)
+                    }
+                }
+            }
+            return compilations
+        }
+
+        private func CollectMethodSignatureGroup(seed IMethodSymbol, compilations List[CSharpCompilation]) List[
+            IMethodSymbol
+        ] {
+            let group = List[IMethodSymbol]()
+            let seenDocIds = HashSet[string](System.StringComparer.Ordinal)
+            let seenSymbols = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let queue = Queue[IMethodSymbol]()
+            let enqueue = func (candidate IMethodSymbol?) {
+                if candidate == nil {
+                    return
+                }
+                let def = candidate.OriginalDefinition
+                let docId string? = def.GetDocumentationCommentId()
+                let added = if !string.IsNullOrEmpty(docId) {
+                    seenDocIds.Add(docId)
+                } else {
+                    seenSymbols.Add(def)
+                }
+                if added {
+                    group.Add(def)
+                    queue.Enqueue(def)
+                }
+            }
+            enqueue(seed)
+            while queue.Count > 0 {
+                let current = queue.Dequeue()
+                if current.OverriddenMethod != nil {
+                    enqueue(current.OverriddenMethod)
+                }
+                for explicitImpl in current.ExplicitInterfaceImplementations {
+                    enqueue(explicitImpl)
+                }
+                if current.ContainingType is {} ownerType {
+                    for iface in ownerType.AllInterfaces {
+                        for ifaceMethod in iface.GetMembers(current.Name).OfType[IMethodSymbol]() {
+                            if ownerType.FindImplementationForInterfaceMember(ifaceMethod) is IMethodSymbol impl &&
+                                SymbolEqualityComparer.Default.Equals(impl.OriginalDefinition, current) {
+                                enqueue(ifaceMethod)
+                            }
+                        }
+                    }
+                }
+                for comp in compilations {
+                    let remapped IMethodSymbol? = if SymbolEqualityComparer.Default.Equals(
+                        current.ContainingAssembly,
+                        comp.Assembly
+                    ) &&
+                        !current.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                        current
+                    } else {
+                        (
+                            ObliviousNullabilityAnalyzer.RemapToCompilation(comp, current) as IMethodSymbol
+                        )?.OriginalDefinition
+                    }
+                    if remapped == nil {
+                        continue
+                    }
+                    for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
+                        let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
+                        for typeDecl in root.DescendantNodes().OfType[BaseTypeDeclarationSyntax]() {
+                            if model.GetDeclaredSymbol(typeDecl) is not INamedTypeSymbol declaredType {
+                                continue
+                            }
+                            if remapped.ContainingType?.TypeKind == TypeKind.Interface &&
+                                declaredType.TypeKind != TypeKind.Interface {
+                                for iface in declaredType.AllInterfaces {
+                                    if SymbolEqualityComparer.Default.Equals(
+                                        iface.OriginalDefinition,
+                                        remapped.ContainingType.OriginalDefinition
+                                    ) {
+                                        for ifaceMember in iface.GetMembers(remapped.Name).OfType[IMethodSymbol]() {
+                                            if SymbolEqualityComparer.Default.Equals(
+                                                ifaceMember.OriginalDefinition,
+                                                remapped
+                                            ) &&
+                                                declaredType.FindImplementationForInterfaceMember(
+                                                ifaceMember
+                                            ) is IMethodSymbol impl {
+                                                enqueue(impl)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            for member in declaredType.GetMembers(remapped.Name).OfType[IMethodSymbol]() {
+                                if member.OverriddenMethod is {} overridden && SymbolEqualityComparer.Default.Equals(
+                                    overridden.OriginalDefinition,
+                                    remapped
+                                ) {
+                                    enqueue(member)
+                                }
+                                for explicitImpl in member.ExplicitInterfaceImplementations {
+                                    if SymbolEqualityComparer.Default.Equals(
+                                        explicitImpl.OriginalDefinition,
+                                        remapped
+                                    ) {
+                                        enqueue(member)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return group
+        }
+
+        private func CollectEventSignatureGroup(seed IEventSymbol, compilations List[CSharpCompilation]) List[
+            IEventSymbol
+        ] {
+            let group = List[IEventSymbol]()
+            let seenDocIds = HashSet[string](System.StringComparer.Ordinal)
+            let seenSymbols = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let queue = Queue[IEventSymbol]()
+            let enqueue = func (candidate IEventSymbol?) {
+                if candidate == nil {
+                    return
+                }
+                let def = candidate.OriginalDefinition
+                let docId string? = def.GetDocumentationCommentId()
+                let added = if !string.IsNullOrEmpty(docId) {
+                    seenDocIds.Add(docId)
+                } else {
+                    seenSymbols.Add(def)
+                }
+                if added {
+                    group.Add(def)
+                    queue.Enqueue(def)
+                }
+            }
+            enqueue(seed)
+            while queue.Count > 0 {
+                let current = queue.Dequeue()
+                if current.OverriddenEvent != nil {
+                    enqueue(current.OverriddenEvent)
+                }
+                for explicitImpl in current.ExplicitInterfaceImplementations {
+                    enqueue(explicitImpl)
+                }
+                if current.ContainingType is {} ownerType {
+                    for iface in ownerType.AllInterfaces {
+                        for ifaceEvent in iface.GetMembers(current.Name).OfType[IEventSymbol]() {
+                            if ownerType.FindImplementationForInterfaceMember(ifaceEvent) is IEventSymbol impl &&
+                                SymbolEqualityComparer.Default.Equals(impl.OriginalDefinition, current) {
+                                enqueue(ifaceEvent)
+                            }
+                        }
+                    }
+                }
+                for comp in compilations {
+                    let remapped IEventSymbol? = if SymbolEqualityComparer.Default.Equals(
+                        current.ContainingAssembly,
+                        comp.Assembly
+                    ) &&
+                        !current.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                        current
+                    } else {
+                        (
+                            ObliviousNullabilityAnalyzer.RemapToCompilation(comp, current) as IEventSymbol
+                        )?.OriginalDefinition
+                    }
+                    if remapped == nil {
+                        continue
+                    }
+                    for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
+                        let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
+                        for typeDecl in root.DescendantNodes().OfType[BaseTypeDeclarationSyntax]() {
+                            if model.GetDeclaredSymbol(typeDecl) is not INamedTypeSymbol declaredType {
+                                continue
+                            }
+                            if remapped.ContainingType?.TypeKind == TypeKind.Interface &&
+                                declaredType.TypeKind != TypeKind.Interface {
+                                for iface in declaredType.AllInterfaces {
+                                    if SymbolEqualityComparer.Default.Equals(
+                                        iface.OriginalDefinition,
+                                        remapped.ContainingType.OriginalDefinition
+                                    ) {
+                                        for ifaceMember in iface.GetMembers(remapped.Name).OfType[IEventSymbol]() {
+                                            if SymbolEqualityComparer.Default.Equals(
+                                                ifaceMember.OriginalDefinition,
+                                                remapped
+                                            ) &&
+                                                declaredType.FindImplementationForInterfaceMember(
+                                                ifaceMember
+                                            ) is IEventSymbol impl {
+                                                enqueue(impl)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            for member in declaredType.GetMembers(remapped.Name).OfType[IEventSymbol]() {
+                                if member.OverriddenEvent is {} overridden && SymbolEqualityComparer.Default.Equals(
+                                    overridden.OriginalDefinition,
+                                    remapped
+                                ) {
+                                    enqueue(member)
+                                }
+                                for explicitImpl in member.ExplicitInterfaceImplementations {
+                                    if SymbolEqualityComparer.Default.Equals(
+                                        explicitImpl.OriginalDefinition,
+                                        remapped
+                                    ) {
+                                        enqueue(member)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return group
+        }
+
+        private let reportedDelegateGroupUnsupported HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
+
         private func ShouldPromoteDelegateParameterReturn(
             symbol IParameterSymbol,
             invoke IMethodSymbol,
-            isAsync bool
+            isAsync bool,
+            reportUnsupported bool = true
         ) bool {
             let effectiveReturn ITypeSymbol? = if isAsync {
                 if invoke.ReturnType is INamedTypeSymbol taskLike && IsGenericTaskLike(taskLike) {
@@ -1233,34 +1472,70 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if symbol.ContainingSymbol is not IMethodSymbol ownerMethod ||
-                ownerMethod.OverriddenMethod != nil ||
-                !ownerMethod.ExplicitInterfaceImplementations.IsEmpty ||
                 !PartialPartnerAllowsObliviousPromotion(symbol) {
                 return false
             }
-            let ownerDefinition = ownerMethod.OriginalDefinition
-            var sawNullableReturn = false
-            let compilations = List[CSharpCompilation]{this.context.Compilation}
-            let siblings = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-            if siblings != nil {
-                for sibling in siblings {
-                    if sibling != nil && !compilations.Any(
-                        (existing CSharpCompilation) -> object.ReferenceEquals(existing, sibling)
-                    ) {
-                        compilations.Add(sibling)
+            let compilations = this.AllSignatureCompilations()
+            let group = this.CollectMethodSignatureGroup(ownerMethod.OriginalDefinition, compilations)
+            var groupCanChange = true
+            for member in group {
+                if symbol.Ordinal >= member.Parameters.Length {
+                    groupCanChange = false
+                    break
+                }
+                let memberParam = member.Parameters[symbol.Ordinal]
+                if memberParam.Type is not INamedTypeSymbol memberDelegate ||
+                    memberDelegate.TypeKind != TypeKind.Delegate ||
+                    memberDelegate.DelegateInvokeMethod is not{} memberInvoke {
+                    groupCanChange = false
+                    break
+                }
+                let memberRet ITypeSymbol? = if isAsync {
+                    if memberInvoke.ReturnType is INamedTypeSymbol memberTask && IsGenericTaskLike(memberTask) {
+                        memberTask.TypeArguments[0]
+                    } else {
+                        default(ITypeSymbol?)
+                    }
+                } else {
+                    memberInvoke.ReturnType
+                }
+                if memberRet == nil || !memberRet.IsReferenceType {
+                    groupCanChange = false
+                    break
+                }
+                let alreadyAnnotated = memberRet.NullableAnnotation == Microsoft
+                    .CodeAnalysis
+                    .NullableAnnotation
+                    .Annotated
+                if !alreadyAnnotated {
+                    if member.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+                        memberRet.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None ||
+                        !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(memberRet) ||
+                        !PartialPartnerAllowsObliviousPromotion(memberParam) {
+                        groupCanChange = false
+                        break
                     }
                 }
             }
+            var sawNullableReturn = false
             for comp in compilations {
-                let targetMethod IMethodSymbol? = if object.ReferenceEquals(comp, this.context.Compilation) {
-                    ownerDefinition
-                } else {
-                    ObliviousNullabilityAnalyzer.RemapToCompilation(comp, ownerDefinition) as IMethodSymbol
+                let targetMethodDefs = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                for member in group {
+                    let mapped IMethodSymbol? = if object.ReferenceEquals(comp, this.context.Compilation) &&
+                        SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, comp.Assembly) {
+                        member
+                    } else {
+                        (
+                            ObliviousNullabilityAnalyzer.RemapToCompilation(comp, member) as IMethodSymbol
+                        )?.OriginalDefinition
+                    }
+                    if mapped != nil {
+                        targetMethodDefs.Add(mapped)
+                    }
                 }
-                if targetMethod == nil {
+                if targetMethodDefs.Count == 0 {
                     continue
                 }
-                let targetMethodDef = targetMethod.OriginalDefinition
                 for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
                     let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
                     for argument in TranslationContext.GetEffectiveNodes(root, comp).OfType[ArgumentSyntax]() {
@@ -1270,7 +1545,7 @@ partial class CSharpToGSharpTranslator {
                         let argParam = argOp.Parameter!!
                         if argParam.Ordinal != symbol.Ordinal ||
                             argParam.ContainingSymbol is not IMethodSymbol calledMethod ||
-                            !SymbolEqualityComparer.Default.Equals(calledMethod.OriginalDefinition, targetMethodDef) {
+                            !targetMethodDefs.Contains(calledMethod.OriginalDefinition) {
                             continue
                         }
                         let argExpr = Unparenthesize(argument.Expression)
@@ -1286,7 +1561,19 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            return sawNullableReturn
+            if !sawNullableReturn {
+                return false
+            }
+            if !groupCanChange {
+                if reportUnsupported && this.reportedDelegateGroupUnsupported.Add(symbol.OriginalDefinition) {
+                    this.context.ReportUnsupported(
+                        symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(),
+                        "cannot promote oblivious delegate parameter '${symbol.Name}' to a nullable return contract because its override or interface group includes an unmodifiable member."
+                    )
+                }
+                return false
+            }
+            return true
         }
 
         private func DelegateArgumentReturnsNullable(
@@ -1415,13 +1702,14 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
-        private func ObliviousTaskEventHasPromotedNullableResult(symbol IEventSymbol?) bool {
+        private func ObliviousTaskEventHasPromotedNullableResult(
+            symbol IEventSymbol?,
+            reportUnsupported bool = false
+        ) bool {
             if !this.IsObliviousCompilation() ||
                 symbol == nil ||
-                symbol.OverriddenEvent != nil ||
-                !symbol.ExplicitInterfaceImplementations.IsEmpty ||
                 symbol.Type is not INamedTypeSymbol delegateType ||
-                delegateType.TypeKind != TypeKind.Delegate ||
+                !this.IsSystemFuncDelegate(delegateType) ||
                 delegateType.DelegateInvokeMethod is not{} invoke ||
                 invoke.ReturnType is not INamedTypeSymbol taskLike ||
                 !IsGenericTaskLike(taskLike) {
@@ -1433,28 +1721,52 @@ partial class CSharpToGSharpTranslator {
                 !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(inner) {
                 return false
             }
-            let eventDefinition = symbol.OriginalDefinition
-            var sawNullableSubscriber = false
-            let compilations = List[CSharpCompilation]{this.context.Compilation}
-            let siblings = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-            if siblings != nil {
-                for sibling in siblings {
-                    if sibling != nil && !compilations.Any(
-                        (existing CSharpCompilation) -> object.ReferenceEquals(existing, sibling)
-                    ) {
-                        compilations.Add(sibling)
+            let compilations = this.AllSignatureCompilations()
+            let group = this.CollectEventSignatureGroup(symbol.OriginalDefinition, compilations)
+            var groupCanChange = true
+            for member in group {
+                if member.Type is not INamedTypeSymbol memberDelegate || !this.IsSystemFuncDelegate(memberDelegate) ||
+                    memberDelegate.DelegateInvokeMethod is not{} memberInvoke ||
+                    memberInvoke.ReturnType is not INamedTypeSymbol memberTask ||
+                    !IsGenericTaskLike(memberTask) {
+                    groupCanChange = false
+                    break
+                }
+                let memberInner = memberTask.TypeArguments[0]
+                if !memberInner.IsReferenceType {
+                    groupCanChange = false
+                    break
+                }
+                let alreadyAnnotated = memberInner.NullableAnnotation == Microsoft
+                    .CodeAnalysis
+                    .NullableAnnotation
+                    .Annotated
+                if !alreadyAnnotated {
+                    if member.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+                        memberInner.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None ||
+                        !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(memberInner) {
+                        groupCanChange = false
+                        break
                     }
                 }
             }
+            var sawNullableSubscriber = false
             for comp in compilations {
-                let targetEventDef IEventSymbol? = if object.ReferenceEquals(comp, this.context.Compilation) {
-                    eventDefinition
-                } else {
-                    (
-                        ObliviousNullabilityAnalyzer.RemapToCompilation(comp, eventDefinition) as IEventSymbol
-                    )?.OriginalDefinition
+                let targetEventDefs = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                for member in group {
+                    let mapped IEventSymbol? = if object.ReferenceEquals(comp, this.context.Compilation) &&
+                        SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, comp.Assembly) {
+                        member
+                    } else {
+                        (
+                            ObliviousNullabilityAnalyzer.RemapToCompilation(comp, member) as IEventSymbol
+                        )?.OriginalDefinition
+                    }
+                    if mapped != nil {
+                        targetEventDefs.Add(mapped)
+                    }
                 }
-                if targetEventDef == nil {
+                if targetEventDefs.Count == 0 {
                     continue
                 }
                 for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
@@ -1467,7 +1779,7 @@ partial class CSharpToGSharpTranslator {
                             continue
                         }
                         if model.GetSymbolInfo(assignment.Left).Symbol is not IEventSymbol targetEvent ||
-                            !SymbolEqualityComparer.Default.Equals(targetEvent.OriginalDefinition, targetEventDef) {
+                            !targetEventDefs.Contains(targetEvent.OriginalDefinition) {
                             continue
                         }
                         let rhs = Unparenthesize(assignment.Right)
@@ -1482,11 +1794,23 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            return sawNullableSubscriber
+            if !sawNullableSubscriber {
+                return false
+            }
+            if !groupCanChange {
+                if reportUnsupported && this.reportedDelegateGroupUnsupported.Add(symbol.OriginalDefinition) {
+                    this.context.ReportUnsupported(
+                        symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(),
+                        "cannot promote oblivious event '${symbol.Name}' to a nullable task return contract because its override or interface group includes an unmodifiable member."
+                    )
+                }
+                return false
+            }
+            return true
         }
 
         private func PromoteObliviousTaskEventType(type GTypeReference?, symbol IEventSymbol?) GTypeReference? {
-            if type == nil || !this.ObliviousTaskEventHasPromotedNullableResult(symbol) {
+            if type == nil || !this.ObliviousTaskEventHasPromotedNullableResult(symbol, reportUnsupported: true) {
                 return type
             }
             if type is NamedTypeReference named && named.TypeArguments.Count > 0 {

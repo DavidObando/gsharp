@@ -4142,7 +4142,8 @@ partial class CSharpToGSharpTranslator {
                         }
                         continue
                     }
-                    if this.IsTrustedReadOnlyNonAliasingArraySink(destination, prefix) {
+                    if this.IsTrustedReadOnlyNonAliasingArraySink(destination, prefix) &&
+                        this.LaterArgumentsCannotMutateArray(leaf, model) {
                         continue
                     }
                     let resolvedDestType ITypeSymbol? = if prefix == "" {

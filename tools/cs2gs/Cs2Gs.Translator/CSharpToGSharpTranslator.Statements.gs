@@ -7322,7 +7322,10 @@ partial class CSharpToGSharpTranslator {
                     !this.TranslatedArrayAlreadyHasNullableElement(expression, translated) {
                     if sameElementType &&
                         (
-                        this.IsTrustedReadOnlyNonAliasingArraySink(directSink, directPrefix) ||
+                        (
+                            this.IsTrustedReadOnlyNonAliasingArraySink(directSink, directPrefix) &&
+                                this.LaterArgumentsCannotMutateArray(expression, this.context.SemanticModel)
+                        ) ||
                             this.IsFreshUnaliasedSameElementArrayValue(expression, this.context.SemanticModel)
                     ) {
                         var targetElementRef GTypeReference? = this.typeMapper.Map(
@@ -7390,6 +7393,95 @@ partial class CSharpToGSharpTranslator {
             (method.Name is "Join" or "Concat") &&
             method.ReturnType.SpecialType == SpecialType.System_String
 
+        private func LaterArgumentsCannotMutateArray(expression ExpressionSyntax, model SemanticModel) bool {
+            var current SyntaxNode = expression
+            while current.Parent is ParenthesizedExpressionSyntax {
+                current = current.Parent!!
+            }
+            if current.Parent is not ArgumentSyntax argSyntax || argSyntax.Parent is not ArgumentListSyntax argList {
+                return true
+            }
+            let argIndex = argList.Arguments.IndexOf(argSyntax)
+            if argIndex < 0 {
+                return false
+            }
+            for var i = argIndex + 1; i < argList.Arguments.Count; i++ {
+                if !this.ExpressionCannotMutateHeap(argList.Arguments[i].Expression, model) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func ExpressionCannotMutateHeap(expression ExpressionSyntax?, model SemanticModel) bool {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return false
+            }
+            if unwrapped is LiteralExpressionSyntax ||
+                unwrapped is DefaultExpressionSyntax ||
+                unwrapped is TypeOfExpressionSyntax ||
+                unwrapped is SizeOfExpressionSyntax {
+                return true
+            }
+            if unwrapped is InvocationExpressionSyntax inv &&
+                inv.Expression is IdentifierNameSyntax{Identifier: {ValueText: "nameof"}} &&
+                model.GetSymbolInfo(inv).Symbol == nil {
+                return true
+            }
+            if unwrapped is IdentifierNameSyntax id {
+                let sym = model.GetSymbolInfo(id).Symbol
+                return sym is ILocalSymbol ||
+                    sym is IParameterSymbol ||
+                    (sym is IFieldSymbol field && (field.IsConst || field.IsReadOnly))
+            }
+            if unwrapped is MemberAccessExpressionSyntax ma {
+                let sym = model.GetSymbolInfo(ma).Symbol
+                if sym is IFieldSymbol field && (field.IsConst || field.IsReadOnly) {
+                    return field.IsStatic || this.ExpressionCannotMutateHeap(ma.Expression, model)
+                }
+                if sym is IPropertySymbol prop &&
+                    prop.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                    (prop.Name is "Length" or "LongLength") &&
+                    (
+                    prop.ContainingType?.SpecialType == SpecialType.System_Array ||
+                        prop.ContainingType?.SpecialType == SpecialType.System_String
+                ) {
+                    return this.ExpressionCannotMutateHeap(ma.Expression, model)
+                }
+                return false
+            }
+            if unwrapped is PrefixUnaryExpressionSyntax prefix &&
+                (
+                prefix.IsKind(SyntaxKind.UnaryPlusExpression) || prefix.IsKind(SyntaxKind.UnaryMinusExpression) ||
+                    prefix.IsKind(SyntaxKind.LogicalNotExpression) || prefix.IsKind(SyntaxKind.BitwiseNotExpression)
+            ) {
+                return this.ExpressionCannotMutateHeap(prefix.Operand, model)
+            }
+            if unwrapped is BinaryExpressionSyntax bin && model.GetSymbolInfo(bin)
+                .Symbol is not IMethodSymbol{MethodKind: MethodKind.UserDefinedOperator} {
+                return this.ExpressionCannotMutateHeap(bin.Left, model) && this.ExpressionCannotMutateHeap(
+                    bin.Right,
+                    model
+                )
+            }
+            if unwrapped is CastExpressionSyntax castExpr {
+                let targetType = model.GetTypeInfo(castExpr.Type).Type
+                return targetType != nil &&
+                    targetType.SpecialType != SpecialType.None &&
+                    targetType.IsValueType &&
+                    this.ExpressionCannotMutateHeap(castExpr.Expression, model)
+            }
+            if unwrapped is ConditionalExpressionSyntax cond {
+                return this.ExpressionCannotMutateHeap(cond.Condition, model) && this.ExpressionCannotMutateHeap(
+                    cond.WhenTrue,
+                    model
+                ) &&
+                    this.ExpressionCannotMutateHeap(cond.WhenFalse, model)
+            }
+            return false
+        }
+
         private func LocalUsesCovariantEnumerableStorage(local ILocalSymbol) bool {
             if local.Type is not IArrayTypeSymbol arr ||
                 arr.Rank != 1 ||
@@ -7419,7 +7511,7 @@ partial class CSharpToGSharpTranslator {
                     node is AccessorDeclarationSyntax ||
                     node is LocalFunctionStatementSyntax ||
                     node is AnonymousFunctionExpressionSyntax ||
-                    node is GlobalStatementSyntax
+                    node is CompilationUnitSyntax
             )
             if bodyScope == nil {
                 return false

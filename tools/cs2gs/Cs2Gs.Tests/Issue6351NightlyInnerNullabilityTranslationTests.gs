@@ -1011,6 +1011,270 @@ namespace Corpus.Issue6351VirtualGetTypesEscape
         )
     }
 
+    @Fact
+    func ObliviousOverrideAndInterfaceDelegateParameterAndEventGroups_PromoteConsistentlyOrReportUnsupported() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351GroupPromotion
+{
+    public interface IRunner
+    {
+        event Func<string, Task<string>> Changed;
+        Task RunAsync(Func<Task<string>> callback);
+    }
+
+    public class BaseRunner : IRunner
+    {
+        public virtual event Func<string, Task<string>> Changed;
+
+        public virtual async Task RunAsync(Func<Task<string>> callback)
+        {
+            string value = await callback();
+            if (value != null) _ = value.Length;
+            if (Changed != null)
+            {
+                string updated = await Changed("init");
+                if (updated != null) _ = updated.Length;
+            }
+        }
+    }
+
+    public class DerivedRunner : BaseRunner
+    {
+        public override event Func<string, Task<string>> Changed;
+
+        public override async Task RunAsync(Func<Task<string>> callback)
+        {
+            string value = await callback();
+            if (value != null) _ = value.Length;
+            if (Changed != null)
+            {
+                string updated = await Changed("derived");
+                if (updated != null) _ = updated.Length;
+            }
+        }
+    }
+
+    public static class Caller
+    {
+        public static async Task InvokeAsync(BaseRunner runner)
+        {
+            runner.Changed += async s =>
+            {
+                await Task.Yield();
+                return s.Length > 0 ? s : null;
+            };
+            await runner.RunAsync(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        // Interface, base, and override must all carry the exact same promoted contracts.
+        Assert.DoesNotContain("async () -> string)", rendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("Func[string, Task[string]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("async () -> string?", rendered, StringComparison.Ordinal)
+        Assert.Contains("Func[string, Task[string?]]", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+
+        // Frozen external metadata interface with non-null Task<string> cannot change, so
+        // implementing it in oblivious code and passing a nullable handler reports Unsupported.
+        let externalIfaceSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace ExternalContract6351
+{
+    public interface IFrozenRunner
+    {
+        event Func<string, Task<string>> Changed;
+        Task RunAsync(Func<Task<string>> callback);
+    }
+}
+`
+        let implSource = `using System;
+using System.Threading.Tasks;
+using ExternalContract6351;
+
+namespace ImplContract6351
+{
+    public class Runner : IFrozenRunner
+    {
+        public event Func<string, Task<string>> Changed;
+
+        public async Task RunAsync(Func<Task<string>> callback)
+        {
+            _ = await callback();
+        }
+
+        public async Task DriveAsync()
+        {
+            Changed += async s =>
+            {
+                await Task.Yield();
+                return null;
+            };
+            await RunAsync(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalIfaceSource, "ExternalContract6351", NullableContextOptions.Enable, nil)
+        let peStream = MemoryStream()
+        let emitResult = extProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "External contract PE emit must succeed.")
+        let extRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let implProject = LoadProject(
+            implSource,
+            "ImplContract6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+        let doc = Assert.Single(implProject.Documents)
+        let context = TranslationContext(implProject.Compilation, doc.SemanticModel, doc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "unmodifiable member",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func CustomGenericTaskDelegateEvent_DoesNotCorruptInputTypeArgument() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351CustomDelegateEvent
+{
+    public delegate Task<string> Handler<T>(T value);
+
+    public class Host
+    {
+        public event Handler<Task<object>> E;
+
+        public void Subscribe()
+        {
+            E += async (Task<object> input) =>
+            {
+                await input;
+                return null;
+            };
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("Handler[Task[object]]", rendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("Handler[Task[object?]]", rendered, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func TopLevelGlobalStatementNullableArrayLocal_ScansCompilationUnitForMutations() {
+        let source = `#nullable enable
+using System;
+using System.Reflection;
+
+Type?[]? types = Assembly.GetExecutingAssembly().GetTypes();
+types[0] = null;
+`
+        let baseProject = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("TopLevel6351.cs", source)},
+            CSharpProjectLoader.RuntimeReferences(),
+            "TopLevel6351"
+        )
+        let enabledComp = baseProject.Compilation.WithOptions(
+            baseProject
+                .Compilation
+                .Options
+                .WithOutputKind(OutputKind.ConsoleApplication)
+                .WithNullableContextOptions(NullableContextOptions.Enable)
+        )
+        let doc = Assert.Single(baseProject.Documents)
+        let tree = doc.SyntaxTree
+        let loadedDoc = LoadedDocument(doc.FilePath, tree, enabledComp.GetSemanticModel(tree))
+        let context = TranslationContext(enabledComp, loadedDoc.SemanticModel, loadedDoc.FilePath)
+        let unit = CSharpToGSharpTranslator().TranslateDocument(loadedDoc, context)
+        let rendered = GSharpPrinter.Print(unit)
+        Assert.DoesNotContain("System.Collections.Generic.IEnumerable[Type?]", rendered, StringComparison.Ordinal)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func StringJoinWithLaterSideEffectingArgument_PreservesMutationOrderOrReportsUnsupported() {
+        let rendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351StringJoinOrder
+{
+    public static class Sample
+    {
+        public static int Mutate(string[] values)
+        {
+            values[0] = "changed";
+            return 0;
+        }
+
+        public static string Run()
+        {
+            var values = new string[] { "before" };
+            return string.Join('/', values, Mutate(values), 1);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", rendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            rendered,
+            "Console.WriteLine(Corpus.Issue6351StringJoinOrder.Sample.Run())",
+            "changed"
+        )
+
+        let unpromotableDiagnostics = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351StringJoinOrderUnsupported
+{
+    public static class Sample
+    {
+        public static int Mutate(string[] values)
+        {
+            values[0] = "changed";
+            return 0;
+        }
+
+        public static string Run(string csv)
+        {
+            var values = csv.Split(',');
+            return string.Join('/', values, Mutate(values), 1);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            unpromotableDiagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
     shared {
         private func TranslateDiagnostics(source string, nullable NullableContextOptions) IReadOnlyList[
             TranslationDiagnostic
