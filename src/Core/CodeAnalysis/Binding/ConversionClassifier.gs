@@ -3351,16 +3351,18 @@ internal class ConversionClassifier {
                     targetFunctionForSymbols != nil &&
                     targetFunctionForSymbols.ReturnType != TypeSymbol.Void &&
                     targetFunctionForSymbols.ReturnType != TypeSymbol.Error &&
-                    MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(
-                    resolvedMethod,
-                    resolvedSymbolicArgs,
-                    receiverType: nil
-                ) is {} symbolicReturn &&
-                    symbolicReturn != TypeSymbol.Void &&
-                    symbolicReturn != TypeSymbol.Error {
-                    let returnConversion = Conversion.Classify(symbolicReturn, targetFunctionForSymbols.ReturnType)
-                    if !returnConversion.IsImplicit || returnConversion.RequiresPlatformNilCheck {
-                        resolvedMethod = nil
+                    !openMethodForSig.ReturnType.IsSameAs(typeof(Void)) {
+                    let symbolicReturn = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
+                        openMethodForSig,
+                        openMethodForSig.DeclaringType,
+                        ImmutableArray[TypeSymbol].Empty,
+                        effectiveMethodArgsForSig
+                    )
+                    if symbolicReturn != TypeSymbol.Void && symbolicReturn != TypeSymbol.Error {
+                        let returnConversion = Conversion.Classify(symbolicReturn, targetFunctionForSymbols.ReturnType)
+                        if !returnConversion.IsImplicit || returnConversion.RequiresPlatformNilCheck {
+                            resolvedMethod = nil
+                        }
                     }
                 }
             }
