@@ -177,44 +177,24 @@ internal sealed class PrefixCut {
         }
     }
 
-    private var receiverFunctionNames HashSet[string]?
-    private var receiverFunctionActivity ConditionalCompilationMap?
+    private var laterTypeIndex LaterTypeIndex?
+    private var laterTypeIndexActivity ConditionalCompilationMap?
 
-    /// Returns the names of active receiver functions that the trees of the bind declare (#6215).
+    /// Returns the compilation-level syntax index used by (cref:PrefixBindingContext.MayDependOnLaterType)
+    /// (#6215, #6247). Reads only the final active syntax trees, so chained and scratch binds agree.
     /// @param activeCode The activity map of the prefix compilation.
-    /// @returns The names.
-    internal func ReceiverFunctionNames(activeCode ConditionalCompilationMap) HashSet[string] {
+    /// @returns The cached index.
+    internal func GetLaterTypeIndex(activeCode ConditionalCompilationMap) LaterTypeIndex {
         lock provisionalGate {
-            if object.ReferenceEquals(receiverFunctionActivity, activeCode) && receiverFunctionNames is {} known {
+            if object.ReferenceEquals(laterTypeIndexActivity, activeCode) && laterTypeIndex is {} known {
                 return known
             }
         }
-        let names = HashSet[string](StringComparer.Ordinal)
-        for tree in ProvisionalTreeList() {
-            CollectReceiverFunctionNames(tree.Root, names, activeCode)
-        }
+        let built = LaterTypeIndex.Build(ProvisionalTreeList(), activeCode)
         lock provisionalGate {
-            receiverFunctionNames = names
-            receiverFunctionActivity = activeCode
-            return names
-        }
-    }
-
-    private func CollectReceiverFunctionNames(
-        node SyntaxNode,
-        names HashSet[string],
-        activeCode ConditionalCompilationMap
-    ) {
-        if !activeCode.IsActive(node) {
-            return
-        }
-        if node is FunctionDeclarationSyntax{IsExtension: true} function {
-            names.Add(function.Identifier.ValueText)
-        }
-        for child in node.GetChildren() {
-            if child is not SyntaxToken {
-                CollectReceiverFunctionNames(child, names, activeCode)
-            }
+            laterTypeIndex = built
+            laterTypeIndexActivity = activeCode
+            return built
         }
     }
 
@@ -1657,7 +1637,8 @@ internal shared class PrefixBindingContext {
             if skipSubtree != nil && object.ReferenceEquals(child, skipSubtree) {
                 continue
             }
-            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) {
+            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+                !IsHeaderSubStatement(node, child) {
                 continue
             }
             if child is FunctionLiteralExpressionSyntax {
@@ -1746,6 +1727,12 @@ internal shared class PrefixBindingContext {
         if parent is MultiAssignmentDeclarationExpressionSyntax multiDecl {
             return declared && object.ReferenceEquals(token, multiDecl.Identifier)
         }
+        if parent is RefArgumentExpressionSyntax refArg {
+            return declared && refArg.DeclarationIdentifier != nil && object.ReferenceEquals(
+                token,
+                refArg.DeclarationIdentifier
+            )
+        }
         if parent is IndexAssignmentExpressionSyntax indexAssign {
             return !declared && object.ReferenceEquals(token, indexAssign.TargetIdentifier)
         }
@@ -1771,17 +1758,39 @@ internal shared class PrefixBindingContext {
         }
     }
 
+    // Whether [`child`](paramref) is a statement that belongs to [`parent`](paramref)'s header rather than
+    // its nested body (`if init; cond`, `for init; cond; post`, `using let`, `await using let`, `label:`).
+    private func IsHeaderSubStatement(parent SyntaxNode, child SyntaxNode) bool {
+        if parent is IfStatementSyntax ifStmt {
+            return object.ReferenceEquals(ifStmt.Initializer, child)
+        }
+        if parent is IfExpressionSyntax ifExpr {
+            return object.ReferenceEquals(ifExpr.Initializer, child)
+        }
+        if parent is ForClauseStatementSyntax forClause {
+            return object.ReferenceEquals(forClause.Initializer, child) || object.ReferenceEquals(forClause.Post, child)
+        }
+        if parent is UsingStatementSyntax usingStmt {
+            return object.ReferenceEquals(usingStmt.Declaration, child)
+        }
+        if parent is AwaitUsingStatementSyntax awaitUsingStmt {
+            return object.ReferenceEquals(awaitUsingStmt.Declaration, child)
+        }
+        if parent is LabeledStatementSyntax labeled {
+            return object.ReferenceEquals(labeled.Statement, child)
+        }
+        return false
+    }
+
     private func IsMemberName(node SyntaxNode) bool -> node.Parent is AccessorExpressionSyntax accessor &&
         object.ReferenceEquals(accessor.RightPart, node)
 
     /// Returns a value that tells whether a later source type can change the report at
-    /// [`location`](paramref) by hiding an imported type, when nothing follows the cut (#6215).
-    /// @remarks The test is opt-in: a report counts as independent of later types only in a shape that it
-    /// can follow. The report is in a statement of a function body, outside function literals, and that
-    /// statement, the statements that declare the names it reads and the parameters it reads use only
-    /// keyword types in their type clauses, locals and parameters as bare names, and members of those.
-    /// Every other report, such as one that names a type, calls a function or reads a global, can depend
-    /// on a type that a later declaration hides.
+    /// [`location`](paramref) by hiding an imported type, when nothing follows the cut (#6215, #6247).
+    /// @remarks The test is opt-in and reads only the final active syntax trees, so chained and scratch
+    /// binds agree. A report stays final only when its statement and every variable, type parameter,
+    /// source receiver, nested narrowing, or qualified imported type it depends on can be proved
+    /// immune to hiding by any later source declaration.
     /// @param cut The prefix cut.
     /// @param location The location of the report.
     /// @param activeCode The activity map of the prefix compilation.
@@ -1800,6 +1809,9 @@ internal shared class PrefixBindingContext {
         let span = location.Span
         var statement StatementSyntax? = nil
         var function FunctionDeclarationSyntax? = nil
+        var enclosingType SyntaxNode? = nil
+        var enclosingStruct StructDeclarationSyntax? = nil
+        var inSharedBlock = false
         var supported = false
         var node SyntaxNode = tree.Root
         while true {
@@ -1813,15 +1825,36 @@ internal shared class PrefixBindingContext {
             if next == nil {
                 break
             }
-            if next is FunctionDeclarationSyntax declaration {
+            if next is StructDeclarationSyntax structDecl {
+                enclosingType = structDecl
+                enclosingStruct = structDecl
+                inSharedBlock = false
+                function = nil
+                statement = nil
+                supported = false
+            } else if next is InterfaceDeclarationSyntax ifaceDecl {
+                enclosingType = ifaceDecl
+                enclosingStruct = nil
+                inSharedBlock = false
+                function = nil
+                statement = nil
+                supported = false
+            } else if next is SharedBlockSyntax {
+                inSharedBlock = true
+            } else if next is FunctionDeclarationSyntax declaration {
                 function = declaration
                 statement = nil
                 supported = false
             } else if function != nil && object.ReferenceEquals(next, function.Body) {
                 supported = true
+            } else if next is GlobalStatementSyntax && function == nil && enclosingType == nil {
+                supported = true
             } else if next is FunctionLiteralExpressionSyntax ||
                 next is LambdaExpressionSyntax ||
                 next is AnonymousClassExpressionSyntax ||
+                next is PropertyDeclarationSyntax ||
+                next is FieldDeclarationSyntax ||
+                next is ConstructorDeclarationSyntax ||
                 next is TypeClauseSyntax {
                 supported = false
             } else if supported && next is StatementSyntax inner {
@@ -1829,36 +1862,81 @@ internal shared class PrefixBindingContext {
             }
             node = next
         }
-        if !supported || statement == nil || function == nil {
+        if !supported || statement == nil {
             return true
         }
-        // A type parameter can take the spelling of a keyword type (`func F[string Stream]`).
-        for var ancestor SyntaxNode? = function; ancestor != nil; ancestor = tree.GetParent(ancestor!!) {
-            if ancestor is FunctionDeclarationSyntax{IsGeneric: true} ||
-                ancestor is StructDeclarationSyntax{TypeParameterList: {}} ||
-                ancestor is InterfaceDeclarationSyntax{TypeParameterList: {}} {
+        let index = cut.GetLaterTypeIndex(activeCode)
+        let typeParameters = CollectInScopeTypeParameters(tree, function ?? cast[SyntaxNode](statement))
+        let packageName = LaterTypeIndex.GetPackageName(tree.Root, activeCode)
+        var enclosingThisType StructDeclarationSyntax? = nil
+        if function != nil &&
+            enclosingStruct != nil &&
+            !inSharedBlock &&
+            !enclosingStruct.IsShared &&
+            !function.IsExtension &&
+            !function.HasStaticModifier {
+            enclosingThisType = enclosingStruct
+        }
+        let bodyRoot SyntaxNode = if function != nil && function.Body is {} fnBody {
+            fnBody
+        } else {
+            tree.Root
+        }
+        let context = LaterTypeContext(
+            tree,
+            bodyRoot,
+            function,
+            enclosingType,
+            enclosingThisType,
+            packageName,
+            typeParameters,
+            index,
+            activeCode
+        )
+        return !IsIndependentOfLaterTypes(statement, context, 4, HashSet[object](ReferenceEqualityComparer.Instance))
+    }
+
+    // Collects every type parameter in scope from [`start`](paramref) outward; innermost wins.
+    private func CollectInScopeTypeParameters(tree SyntaxTree, start SyntaxNode) Dictionary[
+        string,
+        TypeParameterSyntax
+    ] {
+        let result = Dictionary[string, TypeParameterSyntax](StringComparer.Ordinal)
+        for var ancestor SyntaxNode? = start; ancestor != nil; ancestor = tree.GetParent(ancestor!!) {
+            let list TypeParameterListSyntax? = switch ancestor {
+                case f is FunctionDeclarationSyntax: f.TypeParameterList
+                case s is StructDeclarationSyntax: s.TypeParameterList
+                case i is InterfaceDeclarationSyntax: i.TypeParameterList
+                default: default(TypeParameterListSyntax?)
+            }
+            if list != nil {
+                for tp in list.Parameters {
+                    let tpName = tp.Identifier.ValueText
+                    if !string.IsNullOrEmpty(tpName) && !result.ContainsKey(tpName) {
+                        result[tpName] = tp
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private func HasOutParameter(function FunctionDeclarationSyntax) bool {
+        for parameter in function.Parameters {
+            if parameter.RefKindModifier?.Text == "out" {
                 return true
             }
         }
-        return !IsIndependentOfLaterTypes(
-            statement,
-            function,
-            cut.ReceiverFunctionNames(activeCode),
-            4,
-            HashSet[object](ReferenceEqualityComparer.Instance),
-            activeCode
-        )
+        return false
     }
 
     // Whether the header of [`statement`](paramref) and what it reads can be shown not to depend on a type
-    // that a later declaration can hide.
+    // that a later declaration can hide (#6215, #6247).
     private func IsIndependentOfLaterTypes(
         statement StatementSyntax,
-        function FunctionDeclarationSyntax,
-        receiverNames HashSet[string],
+        context LaterTypeContext,
         depth int32,
-        visited HashSet[object],
-        activeCode ConditionalCompilationMap
+        visited HashSet[object]
     ) bool {
         if depth < 0 {
             return false
@@ -1866,91 +1944,109 @@ internal shared class PrefixBindingContext {
         if !visited.Add(statement) {
             return true
         }
-        if statement is ReturnStatementSyntax && function.Type is {} returnType && !IsKeywordTypeClause(returnType) {
-            return false
+        if statement is ReturnStatementSyntax {
+            if context.Function is {} fn {
+                if fn.Type is {} returnType && ResolveTypeClause(
+                    returnType,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                ).Kind == LaterTypeKind.Dependent {
+                    return false
+                }
+                // An `out` parameter's definite-assignment check on `return` depends on reachability and
+                // assignments in earlier and enclosing statements (#6241, #6247).
+                if HasOutParameter(fn) && !EarlierAndEnclosingAreIndependent(statement, context, depth - 1, visited) {
+                    return false
+                }
+            }
         }
         // A yielded value converts to the element type of the result, which the test does not follow.
         if statement is YieldStatementSyntax {
             return false
         }
-        let reads = HashSet[string](StringComparer.Ordinal)
-        if !HeaderIsIndependent(statement, statement, false, reads, receiverNames, activeCode) {
+        if statement is GuardLetStatementSyntax guardLet &&
+            !SubtreeIsIndependent(guardLet.ElseStatement, context, depth - 1, visited, requireKeywordTargets: false) {
             return false
         }
-        for name in reads {
-            if !NameIsIndependent(name, statement, function, receiverNames, depth, visited, activeCode) {
+        return HeaderNodeIsIndependent(statement, statement, false, context, depth, visited)
+    }
+
+    // Verifies every enclosing and earlier statement in the body up to [`statement`](paramref).
+    private func EarlierAndEnclosingAreIndependent(
+        statement StatementSyntax,
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object]
+    ) bool {
+        if depth < 0 {
+            return false
+        }
+        let earlier = CollectEarlierStatements(statement, context)
+        for candidate in earlier {
+            let encloses = candidate.Span.Start <= statement.Span.Start && statement.Span.End <= candidate.Span.End
+            if encloses {
+                if !IsIndependentOfLaterTypes(candidate, context, depth, visited) {
+                    return false
+                }
+            } else if !SubtreeIsIndependent(candidate, context, depth, visited, requireKeywordTargets: false) {
                 return false
             }
         }
         return true
     }
 
-    // Walks the header of [`statement`](paramref) and collects the bare names that it reads. A shape that
-    // the walk does not know makes the header dependent.
-    private func HeaderIsIndependent(
+    // Walks the header of [`statement`](paramref), including header sub-statements (`if init; cond`,
+    // `for init; cond; post`, `using let`), checking expressions and type clauses.
+    private func HeaderNodeIsIndependent(
         statement StatementSyntax,
         node SyntaxNode,
         inExpression bool,
-        reads HashSet[string],
-        receiverNames HashSet[string],
-        activeCode ConditionalCompilationMap
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object]
     ) bool {
-        // The intrinsic has no name lookup that a later type can hide.
-        if node is DefinedExpressionSyntax {
-            return true
+        if node is ExpressionSyntax expr {
+            return ResolveExpressionShape(expr, statement, context, depth, visited).Kind != LaterTypeKind.Dependent
+        }
+        if node is TypeClauseSyntax clause {
+            return ResolveTypeClause(
+                clause,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            ).Kind != LaterTypeKind.Dependent
         }
         for child in node.GetChildren() {
-            if !activeCode.IsActive(child) {
+            if !context.ActiveCode.IsActive(child) {
                 continue
             }
             if child is SyntaxToken token {
                 if token.Kind != SyntaxKind.IdentifierToken || token.IsMissing {
                     continue
                 }
-                if node is NameExpressionSyntax || node is CallExpressionSyntax {
-                    if !IsMemberOfQualifier(node) {
-                        reads.Add(token.ValueText)
-                    } else if receiverNames.Contains(token.ValueText) {
-                        // A source receiver function of that name can be the member, and its signature can
-                        // name a type that a later declaration hides.
-                        return false
-                    }
-                } else if node is AssignmentExpressionSyntax {
-                    reads.Add(token.ValueText)
-                } else if node is not VariableDeclarationSyntax {
+                if !IsAllowedHeaderDeclarationToken(node, token) {
                     return false
                 }
                 continue
             }
-            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) {
+            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+                !IsHeaderSubStatement(node, child) {
                 continue
             }
-            // A function literal that states keyword types for its parameters and its result has a type that
-            // no later declaration changes, whatever its body does.
-            if child is FunctionLiteralExpressionSyntax literal {
-                if !HasKeywordSignature(literal) {
-                    return false
-                }
-                continue
-            }
-            if child is LambdaExpressionSyntax ||
-                child is AnonymousClassExpressionSyntax ||
-                child is GenericNameExpressionSyntax {
-                return false
-            }
-            if child is TypeClauseSyntax clause {
-                if !IsKeywordTypeClause(clause) {
-                    return false
-                }
-                continue
-            }
-            if !HeaderIsIndependent(
+            if !HeaderNodeIsIndependent(
                 statement,
                 child,
                 inExpression || child is ExpressionSyntax,
-                reads,
-                receiverNames,
-                activeCode
+                context,
+                depth,
+                visited
             ) {
                 return false
             }
@@ -1958,69 +2054,1200 @@ internal shared class PrefixBindingContext {
         return true
     }
 
-    // A bare name is independent when a parameter with a keyword type, or an earlier statement of the same
-    // function, declares it, and every earlier or enclosing statement that names it (a declaration, a
-    // write, or a condition that narrows it) is independent.
-    private func NameIsIndependent(
-        name string,
+    private func IsAllowedHeaderDeclarationToken(node SyntaxNode, token SyntaxToken) bool {
+        if node is VariableDeclarationSyntax ||
+            node is IfLetBindingClauseSyntax ||
+            node is ForRangeStatementSyntax ||
+            node is AwaitForRangeStatementSyntax ||
+            node is ForEllipsisStatementSyntax ||
+            node is LabeledStatementSyntax ||
+            node is VarPatternSyntax ||
+            node is TupleDeconstructionPatternSyntax {
+            return true
+        }
+        if node is TypePatternSyntax typePattern && object.ReferenceEquals(token, typePattern.Identifier) {
+            return true
+        }
+        if node is RefArgumentExpressionSyntax refArg && refArg.DeclarationIdentifier != nil && object.ReferenceEquals(
+            token,
+            refArg.DeclarationIdentifier
+        ) {
+            return true
+        }
+        return false
+    }
+
+    // Resolves the proven independence shape of [`expr`](paramref) inside [`statement`](paramref).
+    private func ResolveExpressionShape(
+        expr ExpressionSyntax,
         statement StatementSyntax,
-        function FunctionDeclarationSyntax,
-        receiverNames HashSet[string],
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object]
+    ) LaterTypeShape {
+        if depth < 0 {
+            return LaterTypeShape.Dependent
+        }
+        if expr is DefinedExpressionSyntax || expr is NameOfExpressionSyntax || expr is LiteralExpressionSyntax {
+            return LaterTypeShape.Keyword
+        }
+        if expr is ParenthesizedExpressionSyntax paren {
+            return ResolveExpressionShape(paren.Expression, statement, context, depth, visited)
+        }
+        if expr is CheckedExpressionSyntax checkedExpr {
+            return ResolveExpressionShape(checkedExpr.Expression, statement, context, depth, visited)
+        }
+        if expr is FunctionLiteralExpressionSyntax literal {
+            return if HasIndependentSignature(literal, context, depth) {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        if expr is LambdaExpressionSyntax ||
+            expr is AnonymousClassExpressionSyntax ||
+            expr is GenericNameExpressionSyntax {
+            return LaterTypeShape.Dependent
+        }
+        if expr is InterpolatedStringExpressionSyntax {
+            for child in expr.GetChildren() {
+                if !context.ActiveCode.IsActive(child) || child is SyntaxToken {
+                    continue
+                }
+                if child is ExpressionSyntax holeExpr {
+                    if ResolveExpressionShape(holeExpr, statement, context, depth, visited).Kind ==
+                    LaterTypeKind.Dependent {
+                        return LaterTypeShape.Dependent
+                    }
+                } else {
+                    return LaterTypeShape.Dependent
+                }
+            }
+            return LaterTypeShape.Keyword
+        }
+        if expr is ArrayCreationExpressionSyntax arrayCreation {
+            var elemShape = LaterTypeShape.Dependent
+            if arrayCreation.ElementTypeClause is {} elemClause {
+                elemShape = ResolveTypeClause(
+                    elemClause,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                )
+            } else if arrayCreation.ElementTypeIdentifier is {} elemToken && !elemToken.IsMissing {
+                elemShape = ResolveSimpleTypeName(
+                    elemToken.ValueText,
+                    0,
+                    nil,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                )
+            }
+            if elemShape.Kind != LaterTypeKind.Keyword {
+                return LaterTypeShape.Dependent
+            }
+            if arrayCreation.Dimensions is {} dims {
+                for dim in dims {
+                    if ResolveExpressionShape(dim, statement, context, depth, visited).Kind == LaterTypeKind.Dependent {
+                        return LaterTypeShape.Dependent
+                    }
+                }
+            }
+            if arrayCreation.Elements is {} elems {
+                for elem in elems {
+                    if ResolveExpressionShape(
+                        elem,
+                        statement,
+                        context,
+                        depth,
+                        visited
+                    ).Kind == LaterTypeKind.Dependent {
+                        return LaterTypeShape.Dependent
+                    }
+                }
+            }
+            return LaterTypeShape.Keyword
+        }
+        if expr is NameExpressionSyntax nameExpr {
+            let name = nameExpr.IdentifierToken.ValueText
+            if name == "this" {
+                return context.GetEnclosingThisShape(depth)
+            }
+            return ResolveNameShape(name, statement, context, depth, visited)
+        }
+        if expr is AccessorExpressionSyntax accessor {
+            let leftShape = ResolveExpressionShape(accessor.LeftPart, statement, context, depth, visited)
+            if leftShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            return ResolveMemberChain(leftShape, accessor.RightPart, statement, context, depth, visited)
+        }
+        if expr is CallExpressionSyntax call {
+            if call.Identifier.ValueText == "cast" &&
+                call.TypeArgumentList is {} castArgs &&
+                castArgs.Arguments.Count == 1 &&
+                call.Arguments.Count == 1 {
+                if ResolveExpressionShape(call.Arguments[0], statement, context, depth, visited).Kind ==
+                LaterTypeKind.Dependent {
+                    return LaterTypeShape.Dependent
+                }
+                return ResolveTypeClause(
+                    castArgs.Arguments[0],
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                )
+            }
+            if call.TypeArgumentList != nil {
+                return LaterTypeShape.Dependent
+            }
+            // Bare call: must be a local/parameter of keyword function type (not a package function or type).
+            let calleeName = call.Identifier.ValueText
+            let calleeShape = ResolveNameShape(calleeName, statement, context, depth, visited)
+            if calleeShape.Kind != LaterTypeKind.Keyword {
+                return LaterTypeShape.Dependent
+            }
+            for arg in call.Arguments {
+                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind == LaterTypeKind.Dependent {
+                    return LaterTypeShape.Dependent
+                }
+            }
+            return LaterTypeShape.Keyword
+        }
+        if expr is IndexExpressionSyntax indexExpr {
+            let targetShape = ResolveExpressionShape(indexExpr.Target, statement, context, depth, visited)
+            if targetShape.Kind != LaterTypeKind.Keyword {
+                return LaterTypeShape.Dependent
+            }
+            for arg in indexExpr.Indices {
+                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind == LaterTypeKind.Dependent {
+                    return LaterTypeShape.Dependent
+                }
+            }
+            return LaterTypeShape.Keyword
+        }
+        if expr is BinaryExpressionSyntax binary {
+            let opName = OperatorNames.TryGetBinaryName(binary.OperatorToken.Kind)
+            if opName != nil && context.Index.UnsafeOperatorNames.Contains(opName) {
+                return LaterTypeShape.Dependent
+            }
+            let leftShape = ResolveExpressionShape(binary.Left, statement, context, depth, visited)
+            if leftShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            let rightShape = ResolveExpressionShape(binary.Right, statement, context, depth, visited)
+            if rightShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            if (leftShape.Kind == LaterTypeKind.SourceStruct || rightShape.Kind == LaterTypeKind.SourceStruct) &&
+                opName != nil &&
+                context.Index.AllOperatorNames.Contains(opName) {
+                return LaterTypeShape.Dependent
+            }
+            if binary.OperatorToken.Kind == SyntaxKind.QuestionQuestionToken {
+                if leftShape.Kind == LaterTypeKind.Keyword && rightShape.Kind == LaterTypeKind.Keyword {
+                    return LaterTypeShape.Keyword
+                }
+                if leftShape.Kind == LaterTypeKind.SourceStruct &&
+                    rightShape.Kind == LaterTypeKind.SourceStruct &&
+                    object.ReferenceEquals(leftShape.StructDecl, rightShape.StructDecl) {
+                    return leftShape
+                }
+                return LaterTypeShape.Dependent
+            }
+            if binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
+                binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken {
+                return LaterTypeShape.Keyword
+            }
+            return if leftShape.Kind == LaterTypeKind.Keyword && rightShape.Kind == LaterTypeKind.Keyword {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        if expr is UnaryExpressionSyntax unary {
+            let opKind = unary.OperatorToken.Kind
+            let opName = OperatorNames.TryGetUnaryName(opKind)
+            if opName != nil && context.Index.UnsafeOperatorNames.Contains(opName) {
+                return LaterTypeShape.Dependent
+            }
+            let operandShape = ResolveExpressionShape(unary.Operand, statement, context, depth, visited)
+            if operandShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            if operandShape.Kind == LaterTypeKind.SourceStruct &&
+                opName != nil &&
+                context.Index.AllOperatorNames.Contains(opName) {
+                return LaterTypeShape.Dependent
+            }
+            if opKind == SyntaxKind.BangToken && unary.Operand.Span.Start < unary.OperatorToken.Span.Start {
+                // Postfix `!!` preserves the operand's shape.
+                return operandShape
+            }
+            return if operandShape.Kind == LaterTypeKind.Keyword {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        if expr is AssignmentExpressionSyntax assign {
+            let lhsShape = ResolveNameShape(assign.IdentifierToken.ValueText, statement, context, depth, visited)
+            if lhsShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            let rhsShape = ResolveExpressionShape(assign.Expression, statement, context, depth, visited)
+            if rhsShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            return lhsShape
+        }
+        if expr is FieldAssignmentExpressionSyntax fieldAssign {
+            let recvName = fieldAssign.Receiver.ValueText
+            let recvShape = if recvName == "this" {
+                context.GetEnclosingThisShape(depth)
+            } else {
+                ResolveNameShape(recvName, statement, context, depth, visited)
+            }
+            if recvShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            let memberShape = ResolveSingleMember(
+                recvShape,
+                fieldAssign.FieldIdentifier.ValueText,
+                isCall: false,
+                context,
+                depth
+            )
+            if memberShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            let valShape = ResolveExpressionShape(fieldAssign.Value, statement, context, depth, visited)
+            if valShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            return memberShape
+        }
+        if expr is EventSubscriptionExpressionSyntax eventSub {
+            let opName = OperatorNames.TryGetCompoundAssignmentName(eventSub.OperatorToken.Kind)
+            if opName != nil && context.Index.UnsafeOperatorNames.Contains(opName) {
+                return LaterTypeShape.Dependent
+            }
+            let lhsShape = ResolveExpressionShape(eventSub.LeftHandSide, statement, context, depth, visited)
+            if lhsShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            if lhsShape.Kind == LaterTypeKind.SourceStruct &&
+                opName != nil &&
+                context.Index.AllOperatorNames.Contains(opName) {
+                return LaterTypeShape.Dependent
+            }
+            let rhsShape = ResolveExpressionShape(eventSub.Value, statement, context, depth, visited)
+            if rhsShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            return lhsShape
+        }
+        if expr is CompoundIndexAssignmentExpressionSyntax compIdx {
+            let opName = OperatorNames.TryGetCompoundAssignmentName(compIdx.OperatorToken.Kind)
+            if opName != nil && context.Index.UnsafeOperatorNames.Contains(opName) {
+                return LaterTypeShape.Dependent
+            }
+            if ResolveExpressionShape(compIdx.Target, statement, context, depth, visited).Kind !=
+            LaterTypeKind.Keyword || ResolveExpressionShape(compIdx.Value, statement, context, depth, visited).Kind ==
+            LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            return LaterTypeShape.Keyword
+        }
+        if expr is IndirectCompoundAssignmentExpressionSyntax indComp {
+            let opName = OperatorNames.TryGetCompoundAssignmentName(indComp.OperatorToken.Kind)
+            if opName != nil && context.Index.UnsafeOperatorNames.Contains(opName) {
+                return LaterTypeShape.Dependent
+            }
+            if ResolveExpressionShape(indComp.Target, statement, context, depth, visited).Kind !=
+            LaterTypeKind.Keyword || ResolveExpressionShape(indComp.Value, statement, context, depth, visited).Kind ==
+            LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            return LaterTypeShape.Keyword
+        }
+        if expr is RefArgumentExpressionSyntax refArg {
+            if refArg.IsInlineDeclaration {
+                if refArg.DeclaredType is {} declaredType {
+                    let shape = ResolveTypeClause(
+                        declaredType,
+                        context.TypeParameters,
+                        nil,
+                        context.EnclosingType,
+                        context.PackageName,
+                        context.Index,
+                        depth
+                    )
+                    return if shape.Kind == LaterTypeKind.Keyword {
+                        LaterTypeShape.Keyword
+                    } else {
+                        LaterTypeShape.Dependent
+                    }
+                }
+                return LaterTypeShape.Keyword
+            }
+            return if refArg.Expression is {} innerExpr {
+                ResolveExpressionShape(innerExpr, statement, context, depth, visited)
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        if expr is ConditionalExpressionSyntax cond {
+            if ResolveExpressionShape(cond.Condition, statement, context, depth, visited).Kind ==
+            LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            let trueShape = ResolveExpressionShape(cond.WhenTrue, statement, context, depth, visited)
+            let falseShape = ResolveExpressionShape(cond.WhenFalse, statement, context, depth, visited)
+            if trueShape.Kind == LaterTypeKind.Keyword && falseShape.Kind == LaterTypeKind.Keyword {
+                return LaterTypeShape.Keyword
+            }
+            if trueShape.Kind == LaterTypeKind.SourceStruct &&
+                falseShape.Kind == LaterTypeKind.SourceStruct &&
+                object.ReferenceEquals(trueShape.StructDecl, falseShape.StructDecl) {
+                return trueShape
+            }
+            return LaterTypeShape.Dependent
+        }
+        if expr is SwitchExpressionSyntax swExpr {
+            if ResolveExpressionShape(swExpr.Expression, statement, context, depth, visited).Kind ==
+            LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            for arm in swExpr.Arms {
+                if !context.ActiveCode.IsActive(arm) {
+                    continue
+                }
+                if !PatternIsIndependent(arm.Value, statement, context, depth, visited, requireKeywordTypes: true) {
+                    return LaterTypeShape.Dependent
+                }
+                if arm.Guard is {} armGuard && ResolveExpressionShape(
+                    armGuard,
+                    statement,
+                    context,
+                    depth,
+                    visited
+                ).Kind ==
+                LaterTypeKind.Dependent {
+                    return LaterTypeShape.Dependent
+                }
+                if ResolveExpressionShape(arm.Result, statement, context, depth, visited).Kind !=
+                LaterTypeKind.Keyword {
+                    return LaterTypeShape.Dependent
+                }
+            }
+            return LaterTypeShape.Keyword
+        }
+        if expr is IsExpressionSyntax isExpr {
+            if ResolveExpressionShape(isExpr.Expression, statement, context, depth, visited).Kind ==
+            LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            if !PatternIsIndependent(isExpr.Pattern, statement, context, depth, visited, requireKeywordTypes: false) {
+                return LaterTypeShape.Dependent
+            }
+            return LaterTypeShape.Keyword
+        }
+        if expr is AsExpressionSyntax asExpr {
+            if ResolveExpressionShape(asExpr.Expression, statement, context, depth, visited).Kind ==
+            LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            return ResolveTypeClause(
+                asExpr.TypeClause,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            )
+        }
+        if expr is DefaultExpressionSyntax defaultExpr {
+            return if defaultExpr.TypeClause is {} typeClause {
+                ResolveTypeClause(
+                    typeClause,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                )
+            } else {
+                LaterTypeShape.Keyword
+            }
+        }
+        if expr is TypeOfExpressionSyntax typeOfExpr {
+            return if ResolveTypeClause(
+                typeOfExpr.TypeClause,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            ).Kind != LaterTypeKind.Dependent {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        if expr is SizeOfExpressionSyntax sizeOfExpr {
+            return if ResolveTypeClause(
+                sizeOfExpr.TypeClause,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            ).Kind != LaterTypeKind.Dependent {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        // Fallback for remaining expression shapes: require every child expression and type clause to be
+        // keyword-independent, with no unknown identifier tokens.
+        for child in expr.GetChildren() {
+            if !context.ActiveCode.IsActive(child) {
+                continue
+            }
+            if child is SyntaxToken token {
+                if token.Kind == SyntaxKind.IdentifierToken && !token.IsMissing {
+                    return LaterTypeShape.Dependent
+                }
+                continue
+            }
+            if child is StatementSyntax {
+                if !IsHeaderSubStatement(expr, child) {
+                    return LaterTypeShape.Dependent
+                }
+                if child is StatementSyntax subStmt &&
+                    !HeaderNodeIsIndependent(subStmt, subStmt, false, context, depth, visited) {
+                    return LaterTypeShape.Dependent
+                }
+                continue
+            }
+            if child is ExpressionSyntax childExpr {
+                if ResolveExpressionShape(childExpr, statement, context, depth, visited).Kind != LaterTypeKind.Keyword {
+                    return LaterTypeShape.Dependent
+                }
+            } else if child is TypeClauseSyntax clause {
+                if ResolveTypeClause(
+                    clause,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                ).Kind != LaterTypeKind.Keyword {
+                    return LaterTypeShape.Dependent
+                }
+            } else if child is PatternSyntax pattern {
+                if !PatternIsIndependent(pattern, statement, context, depth, visited, requireKeywordTypes: true) {
+                    return LaterTypeShape.Dependent
+                }
+            } else {
+                return LaterTypeShape.Dependent
+            }
+        }
+        return LaterTypeShape.Keyword
+    }
+
+    private func PatternIsIndependent(
+        pattern SyntaxNode?,
+        statement StatementSyntax,
+        context LaterTypeContext,
         depth int32,
         visited HashSet[object],
-        activeCode ConditionalCompilationMap
+        requireKeywordTypes bool
     ) bool {
-        let tree = statement.SyntaxTree
+        if pattern == nil {
+            return true
+        }
+        if pattern is DiscardPatternSyntax || pattern is VarPatternSyntax {
+            return true
+        }
+        if pattern is NotPatternSyntax notPattern {
+            return PatternIsIndependent(notPattern.Pattern, statement, context, depth, visited, requireKeywordTypes)
+        }
+        if pattern is BinaryPatternSyntax binPattern {
+            return PatternIsIndependent(binPattern.Left, statement, context, depth, visited, requireKeywordTypes) &&
+                PatternIsIndependent(binPattern.Right, statement, context, depth, visited, requireKeywordTypes)
+        }
+        if pattern is ParenthesizedPatternSyntax parenPattern {
+            return PatternIsIndependent(parenPattern.Pattern, statement, context, depth, visited, requireKeywordTypes)
+        }
+        if pattern is TypeOrConstantPatternSyntax toc {
+            let typeShape = ResolveTypeClause(
+                toc.CandidateType,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            )
+            let typeOk = if requireKeywordTypes {
+                typeShape.Kind == LaterTypeKind.Keyword
+            } else {
+                typeShape.Kind != LaterTypeKind.Dependent
+            }
+            if typeOk {
+                return toc.PropertyPattern == nil
+            }
+            if toc.PropertyPattern == nil && ResolveExpressionShape(
+                toc.Expression,
+                statement,
+                context,
+                depth,
+                visited
+            ).Kind ==
+            LaterTypeKind.Keyword {
+                return true
+            }
+            return false
+        }
+        if pattern is TypeClauseSyntax clause {
+            let shape = ResolveTypeClause(
+                clause,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            )
+            return if requireKeywordTypes {
+                shape.Kind == LaterTypeKind.Keyword
+            } else {
+                shape.Kind != LaterTypeKind.Dependent
+            }
+        }
+        if pattern is ExpressionSyntax expr {
+            return ResolveExpressionShape(expr, statement, context, depth, visited).Kind != LaterTypeKind.Dependent
+        }
+        for child in pattern.GetChildren() {
+            if !context.ActiveCode.IsActive(child) {
+                continue
+            }
+            if child is SyntaxToken token {
+                if token.Kind == SyntaxKind.IdentifierToken &&
+                    !token.IsMissing &&
+                    !IsAllowedHeaderDeclarationToken(pattern, token) {
+                    return false
+                }
+                continue
+            }
+            if !PatternIsIndependent(child, statement, context, depth, visited, requireKeywordTypes) {
+                return false
+            }
+        }
+        return true
+    }
+
+    // Walks a right-associative accessor chain `left.right` on [`receiverShape`](paramref).
+    private func ResolveMemberChain(
+        receiverShape LaterTypeShape,
+        rightPart ExpressionSyntax,
+        statement StatementSyntax,
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object]
+    ) LaterTypeShape {
+        if rightPart is AccessorExpressionSyntax nested {
+            let midShape = ResolveMemberChain(receiverShape, nested.LeftPart, statement, context, depth, visited)
+            if midShape.Kind == LaterTypeKind.Dependent {
+                return LaterTypeShape.Dependent
+            }
+            return ResolveMemberChain(midShape, nested.RightPart, statement, context, depth, visited)
+        }
+        if rightPart is NameExpressionSyntax memberName {
+            return ResolveSingleMember(
+                receiverShape,
+                memberName.IdentifierToken.ValueText,
+                isCall: false,
+                context,
+                depth
+            )
+        }
+        if rightPart is CallExpressionSyntax call {
+            for arg in call.Arguments {
+                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind == LaterTypeKind.Dependent {
+                    return LaterTypeShape.Dependent
+                }
+            }
+            return ResolveSingleMember(receiverShape, call.Identifier.ValueText, isCall: true, context, depth)
+        }
+        if rightPart is IndexExpressionSyntax indexExpr {
+            let targetShape = ResolveMemberChain(receiverShape, indexExpr.Target, statement, context, depth, visited)
+            if targetShape.Kind != LaterTypeKind.Keyword {
+                return LaterTypeShape.Dependent
+            }
+            for arg in indexExpr.Indices {
+                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind == LaterTypeKind.Dependent {
+                    return LaterTypeShape.Dependent
+                }
+            }
+            return LaterTypeShape.Keyword
+        }
+        return LaterTypeShape.Dependent
+    }
+
+    // Resolves one member access on [`receiverShape`](paramref) (#6215, #6247).
+    private func ResolveSingleMember(
+        receiverShape LaterTypeShape,
+        memberName string,
+        isCall bool,
+        context LaterTypeContext,
+        depth int32
+    ) LaterTypeShape {
+        if depth < 0 || string.IsNullOrEmpty(memberName) {
+            return LaterTypeShape.Dependent
+        }
+        // A source receiver function of the same name can match and name a hideable type.
+        if context.Index.ReceiverFunctionNames.Contains(memberName) {
+            return LaterTypeShape.Dependent
+        }
+        if receiverShape.Kind == LaterTypeKind.Keyword {
+            return LaterTypeShape.Keyword
+        }
+        if receiverShape.Kind != LaterTypeKind.SourceStruct || receiverShape.StructDecl is not{} decl {
+            return LaterTypeShape.Dependent
+        }
+        return ResolveMemberOnSourceStruct(decl, receiverShape.TypeArgMap, memberName, isCall, context, depth)
+    }
+
+    // Resolves an instance field, primary-constructor parameter, property or method on a same-package
+    // source struct/class [`decl`](paramref) (#6247).
+    private func ResolveMemberOnSourceStruct(
+        decl StructDeclarationSyntax,
+        typeArgMap Dictionary[string, LaterTypeShape]?,
+        memberName string,
+        isCall bool,
+        context LaterTypeContext,
+        depth int32
+    ) LaterTypeShape {
+        if depth < 0 {
+            return LaterTypeShape.Dependent
+        }
+        let declPkg = LaterTypeIndex.GetPackageName(decl.SyntaxTree.Root, context.ActiveCode)
+        let arity = decl.TypeParameterList?.Parameters.Count ?? 0
+        let parts = context.Index.GetStructParts(declPkg, decl.Identifier.ValueText, arity, decl)
+        let structTypeParams = CollectStructTypeParameters(decl)
+        var anyPartial = false
+        var anyBase = false
+        let methods = List[FunctionDeclarationSyntax]()
+        for part in parts {
+            if part.IsPartial {
+                anyPartial = true
+            }
+            if part.HasBaseType {
+                anyBase = true
+            }
+            if part.IsShared {
+                continue
+            }
+            if !isCall {
+                for field in part.Fields {
+                    if context.ActiveCode.IsActive(field) &&
+                        !field.IsConst &&
+                        field.Identifier.ValueText == memberName {
+                        if field.Type is {} fieldType {
+                            return ResolveTypeClause(
+                                fieldType,
+                                structTypeParams,
+                                typeArgMap,
+                                part,
+                                declPkg,
+                                context.Index,
+                                depth - 1
+                            )
+                        }
+                        if field.Initializer is LiteralExpressionSyntax {
+                            return LaterTypeShape.Keyword
+                        }
+                        return LaterTypeShape.Dependent
+                    }
+                }
+                if part.PrimaryConstructorParameters is {} ctorParams {
+                    for param in ctorParams {
+                        if context.ActiveCode.IsActive(param) && param.Identifier?.ValueText == memberName {
+                            return if param.Type is {} paramType {
+                                ResolveTypeClause(
+                                    paramType,
+                                    structTypeParams,
+                                    typeArgMap,
+                                    part,
+                                    declPkg,
+                                    context.Index,
+                                    depth - 1
+                                )
+                            } else {
+                                LaterTypeShape.Dependent
+                            }
+                        }
+                    }
+                }
+                for propDecl in part.Properties {
+                    if context.ActiveCode.IsActive(propDecl) &&
+                        !propDecl.IsIndexer &&
+                        propDecl.Identifier.ValueText == memberName {
+                        return if propDecl.Type is {} propType {
+                            ResolveTypeClause(
+                                propType,
+                                structTypeParams,
+                                typeArgMap,
+                                part,
+                                declPkg,
+                                context.Index,
+                                depth - 1
+                            )
+                        } else {
+                            LaterTypeShape.Dependent
+                        }
+                    }
+                }
+            }
+            for method in part.Methods {
+                if context.ActiveCode.IsActive(method) &&
+                    !method.HasStaticModifier &&
+                    !method.IsExtension &&
+                    !method.IsGeneric &&
+                    method.Identifier.ValueText == memberName {
+                    methods.Add(method)
+                }
+            }
+        }
+        if methods.Count > 0 {
+            // If the type has an unverified base or can still receive members, overloads can merge.
+            if anyBase || anyPartial || IsOpen(decl) {
+                return LaterTypeShape.Dependent
+            }
+            var agreedShape LaterTypeShape? = nil
+            for method in methods {
+                for param in method.Parameters {
+                    if param.Type is not{} paramType || ResolveTypeClause(
+                        paramType,
+                        structTypeParams,
+                        typeArgMap,
+                        decl,
+                        declPkg,
+                        context.Index,
+                        depth - 1
+                    ).Kind == LaterTypeKind.Dependent {
+                        return LaterTypeShape.Dependent
+                    }
+                }
+                let retShape = if method.Type is {} retType {
+                    ResolveTypeClause(retType, structTypeParams, typeArgMap, decl, declPkg, context.Index, depth - 1)
+                } else {
+                    LaterTypeShape.Keyword
+                }
+                if retShape.Kind == LaterTypeKind.Dependent {
+                    return LaterTypeShape.Dependent
+                }
+                if agreedShape == nil {
+                    agreedShape = retShape
+                } else if agreedShape.Kind != retShape.Kind || !object.ReferenceEquals(
+                    agreedShape.StructDecl,
+                    retShape.StructDecl
+                ) {
+                    return LaterTypeShape.Dependent
+                }
+            }
+            return agreedShape ?? LaterTypeShape.Dependent
+        }
+        // Only walk a base class when this type is closed and non-partial (an open or partial type can
+        // declare a member that hides an inherited one).
+        if !anyPartial && !IsOpen(decl) && decl.HasBaseType {
+            for baseClause in decl.BaseTypeClauses {
+                let baseShape = ResolveTypeClause(
+                    baseClause,
+                    structTypeParams,
+                    typeArgMap,
+                    decl,
+                    declPkg,
+                    context.Index,
+                    depth - 1
+                )
+                if baseShape.Kind == LaterTypeKind.SourceStruct && baseShape.StructDecl is {} baseDecl {
+                    let inherited = ResolveMemberOnSourceStruct(
+                        baseDecl,
+                        baseShape.TypeArgMap,
+                        memberName,
+                        isCall,
+                        context,
+                        depth - 1
+                    )
+                    if inherited.Kind != LaterTypeKind.Dependent {
+                        return inherited
+                    }
+                }
+            }
+        }
+        return LaterTypeShape.Dependent
+    }
+
+    private func CollectStructTypeParameters(decl StructDeclarationSyntax) Dictionary[string, TypeParameterSyntax] {
+        let result = Dictionary[string, TypeParameterSyntax](StringComparer.Ordinal)
+        if decl.TypeParameterList is {} list {
+            for tp in list.Parameters {
+                let name = tp.Identifier.ValueText
+                if !string.IsNullOrEmpty(name) && !result.ContainsKey(name) {
+                    result[name] = tp
+                }
+            }
+        }
+        return result
+    }
+
+    private func CollectEarlierStatements(statement StatementSyntax, context LaterTypeContext) List[StatementSyntax] {
+        let tree = context.Tree
         let earlier = List[StatementSyntax]()
         var current SyntaxNode = statement
-        while !object.ReferenceEquals(current, function.Body) && tree.GetParent(current) is {} parent {
+        while !object.ReferenceEquals(current, context.BodyRoot) && tree.GetParent(current) is {} parent {
             if parent is StatementSyntax enclosing && parent is not BlockStatementSyntax {
                 earlier.Add(enclosing)
             }
             for sibling in parent.GetChildren() {
-                if sibling.Span.End <= statement.Span.Start && sibling is StatementSyntax before && activeCode.IsActive(
-                    before
-                ) {
-                    earlier.Add(before)
+                if sibling.Span.End <= statement.Span.Start && context.ActiveCode.IsActive(sibling) {
+                    if sibling is StatementSyntax before {
+                        earlier.Add(before)
+                    } else if context.Function == nil && sibling is GlobalStatementSyntax globalBefore {
+                        earlier.Add(globalBefore.Statement)
+                    }
                 }
             }
             current = parent
         }
+        return earlier
+    }
+
+    // Resolves the independence shape of a bare name [`name`](paramref) read in [`statement`](paramref).
+    // Follows declarations, writes, and narrowings across earlier and enclosing statements (including
+    // nested statements), parameters, receiver parameters, and direct fields/properties of `this` (#6247).
+    private func ResolveNameShape(
+        name string,
+        statement StatementSyntax,
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object]
+    ) LaterTypeShape {
+        if depth < 0 {
+            return LaterTypeShape.Dependent
+        }
+        let earlier = CollectEarlierStatements(statement, context)
         var found = false
+        var resolvedShape = LaterTypeShape.Keyword
+        var narrowedToNonKeyword = false
+        var uninitializedDeclaration = false
         for candidate in earlier {
-            // A narrowing or an assignment of the name inside a nested statement of an earlier statement (a
-            // block, a branch, a loop body) changes its type after that statement, and the header test does
-            // not see it.
             let encloses = candidate.Span.Start <= statement.Span.Start && statement.Span.End <= candidate.Span.End
-            if !encloses && MentionsInNestedStatement(candidate, candidate, name, activeCode) {
-                return false
+            if !encloses && NestedStatementMayAffectName(candidate, candidate, name, context.ActiveCode) {
+                if !SubtreeIsIndependent(candidate, context, depth - 1, visited, requireKeywordTargets: true) {
+                    return LaterTypeShape.Dependent
+                }
             }
             let declared = HashSet[string](StringComparer.Ordinal)
-            CollectHeaderNames(candidate, candidate, false, declared, declared: true, activeCode: activeCode)
+            CollectHeaderNames(candidate, candidate, false, declared, declared: true, activeCode: context.ActiveCode)
             let read = HashSet[string](StringComparer.Ordinal)
-            CollectHeaderNames(candidate, candidate, false, read, declared: false, activeCode: activeCode)
+            CollectHeaderNames(candidate, candidate, false, read, declared: false, activeCode: context.ActiveCode)
             if !declared.Contains(name) && !read.Contains(name) {
                 continue
             }
-            found = found || declared.Contains(name)
-            if !IsIndependentOfLaterTypes(candidate, function, receiverNames, depth - 1, visited, activeCode) {
-                return false
+            if !IsIndependentOfLaterTypes(candidate, context, depth - 1, visited) {
+                return LaterTypeShape.Dependent
+            }
+            if declared.Contains(name) {
+                if !found {
+                    found = true
+                    resolvedShape = InferDeclaredNameShape(
+                        candidate,
+                        name,
+                        context,
+                        depth - 1,
+                        visited,
+                        out uninitializedDeclaration
+                    )
+                    if resolvedShape.Kind == LaterTypeKind.Dependent {
+                        return LaterTypeShape.Dependent
+                    }
+                }
+            } else if encloses && EnclosingConditionNarrowsToNonKeyword(candidate, name, context, depth - 1) {
+                narrowedToNonKeyword = true
             }
         }
         if found {
-            return true
+            if uninitializedDeclaration && !EarlierAndEnclosingAreIndependent(statement, context, depth - 1, visited) {
+                return LaterTypeShape.Dependent
+            }
+            if narrowedToNonKeyword && resolvedShape.Kind == LaterTypeKind.Keyword {
+                return LaterTypeShape.Dependent
+            }
+            // For top-level statements, ensure no other tree in the compilation declares the same global.
+            if context.Function == nil && context.Index.OtherTreeDeclaresGlobal(context.Tree, name) {
+                return LaterTypeShape.Dependent
+            }
+            return resolvedShape
         }
-        for parameter in function.Parameters {
-            if parameter.Identifier?.ValueText == name {
-                return parameter.Type is {} type && IsKeywordTypeClause(type)
+        if context.Function is {} function {
+            for parameter in function.Parameters {
+                if parameter.Identifier?.ValueText == name {
+                    if parameter.Type is not{} paramType {
+                        return LaterTypeShape.Dependent
+                    }
+                    let shape = ResolveTypeClause(
+                        paramType,
+                        context.TypeParameters,
+                        nil,
+                        context.EnclosingType,
+                        context.PackageName,
+                        context.Index,
+                        depth
+                    )
+                    if narrowedToNonKeyword && shape.Kind == LaterTypeKind.Keyword {
+                        return LaterTypeShape.Dependent
+                    }
+                    return shape
+                }
+            }
+            if function.Receiver is {} receiver && receiver.Identifier?.ValueText == name {
+                if receiver.Type is not{} recvType {
+                    return LaterTypeShape.Dependent
+                }
+                let shape = ResolveTypeClause(
+                    recvType,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                )
+                if narrowedToNonKeyword && shape.Kind == LaterTypeKind.Keyword {
+                    return LaterTypeShape.Dependent
+                }
+                return shape
+            }
+        }
+        // Unqualified field or property on the enclosing `this` type (#6247).
+        if context.EnclosingThisType != nil {
+            let thisShape = context.GetEnclosingThisShape(depth)
+            if thisShape.Kind == LaterTypeKind.SourceStruct {
+                let memberShape = ResolveSingleMember(thisShape, name, isCall: false, context, depth)
+                if memberShape.Kind != LaterTypeKind.Dependent {
+                    if narrowedToNonKeyword && memberShape.Kind == LaterTypeKind.Keyword {
+                        return LaterTypeShape.Dependent
+                    }
+                    return memberShape
+                }
+            }
+        }
+        return LaterTypeShape.Dependent
+    }
+
+    // Infers the shape of [`name`](paramref) from the header of [`candidate`](paramref) that declares it.
+    private func InferDeclaredNameShape(
+        candidate StatementSyntax,
+        name string,
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object],
+        out isUninitialized bool
+    ) LaterTypeShape {
+        isUninitialized = false
+        var target StatementSyntax = candidate
+        while target is LabeledStatementSyntax labeled {
+            target = labeled.Statement
+        }
+        if target is UsingStatementSyntax usingStmt {
+            target = usingStmt.Declaration
+        } else if target is AwaitUsingStatementSyntax awaitUsingStmt {
+            target = awaitUsingStmt.Declaration
+        }
+        if target is VariableDeclarationSyntax varDecl && varDecl.Identifier.ValueText == name {
+            isUninitialized = varDecl.Initializer == nil
+            if varDecl.TypeClause is {} typeClause {
+                return ResolveTypeClause(
+                    typeClause,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                )
+            }
+            if varDecl.Initializer is {} initializer {
+                return ResolveExpressionShape(initializer, varDecl, context, depth, visited)
+            }
+            return LaterTypeShape.Dependent
+        }
+        if target is IfStatementSyntax ifStmt && ifStmt.Initializer is {} initStmt {
+            let fromInit = InferDeclaredNameShape(initStmt, name, context, depth, visited, out isUninitialized)
+            if fromInit.Kind != LaterTypeKind.Dependent {
+                return fromInit
+            }
+        }
+        if target is ForClauseStatementSyntax forClause && forClause.Initializer is {} initStmt {
+            let fromInit = InferDeclaredNameShape(initStmt, name, context, depth, visited, out isUninitialized)
+            if fromInit.Kind != LaterTypeKind.Dependent {
+                return fromInit
+            }
+        }
+        if target is GuardLetStatementSyntax guardLet {
+            for binding in guardLet.Bindings {
+                if binding.Identifier.ValueText == name {
+                    return InferIfLetBindingShape(binding, guardLet, context, depth, visited)
+                }
+            }
+        }
+        if target is IfLetStatementSyntax ifLet {
+            for binding in ifLet.Bindings {
+                if binding.Identifier.ValueText == name {
+                    return InferIfLetBindingShape(binding, ifLet, context, depth, visited)
+                }
+            }
+        }
+        if target is WhileLetStatementSyntax whileLet {
+            for binding in whileLet.Bindings {
+                if binding.Identifier.ValueText == name {
+                    return InferIfLetBindingShape(binding, whileLet, context, depth, visited)
+                }
+            }
+        }
+        if target is ForRangeStatementSyntax forRange {
+            if forRange.TypeClause is {} clause && forRange.FirstIdentifier.ValueText == name {
+                return ResolveTypeClause(
+                    clause,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                )
+            }
+            return if ResolveExpressionShape(forRange.Collection, forRange, context, depth, visited).Kind ==
+            LaterTypeKind.Keyword {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        // Any other header declaration (pattern variable, out var, deconstruction): safe as Keyword only
+        // when its header had no SourceStruct expression or type clause.
+        if HeaderContainsNonKeywordType(target, target, false, context, depth) {
+            return LaterTypeShape.Dependent
+        }
+        return LaterTypeShape.Keyword
+    }
+
+    private func InferIfLetBindingShape(
+        binding IfLetBindingClauseSyntax,
+        owner StatementSyntax,
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object]
+    ) LaterTypeShape {
+        if binding.TypeClause is {} clause {
+            return ResolveTypeClause(
+                clause,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            )
+        }
+        return ResolveExpressionShape(binding.Initializer, owner, context, depth, visited)
+    }
+
+    private func EnclosingConditionNarrowsToNonKeyword(
+        enclosing StatementSyntax,
+        name string,
+        context LaterTypeContext,
+        depth int32
+    ) bool {
+        return HeaderContainsNonKeywordType(enclosing, enclosing, false, context, depth)
+    }
+
+    private func HeaderContainsNonKeywordType(
+        statement StatementSyntax,
+        node SyntaxNode,
+        inExpression bool,
+        context LaterTypeContext,
+        depth int32
+    ) bool {
+        if node is TypeOrConstantPatternSyntax toc {
+            return ResolveTypeClause(
+                toc.CandidateType,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            ).Kind != LaterTypeKind.Keyword
+        }
+        if node is TypeClauseSyntax clause {
+            return ResolveTypeClause(
+                clause,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            ).Kind != LaterTypeKind.Keyword
+        }
+        for child in node.GetChildren() {
+            if !context.ActiveCode.IsActive(child) || child is SyntaxToken {
+                continue
+            }
+            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+                !IsHeaderSubStatement(node, child) {
+                continue
+            }
+            if child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
+                continue
+            }
+            if HeaderContainsNonKeywordType(
+                statement,
+                child,
+                inExpression || child is ExpressionSyntax,
+                context,
+                depth
+            ) {
+                return true
             }
         }
         return false
     }
 
-    // Whether an identifier [`name`](paramref) occurs in a nested statement or function literal of
-    // [`statement`](paramref), at any depth.
-    private func MentionsInNestedStatement(
+    // Whether any nested statement or closure inside [`statement`](paramref) can narrow, write, declare,
+    // or pass [`name`](paramref) to a call (#6247). Pure reads such as `let a = x.Length` return `false`.
+    private func NestedStatementMayAffectName(
         statement StatementSyntax,
         node SyntaxNode,
         name string,
@@ -2030,17 +3257,226 @@ internal shared class PrefixBindingContext {
             if child is SyntaxToken || !activeCode.IsActive(child) {
                 continue
             }
-            if (
-                child is StatementSyntax || child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax
-            ) &&
-                !object.ReferenceEquals(child, statement) && MentionsName(child, name, activeCode) {
-                return true
+            if child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
+                if NodeMayAffectName(child, name, activeCode, inCondition: false, inCall: false) {
+                    return true
+                }
+                continue
             }
-            if MentionsInNestedStatement(statement, child, name, activeCode) {
+            if child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+                !IsHeaderSubStatement(node, child) {
+                if NodeMayAffectName(child, name, activeCode, inCondition: false, inCall: false) {
+                    return true
+                }
+                continue
+            }
+            if NestedStatementMayAffectName(statement, child, name, activeCode) {
                 return true
             }
         }
         return false
+    }
+
+    private func NodeMayAffectName(
+        node SyntaxNode,
+        name string,
+        activeCode ConditionalCompilationMap,
+        inCondition bool,
+        inCall bool
+    ) bool {
+        if !activeCode.IsActive(node) {
+            return false
+        }
+        // Any write, declaration, type/null test, switch discriminant, `!!`, condition, or call mentioning
+        // `name` can narrow or mutate `name`.
+        if node is AssignmentExpressionSyntax assign && assign.IdentifierToken.ValueText == name {
+            return true
+        }
+        if node is NullCoalescingAssignmentExpressionSyntax nullAssign &&
+            MentionsName(nullAssign.Target, name, activeCode) {
+            return true
+        }
+        if node is EventSubscriptionExpressionSyntax eventSub && MentionsName(eventSub.LeftHandSide, name, activeCode) {
+            return true
+        }
+        if node is FieldAssignmentExpressionSyntax fieldAssign && fieldAssign.Receiver.ValueText == name {
+            return true
+        }
+        if node is MemberFieldAssignmentExpressionSyntax memFieldAssign &&
+            MentionsName(memFieldAssign.Receiver, name, activeCode) {
+            return true
+        }
+        if node is IndexAssignmentExpressionSyntax idxAssign && idxAssign.TargetIdentifier.ValueText == name {
+            return true
+        }
+        if node is MemberIndexAssignmentExpressionSyntax memIdxAssign &&
+            MentionsName(memIdxAssign.Target, name, activeCode) {
+            return true
+        }
+        if node is CompoundIndexAssignmentExpressionSyntax compIdxAssign &&
+            MentionsName(compIdxAssign.Target, name, activeCode) {
+            return true
+        }
+        if node is IndirectAssignmentExpressionSyntax indAssign && MentionsName(indAssign.Target, name, activeCode) {
+            return true
+        }
+        if node is IndirectCompoundAssignmentExpressionSyntax indComp &&
+            MentionsName(indComp.Target, name, activeCode) {
+            return true
+        }
+        if node is MultiAssignmentStatementSyntax multi {
+            for target in multi.Targets {
+                if MentionsName(target, name, activeCode) {
+                    return true
+                }
+            }
+        }
+        if node is RefArgumentExpressionSyntax && MentionsName(node, name, activeCode) {
+            return true
+        }
+        if node is IsExpressionSyntax && MentionsName(node, name, activeCode) {
+            return true
+        }
+        if node is BinaryExpressionSyntax binary &&
+            (
+            binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
+                binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
+        ) &&
+            MentionsName(binary, name, activeCode) {
+            return true
+        }
+        if node is UnaryExpressionSyntax unary &&
+            (
+            unary.OperatorToken.Kind == SyntaxKind.BangToken || unary.OperatorToken.Kind == SyntaxKind.AmpersandToken
+        ) &&
+            MentionsName(unary, name, activeCode) {
+            return true
+        }
+        if node is SwitchStatementSyntax swStmt && MentionsName(swStmt.Expression, name, activeCode) {
+            return true
+        }
+        if node is SwitchExpressionSyntax swExpr && MentionsName(swExpr.Expression, name, activeCode) {
+            return true
+        }
+        if node is IfLetStatementSyntax ||
+            node is GuardLetStatementSyntax ||
+            node is WhileLetStatementSyntax ||
+            node is IfLetExpressionSyntax {
+            if MentionsName(node, name, activeCode) {
+                return true
+            }
+        }
+        if node is VariableDeclarationSyntax varDecl && varDecl.Identifier.ValueText == name {
+            return true
+        }
+        if node is ForRangeStatementSyntax forRange &&
+            (forRange.FirstIdentifier.ValueText == name || forRange.SecondIdentifier?.ValueText == name) {
+            return true
+        }
+        let nextInCall = inCall || node is CallExpressionSyntax
+        if (inCondition || nextInCall) &&
+            node is NameExpressionSyntax nameExpr &&
+            !IsMemberOfQualifier(nameExpr) &&
+            nameExpr.IdentifierToken.ValueText == name {
+            return true
+        }
+        for child in node.GetChildren() {
+            if child is SyntaxToken || !activeCode.IsActive(child) {
+                continue
+            }
+            let childInCondition = inCondition ||
+                (node is IfStatementSyntax ifStmt && object.ReferenceEquals(ifStmt.Condition, child)) ||
+                (node is WhileStatementSyntax whileStmt && object.ReferenceEquals(whileStmt.Condition, child)) ||
+                (node is ForConditionStatementSyntax forCond && object.ReferenceEquals(forCond.Condition, child)) ||
+                (node is ForClauseStatementSyntax forClause && object.ReferenceEquals(forClause.Condition, child)) ||
+                (node is IfExpressionSyntax ifExpr && object.ReferenceEquals(ifExpr.Condition, child)) ||
+                (node is ConditionalExpressionSyntax condExpr && object.ReferenceEquals(condExpr.Condition, child))
+            if NodeMayAffectName(child, name, activeCode, childInCondition, nextInCall) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Verifies that [`statement`](paramref) and all of its nested statements are independent of later
+    // types (#6247). With [`requireKeywordTargets`](paramref), also rejects any non-keyword type clause
+    // so narrowing inside a nested statement cannot silently turn a `Keyword` variable into a `SourceStruct`.
+    private func SubtreeIsIndependent(
+        statement StatementSyntax,
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object],
+        requireKeywordTargets bool
+    ) bool {
+        var budget = 64
+        return SubtreeIsIndependentCore(statement, context, depth, visited, requireKeywordTargets, &budget)
+    }
+
+    private func SubtreeIsIndependentCore(
+        statement StatementSyntax,
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object],
+        requireKeywordTargets bool,
+        ref budget int32
+    ) bool {
+        if depth < 0 || budget <= 0 {
+            return false
+        }
+        budget--
+        if !IsIndependentOfLaterTypes(statement, context, depth, visited) {
+            return false
+        }
+        if requireKeywordTargets && HeaderContainsNonKeywordType(statement, statement, false, context, depth) {
+            return false
+        }
+        return SubtreeChildrenAreIndependent(
+            statement,
+            statement,
+            context,
+            depth,
+            visited,
+            requireKeywordTargets,
+            &budget
+        )
+    }
+
+    private func SubtreeChildrenAreIndependent(
+        statement StatementSyntax,
+        node SyntaxNode,
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object],
+        requireKeywordTargets bool,
+        ref budget int32
+    ) bool {
+        for child in node.GetChildren() {
+            if child is SyntaxToken || !context.ActiveCode.IsActive(child) {
+                continue
+            }
+            if child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
+                return false
+            }
+            if child is StatementSyntax nested && !object.ReferenceEquals(nested, statement) &&
+                !IsHeaderSubStatement(node, nested) {
+                if !SubtreeIsIndependentCore(nested, context, depth, visited, requireKeywordTargets, &budget) {
+                    return false
+                }
+                continue
+            }
+            if !SubtreeChildrenAreIndependent(
+                statement,
+                child,
+                context,
+                depth,
+                visited,
+                requireKeywordTargets,
+                &budget
+            ) {
+                return false
+            }
+        }
+        return true
     }
 
     private func MentionsName(node SyntaxNode, name string, activeCode ConditionalCompilationMap) bool {
@@ -2059,41 +3495,421 @@ internal shared class PrefixBindingContext {
         return false
     }
 
-    private func HasKeywordSignature(literal FunctionLiteralExpressionSyntax) bool {
-        if literal.ReturnTypeClause is not{} returnType || !IsKeywordTypeClause(returnType) {
+    private func HasIndependentSignature(
+        literal FunctionLiteralExpressionSyntax,
+        context LaterTypeContext,
+        depth int32
+    ) bool {
+        if literal.ReturnTypeClause is {} returnType && ResolveTypeClause(
+            returnType,
+            context.TypeParameters,
+            nil,
+            context.EnclosingType,
+            context.PackageName,
+            context.Index,
+            depth
+        ).Kind != LaterTypeKind.Keyword {
             return false
         }
         for parameter in literal.Parameters {
-            if parameter.Type is not{} type || !IsKeywordTypeClause(type) {
+            if parameter.Type is not{} type || ResolveTypeClause(
+                type,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            ).Kind != LaterTypeKind.Keyword {
                 return false
             }
         }
         return true
     }
 
-    // A type clause whose identifiers are all keyword types, without type arguments: `int32`, `[]string`,
-    // `bool?`. No source type can hide one.
-    private func IsKeywordTypeClause(clause TypeClauseSyntax) bool {
-        if clause.TypeArguments != nil || clause.HasQualifier {
+    // Resolves a type clause to `Keyword`, `SourceStruct`, or `Dependent` (#6215, #6247).
+    // Honors G#'s exact lookup priority: type parameters before keyword types before source types before
+    // imported types.
+    internal func ResolveTypeClause(
+        clause TypeClauseSyntax,
+        typeParams Dictionary[string, TypeParameterSyntax],
+        typeArgMap Dictionary[string, LaterTypeShape]?,
+        enclosingType SyntaxNode?,
+        packageName string,
+        index LaterTypeIndex,
+        depth int32
+    ) LaterTypeShape {
+        if depth < 0 {
+            return LaterTypeShape.Dependent
+        }
+        if clause.IsFunctionPointer {
+            return LaterTypeShape.Dependent
+        }
+        if clause.IsFunction {
+            if clause.FunctionParameterTypes is {} paramTypes {
+                for paramType in paramTypes {
+                    if ResolveTypeClause(
+                        paramType,
+                        typeParams,
+                        typeArgMap,
+                        enclosingType,
+                        packageName,
+                        index,
+                        depth - 1
+                    ).Kind != LaterTypeKind.Keyword {
+                        return LaterTypeShape.Dependent
+                    }
+                }
+            }
+            if clause.ReturnTypeClause is {} retType && ResolveTypeClause(
+                retType,
+                typeParams,
+                typeArgMap,
+                enclosingType,
+                packageName,
+                index,
+                depth - 1
+            ).Kind !=
+            LaterTypeKind.Keyword {
+                return LaterTypeShape.Dependent
+            }
+            return LaterTypeShape.Keyword
+        }
+        if clause.IsTuple {
+            if clause.TupleElements is not{} elements {
+                return LaterTypeShape.Dependent
+            }
+            for elem in elements {
+                if ResolveTypeClause(elem, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind !=
+                LaterTypeKind.Keyword {
+                    return LaterTypeShape.Dependent
+                }
+            }
+            return LaterTypeShape.Keyword
+        }
+        if clause.IsMap {
+            if clause.MapKeyType is not{} keyType || clause.MapValueType is not{} valType {
+                return LaterTypeShape.Dependent
+            }
+            return if ResolveTypeClause(
+                keyType,
+                typeParams,
+                typeArgMap,
+                enclosingType,
+                packageName,
+                index,
+                depth - 1
+            ).Kind == LaterTypeKind.Keyword &&
+                ResolveTypeClause(valType, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind ==
+            LaterTypeKind.Keyword {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        if clause.IsSequence {
+            return if clause.SequenceElementType is {} seqElem && ResolveTypeClause(
+                seqElem,
+                typeParams,
+                typeArgMap,
+                enclosingType,
+                packageName,
+                index,
+                depth - 1
+            ).Kind ==
+            LaterTypeKind.Keyword {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        if clause.IsChannel {
+            return if clause.ChanElementType is {} chanElem && ResolveTypeClause(
+                chanElem,
+                typeParams,
+                typeArgMap,
+                enclosingType,
+                packageName,
+                index,
+                depth - 1
+            ).Kind ==
+            LaterTypeKind.Keyword {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        if clause.IsPointer {
+            return if clause.PointerPointeeType is {} pointee && ResolveTypeClause(
+                pointee,
+                typeParams,
+                typeArgMap,
+                enclosingType,
+                packageName,
+                index,
+                depth - 1
+            ).Kind ==
+            LaterTypeKind.Keyword {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        if clause.HasNestedArrayElement {
+            return if clause.ArrayElementType is {} arrElem && ResolveTypeClause(
+                arrElem,
+                typeParams,
+                typeArgMap,
+                enclosingType,
+                packageName,
+                index,
+                depth - 1
+            ).Kind ==
+            LaterTypeKind.Keyword {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        if clause.HasOuterSegmentTypeArguments {
+            return LaterTypeShape.Dependent
+        }
+        if clause.HasQualifier {
+            return ResolveQualifiedTypeClause(clause, typeParams, typeArgMap, enclosingType, packageName, index, depth)
+        }
+        let id = clause.Identifier?.ValueText
+        if string.IsNullOrEmpty(id) {
+            return LaterTypeShape.Dependent
+        }
+        let arity = clause.TypeArguments?.Count ?? 0
+        let simple = ResolveSimpleTypeName(
+            id,
+            arity,
+            clause.TypeArguments,
+            typeParams,
+            typeArgMap,
+            enclosingType,
+            packageName,
+            index,
+            depth
+        )
+        if clause.IsArray {
+            // An array/slice of a Keyword type is Keyword; keep arrays of SourceStruct conservative so
+            // element accesses cannot bypass source-member checks.
+            return if simple.Kind == LaterTypeKind.Keyword {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        return simple
+    }
+
+    // Resolves a dotted type clause (`System.Text.StringBuilder` or `Outer.Inner`) (#6247).
+    // A dotted imported type clause cannot be hidden by any later source declaration in the compilation
+    // when: (1) all type arguments are Keyword, (2) no active source type across the compilation matches
+    // the full dotted name, (3) the prefix tree's package is not a namespace prefix of the dotted name,
+    // and (4) the outermost segment is blocked from gaining nested types (by an in-scope type parameter
+    // or a closed, non-partial same-package class/struct/interface/enum).
+    private func ResolveQualifiedTypeClause(
+        clause TypeClauseSyntax,
+        typeParams Dictionary[string, TypeParameterSyntax],
+        typeArgMap Dictionary[string, LaterTypeShape]?,
+        enclosingType SyntaxNode?,
+        packageName string,
+        index LaterTypeIndex,
+        depth int32
+    ) LaterTypeShape {
+        if clause.Identifier is not{} headToken {
+            return LaterTypeShape.Dependent
+        }
+        if clause.TypeArguments is {} typeArgs {
+            for arg in typeArgs {
+                if ResolveTypeClause(arg, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind !=
+                LaterTypeKind.Keyword {
+                    return LaterTypeShape.Dependent
+                }
+            }
+        }
+        let headName = headToken.ValueText
+        let fullName = clause.DottedName
+        if index.QualifiedSourceTypeNames.Contains(fullName) {
+            return LaterTypeShape.Dependent
+        }
+        // Check that the prefix tree's package is not a namespace prefix of `S_0.S_1...S_{k-1}`.
+        if !string.IsNullOrEmpty(packageName) {
+            var prefix = headName
+            if string.Equals(packageName, prefix, StringComparison.Ordinal) {
+                return LaterTypeShape.Dependent
+            }
+            for var i = 0; i < clause.QualifierIdentifierTokens.Length - 1; i++ {
+                prefix = prefix + "." + clause.QualifierIdentifierTokens[i].ValueText
+                if string.Equals(packageName, prefix, StringComparison.Ordinal) {
+                    return LaterTypeShape.Dependent
+                }
+            }
+        }
+        // Head blocked by an independent in-scope type parameter: a later `class Head` cannot win
+        // `LookupType(head)`.
+        if typeParams.TryGetValue(headName, out var headTp) &&
+            IsTypeParameterIndependent(headTp, typeParams, packageName, index, depth - 1) {
+            return LaterTypeShape.Keyword
+        }
+        // If an enclosing type can still gain a nested `class Head`, that nested type would win before
+        // top-level `packageName.Head`.
+        if EnclosingTypeCanAddNestedType(enclosingType) {
+            return LaterTypeShape.Dependent
+        }
+        // Head blocked by a single, closed, non-partial same-package type declaration without a matching
+        // nested chain: a later `class Head { class Next ... }` is rejected as GS0102.
+        if index.IsQualifiedHeadBlockedInPackage(packageName, headName, clause.QualifierIdentifierTokens) {
+            return LaterTypeShape.Keyword
+        }
+        return LaterTypeShape.Dependent
+    }
+
+    private func ResolveSimpleTypeName(
+        id string,
+        arity int32,
+        typeArguments SeparatedSyntaxList[TypeClauseSyntax]?,
+        typeParams Dictionary[string, TypeParameterSyntax],
+        typeArgMap Dictionary[string, LaterTypeShape]?,
+        enclosingType SyntaxNode?,
+        packageName string,
+        index LaterTypeIndex,
+        depth int32
+    ) LaterTypeShape {
+        if depth < 0 {
+            return LaterTypeShape.Dependent
+        }
+        // 1. Type-argument substitution when resolving a member of a constructed generic source type.
+        if arity == 0 && typeArgMap != nil && typeArgMap.TryGetValue(id, out var mapped) {
+            return mapped
+        }
+        // 2. Type parameters in scope resolve before keyword types and source types (`Binder.LookupType`).
+        if typeParams.TryGetValue(id, out var tp) {
+            if arity > 0 {
+                return LaterTypeShape.Dependent
+            }
+            return if IsTypeParameterIndependent(tp, typeParams, packageName, index, depth - 1) {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
+        }
+        // 3. Built-in keyword types cannot be hidden by any source declaration.
+        if arity == 0 && IsKeywordTypeName(id) {
+            return LaterTypeShape.Keyword
+        }
+        // 4. Same-package (or lexically enclosing/nested) source types cannot be hidden by a later type in
+        // the same package.
+        if TryLookupLexicalOrSamePackageType(enclosingType, packageName, id, arity, index) is {} sourceDecl {
+            if sourceDecl is EnumDeclarationSyntax {
+                return LaterTypeShape.Keyword
+            }
+            if sourceDecl is StructDeclarationSyntax structDecl {
+                var argMap Dictionary[string, LaterTypeShape]? = nil
+                if arity > 0 &&
+                    typeArguments is {} args &&
+                    structDecl.TypeParameterList is {} tpList &&
+                    tpList.Parameters.Count == arity {
+                    argMap = Dictionary[string, LaterTypeShape](StringComparer.Ordinal)
+                    for var i = 0; i < arity; i++ {
+                        let tpName = tpList.Parameters[i].Identifier.ValueText
+                        argMap[tpName] = ResolveTypeClause(
+                            args[i],
+                            typeParams,
+                            typeArgMap,
+                            enclosingType,
+                            packageName,
+                            index,
+                            depth - 1
+                        )
+                    }
+                } else if arity > 0 {
+                    return LaterTypeShape.Dependent
+                }
+                return LaterTypeShape.ForStruct(structDecl, argMap)
+            }
+        }
+        return LaterTypeShape.Dependent
+    }
+
+    private func TryLookupLexicalOrSamePackageType(
+        enclosingType SyntaxNode?,
+        packageName string,
+        name string,
+        arity int32,
+        index LaterTypeIndex
+    ) MemberSyntax? {
+        if enclosingType is StructDeclarationSyntax enclosingStruct {
+            if enclosingStruct.Identifier.ValueText == name &&
+                (enclosingStruct.TypeParameterList?.Parameters.Count ?? 0) == arity {
+                return enclosingStruct
+            }
+            for nested in enclosingStruct.NestedTypes {
+                if nested is StructDeclarationSyntax nestedStruct &&
+                    nestedStruct.Identifier.ValueText == name &&
+                    (nestedStruct.TypeParameterList?.Parameters.Count ?? 0) == arity {
+                    return nestedStruct
+                }
+                if arity == 0 && nested is EnumDeclarationSyntax nestedEnum && nestedEnum.Identifier.ValueText == name {
+                    return nestedEnum
+                }
+            }
+        }
+        // Inside an open or partial enclosing type, a later nested type of the same name can shadow a
+        // package-level type.
+        if EnclosingTypeCanAddNestedType(enclosingType) {
+            return nil
+        }
+        return index.TryLookupSamePackageType(packageName, name, arity)
+    }
+
+    private func EnclosingTypeCanAddNestedType(enclosingType SyntaxNode?) bool {
+        if enclosingType == nil {
             return false
         }
-        for child in clause.GetChildren() {
-            if child is SyntaxToken token {
-                if token.Kind == SyntaxKind.IdentifierToken && !IsKeywordTypeName(token.ValueText) {
-                    return false
-                }
-            } else if child is TypeClauseSyntax nested {
-                if !IsKeywordTypeClause(nested) {
-                    return false
-                }
-            } else {
-                return false
+        let tree = enclosingType.SyntaxTree
+        for var ancestor SyntaxNode? = enclosingType; ancestor != nil; ancestor = tree.GetParent(ancestor!!) {
+            if ancestor is StructDeclarationSyntax s && (s.IsPartial || IsOpen(s)) {
+                return true
+            }
+            if ancestor is InterfaceDeclarationSyntax i && (i.IsPartial || IsOpen(i)) {
+                return true
             }
         }
-        return true
+        return false
     }
 
-    private func IsKeywordTypeName(name string) bool {
+    internal func IsTypeParameterIndependent(
+        tp TypeParameterSyntax,
+        typeParams Dictionary[string, TypeParameterSyntax],
+        packageName string,
+        index LaterTypeIndex,
+        depth int32
+    ) bool {
+        if depth < 0 {
+            return false
+        }
+        if tp.ConstraintType is {} constraintClause {
+            return ResolveTypeClause(constraintClause, typeParams, nil, nil, packageName, index, depth - 1).Kind ==
+            LaterTypeKind.Keyword
+        }
+        if tp.Constraint == nil {
+            return true
+        }
+        let constraintText = tp.Constraint.Text
+        if (constraintText == "any" || constraintText == "comparable") && tp.ConstraintTypeArguments == nil {
+            return true
+        }
+        if tp.ConstraintTypeArguments == nil && typeParams.TryGetValue(constraintText, out var otherTp) {
+            return IsTypeParameterIndependent(otherTp, typeParams, packageName, index, depth - 1)
+        }
+        return false
+    }
+
+    internal func IsKeywordTypeName(name string) bool {
         switch name {
             case "bool",
             "uint8",
@@ -2121,11 +3937,36 @@ internal shared class PrefixBindingContext {
             "decimal",
             "char",
             "string",
-            "object" {
+            "object",
+            "void" {
                 return true
             }
         }
         return false
+    }
+
+    internal func IsPlainKeywordTypeClause(clause TypeClauseSyntax) bool {
+        if clause.TypeArguments != nil || clause.HasQualifier || clause.HasOuterSegmentTypeArguments {
+            return false
+        }
+        for child in clause.GetChildren() {
+            if child is SyntaxToken token {
+                if token.Kind == SyntaxKind.IdentifierToken && !object.ReferenceEquals(
+                    token,
+                    clause.TupleElementNameToken
+                ) &&
+                    !IsKeywordTypeName(token.ValueText) {
+                    return false
+                }
+            } else if child is TypeClauseSyntax nested {
+                if !IsPlainKeywordTypeClause(nested) {
+                    return false
+                }
+            } else {
+                return false
+            }
+        }
+        return true
     }
 
     private func IsMemberOfQualifier(node SyntaxNode) bool {
@@ -2485,4 +4326,483 @@ internal shared class PrefixBindingContext {
     /// @param token A closing token, or `null`.
     /// @returns `true` for a token that the parser added at the cut.
     internal func IsSealed(token SyntaxToken?) bool -> token != nil && token.IsSealedAtCut
+}
+
+/// The proven independence shape of a type clause or expression under `later-type` (#6247).
+internal enum LaterTypeKind {
+    /// May depend on a type that a later source declaration can hide.
+    Dependent,
+    /// Built-in keyword type, unconstrained/independent type parameter, or unhideable imported type.
+    Keyword,
+    /// Same-package source struct or class whose members are verified on demand.
+    SourceStruct
+}
+
+/// Carries a proven (cref:LaterTypeKind) together with a source struct declaration and type-argument
+/// map when (cref:Kind) is (cref:LaterTypeKind.SourceStruct) (#6247).
+internal sealed class LaterTypeShape {
+    internal init(
+        kind LaterTypeKind,
+        structDecl StructDeclarationSyntax?,
+        typeArgMap Dictionary[string, LaterTypeShape]?
+    ) {
+        Kind = kind
+        StructDecl = structDecl
+        TypeArgMap = typeArgMap
+    }
+
+    internal prop Kind LaterTypeKind {
+        get;
+    }
+
+    internal prop StructDecl StructDeclarationSyntax? {
+        get;
+    }
+
+    internal prop TypeArgMap Dictionary[string, LaterTypeShape]? {
+        get;
+    }
+
+    shared {
+        internal let Dependent LaterTypeShape = LaterTypeShape(LaterTypeKind.Dependent, nil, nil)
+        internal let Keyword LaterTypeShape = LaterTypeShape(LaterTypeKind.Keyword, nil, nil)
+
+        internal func ForStruct(
+            decl StructDeclarationSyntax,
+            typeArgMap Dictionary[string, LaterTypeShape]? = nil
+        ) LaterTypeShape -> LaterTypeShape(LaterTypeKind.SourceStruct, decl, typeArgMap)
+    }
+}
+
+/// Per-report context passed through the `later-type` independence walk (#6247).
+internal sealed class LaterTypeContext {
+    private var enclosingThisShape LaterTypeShape?
+
+    internal init(
+        tree SyntaxTree,
+        bodyRoot SyntaxNode,
+        function FunctionDeclarationSyntax?,
+        enclosingType SyntaxNode?,
+        enclosingThisType StructDeclarationSyntax?,
+        packageName string,
+        typeParameters Dictionary[string, TypeParameterSyntax],
+        index LaterTypeIndex,
+        activeCode ConditionalCompilationMap
+    ) {
+        Tree = tree
+        BodyRoot = bodyRoot
+        Function = function
+        EnclosingType = enclosingType
+        EnclosingThisType = enclosingThisType
+        PackageName = packageName
+        TypeParameters = typeParameters
+        Index = index
+        ActiveCode = activeCode
+    }
+
+    internal prop Tree SyntaxTree {
+        get;
+    }
+
+    internal prop BodyRoot SyntaxNode {
+        get;
+    }
+
+    internal prop Function FunctionDeclarationSyntax? {
+        get;
+    }
+
+    internal prop EnclosingType SyntaxNode? {
+        get;
+    }
+
+    internal prop EnclosingThisType StructDeclarationSyntax? {
+        get;
+    }
+
+    internal prop PackageName string {
+        get;
+    }
+
+    internal prop TypeParameters Dictionary[string, TypeParameterSyntax] {
+        get;
+    }
+
+    internal prop Index LaterTypeIndex {
+        get;
+    }
+
+    internal prop ActiveCode ConditionalCompilationMap {
+        get;
+    }
+
+    internal func GetEnclosingThisShape(depth int32) LaterTypeShape {
+        if EnclosingThisType is not{} thisDecl {
+            return LaterTypeShape.Dependent
+        }
+        if enclosingThisShape is {} cached {
+            return cached
+        }
+        var argMap Dictionary[string, LaterTypeShape]? = nil
+        if thisDecl.TypeParameterList is {} tpList && tpList.Parameters.Count > 0 {
+            argMap = Dictionary[string, LaterTypeShape](StringComparer.Ordinal)
+            for tp in tpList.Parameters {
+                let tpName = tp.Identifier.ValueText
+                if !string.IsNullOrEmpty(tpName) {
+                    argMap[tpName] = if PrefixBindingContext.IsTypeParameterIndependent(
+                        tp,
+                        TypeParameters,
+                        PackageName,
+                        Index,
+                        depth
+                    ) {
+                        LaterTypeShape.Keyword
+                    } else {
+                        LaterTypeShape.Dependent
+                    }
+                }
+            }
+        }
+        let shape = LaterTypeShape.ForStruct(thisDecl, argMap)
+        enclosingThisShape = shape
+        return shape
+    }
+}
+
+/// Compilation-level syntax index built solely from the active trees of a prefix bind (#6247).
+internal sealed class LaterTypeIndex {
+    private let topLevelTypes Dictionary[(Package string, Name string, Arity int32), List[MemberSyntax]]
+    private let globalsByTree Dictionary[SyntaxTree, HashSet[string]]
+    private let activeCode ConditionalCompilationMap
+
+    private init(
+        receiverFunctionNames HashSet[string],
+        unsafeOperatorNames HashSet[string],
+        allOperatorNames HashSet[string],
+        topLevelTypes Dictionary[(Package string, Name string, Arity int32), List[MemberSyntax]],
+        qualifiedSourceTypeNames HashSet[string],
+        globalsByTree Dictionary[SyntaxTree, HashSet[string]],
+        activeCode ConditionalCompilationMap
+    ) {
+        ReceiverFunctionNames = receiverFunctionNames
+        UnsafeOperatorNames = unsafeOperatorNames
+        AllOperatorNames = allOperatorNames
+        this.topLevelTypes = topLevelTypes
+        QualifiedSourceTypeNames = qualifiedSourceTypeNames
+        this.globalsByTree = globalsByTree
+        this.activeCode = activeCode
+    }
+
+    internal prop ReceiverFunctionNames HashSet[string] {
+        get;
+    }
+
+    internal prop UnsafeOperatorNames HashSet[string] {
+        get;
+    }
+
+    internal prop AllOperatorNames HashSet[string] {
+        get;
+    }
+
+    internal prop QualifiedSourceTypeNames HashSet[string] {
+        get;
+    }
+
+    internal func TryLookupSamePackageType(packageName string, name string, arity int32) MemberSyntax? {
+        if topLevelTypes.TryGetValue((packageName, name, arity), out var decls) && decls.Count > 0 {
+            return decls[0]
+        }
+        return nil
+    }
+
+    internal func GetStructParts(packageName string, name string, arity int32, fallback StructDeclarationSyntax) List[
+        StructDeclarationSyntax
+    ] {
+        let result = List[StructDeclarationSyntax]()
+        if topLevelTypes.TryGetValue((packageName, name, arity), out var decls) {
+            for decl in decls {
+                if decl is StructDeclarationSyntax part {
+                    result.Add(part)
+                }
+            }
+        }
+        if result.Count == 0 {
+            result.Add(fallback)
+        }
+        return result
+    }
+
+    internal func OtherTreeDeclaresGlobal(tree SyntaxTree, name string) bool {
+        for entry in globalsByTree {
+            if !object.ReferenceEquals(entry.Key, tree) && entry.Value.Contains(name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Whether [`headName`](paramref) in [`packageName`](paramref) is already declared as a single,
+    // closed, non-partial class, struct, interface, or enum whose nested types do not match
+    // [`tailSegments`](paramref), so a later `class Head { ... }` is rejected as duplicate GS0102 (#6247).
+    internal func IsQualifiedHeadBlockedInPackage(
+        packageName string,
+        headName string,
+        tailSegments ImmutableArray[SyntaxToken]
+    ) bool {
+        if !topLevelTypes.TryGetValue((packageName, headName, 0), out var decls) || decls.Count != 1 {
+            return false
+        }
+        let decl = decls[0]
+        if decl is EnumDeclarationSyntax {
+            return true
+        }
+        if decl is InterfaceDeclarationSyntax ifaceDecl {
+            return !ifaceDecl.IsPartial && !PrefixBindingContext.IsOpen(ifaceDecl)
+        }
+        if decl is StructDeclarationSyntax structDecl {
+            if structDecl.IsPartial || PrefixBindingContext.IsOpen(structDecl) {
+                return false
+            }
+            return !MatchesNestedTypeChain(structDecl, tailSegments, 0)
+        }
+        return false
+    }
+
+    private func MatchesNestedTypeChain(
+        container StructDeclarationSyntax,
+        tailSegments ImmutableArray[SyntaxToken],
+        index int32
+    ) bool {
+        if index >= tailSegments.Length {
+            return true
+        }
+        let segment = tailSegments[index].ValueText
+        for nested in container.NestedTypes {
+            if !activeCode.IsActive(nested) {
+                continue
+            }
+            if nested is StructDeclarationSyntax nestedStruct && nestedStruct.Identifier.ValueText == segment {
+                if index == tailSegments.Length - 1 {
+                    return true
+                }
+                if nestedStruct.IsPartial || PrefixBindingContext.IsOpen(nestedStruct) {
+                    return true
+                }
+                if MatchesNestedTypeChain(nestedStruct, tailSegments, index + 1) {
+                    return true
+                }
+            } else if index == tailSegments.Length - 1 {
+                if (nested is EnumDeclarationSyntax e && e.Identifier.ValueText == segment) ||
+                    (nested is InterfaceDeclarationSyntax i && i.Identifier.ValueText == segment) ||
+                    (nested is DelegateDeclarationSyntax d && d.Identifier.ValueText == segment) ||
+                    (nested is TypeAliasDeclarationSyntax a && a.Identifier.ValueText == segment) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    shared {
+        internal func GetPackageName(root CompilationUnitSyntax, activeCode ConditionalCompilationMap) string {
+            for member in root.Members {
+                if member is PackageSyntax pkg && activeCode.IsActive(pkg) {
+                    if pkg.Identifiers.Length == 0 {
+                        return string.Empty
+                    }
+                    let parts = [pkg.Identifiers.Length]string
+                    for var i = 0; i < pkg.Identifiers.Length; i++ {
+                        parts[i] = pkg.Identifiers[i].ValueText
+                    }
+                    return string.Join(".", parts)
+                }
+            }
+            return string.Empty
+        }
+
+        internal func Build(trees List[SyntaxTree], activeCode ConditionalCompilationMap) LaterTypeIndex {
+            let receiverNames = HashSet[string](StringComparer.Ordinal)
+            let unsafeOperators = HashSet[string](StringComparer.Ordinal)
+            let allOperators = HashSet[string](StringComparer.Ordinal)
+            let topLevelTypes = Dictionary[(Package string, Name string, Arity int32), List[MemberSyntax]]()
+            let qualifiedNames = HashSet[string](StringComparer.Ordinal)
+            let globalsByTree = Dictionary[SyntaxTree, HashSet[string]](ReferenceEqualityComparer.Instance)
+
+            for tree in trees {
+                let pkg = GetPackageName(tree.Root, activeCode)
+                let treeGlobals = HashSet[string](StringComparer.Ordinal)
+                globalsByTree[tree] = treeGlobals
+                for member in tree.Root.Members {
+                    if !activeCode.IsActive(member) {
+                        continue
+                    }
+                    if member is GlobalStatementSyntax globalStmt {
+                        CollectTopLevelGlobalNames(globalStmt.Statement, treeGlobals, activeCode)
+                    }
+                    RecordTopLevelType(member, pkg, topLevelTypes, qualifiedNames, activeCode)
+                }
+                CollectFunctionsAndOperators(tree.Root, receiverNames, unsafeOperators, allOperators, activeCode)
+            }
+            return LaterTypeIndex(
+                receiverNames,
+                unsafeOperators,
+                allOperators,
+                topLevelTypes,
+                qualifiedNames,
+                globalsByTree,
+                activeCode
+            )
+        }
+
+        private func CollectTopLevelGlobalNames(
+            stmt StatementSyntax,
+            names HashSet[string],
+            activeCode ConditionalCompilationMap
+        ) {
+            if !activeCode.IsActive(stmt) {
+                return
+            }
+            var target StatementSyntax = stmt
+            while target is LabeledStatementSyntax labeled {
+                target = labeled.Statement
+            }
+            if target is VariableDeclarationSyntax varDecl {
+                names.Add(varDecl.Identifier.ValueText)
+            } else if target is UsingStatementSyntax usingStmt {
+                names.Add(usingStmt.Declaration.Identifier.ValueText)
+            } else if target is AwaitUsingStatementSyntax awaitUsingStmt {
+                names.Add(awaitUsingStmt.Declaration.Identifier.ValueText)
+            }
+        }
+
+        private func RecordTopLevelType(
+            member MemberSyntax,
+            packageName string,
+            topLevelTypes Dictionary[(Package string, Name string, Arity int32), List[MemberSyntax]],
+            qualifiedNames HashSet[string],
+            activeCode ConditionalCompilationMap
+        ) {
+            var name string? = nil
+            var arity = 0
+            switch member {
+                case s is StructDeclarationSyntax {
+                    name = s.Identifier.ValueText
+                    arity = s.TypeParameterList?.Parameters.Count ?? 0
+                }
+                case i is InterfaceDeclarationSyntax {
+                    name = i.Identifier.ValueText
+                    arity = i.TypeParameterList?.Parameters.Count ?? 0
+                }
+                case e is EnumDeclarationSyntax {
+                    name = e.Identifier.ValueText
+                }
+                case d is DelegateDeclarationSyntax {
+                    name = d.Identifier.ValueText
+                    arity = d.TypeParameterList?.Parameters.Count ?? 0
+                }
+                case a is TypeAliasDeclarationSyntax {
+                    name = a.Identifier.ValueText
+                }
+                default {
+                    return
+                }
+            }
+            if string.IsNullOrEmpty(name) {
+                return
+            }
+            let key = (packageName, name, arity)
+            if !topLevelTypes.TryGetValue(key, out var list) {
+                list = List[MemberSyntax]()
+                topLevelTypes[key] = list
+            }
+            list.Add(member)
+            let fullName = if string.IsNullOrEmpty(packageName) {
+                name
+            } else {
+                packageName + "." + name
+            }
+            qualifiedNames.Add(fullName)
+            if member is StructDeclarationSyntax structDecl {
+                RecordNestedQualifiedNames(structDecl, fullName, qualifiedNames, activeCode)
+            }
+        }
+
+        private func RecordNestedQualifiedNames(
+            container StructDeclarationSyntax,
+            prefix string,
+            qualifiedNames HashSet[string],
+            activeCode ConditionalCompilationMap
+        ) {
+            for nested in container.NestedTypes {
+                if !activeCode.IsActive(nested) {
+                    continue
+                }
+                let nestedName string? = switch nested {
+                    case s is StructDeclarationSyntax: s.Identifier.ValueText
+                    case i is InterfaceDeclarationSyntax: i.Identifier.ValueText
+                    case e is EnumDeclarationSyntax: e.Identifier.ValueText
+                    case d is DelegateDeclarationSyntax: d.Identifier.ValueText
+                    case a is TypeAliasDeclarationSyntax: a.Identifier.ValueText
+                    default: default(string?)
+                }
+                if string.IsNullOrEmpty(nestedName) {
+                    continue
+                }
+                let fullName = prefix + "." + nestedName
+                qualifiedNames.Add(fullName)
+                if nested is StructDeclarationSyntax nestedStruct {
+                    RecordNestedQualifiedNames(nestedStruct, fullName, qualifiedNames, activeCode)
+                }
+            }
+        }
+
+        private func CollectFunctionsAndOperators(
+            node SyntaxNode,
+            receiverNames HashSet[string],
+            unsafeOperators HashSet[string],
+            allOperators HashSet[string],
+            activeCode ConditionalCompilationMap
+        ) {
+            if !activeCode.IsActive(node) {
+                return
+            }
+            if node is FunctionDeclarationSyntax function {
+                let id = function.Identifier.ValueText
+                if function.IsExtension {
+                    receiverNames.Add(id)
+                }
+                if id.StartsWith("op_", StringComparison.Ordinal) {
+                    allOperators.Add(id)
+                    if !OperatorSignatureIsPlainKeywords(function) {
+                        unsafeOperators.Add(id)
+                    }
+                }
+            }
+            for child in node.GetChildren() {
+                if child is not SyntaxToken {
+                    CollectFunctionsAndOperators(child, receiverNames, unsafeOperators, allOperators, activeCode)
+                }
+            }
+        }
+
+        private func OperatorSignatureIsPlainKeywords(function FunctionDeclarationSyntax) bool {
+            if function.IsGeneric {
+                return false
+            }
+            if function.Receiver is {} recv &&
+                (recv.Type is not{} recvType || !PrefixBindingContext.IsPlainKeywordTypeClause(recvType)) {
+                return false
+            }
+            if function.Type is {} retType && !PrefixBindingContext.IsPlainKeywordTypeClause(retType) {
+                return false
+            }
+            for param in function.Parameters {
+                if param.Type is not{} paramType || !PrefixBindingContext.IsPlainKeywordTypeClause(paramType) {
+                    return false
+                }
+            }
+            return true
+        }
+    }
 }
