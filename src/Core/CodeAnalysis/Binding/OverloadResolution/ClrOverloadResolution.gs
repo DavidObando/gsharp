@@ -7836,7 +7836,7 @@ internal shared class ClrOverloadResolution {
         default: 2
     }
 
-    private func CompareConversions(
+    internal func CompareConversions(
         ka ImplicitConversionKind,
         paramA Type,
         kb ImplicitConversionKind,

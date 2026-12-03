@@ -739,6 +739,143 @@ func Main() {
     }
 
     @Fact
+    func ReviewRound6Regressions_SymbolicStaticMatchSwappedBaseParamsIndexerAndNullabilityWarning_ExecuteAndVerify() {
+        let dir = CreateWorkDir("review-round6-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+
+            // Positive execution checks: Findings 2, 3, 4 (positive), and 6.
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6335R6
+import System
+import System.Collections.Generic
+import ExtDemo6335
+
+class MyGsItem { }
+
+func Main() {
+    // Finding 2: List[MyGsItem] must select extension<T>(List<T>), not erased extension(List<object>).
+    Console.WriteLine(List[MyGsItem].ObjVsGeneric)
+
+    // Finding 3: Swapped[int32, string] : Dictionary<string, int32> infers K=string, V=int32.
+    Console.WriteLine(Swapped[int32, string].PairTypes())
+    let (k, v) = Swapped[int32, string].DefaultPair()
+    let ks string = k ?? "nil-k"
+    let vi int32 = v
+    Console.WriteLine(ks + ":" + vi.ToString())
+
+    // Finding 4 (positive control): reference type satisfies ClassOnly<T> where T : class.
+    Console.WriteLine(Box.ClassOnly("ok"))
+
+    // Finding 6: params extension indexer this[params int[] indices] works for 1 and 2 args (read/write/compound).
+    let pb = ParamsIdxBox()
+    Console.WriteLine(pb[1])
+    Console.WriteLine(pb[1, 2])
+    pb[1] = "a"
+    Console.WriteLine(pb.Log)
+    pb[1, 2] = "b"
+    Console.WriteLine(pb.Log)
+    pb[1, 2] += "!"
+    Console.WriteLine(pb.Log)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Round-6 positive suite must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "from-generic:MyGsItem",
+                    "String:Int32",
+                    "nil-k:0",
+                    "String",
+                    "1",
+                    "1,2",
+                    "1=a",
+                    "1,2=b",
+                    "1,2=1,2!"
+                },
+                NonEmptyLines(output)
+            )
+
+            // Finding 2 negative: List[MyGsItem] must NOT match extension(List<object>).
+            let objOnlyPath = Path.Combine(dir, "ObjOnly.dll")
+            const objOnlySrc = `package ObjOnly6335
+import System
+import System.Collections.Generic
+import ExtDemo6335
+
+class MyGsItem { }
+
+func Main() {
+    Console.WriteLine(List[MyGsItem].ObjOnlyStatic)
+}
+`
+            let objOnlyLog = Compile(dir, "ObjOnly.gs", objOnlySrc, objOnlyPath, "/target:exe", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(objOnlyPath),
+                "List[MyGsItem] must not match extension(List<object>):\n" + objOnlyLog
+            )
+            Assert.Contains("GS0158", ErrorIds(objOnlyLog))
+
+            // Finding 4 negative: source value struct must be rejected by ClassOnly<T>(T x) where T : class.
+            let structArgPath = Path.Combine(dir, "StructArg.dll")
+            const structArgSrc = `package StructArg6335
+import System
+import ExtDemo6335
+
+struct MyGsVal {
+    public var N int32
+}
+
+func Main() {
+    Console.WriteLine(Box.ClassOnly(MyGsVal{ N: 1 }))
+}
+`
+            let structArgLog = Compile(
+                dir,
+                "StructArg.gs",
+                structArgSrc,
+                structArgPath,
+                "/target:exe",
+                "/reference:" + libPath
+            )
+            Assert.False(
+                File.Exists(structArgPath),
+                "Value struct must not satisfy ClassOnly<T> where T : class:\n" + structArgLog
+            )
+            Assert.Contains("GS0159", ErrorIds(structArgLog))
+
+            // Finding 7: ref Cell<string?> extension setter on Cell[string] must report GS0612 (fails under /warnaserror).
+            let warnPath = Path.Combine(dir, "RefNullWarn.dll")
+            const warnSrc = `package RefNullWarn6335
+import System
+import ExtDemo6335
+
+func Main() {
+    var c = Cell[string]{ Value: "hi" }
+    c.ClearNullable = 1
+}
+`
+            let warnLog = Compile(
+                dir,
+                "RefNullWarn.gs",
+                warnSrc,
+                warnPath,
+                "/target:exe",
+                "/warnaserror",
+                "/reference:" + libPath
+            )
+            Assert.False(File.Exists(warnPath), "GS0612 must fail under /warnaserror:\n" + warnLog)
+            Assert.Contains("GS0612", ErrorIds(warnLog))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -990,6 +1127,18 @@ b.MutableValue = "bad"`, "GS0155"}
             }
             yield []object{"incompatible-string-into-extension-indexer", true, `let b = Box()
 b[0] = "bad"`, "GS0155"}
+            yield []object{
+                "constructed-generic-getonly-static-property-not-bypassed-by-extension",
+                true,
+                `GenericHolder[int32].ReadOnlyP = 1`,
+                "GS0127"
+            }
+            yield []object{
+                "static-extension-cross-rank-receiver-and-args-ambiguous",
+                true,
+                `Console.WriteLine(RankDerived.CrossRank(RankDerived(), RankDerived()))`,
+                "GS0160"
+            }
         }
 
         private const Preamble string = `package App6335
@@ -1037,6 +1186,21 @@ public class BaseExtTarget { }
 public class DerivedExtTarget : BaseExtTarget { }
 
 public class OptIdxBox
+{
+    public string Log { get; set; } = "";
+}
+
+public class GenericHolder<T>
+{
+    public static int ReadOnlyP => 5;
+}
+
+public class Swapped<A, B> : Dictionary<B, A> { }
+
+public class RankBase { }
+public class RankDerived : RankBase { }
+
+public class ParamsIdxBox
 {
     public string Log { get; set; } = "";
 }
@@ -1119,6 +1283,7 @@ public static class BasicExtensions
         }
         public static ref long StaticRefLong => ref StaticRefStore.LongCounter;
         public static string PickOverload<T>(int x) => "ext:" + typeof(T).Name + ":" + x;
+        public static string ClassOnly<T>(T x) where T : class => typeof(T).Name;
         public int WriteOnly
         {
             set => b.Value = value;
@@ -1322,6 +1487,52 @@ public static class BasicExtensions
     extension(ref Cell<object> c)
     {
         public int RefObjWriteOnly { set => c.Value = value; }
+    }
+
+    extension(ref Cell<string?> c)
+    {
+        public int ClearNullable { set => c.Value = null; }
+    }
+
+    extension<T>(GenericHolder<T>)
+    {
+        public static int ReadOnlyP { get => 1; set { } }
+    }
+
+    extension(List<object>)
+    {
+        public static string ObjOnlyStatic => "obj-only";
+        public static string ObjVsGeneric => "from-obj";
+    }
+
+    extension<T>(List<T>)
+    {
+        public static string ObjVsGeneric => "from-generic:" + typeof(T).Name;
+    }
+
+    extension<K, V>(Dictionary<K, V>)
+    {
+        public static string PairTypes() => typeof(K).Name + ":" + typeof(V).Name;
+        public static (K?, V?) DefaultPair() => (default, default);
+    }
+
+    extension(RankDerived)
+    {
+        public static string CrossRank(RankBase a, RankDerived b) => "derived-ext";
+    }
+
+    extension(RankBase)
+    {
+        public static string CrossRank(RankDerived a, RankBase b) => "base-ext";
+    }
+
+    extension(ParamsIdxBox b)
+    {
+        public string this[params int[] indices]
+        {
+            get => string.Join(",", indices);
+            set => b.Log = string.Join(",", indices) + "=" + value;
+        }
     }
 
     extension(InKeyBox b)

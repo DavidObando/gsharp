@@ -5826,35 +5826,41 @@ internal partial class ExpressionBinder {
         // Imported CLR generic → static field/property write via reflection on
         // the closed construction (mirrors the non-generic imported-class write
         // in BindFieldAssignmentExpression).
-        if constructedImported != nil && constructedImported.TryLookupMember(
-            fieldName,
-            ne: nil,
-            out var staticMember
-        ) &&
-            TryGetWritableClrMember(staticMember, out _, out var staticTargetSymbol, out _) {
-            let staticConverted = conversions.BindConversion(
-                syntax.Value.Location,
-                BindValue(staticTargetSymbol),
-                staticTargetSymbol
-            )
-            return BoundClrPropertyAssignmentExpression(
-                nil,
-                receiver: nil,
-                staticMember,
-                staticConverted,
-                staticTargetSymbol,
-                staticContainerType: constructedImported.SymbolicReceiver
-            )
-        }
-        if constructedImported != nil &&
-            TryBindImportedStaticExtensionPropertyAssignment(
-            constructedImported,
-            syntax.FieldIdentifier,
-            syntax.EqualsToken.Location,
-            syntax.Value,
-            out var constructedStaticExtWrite
-        ) {
-            return constructedStaticExtWrite
+        if constructedImported != nil {
+            if constructedImported.TryLookupMember(fieldName, ne: nil, out var staticMember) {
+                if !TryGetWritableClrMember(
+                    staticMember,
+                    out _,
+                    out var staticTargetSymbol,
+                    out _,
+                    fromDerivedType: constructedImported.IsFamilyAccessible(staticMember.DeclaringType)
+                ) {
+                    Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, fieldName)
+                    return BoundErrorExpression(nil)
+                }
+                let staticConverted = conversions.BindConversion(
+                    syntax.Value.Location,
+                    BindValue(staticTargetSymbol),
+                    staticTargetSymbol
+                )
+                return BoundClrPropertyAssignmentExpression(
+                    nil,
+                    receiver: nil,
+                    staticMember,
+                    staticConverted,
+                    staticTargetSymbol,
+                    staticContainerType: constructedImported.SymbolicReceiver
+                )
+            }
+            if TryBindImportedStaticExtensionPropertyAssignment(
+                constructedImported,
+                syntax.FieldIdentifier,
+                syntax.EqualsToken.Location,
+                syntax.Value,
+                out var constructedStaticExtWrite
+            ) {
+                return constructedStaticExtWrite
+            }
         }
         let importedTargetType = constructedImported?.ConstructedReceiver ?? constructedImported?.SymbolicReceiver
         Diagnostics.ReportUnableToFindMember(
