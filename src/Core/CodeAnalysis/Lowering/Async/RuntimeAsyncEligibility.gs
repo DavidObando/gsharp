@@ -36,6 +36,11 @@ internal shared class RuntimeAsyncEligibility {
         if function.ReturnRefKind != RefKind.None || TypeSymbol.IsByRefLike(function.Type) {
             return false
         }
+        for p in function.Parameters {
+            if p.RefKind != RefKind.None || p.Type is ByRefTypeSymbol || TypeSymbol.IsByRefLike(p.Type) {
+                return false
+            }
+        }
         if AsyncIteratorDetection.IsAsyncIteratorFunction(function, body) {
             return false
         }
@@ -199,6 +204,10 @@ internal shared class RuntimeAsyncEligibility {
                             return
                         }
                     }
+                    case v is BoundVariableExpression when IsByRefVariable(v.Variable) {
+                        Reject()
+                        return
+                    }
                     case awaitExpr is BoundAwaitExpression {
                         if !object.ReferenceEquals(awaitExpr, allowedTopLevelAwait) {
                             Reject()
@@ -263,6 +272,11 @@ internal shared class RuntimeAsyncEligibility {
         }
 
         private func IsByRefVariable(variable VariableSymbol) bool {
+            // `var p = &x` binds a ByRefTypeSymbol local with RefKind.None; `let ref`/`var ref` sets RefKind.
+            // Both require RefInitializationHoister (Slice 2) before Runtime Async emission.
+            if variable.Type is ByRefTypeSymbol {
+                return true
+            }
             if variable is LocalVariableSymbol local && local.RefKind != RefKind.None {
                 return true
             }

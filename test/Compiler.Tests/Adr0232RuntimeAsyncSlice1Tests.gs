@@ -4,6 +4,8 @@ package GSharp.Compiler.Tests
 
 import GSharp.Compiler
 import GSharp.Core.Tests
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -389,6 +391,163 @@ public async func Main() int32 {
             ignoredErrorScope: "PendingAsync|\\.Main$"
         )
         Assert.Equal("22,18" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
+    }
+
+    @Fact
+    func ByRefTypeSymbolLocal_AddressOfAcrossAwait_FallsBackToStateMachine_AndReturnsCorrectValue() {
+        using let work = Workspace()
+        let source = `package Probe.ByRefLocal
+
+import System
+import System.Threading.Tasks
+
+async func AddressOfLocalAcrossAwaitAsync() int32 {
+    var x = 42
+    var p = &x
+    await Task.Delay(1)
+    return *p
+}
+
+public async func Main() int32 {
+    let v = await AddressOfLocalAcrossAwaitAsync()
+    Console.WriteLine(v)
+    return 0
+}`
+        let appPath = work.CompileApp("Probe.ByRefLocal.dll", "ByRefLocal.gs", source, runtimeAsync: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "AddressOfLocalAcrossAwaitAsync", expected: false)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
+        Assert.NotEmpty(StateMachineTypeNames(appPath))
+        IlVerifier.Verify(
+            appPath,
+            Array.Empty[string](),
+            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
+            ignoredErrorScope: "\\.Main$"
+        )
+        Assert.Equal("42" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
+    }
+
+    @Fact
+    func InheritedInterfaceBridges_OnConstructedGenericBase_WithRuntimeAsyncMethods_VerifyAndExecuteOnNet11() {
+        using let work = Workspace()
+        let csharpLibPath = work.CompileNet11CSharpLibrary("GenericStaticBridgeFixture", `using System.Threading.Tasks;
+
+namespace GenericStaticBridge;
+
+public interface IClrStaticAsyncProvider<T>
+{
+    static abstract Task<T> MakeAsync(T value);
+    static abstract ValueTask<T> MakeValueAsync(T value);
+}`)
+        let source = `package Probe.GenericBridge
+
+import System
+import System.Threading.Tasks
+import GenericStaticBridge
+
+interface IAsyncProvider[T] {
+    func GetAsync() Task[T];
+    func GetValueAsync() ValueTask[T];
+}
+
+open class BaseProvider[T] : IAsyncProvider[T] {
+    var seed T
+
+    public init(seed T) {
+        this.seed = seed
+    }
+
+    public async func GetAsync() T {
+        await Task.Yield()
+        return this.seed
+    }
+
+    public async func GetValueAsync() ValueTask[T] {
+        await Task.Yield()
+        return this.seed
+    }
+
+    shared {
+        public async func MakeAsync(value T) T {
+            await Task.Yield()
+            return value
+        }
+
+        public async func MakeValueAsync(value T) ValueTask[T] {
+            await Task.Yield()
+            return value
+        }
+    }
+}
+
+open class MiddleProvider[T] : BaseProvider[T] {
+    var bonus T
+
+    public init(seed T, bonus T) : base(seed) {
+        this.bonus = bonus
+    }
+
+    public async func GetAsync() T {
+        await Task.Yield()
+        return this.bonus
+    }
+
+    public async func GetValueAsync() ValueTask[T] {
+        await Task.Yield()
+        return this.bonus
+    }
+}
+
+// Re-lists IAsyncProvider[int32] and implements imported IClrStaticAsyncProvider[int32]:
+// exercises both inherited instance reimplementation bridges (MiddleProvider[int32].GetAsync/GetValueAsync)
+// and inherited static virtual bridges (BaseProvider[int32].MakeAsync/MakeValueAsync) on constructed generic bases.
+class IntProvider : MiddleProvider[int32], IAsyncProvider[int32], IClrStaticAsyncProvider[int32] {
+    public init(seed int32, bonus int32) : base(seed, bonus) { }
+}
+
+async func CallStaticAsync[P IClrStaticAsyncProvider[int32]](x int32) int32 {
+    return await P.MakeAsync(x)
+}
+
+async func CallStaticValueAsync[P IClrStaticAsyncProvider[int32]](x int32) int32 {
+    return await P.MakeValueAsync(x)
+}
+
+public async func Main() int32 {
+    let provider IAsyncProvider[int32] = IntProvider(11, 19)
+    let a = await provider.GetAsync()
+    let b = await provider.GetValueAsync()
+    let c = await CallStaticAsync[IntProvider](23)
+    let d = await CallStaticValueAsync[IntProvider](29)
+    Console.WriteLine("$a,$b,$c,$d")
+    return 0
+}`
+        let appPath = work.CompileApp(
+            "Probe.GenericBridge.dll",
+            "GenericBridge.gs",
+            source,
+            runtimeAsync: true,
+            extraReferences: []string{csharpLibPath}
+        )
+        AssertHasRuntimeAsyncFlag(appPath, "BaseProvider`1", "GetAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "BaseProvider`1", "GetValueAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "BaseProvider`1", "MakeAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "BaseProvider`1", "MakeValueAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "MiddleProvider`1", "GetAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "MiddleProvider`1", "GetValueAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "CallStaticAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "CallStaticValueAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
+        Assert.Empty(StateMachineTypeNames(appPath))
+        IlVerifier.Verify(
+            appPath,
+            []string{csharpLibPath},
+            ignoredErrorCodes: IlVerifier
+                .KnownIssues
+                .RuntimeAsync
+                .Concat(IlVerifier.KnownIssues.StaticVirtualInterface),
+            ignoredErrorScope: "BaseProvider`1\\.GetAsync|BaseProvider`1\\.GetValueAsync|BaseProvider`1\\.MakeAsync|BaseProvider`1\\.MakeValueAsync|MiddleProvider`1\\.GetAsync|MiddleProvider`1\\.GetValueAsync|CallStaticAsync|CallStaticValueAsync|\\.Main$"
+        )
+        Assert.Equal("19,19,23,29" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
     @Fact
@@ -893,6 +1052,27 @@ public async func Work(x int32) int32 {
 
     private class Workspace : IDisposable {
         internal let Root string = Directory.CreateTempSubdirectory("gs_adr0232_").FullName
+
+        func CompileNet11CSharpLibrary(assemblyName string, source string) string {
+            let outputPath = Path.Combine(this.Root, assemblyName + ".dll")
+            let refs = LocateNet11ReferencePaths().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToArray()
+            let compilation = CSharpCompilation.Create(
+                assemblyName,
+                []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
+                refs,
+                CSharpCompilationOptions(
+                    OutputKind.DynamicallyLinkedLibrary,
+                    optimizationLevel: OptimizationLevel.Release
+                )
+            )
+            using let stream = File.Create(outputPath)
+            let result = compilation.Emit(stream)
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
+            return outputPath
+        }
 
         func CompileLibrary(
             outputName string,

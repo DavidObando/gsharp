@@ -75,6 +75,36 @@ class RuntimeAsyncCapabilitiesTests {
     }
 
     @Fact
+    func RuntimeAsyncCapabilities_RejectsNamesakeAsyncHelpersFromOrdinaryAssembly() {
+        using let fakeNamesake = CreateFakeRuntimeAsyncNamesakeFixture()
+        let baseRefs = TryLocateNet10ReferencePaths()
+        let combined = List[string]{fakeNamesake.AssemblyPath}
+        if baseRefs != nil {
+            combined.AddRange(baseRefs)
+        } else {
+            using let minimalCorlib = CreateIncapableCorlibFixture()
+            combined.Add(minimalCorlib.AssemblyPath)
+            using let minimalResolver = ReferenceResolver.WithReferences(combined.ToArray())
+            Assert.Null(RuntimeAsyncCapabilities.TryProbe(minimalResolver))
+            return
+        }
+        using let resolver = ReferenceResolver.WithReferences(combined.ToArray())
+        Assert.Null(RuntimeAsyncCapabilities.TryProbe(resolver))
+
+        let tree = SyntaxTree.Parse(`package Demo
+import System.Threading.Tasks
+async func Work() {
+    await Task.CompletedTask
+}
+func Main() { }`)
+        using let compilation = Compilation(resolver, tree){RuntimeAsync = true}
+        using let pe = MemoryStream()
+        let result = compilation.Emit(pe)
+        Assert.False(result.Success)
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0645" && d.IsError)
+    }
+
+    @Fact
     func Compilation_Emit_WithRuntimeAsyncTrue_AgainstIncapableCorlib_ReportsGS0645() {
         let incapableRefs = TryLocateNet10ReferencePaths()
         if incapableRefs != nil {
@@ -223,6 +253,35 @@ func Main() { }`
         Synchronized = 0x0020
     }
 }`, assemblyName: "IncapableCorlibFixture")
+        }
+
+        private func CreateFakeRuntimeAsyncNamesakeFixture() CSharpFixture {
+            return CSharpFixture(`using System.Threading.Tasks;
+
+namespace System.Runtime.CompilerServices
+{
+    [System.Flags]
+    public enum MethodImplOptions
+    {
+        Async = 0x2000
+    }
+
+    public static class AsyncHelpers
+    {
+        public static void Await(Task task) { }
+        public static T Await<T>(Task<T> task) => default!;
+        public static void Await(ValueTask task) { }
+        public static T Await<T>(ValueTask<T> task) => default!;
+        public static void Await(ConfiguredTaskAwaitable awaitable) { }
+        public static T Await<T>(ConfiguredTaskAwaitable<T> awaitable) => default!;
+        public static void Await(ConfiguredValueTaskAwaitable awaitable) { }
+        public static T Await<T>(ConfiguredValueTaskAwaitable<T> awaitable) => default!;
+        public static void AwaitAwaiter<TAwaiter>(TAwaiter awaiter) where TAwaiter : INotifyCompletion { }
+        public static void UnsafeAwaitAwaiter<TAwaiter>(TAwaiter awaiter) where TAwaiter : ICriticalNotifyCompletion { }
+        public static void HandleAsyncEntryPoint(Task task) { }
+        public static int HandleAsyncEntryPoint(Task<int> task) => 0;
+    }
+}`, assemblyName: "FakeRuntimeAsyncNamesake")
         }
 
         private func LocateNet11ReferencePaths()[]string {

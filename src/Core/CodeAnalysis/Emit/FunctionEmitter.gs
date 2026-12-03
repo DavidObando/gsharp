@@ -378,7 +378,7 @@ internal class FunctionEmitter {
             body = iteratorKickoffBody
         }
         var runtimeAsyncPlan RuntimeAsyncMethodPlan? = nil
-        if function.IsRuntimeAsyncEmitted &&
+        if function.IsAsyncOrSuspending &&
             this.outer.stateMachines.TryGetRuntimeAsyncPlan(function, out var matchedRuntimePlan) {
             runtimeAsyncPlan = matchedRuntimePlan
             body = matchedRuntimePlan.LoweredBody

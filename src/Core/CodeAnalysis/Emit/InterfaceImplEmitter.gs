@@ -1376,7 +1376,7 @@ internal class InterfaceImplEmitter {
         }
         let signature = this.outer.userTokens.EncodeOpenMethodSignature(effectiveMethod)
         var returnTypeForMetadata = effectiveMethod.Type
-        if defMethod.IsRuntimeAsyncEmitted &&
+        if defMethod.IsAsyncOrSuspending &&
             this.outer.stateMachines.TryGetRuntimeAsyncPlan(defMethod, out var runtimePlan) {
             let asyncReturnType = this.outer.GetAsyncReturnTypeSymbol(runtimePlan)
             returnTypeForMetadata = bridge.DeclaringType.SubstituteMemberType(asyncReturnType) ?? asyncReturnType
@@ -2844,7 +2844,7 @@ internal class InterfaceImplEmitter {
         // required modifiers such as modreq(InAttribute) match the slot contract.
         let signature = this.outer.userTokens.EncodeOpenMethodSignature(effectiveMethod, bridge.ClrSlot)
         var returnTypeForMetadata = effectiveMethod.Type
-        if defMethod.IsRuntimeAsyncEmitted &&
+        if defMethod.IsAsyncOrSuspending &&
             this.outer.stateMachines.TryGetRuntimeAsyncPlan(defMethod, out var runtimePlan) {
             let asyncReturnType = this.outer.GetAsyncReturnTypeSymbol(runtimePlan)
             returnTypeForMetadata = declaringType.SubstituteMemberType(asyncReturnType) ?? asyncReturnType

@@ -4,6 +4,7 @@ package GSharp.Core.CodeAnalysis.Lowering.Async
 
 import GSharp.Core.CodeAnalysis.Symbols
 import System
+import System.IO
 import System.Reflection
 import System.Reflection.Metadata
 
@@ -108,31 +109,33 @@ internal class RuntimeAsyncCapabilities {
             if references == nil {
                 return nil
             }
+            // Resolve the target core library (the assembly defining root System.Object with no base).
+            // Ordinary user assemblies defining namesake AsyncHelpers / MethodImplOptions must never satisfy the probe.
             if !references.TryResolveType(
-                AsyncHelpersFullName,
+                "System.Object",
                 requireExternalVisibility: true,
                 consumerAssemblyName,
-                out var asyncHelpersType
+                out var objectType
             ) ||
-                asyncHelpersType == nil {
+                objectType == nil ||
+                objectType.BaseType != nil ||
+                references.IsHostFallback(objectType) {
                 return nil
             }
-            if references.IsHostFallback(asyncHelpersType) ||
+            let coreAssembly = objectType.Assembly
+            let asyncHelpersType = ResolvePublicCoreLibraryType(coreAssembly, AsyncHelpersFullName, references)
+            if asyncHelpersType == nil ||
                 !asyncHelpersType.IsAbstract ||
                 !asyncHelpersType.IsSealed ||
                 HasExperimentalAttribute(asyncHelpersType) {
                 return nil
             }
-            if !references.TryResolveType(
+            let methodImplOptionsType = ResolvePublicCoreLibraryType(
+                coreAssembly,
                 MethodImplOptionsFullName,
-                requireExternalVisibility: true,
-                consumerAssemblyName,
-                out var methodImplOptionsType
-            ) ||
-                methodImplOptionsType == nil {
-                return nil
-            }
-            if references.IsHostFallback(methodImplOptionsType) || !HasMethodImplAsyncField(methodImplOptionsType) {
+                references
+            )
+            if methodImplOptionsType == nil || !HasMethodImplAsyncField(methodImplOptionsType) {
                 return nil
             }
             if references.ImageSet is {} imageSet && !VerifyHandleBackedCapabilities(imageSet, references) {
@@ -259,6 +262,28 @@ internal class RuntimeAsyncCapabilities {
             )
         }
 
+        private func ResolvePublicCoreLibraryType(
+            coreAssembly Assembly,
+            fullName string,
+            references ReferenceResolver
+        ) Type? {
+            var resolved Type? = nil
+            try {
+                resolved = coreAssembly.GetType(fullName, throwOnError: false)
+            } catch (FileNotFoundException) {
+                return nil
+            } catch (BadImageFormatException) {
+                return nil
+            }
+            if resolved == nil || !resolved.IsPublic || references.IsHostFallback(resolved) {
+                return nil
+            }
+            if !object.ReferenceEquals(resolved.Assembly, coreAssembly) {
+                return nil
+            }
+            return resolved
+        }
+
         private func IsVoid(type Type?) bool -> type?.FullName == "System.Void"
 
         // .NET 10 ships AsyncHelpers decorated with [Experimental("SYSLIB5007")] for opt-in preview only;
@@ -334,14 +359,27 @@ internal class RuntimeAsyncCapabilities {
             }
         }
 
-        /// Corroborates AsyncHelpers and MethodImplOptions.Async in handle-backed metadata (ADR-0209).
+        /// Corroborates AsyncHelpers and MethodImplOptions.Async in handle-backed target-corlib metadata (ADR-0209).
         private func VerifyHandleBackedCapabilities(imageSet ReferenceImageSet, references ReferenceResolver) bool {
-            let helpersRef = imageSet.TryResolveVisibleName(AsyncHelpersFullName, requireCoreLibrary: false)
+            let objectRef = imageSet.TryResolveVisibleName("System.Object", requireCoreLibrary: true)
+            if objectRef == nil || !objectRef.IsResolved || objectRef.Module == nil {
+                return false
+            }
+            let coreModule = objectRef.Module!!
+            if references.IsHostFallbackName(coreModule.Identity.Name) || !coreModule.IsExternallyVisible(
+                objectRef.Handle
+            ) {
+                return false
+            }
+            let helpersRef = imageSet.TryResolveVisibleName(AsyncHelpersFullName, requireCoreLibrary: true)
             if helpersRef == nil || !helpersRef.IsResolved || helpersRef.Module == nil {
                 return false
             }
             let helpersModule = helpersRef.Module!!
-            if references.IsHostFallbackName(helpersModule.Identity.Name) {
+            if !object.ReferenceEquals(helpersModule, coreModule) || references.IsHostFallbackName(
+                helpersModule.Identity.Name
+            ) ||
+                !helpersModule.IsExternallyVisible(helpersRef.Handle) {
                 return false
             }
             let helpersReader = helpersModule.Reader
@@ -372,12 +410,15 @@ internal class RuntimeAsyncCapabilities {
             if awaitCount < 8 || !hasAwaitAwaiter || !hasUnsafeAwaitAwaiter {
                 return false
             }
-            let mioRef = imageSet.TryResolveVisibleName(MethodImplOptionsFullName, requireCoreLibrary: false)
+            let mioRef = imageSet.TryResolveVisibleName(MethodImplOptionsFullName, requireCoreLibrary: true)
             if mioRef == nil || !mioRef.IsResolved || mioRef.Module == nil {
                 return false
             }
             let mioModule = mioRef.Module!!
-            if references.IsHostFallbackName(mioModule.Identity.Name) {
+            if !object.ReferenceEquals(mioModule, coreModule) || references.IsHostFallbackName(
+                mioModule.Identity.Name
+            ) ||
+                !mioModule.IsExternallyVisible(mioRef.Handle) {
                 return false
             }
             let mioReader = mioModule.Reader
