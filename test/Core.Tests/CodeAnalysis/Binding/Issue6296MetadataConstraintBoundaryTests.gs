@@ -133,7 +133,7 @@ class Issue6296MetadataConstraintBoundaryTests {
         using let targetFixture = CSharpFixture(TargetContract)
         let tempDir = Directory.CreateTempSubdirectory("gs_6296_cycle_").FullName
         try {
-            let cyclicPath = EmitExpandingCyclicInterfaceAssembly(tempDir)
+            let cyclicPath = EmitCyclicInterfaceAssembly(tempDir, expanding: true)
             using let resolver = ReferenceResolver.WithReferences([]string{cyclicPath, targetFixture.AssemblyPath})
             Assert.True(resolver.TryResolveType("TargetContract.Api", out var apiType))
             Assert.True(resolver.TryResolveType("CyclicMeta.ILoop`1", out var loopDef))
@@ -177,6 +177,114 @@ class Issue6296MetadataConstraintBoundaryTests {
         }
     }
 
+    @Fact
+    func SelfCyclicInterfaceHierarchy_TerminatesAndRecordsMetadataFailure() {
+        using let targetFixture = CSharpFixture(TargetContract)
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_selfcycle_").FullName
+        try {
+            let cyclicPath = EmitCyclicInterfaceAssembly(tempDir, expanding: false)
+            using let resolver = ReferenceResolver.WithReferences([]string{cyclicPath, targetFixture.AssemblyPath})
+            Assert.True(resolver.TryResolveType("TargetContract.Api", out var apiType))
+            Assert.True(resolver.TryResolveType("CyclicMeta.ILoop`1", out var loopDef))
+            Assert.True(resolver.TryResolveType("System.String", out var mlcString))
+            let method = apiType.GetMethod("NeedStringList")!!
+            let siblings = method.GetGenericArguments()
+            let uParam = siblings[0]
+            let rawConstraint = uParam.GetGenericParameterConstraints()[0]
+
+            let loopClosed = loopDef.MakeGenericType(mlcString)
+            let loopSym = ImportedTypeSymbol.GetConstructed(
+                loopClosed,
+                loopDef,
+                ImmutableArray.Create(TypeSymbol.String)
+            )
+            let tp = TypeParameterSymbol("V", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+                ClrInterfaceConstraint = loopSym
+            }
+
+            let evalMark = ClrNullability.MarkMetadataReadFailures()
+            let decided = ClrOverloadResolution.TryEvaluateGenericConstraintSymbolically(
+                uParam,
+                0,
+                rawConstraint,
+                siblings,
+                Array.Empty[Type](),
+                default(ImmutableArray[TypeSymbol?]),
+                tp,
+                out _
+            )
+            Assert.False(decided)
+            Assert.True(ClrNullability.MetadataReadFailedSince(evalMark))
+
+            let mark = ClrNullability.MarkMetadataReadFailures()
+            let satisfied = ClrOverloadResolution.SatisfiesSingleGenericParameterConstraints(uParam, typeof(object), tp)
+            Assert.True(ClrNullability.MetadataReadFailedSince(mark))
+            Assert.False(satisfied)
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func AcyclicDiamondInterfaceHierarchy_DoesNotRecordMetadataFailure() {
+        using let fixture = CSharpFixture(DiamondContract)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.TryResolveType("DiamondContract.Api", out var apiType))
+        Assert.True(resolver.TryResolveType("DiamondContract.IDiamond`1", out var diamondDef))
+        Assert.True(resolver.TryResolveType("System.String", out var mlcString))
+
+        let diamondClosed = diamondDef.MakeGenericType(mlcString)
+        let diamondSym = ImportedTypeSymbol.GetConstructed(
+            diamondClosed,
+            diamondDef,
+            ImmutableArray.Create(TypeSymbol.String)
+        )
+        let tp = TypeParameterSymbol("V", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+            ClrInterfaceConstraint = diamondSym
+        }
+
+        // Unsatisfied target forces full traversal of both diamond branches so
+        // IBase<string> is reached twice via distinct paths; must NOT mark cycle/failure.
+        let badMethod = apiType.GetMethod("NeedBaseInt")!!
+        let badSiblings = badMethod.GetGenericArguments()
+        let badParam = badSiblings[0]
+        let badConstraint = badParam.GetGenericParameterConstraints()[0]
+        let badMark = ClrNullability.MarkMetadataReadFailures()
+        let badDecided = ClrOverloadResolution.TryEvaluateGenericConstraintSymbolically(
+            badParam,
+            0,
+            badConstraint,
+            badSiblings,
+            Array.Empty[Type](),
+            default(ImmutableArray[TypeSymbol?]),
+            tp,
+            out var badSatisfied
+        )
+        Assert.True(badDecided)
+        Assert.False(badSatisfied)
+        Assert.False(ClrNullability.MetadataReadFailedSince(badMark))
+
+        // Satisfied target on the same diamond hierarchy succeeds with zero failure mark.
+        let goodMethod = apiType.GetMethod("NeedBase")!!
+        let goodSiblings = goodMethod.GetGenericArguments()
+        let goodParam = goodSiblings[0]
+        let goodConstraint = goodParam.GetGenericParameterConstraints()[0]
+        let goodMark = ClrNullability.MarkMetadataReadFailures()
+        let goodDecided = ClrOverloadResolution.TryEvaluateGenericConstraintSymbolically(
+            goodParam,
+            0,
+            goodConstraint,
+            goodSiblings,
+            Array.Empty[Type](),
+            default(ImmutableArray[TypeSymbol?]),
+            tp,
+            out var goodSatisfied
+        )
+        Assert.True(goodDecided)
+        Assert.True(goodSatisfied)
+        Assert.False(ClrNullability.MetadataReadFailedSince(goodMark))
+    }
+
     shared {
         private const TargetContract string = `using System.Collections.Generic;
 namespace TargetContract;
@@ -186,9 +294,22 @@ public static class Api
 }
 `
 
-        /// Emits a minimal malformed PE containing `public interface ILoop<T> : ILoop<List<T>> {}`
-        /// to exercise per-path ancestor definition cycle termination.
-        private func EmitExpandingCyclicInterfaceAssembly(tempDir string) string {
+        private const DiamondContract string = `#nullable enable
+namespace DiamondContract;
+public interface IBase<T> { }
+public interface ILeft<T> : IBase<T> { }
+public interface IRight<T> : IBase<T> { }
+public interface IDiamond<T> : ILeft<T>, IRight<T> { }
+public static class Api
+{
+    public static void NeedBase<U>() where U : IBase<string> { }
+    public static void NeedBaseInt<U>() where U : IBase<int> { }
+}
+`
+
+        /// Emits a minimal malformed PE containing either `public interface ILoop<T> : ILoop<List<T>> {}`
+        /// (when `expanding` is true) or `public interface ILoop<T> : ILoop<T> {}` (when `expanding` is false).
+        private func EmitCyclicInterfaceAssembly(tempDir string, expanding bool) string {
             let dllPath = Path.Combine(tempDir, "CyclicMeta.dll")
             let metadata = MetadataBuilder()
             metadata.AddModule(
@@ -242,8 +363,12 @@ public static class Api
                 1,
                 isValueType: false
             )
-            let innerGi = outerGi.AddArgument().GenericInstantiation(listTypeRef, 1, isValueType: false)
-            innerGi.AddArgument().GenericTypeParameter(0)
+            if expanding {
+                let innerGi = outerGi.AddArgument().GenericInstantiation(listTypeRef, 1, isValueType: false)
+                innerGi.AddArgument().GenericTypeParameter(0)
+            } else {
+                outerGi.AddArgument().GenericTypeParameter(0)
+            }
             let loopOfListSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(specBlob))
             metadata.AddInterfaceImplementation(loopTypeDef, loopOfListSpec)
 

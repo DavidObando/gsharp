@@ -9468,8 +9468,18 @@ internal shared class ClrOverloadResolution {
         let pending = Queue[(Current TypeSymbol, Ancestors ImmutableHashSet[Type])]()
         let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
         let visited = List[TypeSymbol]()
+        var sawAny = false
+        var hasIncomplete = false
         let TryEnqueue = func (candidate TypeSymbol?, ancestors ImmutableHashSet[Type]) {
             if candidate == nil {
+                return
+            }
+            let candidateDef = TryGetGenericOpenDefinition(candidate) ?? UnwrapNullableAndPlatformForProjection(
+                candidate
+            )?.ClrType
+            if candidateDef != nil && ancestors.Contains(candidateDef) {
+                ClrNullability.RecordMetadataReadFailure()
+                hasIncomplete = true
                 return
             }
             for seen in visited {
@@ -9483,17 +9493,10 @@ internal shared class ClrOverloadResolution {
         for root in EnumerateProjectedRoots(argSymbol) {
             TryEnqueue(root, noAncestors)
         }
-        var sawAny = false
-        var hasIncomplete = false
         while pending.Count > 0 {
             let (current, ancestors) = pending.Dequeue()
             let currentOpen = TryGetGenericOpenDefinition(current)
             let currentDef = currentOpen ?? UnwrapNullableAndPlatformForProjection(current)?.ClrType
-            if currentDef != nil && ancestors.Contains(currentDef) {
-                ClrNullability.RecordMetadataReadFailure()
-                hasIncomplete = true
-                continue
-            }
             if currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef) {
                 let actualArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(current)
                 if actualArgs.IsDefaultOrEmpty || actualArgs.Length != expectedArgs.Length {
