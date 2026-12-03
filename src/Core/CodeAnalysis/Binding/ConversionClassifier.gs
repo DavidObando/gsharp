@@ -3303,7 +3303,17 @@ internal class ConversionClassifier {
                         openMethodForSig,
                         effectiveMethodArgsForSig
                     )
-                    let recvConversion = Conversion.Classify(extReceiverForSig.Type, substitutedReceiverParam)
+                    // Match `NullableTypeSymbol.GetEffectiveClrType(receiver.Type)` above:
+                    // extension method lookup already handled top-level reference receiver
+                    // nullability (e.g. narrowed `List[int32]?` on `Enumerable.Count`),
+                    // while inner container nullability and value-type `T?` stay intact.
+                    let effectiveReceiverType = if extReceiverForSig.Type is NullableTypeSymbol nullableReceiver &&
+                        !NullableLifting.IsValueTypeNullable(nullableReceiver) {
+                        nullableReceiver.UnderlyingType
+                    } else {
+                        extReceiverForSig.Type
+                    }
+                    let recvConversion = Conversion.Classify(effectiveReceiverType, substitutedReceiverParam)
                     if !recvConversion.IsImplicit || recvConversion.RequiresPlatformNilCheck {
                         resolvedMethod = nil
                     }

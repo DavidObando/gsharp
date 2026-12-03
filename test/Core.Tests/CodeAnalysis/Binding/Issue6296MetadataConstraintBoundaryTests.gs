@@ -285,6 +285,54 @@ class Issue6296MetadataConstraintBoundaryTests {
         Assert.False(ClrNullability.MetadataReadFailedSince(goodMark))
     }
 
+    @Fact
+    func MutualCyclicInterfaceHierarchy_TerminatesAndRecordsMetadataFailure() {
+        using let targetFixture = CSharpFixture(TargetContract)
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_mutualcycle_").FullName
+        try {
+            let cyclicPath = EmitMutualCyclicInterfaceAssembly(tempDir)
+            using let resolver = ReferenceResolver.WithReferences([]string{cyclicPath, targetFixture.AssemblyPath})
+            Assert.True(resolver.TryResolveType("TargetContract.Api", out var apiType))
+            Assert.True(resolver.TryResolveType("CyclicMeta.IRoot`1", out var rootDef))
+            Assert.True(resolver.TryResolveType("System.String", out var mlcString))
+            let method = apiType.GetMethod("NeedStringList")!!
+            let siblings = method.GetGenericArguments()
+            let uParam = siblings[0]
+            let rawConstraint = uParam.GetGenericParameterConstraints()[0]
+
+            let rootClosed = rootDef.MakeGenericType(mlcString)
+            let rootSym = ImportedTypeSymbol.GetConstructed(
+                rootClosed,
+                rootDef,
+                ImmutableArray.Create(TypeSymbol.String)
+            )
+            let tp = TypeParameterSymbol("V", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+                ClrInterfaceConstraint = rootSym
+            }
+
+            let evalMark = ClrNullability.MarkMetadataReadFailures()
+            let decided = ClrOverloadResolution.TryEvaluateGenericConstraintSymbolically(
+                uParam,
+                0,
+                rawConstraint,
+                siblings,
+                Array.Empty[Type](),
+                default(ImmutableArray[TypeSymbol?]),
+                tp,
+                out _
+            )
+            Assert.False(decided)
+            Assert.True(ClrNullability.MetadataReadFailedSince(evalMark))
+
+            let mark = ClrNullability.MarkMetadataReadFailures()
+            let satisfied = ClrOverloadResolution.SatisfiesSingleGenericParameterConstraints(uParam, typeof(object), tp)
+            Assert.True(ClrNullability.MetadataReadFailedSince(mark))
+            Assert.False(satisfied)
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const TargetContract string = `using System.Collections.Generic;
 namespace TargetContract;
@@ -371,6 +419,92 @@ public static class Api
             }
             let loopOfListSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(specBlob))
             metadata.AddInterfaceImplementation(loopTypeDef, loopOfListSpec)
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder(imageCharacteristics: Characteristics.ExecutableImage | Characteristics.Dll),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            peBuilder.Serialize(peBlob)
+            using let fs = File.Create(dllPath)
+            peBlob.WriteContentTo(fs)
+            return dllPath
+        }
+
+        /// Emits a minimal malformed PE containing:
+        /// `IRoot<T> : ILeft<T>, IRight<T>`, `ILeft<T> : IRight<T>`, `IRight<T> : ILeft<T>`.
+        private func EmitMutualCyclicInterfaceAssembly(tempDir string) string {
+            let dllPath = Path.Combine(tempDir, "MutualCyclicMeta.dll")
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("MutualCyclicMeta.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("MutualCyclicMeta"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let ifaceAttrs = TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract
+            let rootDef = metadata.AddTypeDefinition(
+                ifaceAttrs,
+                metadata.GetOrAddString("CyclicMeta"),
+                metadata.GetOrAddString("IRoot`1"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let leftDef = metadata.AddTypeDefinition(
+                ifaceAttrs,
+                metadata.GetOrAddString("CyclicMeta"),
+                metadata.GetOrAddString("ILeft`1"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let rightDef = metadata.AddTypeDefinition(
+                ifaceAttrs,
+                metadata.GetOrAddString("CyclicMeta"),
+                metadata.GetOrAddString("IRight`1"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddGenericParameter(rootDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            metadata.AddGenericParameter(leftDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            metadata.AddGenericParameter(rightDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+
+            let MakeSpec = func (targetDef TypeDefinitionHandle) TypeSpecificationHandle {
+                let blob = BlobBuilder()
+                let gi = BlobEncoder(blob).TypeSpecificationSignature().GenericInstantiation(
+                    targetDef,
+                    1,
+                    isValueType: false
+                )
+                gi.AddArgument().GenericTypeParameter(0)
+                return metadata.AddTypeSpecification(metadata.GetOrAddBlob(blob))
+            }
+            let leftSpec = MakeSpec(leftDef)
+            let rightSpec = MakeSpec(rightDef)
+            metadata.AddInterfaceImplementation(rootDef, leftSpec)
+            metadata.AddInterfaceImplementation(rootDef, rightSpec)
+            metadata.AddInterfaceImplementation(leftDef, rightSpec)
+            metadata.AddInterfaceImplementation(rightDef, leftSpec)
 
             let peBuilder = ManagedPEBuilder(
                 PEHeaderBuilder(imageCharacteristics: Characteristics.ExecutableImage | Characteristics.Dll),

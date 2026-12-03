@@ -9465,12 +9465,14 @@ internal shared class ClrOverloadResolution {
         if expectedArgs.IsDefaultOrEmpty || expectedArgs.Length != openTargetParams.Length {
             return false
         }
-        let pending = Queue[(Current TypeSymbol, Ancestors ImmutableHashSet[Type])]()
         let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
-        let visited = List[TypeSymbol]()
+        let completed = List[TypeSymbol]()
+        let stack = Stack[
+            (Current TypeSymbol, Ancestors ImmutableHashSet[Type], Children[]TypeSymbol, NextIndex int32)
+        ]()
         var sawAny = false
         var hasIncomplete = false
-        let TryEnqueue = func (candidate TypeSymbol?, ancestors ImmutableHashSet[Type]) {
+        let PushIfNeeded = func (candidate TypeSymbol?, ancestors ImmutableHashSet[Type]) {
             if candidate == nil {
                 return
             }
@@ -9482,58 +9484,68 @@ internal shared class ClrOverloadResolution {
                 hasIncomplete = true
                 return
             }
-            for seen in visited {
-                if GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(seen, candidate) {
+            for done in completed {
+                if GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(done, candidate) {
                     return
                 }
             }
-            visited.Add(candidate)
-            pending.Enqueue((candidate, ancestors))
+            stack.Push((candidate, ancestors, Array.Empty[TypeSymbol](), -1))
         }
-        for root in EnumerateProjectedRoots(argSymbol) {
-            TryEnqueue(root, noAncestors)
+        let roots = EnumerateProjectedRoots(argSymbol).ToArray()
+        for var r = roots.Length - 1; r >= 0; r-- {
+            PushIfNeeded(roots[r], noAncestors)
         }
-        while pending.Count > 0 {
-            let (current, ancestors) = pending.Dequeue()
+        while stack.Count > 0 {
+            let frame = stack.Pop()
+            let current = frame.Current
+            let ancestors = frame.Ancestors
             let currentOpen = TryGetGenericOpenDefinition(current)
             let currentDef = currentOpen ?? UnwrapNullableAndPlatformForProjection(current)?.ClrType
-            if currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef) {
-                let actualArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(current)
-                if actualArgs.IsDefaultOrEmpty || actualArgs.Length != expectedArgs.Length {
-                    hasIncomplete = true
-                } else {
-                    sawAny = true
-                    var allMatch = true
-                    for var k = 0; k < expectedArgs.Length; k++ {
-                        let variance = openTargetParams[k].GenericParameterAttributes &
-                        GenericParameterAttributes.VarianceMask
-                        if !IsProjectedConstraintArgumentCompatible(actualArgs[k], expectedArgs[k], variance) {
-                            allMatch = false
-                            break
+            if frame.NextIndex < 0 {
+                if currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef) {
+                    let actualArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(current)
+                    if actualArgs.IsDefaultOrEmpty || actualArgs.Length != expectedArgs.Length {
+                        hasIncomplete = true
+                    } else {
+                        sawAny = true
+                        var allMatch = true
+                        for var k = 0; k < expectedArgs.Length; k++ {
+                            let variance = openTargetParams[k].GenericParameterAttributes &
+                            GenericParameterAttributes.VarianceMask
+                            if !IsProjectedConstraintArgumentCompatible(actualArgs[k], expectedArgs[k], variance) {
+                                allMatch = false
+                                break
+                            }
+                        }
+                        if allMatch {
+                            satisfied = true
+                            return true
                         }
                     }
-                    if allMatch {
-                        satisfied = true
-                        return true
-                    }
                 }
-            }
-            let childAncestors = if currentDef != nil {
-                ancestors.Add(currentDef)
-            } else {
-                ancestors
-            }
-            try {
-                for relationship in MemberLookup.GetClrRelationshipTypeSymbols(current) {
-                    TryEnqueue(relationship, childAncestors)
+                var children = Array.Empty[TypeSymbol]()
+                try {
+                    children = MemberLookup.GetClrRelationshipTypeSymbols(current).ToArray()
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
+                    ex is System.IO.InvalidDataException ||
+                    ex is System.IO.IOException ||
+                    ex is BadImageFormatException ||
+                    ex is NotSupportedException {
+                    ClrNullability.RecordMetadataReadFailure()
+                    hasIncomplete = true
                 }
-            } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
-                ex is System.IO.InvalidDataException ||
-                ex is System.IO.IOException ||
-                ex is BadImageFormatException ||
-                ex is NotSupportedException {
-                ClrNullability.RecordMetadataReadFailure()
-                hasIncomplete = true
+                stack.Push((current, ancestors, children, 0))
+            } else if frame.NextIndex < frame.Children.Length {
+                let child = frame.Children[frame.NextIndex]
+                stack.Push((current, ancestors, frame.Children, frame.NextIndex + 1))
+                let childAncestors = if currentDef != nil {
+                    ancestors.Add(currentDef)
+                } else {
+                    ancestors
+                }
+                PushIfNeeded(child, childAncestors)
+            } else if !hasIncomplete {
+                completed.Add(current)
             }
         }
         if sawAny && !hasIncomplete {
