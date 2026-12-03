@@ -1923,6 +1923,11 @@ class Math {
         "    }\n}\n",
         "    }\n}\n\nopen class Stream {\n    func operator implicit (v Stream) bool {\n        return false\n    }\n}\n"
     )
+    @InlineData(
+        "package P\n\nclass Outer[T] {\n    class Inner {\n        var Value T\n    }\n\n    var Item Inner = Inner()\n}\n\nfunc Use(x Outer[int32]) {\n    let a = 1\n    let s string = x.Item.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Int32 {\n}\n"
+    )
     func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
         prefix string,
         closer string,
@@ -2065,9 +2070,9 @@ class Math {
         "later-type"
     )
     @InlineData(
-        "package P\n\nimport System.Text\n\nclass Sibling {\n    var Sb string = \"\"\n}\n\nclass Outer {\n    class Sibling {\n        var Sb StringBuilder = StringBuilder()\n    }\n\n    class Inner {\n        func Use(x Sibling) {\n            let b bool = x.Sb.Length\n            let done = 0\n",
-        "        }\n    }\n}\n",
-        "        }\n    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "package P\n\nimport System.Text\n\nclass Sibling {\n    var Sb string = \"\"\n}\n\nclass Outer {\n    class Sibling {\n        var Sb StringBuilder = StringBuilder()\n    }\n\n    class Inner {\n        func Use(x Sibling) {\n            let b bool = x.Sb.Length\n        }\n    }\n}\n\nlet done = 0\n",
+        "\n",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
     )
     @InlineData(
@@ -2110,6 +2115,48 @@ class Math {
         "package P\n\nimport System.IO\n\nclass Box[T Stream] {\n    func Use[Stream](x T) {\n        let b bool = x.Length\n        let done = 0\n",
         "    }\n}\n",
         "    }\n}\n\nopen class Stream {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nfunc (a string) operator * (b Boolean) string {\n    return a\n}\n\nfunc Use() {\n    var s = \"a\"\n    s *= 2\n    let done = 0\n",
+        "}\n",
+        "}\n\nstruct Boolean {\n    var V int32\n\n    func operator implicit (v int32) Boolean {\n        return Boolean{ V: v }\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box[T] {\n    var V T\n}\n\nclass Maker {\n    func Get(b Box[String]) int32 {\n        return 0\n    }\n\n    func Get(o object) bool {\n        return true\n    }\n}\n\nfunc Use(m Maker, b Box[string]) {\n    let ok bool = m.Get(b)\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Maker {\n    func Get() Box {\n        return Box()\n    }\n}\n\nfunc Use(m Maker, x string) {\n    if var x = m.Get(); x.Sb.Length {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x object) {\n    if x is not Box {\n        return\n    }\n    let b bool = x.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(b Base) {\n    if b is Derived {\n        let ok bool = b.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Outer[T] {\n    class Inner {\n        var Value T\n    }\n\n    var Item Inner = Inner()\n}\n\nfunc Use(x Outer[StringBuilder]) {\n    let b bool = x.Item.Value.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\npartial open class Parent {\n}\n\nclass System : Parent {\n}\n\nfunc Use(sb System.Text.StringBuilder) {\n    let b bool = sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\npartial open class Parent {\n    class Text {\n        class StringBuilder {\n            prop Length bool -> false\n        }\n    }\n}\n",
         "later-type"
     )
     func AdversarialLaterTypeRegressions_StayFutureDependent(

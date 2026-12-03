@@ -2180,7 +2180,7 @@ internal shared class PrefixBindingContext {
             if name == "this" {
                 return context.GetEnclosingThisShape(depth)
             }
-            return ResolveNameShape(name, statement, context, depth, visited)
+            return ResolveNameShape(name, statement, nameExpr.Span.Start, context, depth, visited)
         }
         if expr is AccessorExpressionSyntax accessor {
             let leftShape = ResolveExpressionShape(accessor.LeftPart, statement, context, depth, visited)
@@ -2213,7 +2213,14 @@ internal shared class PrefixBindingContext {
             }
             // Bare call: must be a local/parameter of keyword function type (not a package function or type).
             let calleeName = call.Identifier.ValueText
-            let calleeShape = ResolveNameShape(calleeName, statement, context, depth, visited)
+            let calleeShape = ResolveNameShape(
+                calleeName,
+                statement,
+                call.Identifier.Span.Start,
+                context,
+                depth,
+                visited
+            )
             if calleeShape.Kind != LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
@@ -2301,7 +2308,14 @@ internal shared class PrefixBindingContext {
             }
         }
         if expr is AssignmentExpressionSyntax assign {
-            let lhsShape = ResolveNameShape(assign.IdentifierToken.ValueText, statement, context, depth, visited)
+            let lhsShape = ResolveNameShape(
+                assign.IdentifierToken.ValueText,
+                statement,
+                assign.IdentifierToken.Span.Start,
+                context,
+                depth,
+                visited
+            )
             if lhsShape.Kind == LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
@@ -2316,7 +2330,7 @@ internal shared class PrefixBindingContext {
             let recvShape = if recvName == "this" {
                 context.GetEnclosingThisShape(depth)
             } else {
-                ResolveNameShape(recvName, statement, context, depth, visited)
+                ResolveNameShape(recvName, statement, fieldAssign.Receiver.Span.Start, context, depth, visited)
             }
             if recvShape.Kind == LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
@@ -2338,17 +2352,15 @@ internal shared class PrefixBindingContext {
             return memberShape
         }
         if expr is EventSubscriptionExpressionSyntax eventSub {
-            let opName = OperatorNames.TryGetCompoundAssignmentName(eventSub.OperatorToken.Kind)
-            if opName != nil && context.Index.UnsafeOperatorNames.Contains(opName) {
-                return LaterTypeShape.Dependent
-            }
             let lhsShape = ResolveExpressionShape(eventSub.LeftHandSide, statement, context, depth, visited)
             if lhsShape.Kind == LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
-            if lhsShape.Kind == LaterTypeKind.SourceStruct &&
-                opName != nil &&
-                context.Index.AllOperatorNames.Contains(opName) {
+            if IsCompoundOperatorUnsafe(
+                eventSub.OperatorToken.Kind,
+                lhsShape.Kind == LaterTypeKind.SourceStruct,
+                context.Index
+            ) {
                 return LaterTypeShape.Dependent
             }
             let rhsShape = ResolveExpressionShape(eventSub.Value, statement, context, depth, visited)
@@ -2358,24 +2370,20 @@ internal shared class PrefixBindingContext {
             return lhsShape
         }
         if expr is CompoundIndexAssignmentExpressionSyntax compIdx {
-            let opName = OperatorNames.TryGetCompoundAssignmentName(compIdx.OperatorToken.Kind)
-            if opName != nil && context.Index.UnsafeOperatorNames.Contains(opName) {
-                return LaterTypeShape.Dependent
-            }
-            if ResolveExpressionShape(compIdx.Target, statement, context, depth, visited).Kind !=
-            LaterTypeKind.Keyword || ResolveExpressionShape(compIdx.Value, statement, context, depth, visited).Kind ==
+            let targetShape = ResolveExpressionShape(compIdx.Target, statement, context, depth, visited)
+            if targetShape.Kind != LaterTypeKind.Keyword ||
+                IsCompoundOperatorUnsafe(compIdx.OperatorToken.Kind, false, context.Index) ||
+                ResolveExpressionShape(compIdx.Value, statement, context, depth, visited).Kind ==
             LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
             return LaterTypeShape.Keyword
         }
         if expr is IndirectCompoundAssignmentExpressionSyntax indComp {
-            let opName = OperatorNames.TryGetCompoundAssignmentName(indComp.OperatorToken.Kind)
-            if opName != nil && context.Index.UnsafeOperatorNames.Contains(opName) {
-                return LaterTypeShape.Dependent
-            }
-            if ResolveExpressionShape(indComp.Target, statement, context, depth, visited).Kind !=
-            LaterTypeKind.Keyword || ResolveExpressionShape(indComp.Value, statement, context, depth, visited).Kind ==
+            let targetShape = ResolveExpressionShape(indComp.Target, statement, context, depth, visited)
+            if targetShape.Kind != LaterTypeKind.Keyword ||
+                IsCompoundOperatorUnsafe(indComp.OperatorToken.Kind, false, context.Index) ||
+                ResolveExpressionShape(indComp.Value, statement, context, depth, visited).Kind ==
             LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
@@ -2874,7 +2882,10 @@ internal shared class PrefixBindingContext {
                 let owner = entry.Owner
                 let ownerTypeParams = CollectInScopeTypeParameters(owner.SyntaxTree, owner)
                 for param in method.Parameters {
-                    if param.Type is not{} paramType || ResolveTypeClause(
+                    if param.Type is not{} paramType {
+                        return LaterTypeShape.Dependent
+                    }
+                    let paramShape = ResolveTypeClause(
                         paramType,
                         ownerTypeParams,
                         typeArgMap,
@@ -2882,7 +2893,9 @@ internal shared class PrefixBindingContext {
                         declPkg,
                         context.Index,
                         depth - 1
-                    ).Kind == LaterTypeKind.Dependent {
+                    )
+                    // Overload applicability depends on every substituted type argument of a parameter (#6247).
+                    if !IsShapeFullyIndependent(paramShape, depth - 1) {
                         return LaterTypeShape.Dependent
                     }
                 }
@@ -2957,18 +2970,108 @@ internal shared class PrefixBindingContext {
         return earlier
     }
 
-    // Resolves the independence shape of a bare name [`name`](paramref) read in [`statement`](paramref).
-    // Follows declarations, writes, and narrowings across earlier and enclosing statements (including
-    // nested statements), parameters, receiver parameters, and direct fields/properties of `this` (#6247).
+    // Checks both the compound-assignment operator name and the underlying binary fallback operator
+    // name that `ExpressionBinder.Assignments` tries when no compound operator matches (#6247).
+    private func IsCompoundOperatorUnsafe(opKind SyntaxKind, targetIsSourceStruct bool, index LaterTypeIndex) bool {
+        let compoundName = OperatorNames.TryGetCompoundAssignmentName(opKind)
+        if compoundName != nil &&
+            (
+            index.UnsafeOperatorNames.Contains(compoundName) ||
+                (targetIsSourceStruct && index.AllOperatorNames.Contains(compoundName))
+        ) {
+            return true
+        }
+        let binaryKind = TryGetCompoundFallbackBinaryKind(opKind)
+        if binaryKind != SyntaxKind.BadToken {
+            let binaryName = OperatorNames.TryGetBinaryName(binaryKind)
+            if binaryName != nil &&
+                (
+                index.UnsafeOperatorNames.Contains(binaryName) ||
+                    (targetIsSourceStruct && index.AllOperatorNames.Contains(binaryName))
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryGetCompoundFallbackBinaryKind(opKind SyntaxKind) SyntaxKind -> switch opKind {
+        case SyntaxKind.PlusEqualsToken: SyntaxKind.PlusToken
+        case SyntaxKind.MinusEqualsToken: SyntaxKind.MinusToken
+        case SyntaxKind.StarEqualsToken: SyntaxKind.StarToken
+        case SyntaxKind.SlashEqualsToken: SyntaxKind.SlashToken
+        case SyntaxKind.PercentEqualsToken: SyntaxKind.PercentToken
+        case SyntaxKind.AmpersandEqualsToken: SyntaxKind.AmpersandToken
+        case SyntaxKind.PipeEqualsToken: SyntaxKind.PipeToken
+        case SyntaxKind.HatEqualsToken: SyntaxKind.HatToken
+        case SyntaxKind.ShiftLeftEqualsToken: SyntaxKind.ShiftLeftToken
+        case SyntaxKind.ShiftRightEqualsToken: SyntaxKind.ShiftRightToken
+        case SyntaxKind.UnsignedShiftRightEqualsToken: SyntaxKind.UnsignedShiftRightToken
+        default: SyntaxKind.BadToken
+    }
+
+    private func IsShapeFullyIndependent(shape LaterTypeShape, depth int32) bool {
+        if depth < 0 || shape.Kind == LaterTypeKind.Dependent {
+            return false
+        }
+        if shape.Kind == LaterTypeKind.Keyword {
+            return true
+        }
+        if shape.TypeArgMap is {} argMap {
+            for entry in argMap {
+                if !IsShapeFullyIndependent(entry.Value, depth - 1) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private func StatementCanNarrowName(statement StatementSyntax) bool {
+        var target StatementSyntax = statement
+        while target is LabeledStatementSyntax labeled {
+            target = labeled.Statement
+        }
+        return target is IfStatementSyntax ||
+            target is WhileStatementSyntax ||
+            target is ForConditionStatementSyntax ||
+            target is ForClauseStatementSyntax ||
+            target is SwitchStatementSyntax ||
+            target is GuardLetStatementSyntax ||
+            target is IfLetStatementSyntax ||
+            target is WhileLetStatementSyntax
+    }
+
+    // Resolves the independence shape of a bare name [`name`](paramref) read at
+    // [`readPosition`](paramref) inside [`statement`](paramref). Checks visible declarations in
+    // [`statement`](paramref)'s own header before outer statements, parameters, receiver parameters,
+    // and direct fields/properties of `this` (#6247).
     private func ResolveNameShape(
         name string,
         statement StatementSyntax,
+        readPosition int32,
         context LaterTypeContext,
         depth int32,
         visited HashSet[object]
     ) LaterTypeShape {
         if depth < 0 {
             return LaterTypeShape.Dependent
+        }
+        // A declaration in the current statement's own header (such as `if var x = m.Get(); x.Sb.Length`)
+        // is visible at later positions in the same header and shadows any outer homonym (#6247).
+        let selfDeclared = HashSet[string](StringComparer.Ordinal)
+        let selfDeclaredSpans = Dictionary[string, TextSpan](StringComparer.Ordinal)
+        CollectHeaderNames(
+            statement,
+            statement,
+            false,
+            selfDeclared,
+            declared: true,
+            declaredSpans: selfDeclaredSpans,
+            activeCode: context.ActiveCode
+        )
+        if selfDeclaredSpans.TryGetValue(name, out var selfDeclSpan) && selfDeclSpan.End <= readPosition {
+            return InferDeclaredNameShape(statement, name, context, depth - 1, visited, out _)
         }
         let earlier = CollectEarlierStatements(statement, context)
         var found = false
@@ -3007,15 +3110,18 @@ internal shared class PrefixBindingContext {
                         return LaterTypeShape.Dependent
                     }
                 }
-            } else if encloses && EnclosingConditionNarrowsToNonKeyword(candidate, name, context, depth - 1) {
+            } else if StatementCanNarrowName(candidate) &&
+                HeaderContainsNonKeywordType(candidate, candidate, false, context, depth - 1) {
+                // Both preceding guards (`if x is not Box { return }`) and enclosing conditions
+                // (`if b is Derived { ... }`) can narrow any receiver shape to a non-keyword type (#6247).
                 narrowedToNonKeyword = true
             }
         }
+        if narrowedToNonKeyword {
+            return LaterTypeShape.Dependent
+        }
         if found {
             if uninitializedDeclaration && !EarlierAndEnclosingAreIndependent(statement, context, depth - 1, visited) {
-                return LaterTypeShape.Dependent
-            }
-            if narrowedToNonKeyword && resolvedShape.Kind == LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
             // For top-level statements, ensure no other tree in the compilation declares the same global.
@@ -3030,7 +3136,7 @@ internal shared class PrefixBindingContext {
                     if parameter.Type is not{} paramType {
                         return LaterTypeShape.Dependent
                     }
-                    let shape = ResolveTypeClause(
+                    return ResolveTypeClause(
                         paramType,
                         context.TypeParameters,
                         nil,
@@ -3039,17 +3145,13 @@ internal shared class PrefixBindingContext {
                         context.Index,
                         depth
                     )
-                    if narrowedToNonKeyword && shape.Kind == LaterTypeKind.Keyword {
-                        return LaterTypeShape.Dependent
-                    }
-                    return shape
                 }
             }
             if function.Receiver is {} receiver && receiver.Identifier?.ValueText == name {
                 if receiver.Type is not{} recvType {
                     return LaterTypeShape.Dependent
                 }
-                let shape = ResolveTypeClause(
+                return ResolveTypeClause(
                     recvType,
                     context.TypeParameters,
                     nil,
@@ -3058,10 +3160,6 @@ internal shared class PrefixBindingContext {
                     context.Index,
                     depth
                 )
-                if narrowedToNonKeyword && shape.Kind == LaterTypeKind.Keyword {
-                    return LaterTypeShape.Dependent
-                }
-                return shape
             }
         }
         // Unqualified field or property on the enclosing `this` type (#6247).
@@ -3070,9 +3168,6 @@ internal shared class PrefixBindingContext {
             if thisShape.Kind == LaterTypeKind.SourceStruct {
                 let memberShape = ResolveSingleMember(thisShape, name, isCall: false, context, depth)
                 if memberShape.Kind != LaterTypeKind.Dependent {
-                    if narrowedToNonKeyword && memberShape.Kind == LaterTypeKind.Keyword {
-                        return LaterTypeShape.Dependent
-                    }
                     return memberShape
                 }
             }
@@ -3242,15 +3337,6 @@ internal shared class PrefixBindingContext {
             )
         }
         return ResolveExpressionShape(binding.Initializer, owner, context, depth, visited)
-    }
-
-    private func EnclosingConditionNarrowsToNonKeyword(
-        enclosing StatementSyntax,
-        name string,
-        context LaterTypeContext,
-        depth int32
-    ) bool {
-        return HeaderContainsNonKeywordType(enclosing, enclosing, false, context, depth)
     }
 
     private func HeaderContainsNonKeywordType(
@@ -3842,14 +3928,18 @@ internal shared class PrefixBindingContext {
         if depth < 0 {
             return LaterTypeShape.Dependent
         }
-        // 1. Type-argument substitution when resolving a member of a constructed generic source type.
-        if arity == 0 && typeArgMap != nil && typeArgMap.TryGetValue(id, out var mapped) {
-            return mapped
-        }
-        // 2. Type parameters in scope resolve before keyword types and source types (`Binder.LookupType`).
+        // 1 & 2. Type parameters in scope resolve before keyword and source types (`Binder.LookupType`).
+        // Owner-scoped substitution entries in `typeArgMap` override the formal when resolving a member
+        // of a constructed generic type (including enclosing generic owners of a nested type, #6247).
         if typeParams.TryGetValue(id, out var tp) {
             if arity > 0 {
                 return LaterTypeShape.Dependent
+            }
+            if typeArgMap != nil && LaterTypeIndex.TryGetTypeParameterKey(tp, out var tpKey) && typeArgMap.TryGetValue(
+                tpKey,
+                out var mapped
+            ) {
+                return mapped
             }
             return if IsTypeParameterIndependent(tp, index, depth - 1) {
                 LaterTypeShape.Keyword
@@ -3868,31 +3958,133 @@ internal shared class PrefixBindingContext {
                 return LaterTypeShape.Keyword
             }
             if sourceDecl is StructDeclarationSyntax structDecl {
-                var argMap Dictionary[string, LaterTypeShape]? = nil
-                if arity > 0 &&
-                    typeArguments is {} args &&
-                    structDecl.TypeParameterList is {} tpList &&
-                    tpList.Parameters.Count == arity {
-                    argMap = Dictionary[string, LaterTypeShape](StringComparer.Ordinal)
-                    for var i = 0; i < arity; i++ {
-                        let tpName = tpList.Parameters[i].Identifier.ValueText
-                        argMap[tpName] = ResolveTypeClause(
-                            args[i],
-                            typeParams,
-                            typeArgMap,
-                            enclosingType,
-                            packageName,
-                            index,
-                            depth - 1
-                        )
-                    }
-                } else if arity > 0 {
+                let argMap = BuildScopedTypeArgMap(
+                    structDecl,
+                    arity,
+                    typeArguments,
+                    typeParams,
+                    typeArgMap,
+                    enclosingType,
+                    packageName,
+                    index,
+                    depth
+                )
+                if argMap == nil && (arity > 0 || HasEnclosingTypeParameters(structDecl)) {
                     return LaterTypeShape.Dependent
                 }
                 return LaterTypeShape.ForStruct(structDecl, argMap)
             }
         }
         return LaterTypeShape.Dependent
+    }
+
+    private func HasEnclosingTypeParameters(decl StructDeclarationSyntax) bool {
+        let tree = decl.SyntaxTree
+        var ancestor = tree.GetParent(decl)
+        while ancestor is {} current {
+            if current is StructDeclarationSyntax{TypeParameterList: {Parameters: {Count: > 0}}} ||
+                current is InterfaceDeclarationSyntax{TypeParameterList: {Parameters: {Count: > 0}}} {
+                return true
+            }
+            ancestor = tree.GetParent(current)
+        }
+        return false
+    }
+
+    // Builds an owner-scoped substitution map carrying both enclosing generic actuals (from
+    // `typeArgMap` or the enclosing scope) and `structDecl`'s own explicit type arguments (#6247).
+    private func BuildScopedTypeArgMap(
+        structDecl StructDeclarationSyntax,
+        arity int32,
+        typeArguments SeparatedSyntaxList[TypeClauseSyntax]?,
+        typeParams Dictionary[string, TypeParameterSyntax],
+        typeArgMap Dictionary[string, LaterTypeShape]?,
+        enclosingType SyntaxNode?,
+        packageName string,
+        index LaterTypeIndex,
+        depth int32
+    ) Dictionary[string, LaterTypeShape]? {
+        var scopedMap Dictionary[string, LaterTypeShape]? = nil
+        let declTree = structDecl.SyntaxTree
+        var ancestor = declTree.GetParent(structDecl)
+        while ancestor is {} current {
+            let ancList TypeParameterListSyntax? = switch current {
+                case s is StructDeclarationSyntax: s.TypeParameterList
+                case i is InterfaceDeclarationSyntax: i.TypeParameterList
+                default: default(TypeParameterListSyntax?)
+            }
+            if ancList != nil && ancList.Parameters.Count > 0 {
+                if current is not MemberSyntax ancMember {
+                    return nil
+                }
+                let ancPath = LaterTypeIndex.BuildNominalPath(ancMember)
+                scopedMap ??= Dictionary[string, LaterTypeShape](StringComparer.Ordinal)
+                for ancTp in ancList.Parameters {
+                    let ancTpName = ancTp.Identifier.ValueText
+                    if string.IsNullOrEmpty(ancTpName) {
+                        return nil
+                    }
+                    let key = LaterTypeIndex.FormatTypeParameterKey(ancPath, ancTpName)
+                    if typeArgMap != nil && typeArgMap.TryGetValue(key, out var existing) {
+                        scopedMap[key] = existing
+                    } else if IsSameOrEnclosingType(enclosingType, ancMember, index) {
+                        scopedMap[key] = if IsTypeParameterIndependent(ancTp, index, depth - 1) {
+                            LaterTypeShape.Keyword
+                        } else {
+                            LaterTypeShape.Dependent
+                        }
+                    } else {
+                        // Enclosing generic container has no supplied actual substitution.
+                        return nil
+                    }
+                }
+            }
+            ancestor = declTree.GetParent(current)
+        }
+        if arity > 0 {
+            if typeArguments is not{} args ||
+                structDecl.TypeParameterList is not{} tpList ||
+                tpList.Parameters.Count != arity {
+                return nil
+            }
+            let ownPath = LaterTypeIndex.BuildNominalPath(structDecl)
+            scopedMap ??= Dictionary[string, LaterTypeShape](StringComparer.Ordinal)
+            for var i = 0; i < arity; i++ {
+                let tpName = tpList.Parameters[i].Identifier.ValueText
+                let key = LaterTypeIndex.FormatTypeParameterKey(ownPath, tpName)
+                scopedMap[key] = ResolveTypeClause(
+                    args[i],
+                    typeParams,
+                    typeArgMap,
+                    enclosingType,
+                    packageName,
+                    index,
+                    depth - 1
+                )
+            }
+        }
+        return scopedMap
+    }
+
+    private func IsSameOrEnclosingType(enclosingType SyntaxNode?, target MemberSyntax, index LaterTypeIndex) bool {
+        if enclosingType == nil {
+            return false
+        }
+        let targetKey = index.GetNominalKey(target)
+        let tree = enclosingType.SyntaxTree
+        for var cursor SyntaxNode? = enclosingType; cursor != nil; cursor = tree.GetParent(cursor!!) {
+            if cursor is MemberSyntax member && LaterTypeIndex.TryGetTypeNameAndArity(member, out _, out _) {
+                let curKey = index.GetNominalKey(member)
+                if string.Equals(curKey.Package, targetKey.Package, StringComparison.Ordinal) && string.Equals(
+                    curKey.NominalPath,
+                    targetKey.NominalPath,
+                    StringComparison.Ordinal
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private func TryLookupLexicalOrSamePackageType(
@@ -4585,15 +4777,25 @@ internal sealed class LaterTypeContext {
             return cached
         }
         var argMap Dictionary[string, LaterTypeShape]? = nil
-        if thisDecl.TypeParameterList is {} tpList && tpList.Parameters.Count > 0 {
-            argMap = Dictionary[string, LaterTypeShape](StringComparer.Ordinal)
-            for tp in tpList.Parameters {
-                let tpName = tp.Identifier.ValueText
-                if !string.IsNullOrEmpty(tpName) {
-                    argMap[tpName] = if PrefixBindingContext.IsTypeParameterIndependent(tp, Index, depth) {
-                        LaterTypeShape.Keyword
-                    } else {
-                        LaterTypeShape.Dependent
+        let declTree = thisDecl.SyntaxTree
+        for var cursor SyntaxNode? = thisDecl; cursor != nil; cursor = declTree.GetParent(cursor!!) {
+            let tpList TypeParameterListSyntax? = switch cursor {
+                case s is StructDeclarationSyntax: s.TypeParameterList
+                case i is InterfaceDeclarationSyntax: i.TypeParameterList
+                default: default(TypeParameterListSyntax?)
+            }
+            if tpList != nil && tpList.Parameters.Count > 0 && cursor is MemberSyntax ownerMember {
+                let ownerPath = LaterTypeIndex.BuildNominalPath(ownerMember)
+                argMap ??= Dictionary[string, LaterTypeShape](StringComparer.Ordinal)
+                for tp in tpList.Parameters {
+                    let tpName = tp.Identifier.ValueText
+                    if !string.IsNullOrEmpty(tpName) {
+                        let key = LaterTypeIndex.FormatTypeParameterKey(ownerPath, tpName)
+                        argMap[key] = if PrefixBindingContext.IsTypeParameterIndependent(tp, Index, depth) {
+                            LaterTypeShape.Keyword
+                        } else {
+                            LaterTypeShape.Dependent
+                        }
                     }
                 }
             }
@@ -4779,10 +4981,11 @@ internal sealed class LaterTypeIndex {
             return true
         }
         if decl is InterfaceDeclarationSyntax ifaceDecl {
-            return !ifaceDecl.IsPartial && !PrefixBindingContext.IsOpen(ifaceDecl)
+            return !ifaceDecl.IsPartial && !PrefixBindingContext.IsOpen(ifaceDecl) &&
+                ifaceDecl.BaseTypeClauses.Count == 0
         }
         if decl is StructDeclarationSyntax structDecl {
-            if structDecl.IsPartial || PrefixBindingContext.IsOpen(structDecl) {
+            if structDecl.IsPartial || PrefixBindingContext.IsOpen(structDecl) || structDecl.HasBaseType {
                 return false
             }
             return !MatchesNestedTypeChain(structDecl, tailSegments, 0)
@@ -4798,6 +5001,10 @@ internal sealed class LaterTypeIndex {
         if index >= tailSegments.Length {
             return true
         }
+        // Any base type on a chain segment can supply inherited nested types (#6247).
+        if container.HasBaseType {
+            return true
+        }
         let segment = tailSegments[index].ValueText
         for nested in container.NestedTypes {
             if !ActiveCode.IsActive(nested) {
@@ -4807,7 +5014,7 @@ internal sealed class LaterTypeIndex {
                 if index == tailSegments.Length - 1 {
                     return true
                 }
-                if nestedStruct.IsPartial || PrefixBindingContext.IsOpen(nestedStruct) {
+                if nestedStruct.IsPartial || PrefixBindingContext.IsOpen(nestedStruct) || nestedStruct.HasBaseType {
                     return true
                 }
                 if MatchesNestedTypeChain(nestedStruct, tailSegments, index + 1) {
@@ -4827,6 +5034,25 @@ internal sealed class LaterTypeIndex {
 
     shared {
         internal func FormatSegment(name string, arity int32) string -> name + "`" + arity.ToString()
+
+        internal func FormatTypeParameterKey(ownerNominalPath string, tpName string) string -> ownerNominalPath +
+            "::" +
+            tpName
+
+        internal func TryGetTypeParameterKey(tp TypeParameterSyntax, out key string) bool {
+            key = string.Empty
+            let tpName = tp.Identifier.ValueText
+            if string.IsNullOrEmpty(tpName) {
+                return false
+            }
+            let tree = tp.SyntaxTree
+            if tree.GetParent(tp) is {} tpList && tree.GetParent(tpList) is MemberSyntax owner &&
+                TryGetTypeNameAndArity(owner, out _, out _) {
+                key = FormatTypeParameterKey(BuildNominalPath(owner), tpName)
+                return true
+            }
+            return false
+        }
 
         internal func TryGetTypeNameAndArity(member MemberSyntax, out name string, out arity int32) bool {
             name = string.Empty
