@@ -1380,7 +1380,10 @@ let fn Func[Item, Item] = xs.Ext
 Console.WriteLine(fn(it).Tag)
 `, goodPath, "/target:exe", "/reference:" + libPath)
             Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
-            Assert.True(File.Exists(goodPath), "Same-compilation Item delegate method group must compile. Log:\n$goodLog")
+            Assert.True(
+                File.Exists(goodPath),
+                "Same-compilation Item delegate method group must compile. Log:\n$goodLog"
+            )
             IlVerifier.Verify(goodPath, []string{libPath})
             let (exitCode, output) = RunDotnet(goodPath)
             Assert.True(exitCode == 0, "GoodItemExt must run cleanly. Exit $exitCode:\n$output")
@@ -1399,7 +1402,10 @@ class Items : List[Item] {}
 let xs = Items()
 let fn Func[Other, Other] = xs.Ext
 `, badPath, "/target:library", "/reference:" + libPath)
-            Assert.False(File.Exists(badPath), "Mismatched same-compilation Item/Other delegate must not emit. Log:\n$badLog")
+            Assert.False(
+                File.Exists(badPath),
+                "Mismatched same-compilation Item/Other delegate must not emit. Log:\n$badLog"
+            )
             Assert.Contains("error GS", badLog, StringComparison.Ordinal)
         } finally {
             Directory.Delete(tempDir, recursive: true)
@@ -1428,7 +1434,10 @@ let xs = List[string]{}
 xs.Add("after")
 Console.WriteLine(Run[List[string], List[string]](xs))
 `, goodPath, "/target:exe", "/reference:" + libPath)
-            Assert.True(File.Exists(goodPath), "By-ref transitive W extension method group must compile. Log:\n$goodLog")
+            Assert.True(
+                File.Exists(goodPath),
+                "By-ref transitive W extension method group must compile. Log:\n$goodLog"
+            )
             Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
             IlVerifier.Verify(goodPath, []string{libPath})
             let (exitCode, output) = RunDotnet(goodPath)
@@ -1466,7 +1475,10 @@ let b2 = b.Item2
 Console.WriteLine("$evals|$a1,$a2|$b1,$b2")
 `, goodPath, "/target:exe", "/reference:" + libPath)
             Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
-            Assert.True(File.Exists(goodPath), "Value-type receiver with symbolic tuple arg must compile. Log:\n$goodLog")
+            Assert.True(
+                File.Exists(goodPath),
+                "Value-type receiver with symbolic tuple arg must compile. Log:\n$goodLog"
+            )
             IlVerifier.Verify(goodPath, []string{libPath})
             let (exitCode, output) = RunDotnet(goodPath)
             Assert.True(exitCode == 0, "GoodBoxRecv must run cleanly. Exit $exitCode:\n$output")
@@ -1502,7 +1514,10 @@ let result = if boxed is Tag t { t.Value } else { -1 }
 Console.WriteLine(result)
 `, goodPath, "/target:exe", "/reference:" + libPath)
             Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
-            Assert.True(File.Exists(goodPath), "Source struct return converted to Func[object] must compile. Log:\n$goodLog")
+            Assert.True(
+                File.Exists(goodPath),
+                "Source struct return converted to Func[object] must compile. Log:\n$goodLog"
+            )
             IlVerifier.Verify(goodPath, []string{libPath})
             let (exitCode, output) = RunDotnet(goodPath)
             Assert.True(exitCode == 0, "GoodBoxRet must run cleanly. Exit $exitCode:\n$output")

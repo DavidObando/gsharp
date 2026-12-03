@@ -2269,8 +2269,7 @@ internal class LambdaBinder {
         }
         let methodReturnType = if method.ReturnType.IsSameAs(typeof(Void)) {
             TypeSymbol.Void
-        } else if hasSymbolicMethodTypeArgs &&
-            MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(
+        } else if hasSymbolicMethodTypeArgs && MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(
             method,
             group.SymbolicMethodTypeArguments,
             receiverType: nil
