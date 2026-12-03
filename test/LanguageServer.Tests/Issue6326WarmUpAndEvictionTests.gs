@@ -559,7 +559,7 @@ open class Issue6326WarmUpAndEvictionTests {
             workspace.TestAfterPinSnapshot = () -> {
                 if hookArmed.Enter() == 1 {
                     reachedPinSnapshot.Set()
-                    let _ = releaseTrim.Wait(TimeSpan.FromSeconds(10))
+                    releaseTrim.Wait()
                 }
             }
 
@@ -573,45 +573,63 @@ open class Issue6326WarmUpAndEvictionTests {
             let tickDone = TaskCompletionSource[bool](TaskCreationOptions.RunContinuationsAsynchronously)
             server.TestOnIdleTrimTick = () -> tickDone.TrySetResult(true)
 
-            var trimTask Task
-            if hydrationTriggered {
-                trimTask = Task.Run(
-                    () -> {
-                        using let _ = triggerProj.AcquireCompilation()
+            var trimTask Task? = nil
+            var openTask Task? = nil
+            try {
+                let activeTrimTask Task = if hydrationTriggered {
+                    Task.Run(
+                        () -> {
+                            using let _ = triggerProj.AcquireCompilation()
+                        }
+                    )
+                } else {
+                    await server.InitializeAsync(InitializeParams{})
+                    using let doc = JsonDocument.Parse("{}")
+                    server.Initialized(doc.RootElement.Clone())
+                    tickDone.Task
+                }
+                trimTask = activeTrimTask
+
+                // Wait until the trim has snapshotted pinned open projects (before TargetProj is open).
+                Assert.True(reachedPinSnapshot.Wait(TimeSpan.FromSeconds(5)))
+
+                let targetUri = DocumentUri.FromFileSystemPath(targetFile)!!
+                let openText = File.ReadAllText(targetFile)
+                let activeOpenTask = Task.Run(
+                    async () -> {
+                        await server.DidOpenAsync(
+                            DidOpenTextDocumentParams{TextDocument: TextDocumentItem{Uri: targetUri, Text: openText}}
+                        )
                     }
                 )
-            } else {
-                await server.InitializeAsync(InitializeParams{})
-                using let doc = JsonDocument.Parse("{}")
-                server.Initialized(doc.RootElement.Clone())
-                trimTask = tickDone.Task
-            }
+                openTask = activeOpenTask
 
-            // Wait until the trim has snapshotted pinned open projects (before TargetProj is open).
-            Assert.True(reachedPinSnapshot.Wait(TimeSpan.FromSeconds(5)))
+                // SetOpenBuffer must serialize on trimLock rather than completing before the trim captures
+                // candidate access orders and evicting the newly opened project.
+                let completed = await Task.WhenAny(activeOpenTask, Task.Delay(100))
+                Assert.False(
+                    object.ReferenceEquals(completed, activeOpenTask),
+                    "didOpen must block on trimLock while a trim sweep is between pin snapshot and eviction."
+                )
 
-            let targetUri = DocumentUri.FromFileSystemPath(targetFile)!!
-            let openText = File.ReadAllText(targetFile)
-            let openTask = Task.Run(
-                async () -> {
-                    await server.DidOpenAsync(
-                        DidOpenTextDocumentParams{TextDocument: TextDocumentItem{Uri: targetUri, Text: openText}}
-                    )
+                releaseTrim.Set()
+                await activeTrimTask.WaitAsync(TimeSpan.FromSeconds(5))
+                await activeOpenTask.WaitAsync(TimeSpan.FromSeconds(5))
+                workspace.TestAfterPinSnapshot = nil
+            } finally {
+                workspace.TestAfterPinSnapshot = nil
+                releaseTrim.Set()
+                if trimTask != nil {
+                    try {
+                        let _ = trimTask.Wait(TimeSpan.FromSeconds(5))
+                    } catch { }
                 }
-            )
-
-            // SetOpenBuffer must serialize on trimLock rather than completing before the trim captures
-            // candidate access orders and evicting the newly opened project.
-            let completed = await Task.WhenAny(openTask, Task.Delay(100))
-            Assert.False(
-                object.ReferenceEquals(completed, openTask),
-                "didOpen must block on trimLock while a trim sweep is between pin snapshot and eviction."
-            )
-
-            releaseTrim.Set()
-            await trimTask.WaitAsync(TimeSpan.FromSeconds(5))
-            await openTask.WaitAsync(TimeSpan.FromSeconds(5))
-            workspace.TestAfterPinSnapshot = nil
+                if openTask != nil {
+                    try {
+                        let _ = openTask.Wait(TimeSpan.FromSeconds(5))
+                    } catch { }
+                }
+            }
 
             // TargetProj is open and must remain warm and usable after both operations complete.
             Assert.True(targetProj.HasBoundState)
@@ -816,59 +834,77 @@ open class Issue6326WarmUpAndEvictionTests {
             workspace.TestAfterPinSnapshot = () -> {
                 if hookArmed.Enter() == 1 {
                     reachedPinSnapshot.Set()
-                    let _ = releaseTrim.Wait(TimeSpan.FromSeconds(10))
+                    releaseTrim.Wait()
                 }
             }
 
             let tickDone = TaskCompletionSource[bool](TaskCreationOptions.RunContinuationsAsynchronously)
             server.TestOnIdleTrimTick = () -> tickDone.TrySetResult(true)
 
-            var trimTask Task
-            if hydrationTriggered {
-                trimTask = Task.Run(
-                    () -> {
-                        using let _ = triggerProj.AcquireCompilation()
-                    }
-                )
-            } else {
-                await server.InitializeAsync(InitializeParams{})
-                using let doc = JsonDocument.Parse("{}")
-                server.Initialized(doc.RootElement.Clone())
-                trimTask = tickDone.Task
-            }
-
-            // Wait until the trim has snapshotted pinned projects (TargetProj is not yet pinned).
-            Assert.True(reachedPinSnapshot.Wait(TimeSpan.FromSeconds(5)))
-
-            // Fire the file watcher for the already-open unmapped file while the trim holds trimLock.
-            let watcherTask = Task.Run(
-                async () -> {
-                    await server.DidChangeWatchedFilesAsync(
-                        DidChangeWatchedFilesParams{
-                            Changes: List[FileEvent]{FileEvent{Uri: newFileUri, Type: FileChangeType.Created}}
+            var trimTask Task? = nil
+            var watcherTask Task? = nil
+            try {
+                let activeTrimTask Task = if hydrationTriggered {
+                    Task.Run(
+                        () -> {
+                            using let _ = triggerProj.AcquireCompilation()
                         }
                     )
+                } else {
+                    await server.InitializeAsync(InitializeParams{})
+                    using let doc = JsonDocument.Parse("{}")
+                    server.Initialized(doc.RootElement.Clone())
+                    tickDone.Task
                 }
-            )
+                trimTask = activeTrimTask
 
-            // Wait until HandleSourceFileChange has inserted NewFile.gs into TargetProj and reached RegisterFile.
-            let deadline = DateTime.UtcNow.AddSeconds(5)
-            while !targetProj.ContainsFile(newFilePath) && DateTime.UtcNow < deadline {
-                await Task.Delay(5)
+                // Wait until the trim has snapshotted pinned projects (TargetProj is not yet pinned).
+                Assert.True(reachedPinSnapshot.Wait(TimeSpan.FromSeconds(5)))
+
+                // Fire the file watcher for the already-open unmapped file while the trim holds trimLock.
+                let activeWatcherTask = Task.Run(
+                    async () -> {
+                        await server.DidChangeWatchedFilesAsync(
+                            DidChangeWatchedFilesParams{
+                                Changes: List[FileEvent]{FileEvent{Uri: newFileUri, Type: FileChangeType.Created}}
+                            }
+                        )
+                    }
+                )
+                watcherTask = activeWatcherTask
+
+                // Wait until HandleSourceFileChange has inserted NewFile.gs into TargetProj and reached RegisterFile.
+                let deadline = DateTime.UtcNow.AddSeconds(5)
+                while !targetProj.ContainsFile(newFilePath) && DateTime.UtcNow < deadline {
+                    await Task.Delay(5)
+                }
+                Assert.True(targetProj.ContainsFile(newFilePath))
+
+                // RegisterFile must serialize on trimLock rather than completing before the trim finishes.
+                let completed = await Task.WhenAny(activeWatcherTask, Task.Delay(100))
+                Assert.False(
+                    object.ReferenceEquals(completed, activeWatcherTask),
+                    "RegisterFile must serialize on trimLock while a trim sweep holds the lock."
+                )
+
+                releaseTrim.Set()
+                await activeTrimTask.WaitAsync(TimeSpan.FromSeconds(5))
+                await activeWatcherTask.WaitAsync(TimeSpan.FromSeconds(5))
+                workspace.TestAfterPinSnapshot = nil
+            } finally {
+                workspace.TestAfterPinSnapshot = nil
+                releaseTrim.Set()
+                if trimTask != nil {
+                    try {
+                        let _ = trimTask.Wait(TimeSpan.FromSeconds(5))
+                    } catch { }
+                }
+                if watcherTask != nil {
+                    try {
+                        let _ = watcherTask.Wait(TimeSpan.FromSeconds(5))
+                    } catch { }
+                }
             }
-            Assert.True(targetProj.ContainsFile(newFilePath))
-
-            // RegisterFile must serialize on trimLock rather than completing before the trim finishes.
-            let completed = await Task.WhenAny(watcherTask, Task.Delay(100))
-            Assert.False(
-                object.ReferenceEquals(completed, watcherTask),
-                "RegisterFile must serialize on trimLock while a trim sweep holds the lock."
-            )
-
-            releaseTrim.Set()
-            await trimTask.WaitAsync(TimeSpan.FromSeconds(5))
-            await watcherTask.WaitAsync(TimeSpan.FromSeconds(5))
-            workspace.TestAfterPinSnapshot = nil
 
             // TargetProj now owns the open file and must NOT have been evicted by the racing trim.
             Assert.Same(targetProj, workspace.GetProjectForFile(newFilePath))
@@ -881,6 +917,129 @@ open class Issue6326WarmUpAndEvictionTests {
         } finally {
             DeleteDirectoryBestEffort(root)
         }
+    }
+
+    @Fact
+    async func PeriodicIdleTrimTimer_DropsOverlappingTicksWithoutBlockingTrimLock() {
+        let clock = FakeTimeProvider()
+        let workspace = WorkspaceState(clock)
+        workspace.IdleEvictionTimeout = TimeSpan.FromMinutes(5)
+        let project = AddInMemoryProject(workspace, "/test/issue6350-overlap/Overlap.gsproj", "Overlap", out _)
+        {
+            using let _ = project.AcquireCompilation()
+        }
+        Assert.True(project.HasBoundState)
+
+        using let server = LspServer(
+            DocumentContentService(),
+            workspace,
+            logger: nil,
+            idleSweepInterval: TimeSpan.FromMilliseconds(15)
+        )
+        using let enteredPinSnapshot = ManualResetEventSlim(false)
+        using let releaseTrim = ManualResetEventSlim(false)
+        let firstTickDone = TaskCompletionSource[bool](TaskCreationOptions.RunContinuationsAsynchronously)
+        let hookEntries = ConcurrencyTracker()
+        workspace.TestAfterPinSnapshot = () -> {
+            if hookEntries.Enter() == 1 {
+                enteredPinSnapshot.Set()
+                releaseTrim.Wait()
+            }
+        }
+        server.TestOnIdleTrimTick = () -> firstTickDone.TrySetResult(true)
+
+        var overlappingTick Task[bool]? = nil
+        try {
+            await server.InitializeAsync(InitializeParams{})
+            using let doc = JsonDocument.Parse("{}")
+            server.Initialized(doc.RootElement.Clone())
+
+            Assert.True(enteredPinSnapshot.Wait(TimeSpan.FromSeconds(5)))
+
+            // Overlapping periodic ticks must return immediately instead of blocking on trimLock.
+            let activeOverlap = Task.Run(() -> server.OnIdleTrimTick())
+            overlappingTick = activeOverlap
+            let ranOverlap = await activeOverlap.WaitAsync(TimeSpan.FromSeconds(2))
+            Assert.False(ranOverlap)
+
+            // Keep trimLock held across several periodic timer intervals and confirm the ThreadPool stays responsive.
+            for var step = 0; step < 5; step++ {
+                await Task.Delay(25)
+                let hopped = await Task.Run(() -> true).WaitAsync(TimeSpan.FromSeconds(2))
+                Assert.True(hopped)
+            }
+            Assert.Equal(1, hookEntries.MaxActive)
+
+            releaseTrim.Set()
+            await firstTickDone.Task.WaitAsync(TimeSpan.FromSeconds(5))
+            workspace.TestAfterPinSnapshot = nil
+
+            // After the active tick completes, subsequent periodic ticks resume and evict expired projects.
+            clock.Advance(TimeSpan.FromMinutes(6))
+            let evictionTickDone = TaskCompletionSource[bool](TaskCreationOptions.RunContinuationsAsynchronously)
+            server.TestOnIdleTrimTick = () -> {
+                if !project.HasBoundState {
+                    evictionTickDone.TrySetResult(true)
+                }
+            }
+            await evictionTickDone.Task.WaitAsync(TimeSpan.FromSeconds(5))
+            Assert.False(project.HasBoundState)
+        } finally {
+            workspace.TestAfterPinSnapshot = nil
+            releaseTrim.Set()
+            if overlappingTick != nil {
+                try {
+                    let _ = overlappingTick.Wait(TimeSpan.FromSeconds(5))
+                } catch { }
+            }
+            try {
+                let _ = firstTickDone.Task.Wait(TimeSpan.FromSeconds(5))
+            } catch { }
+        }
+    }
+
+    @Fact
+    func OnIdleTrimTick_ResetsGateAfterExceptionAndStopsAfterShutdown() {
+        let clock = FakeTimeProvider()
+        let workspace = WorkspaceState(clock)
+        workspace.IdleEvictionTimeout = TimeSpan.FromMinutes(5)
+        let project = AddInMemoryProject(workspace, "/test/issue6350-reset/Reset.gsproj", "Reset", out _)
+        {
+            using let _ = project.AcquireCompilation()
+        }
+        Assert.True(project.HasBoundState)
+
+        using let server = LspServer(
+            DocumentContentService(),
+            workspace,
+            logger: nil,
+            idleSweepInterval: Timeout.InfiniteTimeSpan
+        )
+        let completedTicks = ConcurrencyTracker()
+        server.TestOnIdleTrimTick = () -> {
+            let _ = completedTicks.Enter()
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(6))
+        workspace.TestAfterPinSnapshot = () -> throw InvalidOperationException("simulated trim sweep failure")
+        try {
+            Assert.True(server.OnIdleTrimTick())
+            Assert.Equal(0, completedTicks.MaxActive)
+            Assert.True(project.HasBoundState)
+        } finally {
+            workspace.TestAfterPinSnapshot = nil
+        }
+
+        // The non-reentrancy gate must reset after an exception so the next tick evicts normally.
+        Assert.True(server.OnIdleTrimTick())
+        Assert.Equal(1, completedTicks.MaxActive)
+        Assert.False(project.HasBoundState)
+
+        // Shutdown must stop future ticks from running.
+        server.Shutdown()
+        Assert.False(server.OnIdleTrimTick())
+        Assert.Equal(1, completedTicks.MaxActive)
+        Assert.True(project.IsRetired)
     }
 
     shared {
