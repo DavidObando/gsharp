@@ -7,11 +7,22 @@ package Cs2Gs.Tests
 import Cs2Gs.CodeModel.Ast
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.CodeModel.RoundTrip
+import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
+import GCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
+import GSourceText = GSharp.Core.CodeAnalysis.Text.SourceText
+import GSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import System
+import System.Collections.Immutable
 import System.Diagnostics
 import System.IO
+import System.Linq
+import System.Reflection
 import System.Text
 import Xunit
 
@@ -226,6 +237,161 @@ public static class C
         )
     }
 
+    @Fact
+    func Issue6308_StaticAndBareBinaryReceivers_PreserveParenthesesTypeArgumentsAndParity() {
+        const source = `#nullable enable
+public static class Use
+{
+    public static T[] Pack<T>(this T value) { return new[] { value }; }
+
+    public static int StaticForm(string p)
+    {
+        string?[] xs = Use.Pack(p + "s");
+        return xs.Length;
+    }
+
+    public static int BareForm(string p)
+    {
+        string?[] xs = Pack(p + "b");
+        return xs.Length;
+    }
+
+    public static string StaticAndBareValues(string p)
+    {
+        string?[] a = Use.Pack(p + "s");
+        string?[] b = Pack(p + "b");
+        string?[] plain = Use.Pack(p);
+        string?[] barePlain = Pack(p);
+        string first = a[0] + "|" + b[0] + "|" + plain[0] + "|" + barePlain[0];
+        a[0] = null;
+        b[0] = null;
+        return first + "|" + (a[0] is null) + "|" + (b[0] is null);
+    }
+}`
+        let printed = TranslateAndValidate(source)
+        Assert.Contains("let xs = (p + \"s\").Pack[string?]()", printed, StringComparison.Ordinal)
+        Assert.Contains("let xs = (p + \"b\").Pack[string?]()", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("p + \"s\".Pack", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("p + \"b\".Pack", printed, StringComparison.Ordinal)
+        // Positive controls: simple identifier receivers stay unparenthesized.
+        Assert.Contains("let plain = p.Pack[string?]()", printed, StringComparison.Ordinal)
+        Assert.Contains("let barePlain = p.Pack[string?]()", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("(p).Pack", printed, StringComparison.Ordinal)
+
+        AssertNativeCSharpParityAndIlVerify(
+            "Issue6308Binary",
+            source,
+            printed,
+            []string{"StaticForm", "1", "BareForm", "1", "StaticAndBareValues", "ab" + "s|abb|ab|ab|True|True"}
+        )
+    }
+
+    @Fact
+    func Issue6308_LowPrecedenceStaticAndBareReceivers_PreserveGroupingOnceEvaluationAndParity() {
+        const source = `#nullable enable
+using System;
+
+public record Pair(int Value);
+
+public sealed class UnaryBox
+{
+    public string? Text { get; }
+    public UnaryBox(string? text) { Text = text; }
+    public static string? operator !(UnaryBox box) => box.Text;
+}
+
+public static class Use
+{
+    private static string _log = "";
+
+    private static string Step(string tag)
+    {
+        _log += tag;
+        return tag;
+    }
+
+    public static T[] Pack<T>(this T value) { return new[] { value }; }
+    public static int NonNullLen(this string value) { return value.Length; }
+
+    public static string LowPrecedenceShapes(string p)
+    {
+        int n = 5;
+        bool flag = false;
+        object obj = p;
+        object boxed = 7;
+        string slot = "";
+        Pair pair = new Pair(1);
+        UnaryBox ubox = new UnaryBox(p + "u");
+
+        int[] neg = Use.Pack(-n);
+        int[] bareNeg = Pack(-n);
+        bool[] inv = Use.Pack(!flag);
+        int[] bits = Pack(~n);
+        int[] sum = Use.Pack(n + 2);
+        string?[] asStr = Use.Pack(obj as string);
+        bool[] isStr = Use.Pack(obj is string);
+        bool[] isNum = Pack(boxed is int or long);
+        string[] assigned = Use.Pack(slot = p + "!");
+        Func<int, int>[] exprLambda = Use.Pack((int x) => x + 1);
+        Func<int, int>[] blockLambda = Pack((int x) => { return x * 2; });
+        Pair[] updated = Use.Pack(pair with { Value = 9 });
+        int[] preInc = Use.Pack(++n);
+        string[][] freshArray = Use.Pack(new string[2]);
+        string[] switched = Pack(n switch { 6 => "six", _ => "other" });
+        string?[] condStatic = Use.Pack(ubox?.Text);
+        string?[] condBare = Pack(ubox?.Text);
+#pragma warning disable CS8604
+        int unaryAsserted = Use.NonNullLen(!ubox);
+#pragma warning restore CS8604
+
+        return $"{neg[0]},{bareNeg[0]},{inv[0]},{bits[0]},{sum[0]},{asStr[0]},{isStr[0]},{isNum[0]},{assigned[0]},{slot},{exprLambda[0](3)},{blockLambda[0](3)},{updated[0].Value},{preInc[0]},{n},{freshArray[0].Length},{switched[0]},{condStatic[0]},{condBare[0]},{unaryAsserted}";
+    }
+
+    public static string SingleEvaluation(string p)
+    {
+        _log = "";
+        int counter = 10;
+        string slot = "";
+        string[] a = Use.Pack(Step("A") + Step("B"));
+        string[] b = Pack(Step("C") + Step("D"));
+        int[] c = Use.Pack(++counter);
+        string[] d = Pack(slot = Step("E"));
+        return $"{a[0]}|{b[0]}|{c[0]}|{counter}|{d[0]}|{slot}|{_log}";
+    }
+}`
+        let printed = TranslateAndValidate(source)
+        Assert.Contains("(-n).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(!flag).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(~n).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(n + 2).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(obj as string).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(obj is string).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(boxed is int32 || boxed is int64).Pack()", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("((boxed is int32 || boxed is int64)).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(slot = p + \"!\").Pack()", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("((slot = p + \"!\")).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("((x int32) -> x + 1).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(pair with { Value = 9 }).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(n += 1).Pack()", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("((n += 1)).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("([2]string).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(switch n {", printed, StringComparison.Ordinal)
+        Assert.Contains("(ubox?.Text).Pack()", printed, StringComparison.Ordinal)
+        Assert.Contains("(!ubox)!!.NonNullLen()", printed, StringComparison.Ordinal)
+
+        AssertNativeCSharpParityAndIlVerify(
+            "Issue6308Shapes",
+            source,
+            printed,
+            []string{
+                "LowPrecedenceShapes",
+                "-5,-5,True,-6,7,ab,True,True,ab!,ab!,4,6,9,6,6,2,six,abu,abu,3",
+                "SingleEvaluation",
+                "AB|CD|11|11|E|E|ABCDE"
+            }
+        )
+    }
+
     shared {
         private func CountOccurrences(text string, value string) int32 {
             var count = 0
@@ -299,6 +465,83 @@ Translated G#:
             output.Append(process!!.StandardError.ReadToEnd())
             process!!.WaitForExit()
             return (process!!.ExitCode, output.ToString())
+        }
+
+        private func AssertNativeCSharpParityAndIlVerify(
+            name string,
+            source string,
+            printed string,
+            expectations[]string
+        ) {
+            let workDir = Path.Combine(
+                AppContext.BaseDirectory,
+                "issue-6308-parity",
+                name + "-" + Guid.NewGuid().ToString("N")
+            )
+            Directory.CreateDirectory(workDir)
+            try {
+                let tree = CSharpSyntaxTree.ParseText(
+                    source,
+                    CSharpParseOptions(LanguageVersion.Latest),
+                    path: "Snippet.cs"
+                )
+                let csharpCompilation = CSharpCompilation.Create(
+                    "Native" + name,
+                    []SyntaxTree{tree},
+                    CSharpProjectLoader.RuntimeReferences(),
+                    CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                        NullableContextOptions.Enable
+                    )
+                )
+                let oraclePath = Path.Combine(workDir, "Native" + name + ".dll")
+                let oracleEmit = csharpCompilation.Emit(oraclePath)
+                Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
+
+                let gsharpPath = Path.Combine(workDir, "Translated" + name + ".dll")
+                using let resolver = ReferenceResolver.WithReferences(Array.Empty[string]())
+                let gsharpCompilation = GCompilation(
+                    resolver,
+                    []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(printed))}
+                )
+                gsharpCompilation.IsLibrary = true
+                {
+                    using let peStream = File.Create(gsharpPath)
+                    let emit = gsharpCompilation.Emit(
+                        peStream,
+                        pdbStream: nil,
+                        refStream: nil,
+                        assemblyName: "Translated" + name
+                    )
+                    using let diagnostics = StringWriter()
+                    GSharp.Core.IO.DiagnosticWriter.WriteDiagnostics(diagnostics, emit.Diagnostics)
+                    Assert.True(emit.Success && emit.Diagnostics.IsEmpty, printed + "\n" + diagnostics.ToString())
+                }
+
+                let verification = IlVerifyRunner().Verify(gsharpPath, Array.Empty[string]())
+                Assert.True(verification.Status == IlVerifyStatus.Passed, verification.Output)
+                Assert.Empty(verification.Errors)
+
+                let oracle = EmittedFixture.Load(oraclePath)
+                let translated = EmittedFixture.Load(gsharpPath)
+                for var i = 0; i < expectations.Length; i += 2 {
+                    let methodName = expectations[i]
+                    let expectedValue = expectations[i + 1]
+                    let nativeResult = InvokeUseMethod(oracle, methodName)
+                    let translatedResult = InvokeUseMethod(translated, methodName)
+                    Assert.Equal(expectedValue, nativeResult)
+                    Assert.Equal(nativeResult, translatedResult)
+                }
+            } finally {
+                try {
+                    Directory.Delete(workDir, recursive: true)
+                } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        private func InvokeUseMethod(assembly Assembly, methodName string) string {
+            let useType = assembly.GetTypes().Single((type Type) -> type.Name == "Use")
+            let value = useType.GetMethod(methodName)!!.Invoke(nil, []object? {"ab"})
+            return value?.ToString() ?? "null"
         }
 
         private func FindCompiler() string? {
