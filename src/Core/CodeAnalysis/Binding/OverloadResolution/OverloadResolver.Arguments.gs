@@ -331,7 +331,11 @@ internal partial class OverloadResolver {
                 expectedType,
                 argument.Type ?? TypeSymbol.Error
             )
-            result = BoundErrorExpression(lambda)
+            result = if argument is BoundErrorExpression {
+                argument
+            } else {
+                BoundErrorExpression.WithFailedOperands(argument)
+            }
             return true
         }
         using let diagnosticTransaction = Diagnostics.BeginTransaction()

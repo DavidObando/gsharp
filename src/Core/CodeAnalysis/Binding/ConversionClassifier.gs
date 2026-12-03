@@ -513,6 +513,9 @@ internal class ConversionClassifier {
             callParameter,
             trackNarrowing
         )
+        if result is BoundErrorExpression conversionError {
+            result = PreserveFailedConversionOperand(conversionError, expression)
+        }
         // Preserve the requested static contract after identity conversions and runtime-equivalent function adapters.
         if type != nil && result.Type is {} resultType && resultType != TypeSymbol.Error && !object.ReferenceEquals(
             resultType,
@@ -539,6 +542,34 @@ internal class ConversionClassifier {
         onConversionBound?.Invoke(expression, result, beforeVersion)
         recordConvertedArgument?(expression, result)
         return result
+    }
+
+    /// Keeps the unconverted operand on a conversion error for the semantic model only (#6190).
+    /// When the error anchors at the operand's syntax, wraps it in a syntaxless error so the
+    /// semantic model indexes the operand instead of the error.
+    private func PreserveFailedConversionOperand(
+        error BoundErrorExpression,
+        operand BoundExpression
+    ) BoundErrorExpression {
+        if object.ReferenceEquals(error, operand) {
+            return error
+        }
+        if operand is BoundDefaultExpression{Type: var defaultType, Syntax: DefaultExpressionSyntax{TypeClause: nil}} &&
+            defaultType == TypeSymbol.Error {
+            return error
+        }
+        if operand is BoundErrorExpression operandError && !operandError.HasFailedRecords {
+            return error
+        }
+        if error.Syntax != nil && object.ReferenceEquals(error.Syntax, operand.Syntax) {
+            let wrapper = BoundErrorExpression.WithFailedOperands(operand)
+            if error.HasFailedRecords {
+                wrapper.KeepOperands(error)
+            }
+            return wrapper
+        }
+        error.KeepOperands(operand)
+        return error
     }
 
     /// Reports GS0635 when a constant floating-point value that is NaN or out of range converts to an
@@ -2179,7 +2210,7 @@ internal class ConversionClassifier {
                             byRefPointee,
                             storageType
                         )
-                        rebound = BoundErrorExpression(argument.Syntax)
+                        rebound = BoundErrorExpression.WithFailedOperands(argument)
                     }
                 } else if !parameterType.IsByRef &&
                     (
@@ -3696,7 +3727,7 @@ internal class ConversionClassifier {
                 // rather than letting BindConversion report the `*T` address.
                 if operandType != nil {
                     ReportByRefStorageMismatch(location, parameter.Name, expectedType, operandType)
-                    return BoundErrorExpression(argument.Syntax)
+                    return BoundErrorExpression.WithFailedOperands(argument)
                 }
             } else if argument is BoundConditionalAddressExpression condAddr {
                 // ADR-0061: conditional address-of also accepted at ref-kind
@@ -3709,7 +3740,7 @@ internal class ConversionClassifier {
                     return argument
                 }
                 ReportByRefStorageMismatch(location, parameter.Name, expectedType, pointeeType)
-                return BoundErrorExpression(argument.Syntax)
+                return BoundErrorExpression.WithFailedOperands(argument)
             } else if argument is BoundInterpolatedStringExpression && argument.Handler != nil {
                 // Issue #377: a by-ref interpolated-string handler argument is
                 // lowered to the handler local's address later.
@@ -3734,7 +3765,7 @@ internal class ConversionClassifier {
                     },
                     "none"
                 )
-                return BoundErrorExpression(argument.Syntax)
+                return BoundErrorExpression.WithFailedOperands(argument)
             }
         }
         return BindConversion(location, argument, expectedType, callParameter: parameter)
@@ -4006,7 +4037,7 @@ internal class ConversionClassifier {
             },
             "none"
         )
-        return BoundErrorExpression(argument.Syntax)
+        return BoundErrorExpression.WithFailedOperands(argument)
     }
 
     /// Issue #4400: applies only the implicit-`in` rewrite to a CLR call's
@@ -4407,7 +4438,7 @@ internal class ConversionClassifier {
                 argument.Type
             )
         }
-        rebound = BoundErrorExpression(argument.Syntax)
+        rebound = BoundErrorExpression.WithFailedOperands(argument)
         return true
     }
 
@@ -4696,7 +4727,7 @@ internal class ConversionClassifier {
             }
         }
         Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, targetType)
-        return BoundErrorExpression(expression.Syntax)
+        return BoundErrorExpression.WithFailedOperands(expression)
     }
 
     private func ContainsTupleFunctionLiteral(tuple BoundTupleLiteralExpression) bool {
@@ -5146,7 +5177,7 @@ internal class ConversionClassifier {
                     Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type, targetType)
                 }
             }
-            return BoundErrorExpression(expression.Syntax)
+            return CreateFailedStructuralProjectionError(expression, explicitValues, explicitOrder)
         }
         plan = resolvedPlan
         let ownsDataInitialization = resolvedPlan.Construction.UserType?.UsesConstructorOwnedDataConstruction == true
@@ -5170,7 +5201,7 @@ internal class ConversionClassifier {
             )
                 .Select((slot StructuralProjectionSlot) -> slot.Name)
         ) {
-            return BoundErrorExpression(expression.Syntax)
+            return CreateFailedStructuralProjectionError(expression, explicitValues, explicitOrder)
         }
         let sourceTemp = LocalVariableSymbol(
             "<projectionSource${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
@@ -5230,7 +5261,7 @@ internal class ConversionClassifier {
                         },
                         owner.Name
                     )
-                    return BoundErrorExpression(expression.Syntax)
+                    return CreateFailedStructuralProjectionError(expression, explicitValues, explicitOrder)
                 }
                 if zero != nil || ownsDataInitialization {
                     constructorArguments.Add(zero ?? BoundDefaultExpression(expression.Syntax, slot.TargetType))
@@ -5446,6 +5477,22 @@ internal class ConversionClassifier {
             statements.ToImmutable(),
             BoundVariableExpression(expression.Syntax, targetTemp)
         )
+    }
+
+    private func CreateFailedStructuralProjectionError(
+        expression BoundExpression,
+        explicitValues IReadOnlyDictionary[string, BoundExpression]?,
+        explicitOrder ImmutableArray[string]
+    ) BoundErrorExpression {
+        let error = BoundErrorExpression.WithFailedOperands(expression)
+        if explicitValues != nil && !explicitOrder.IsDefaultOrEmpty {
+            for name in explicitOrder {
+                if explicitValues.TryGetValue(name, out var value) {
+                    error.KeepOperands(value)
+                }
+            }
+        }
+        return error
     }
 
     private func BindStructuralProjectionSlot(

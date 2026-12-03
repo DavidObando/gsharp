@@ -952,7 +952,7 @@ internal partial class ExpressionBinder {
                         bound.Type ?? TypeSymbol.Error,
                         TypeSymbol.String
                     )
-                    return BoundErrorExpression(nil)
+                    return BoundErrorExpression.WithFailedOperands(bound)
                 }
                 if bound.Type is TupleTypeSymbol{HasNilElement: true} {
                     bound = conversions.BindConversion(
@@ -1669,7 +1669,7 @@ internal partial class ExpressionBinder {
         let clrType Type? = expression.Type?.ClrType
         if clrType == nil {
             Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type ?? TypeSymbol.Error, TypeSymbol.String)
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(expression)
         }
         // Bind a call to `System.Convert.ToString(<expr.Type>)`. Convert.ToString
         // is a static overload set covering every primitive (int, long, bool,
@@ -1682,7 +1682,7 @@ internal partial class ExpressionBinder {
         )
         if method == nil {
             Diagnostics.ReportCannotConvert(diagnosticLocation, expression.Type ?? TypeSymbol.Error, TypeSymbol.String)
-            return BoundErrorExpression(nil)
+            return BoundErrorExpression.WithFailedOperands(expression)
         }
         let importedClass = ImportedClassSymbol(convertType, declaration: nil)
         let importedFn = ImportedFunctionSymbol(method.Name, importedClass, method, declaration: nil)

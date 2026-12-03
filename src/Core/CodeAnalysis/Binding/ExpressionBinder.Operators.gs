@@ -687,7 +687,7 @@ internal partial class ExpressionBinder {
                     expression.Type ?? TypeSymbol.Error,
                     exceptionType
                 )
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(expression)
             }
         }
         return BoundThrowExpression(nil, expression)

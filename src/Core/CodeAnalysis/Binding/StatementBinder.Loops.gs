@@ -1106,7 +1106,7 @@ internal partial class StatementBinder {
         }
         if target.Type is NullableTypeSymbol nullableLockTarget {
             Diagnostics.ReportCannotConvert(syntax.Expression.Location, target.Type, nullableLockTarget.UnderlyingType)
-            return BindErrorStatement()
+            return BoundExpressionStatement(nil, BoundErrorExpression.WithFailedOperands(target))
         }
         let tempVar = LocalVariableSymbol(
             "$$lock$$target$$${binderCtx.SyntheticLocalCounter++}",

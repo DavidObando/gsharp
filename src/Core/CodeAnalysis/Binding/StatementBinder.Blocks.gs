@@ -470,7 +470,7 @@ internal partial class StatementBinder {
             // ADR-0208 R10 (#5168): a filter runs before its handler is chosen. A
             // false or throwing filter continues the search (ADR-0177), so its
             // writes reach this body, every later clause and the finally block.
-            if filter != nil {
+            if filter != nil && !(filter is BoundErrorExpression) {
                 InvalidateNarrowingsForAssignedVariables(
                     catchSyntax.Filter!!,
                     BoundExpressionStatement(nil, filter),
@@ -828,18 +828,18 @@ internal partial class StatementBinder {
     /// handler regions, making a `rethrow` inside it GS0570), and it cannot
     /// suspend (so an `await` inside it is GS0572).
     /// @param catchSyntax The catch clause being bound.
-    /// @returns The bound filter, or `null` when the clause has none or the filter is in error.
+    /// @returns The bound filter, or `null` when the clause has none.
     private func BindCatchFilter(catchSyntax CatchClauseSyntax) BoundExpression? {
         if catchSyntax.Filter is not{} filterSyntax {
             return nil
         }
         let filter = OutsideExceptionHandlers(() -> bindExpression(filterSyntax, false))
         if filter is BoundErrorExpression {
-            return nil
+            return filter
         }
         if filter.Type != TypeSymbol.Bool {
             Diagnostics.ReportCannotConvert(filterSyntax.Location, filter.Type, TypeSymbol.Bool)
-            return nil
+            return BoundErrorExpression.WithFailedOperands(filter)
         }
         for awaitLocation in AwaitFinder.Locations(filter) {
             Diagnostics.ReportAwaitInsideCatchFilter(awaitLocation)
@@ -930,7 +930,7 @@ internal partial class StatementBinder {
                     expression.Type ?? TypeSymbol.Error,
                     exceptionType
                 )
-                return BindErrorStatement()
+                return BoundExpressionStatement(nil, BoundErrorExpression.WithFailedOperands(expression))
             }
         }
         return BoundThrowStatement(syntax, expression)
