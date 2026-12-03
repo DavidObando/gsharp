@@ -1000,6 +1000,20 @@ func callIt[T IEquatable[T]]() string {
 }
 
 Console.WriteLine(callIt[MyEq]())`, []string{"eq-ok"}}
+            // Issue #6296: `System.IComparable<in T>` is contravariant, so
+            // `T : MyCmp : IComparable<MyCmp>` satisfies `where T : IComparable<T>`
+            // in C# (`csc` accepts `CallIt<T>() where T : MyCmp => Probes.NeedsComparable<T>()`)
+            // and in the CLR. Moved from `StillRefused` once symbolic variance-aware
+            // projection replaced the blanket `!rawConstraint.ContainsGenericParameters` skip.
+            yield []object{"a-self-referential-comparable-bound-through-an-imported-class-bound", `package P
+import System
+import HelperLib2
+
+func callIt[T MyCmp]() string {
+    return Probes.NeedsComparable[T]()
+}
+
+Console.WriteLine(callIt[MyCmp]())`, []string{"cmp-ok"}}
             // CONTROL — an UNCONSTRAINED imported generic method called with a
             // type parameter. The commonest shape in the corpus; it must not have
             // acquired an answer it did not have.
@@ -1128,16 +1142,6 @@ func callIt[T GsEq]() string {
 }
 
 Console.WriteLine(callIt[GsEq]())`}
-            // The same skip one interface over, so it is not `IEquatable`-shaped.
-            yield []object{"a-self-referential-comparable-bound-through-an-imported-class-bound", `package P
-import System
-import HelperLib2
-
-func callIt[T MyCmp]() string {
-    return Probes.NeedsComparable[T]()
-}
-
-Console.WriteLine(callIt[MyCmp]())`}
             // An INTERFACE bound that is not the one the definition asks for.
             yield []object{"an-interface-bound-that-is-the-wrong-interface", `package P
 import System
