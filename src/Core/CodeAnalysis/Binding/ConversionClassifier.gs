@@ -3167,15 +3167,30 @@ internal class ConversionClassifier {
             using let _ = CallCandidateRecorder.Enter(false)
             var symbolicMethodGroupArgs = default(ImmutableArray[TypeSymbol])
             if closesExtensionReceiver && group.Receiver is {} extensionReceiver {
+                let targetFunctionForSymbols FunctionTypeSymbol? = if targetType != nil &&
+                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var lambdaTargetFn) {
+                    lambdaTargetFn
+                } else {
+                    default(FunctionTypeSymbol?)
+                }
                 let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol](argTypes.Length)
                 symBuilder.Add(extensionReceiver.Type)
                 for var i = 0; i < invokeParameterTypes.Length; i++ {
-                    symBuilder.Add(
+                    let symParam TypeSymbol = if targetFunctionForSymbols != nil &&
+                        i < targetFunctionForSymbols.ParameterTypes.Length {
+                        let candidateParam = targetFunctionForSymbols.ParameterTypes[i]
+                        if targetParameterRefKinds[i] != RefKind.None && candidateParam is ByRefTypeSymbol byRefParam {
+                            byRefParam.PointeeType
+                        } else {
+                            candidateParam
+                        }
+                    } else {
                         TypeSymbol.FromClrTypeWithoutNullability(
                             invokeParameterTypes[i],
                             NullabilityFreeReason.TypeStructure
                         )
-                    )
+                    }
+                    symBuilder.Add(symParam)
                 }
                 symbolicMethodGroupArgs = symBuilder.MoveToImmutable()
             }
@@ -3187,6 +3202,7 @@ internal class ConversionClassifier {
                 ClrOverloadResolution.Resolve(
                     applicable,
                     argTypes,
+                    projectTypeArgument: binderCtx.References?.MapClrTypeToReferences,
                     recoverTypeArgSymbols: if !symbolicMethodGroupArgs.IsDefaultOrEmpty {
                         (closed MethodInfo, isExpanded bool) -> MemberLookup.BuildSymbolicMethodTypeArgs(
                             closed,

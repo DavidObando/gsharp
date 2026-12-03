@@ -47,6 +47,23 @@ class Issue6296MetadataConstraintBoundaryTests {
             ClrInterfaceConstraint = dynSym
         }
 
+        let siblings = method.GetGenericArguments()
+        let rawConstraint = uParam.GetGenericParameterConstraints()[0]
+
+        let evalMark = ClrNullability.MarkMetadataReadFailures()
+        let decided = ClrOverloadResolution.TryEvaluateGenericConstraintSymbolically(
+            uParam,
+            0,
+            rawConstraint,
+            siblings,
+            Array.Empty[Type](),
+            default(ImmutableArray[TypeSymbol?]),
+            tp,
+            out _
+        )
+        Assert.False(decided)
+        Assert.True(ClrNullability.MetadataReadFailedSince(evalMark))
+
         let mark = ClrNullability.MarkMetadataReadFailures()
         let satisfied = ClrOverloadResolution.SatisfiesSingleGenericParameterConstraints(uParam, typeof(object), tp)
         Assert.True(ClrNullability.MetadataReadFailedSince(mark))
@@ -75,6 +92,23 @@ class Issue6296MetadataConstraintBoundaryTests {
             let tp = TypeParameterSymbol("V", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
                 ClrInterfaceConstraint = loopSym
             }
+
+            let siblings = method.GetGenericArguments()
+            let rawConstraint = uParam.GetGenericParameterConstraints()[0]
+
+            let evalMark = ClrNullability.MarkMetadataReadFailures()
+            let decided = ClrOverloadResolution.TryEvaluateGenericConstraintSymbolically(
+                uParam,
+                0,
+                rawConstraint,
+                siblings,
+                Array.Empty[Type](),
+                default(ImmutableArray[TypeSymbol?]),
+                tp,
+                out _
+            )
+            Assert.False(decided)
+            Assert.True(ClrNullability.MetadataReadFailedSince(evalMark))
 
             let mark = ClrNullability.MarkMetadataReadFailures()
             let satisfied = ClrOverloadResolution.SatisfiesSingleGenericParameterConstraints(uParam, typeof(object), tp)

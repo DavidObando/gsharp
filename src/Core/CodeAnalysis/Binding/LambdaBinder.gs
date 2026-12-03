@@ -2197,6 +2197,32 @@ internal class LambdaBinder {
             receiverTemp = temp
             adapterReceiver = BoundVariableExpression(nil, temp)
         }
+        let openMethodForSymbolic MethodInfo? = if hasSymbolicMethodTypeArgs && method.IsGenericMethod {
+            if method.IsGenericMethodDefinition {
+                method
+            } else {
+                method.GetGenericMethodDefinition()
+            }
+        } else {
+            default(MethodInfo?)
+        }
+        let openParametersForSymbolic = if openMethodForSymbolic != nil {
+            ImportedFunctionSymbol.GetLogicalParameters(openMethodForSymbolic, out _)
+        } else {
+            Array.Empty[ParameterInfo]()
+        }
+        let GetAdaptedParameterType = func (paramIndex int32, closedParameter ParameterInfo) TypeSymbol {
+            if openMethodForSymbolic != nil && paramIndex < openParametersForSymbolic.Length {
+                return MemberLookup.GetClrOpenParameterTypeSymbol(
+                    openParametersForSymbolic[paramIndex],
+                    openMethodForSymbolic.DeclaringType,
+                    ImmutableArray[TypeSymbol].Empty,
+                    openMethodForSymbolic,
+                    group.SymbolicMethodTypeArguments
+                )
+            }
+            return ClrNullability.GetParameterTypeSymbol(closedParameter)
+        }
         if closesStaticReceiver {
             let receiverRefKind = methodRefKinds[0]
             let requiredReceiver = Invariant.Required(
@@ -2204,19 +2230,8 @@ internal class LambdaBinder {
                 "a closed static method-group adapter has a receiver",
                 expression: "adapterReceiver"
             )
-            arguments.Add(
-                if hasSymbolicMethodTypeArgs {
-                    requiredReceiver
-                } else {
-                    cast[BoundExpression](
-                        BoundConversionExpression(
-                            nil,
-                            ClrNullability.GetParameterTypeSymbol(methodParameters[0]),
-                            requiredReceiver
-                        )
-                    )
-                }
-            )
+            let receiverTargetType = GetAdaptedParameterType(0, methodParameters[0])
+            arguments.Add(BoundConversionExpression(nil, receiverTargetType, requiredReceiver))
             argumentRefKinds.Add(receiverRefKind)
         }
         for var i = 0; i < targetFunctionType.ParameterTypes.Length; i++ {
@@ -2240,7 +2255,11 @@ internal class LambdaBinder {
             arguments.Add(
                 if refKind == RefKind.None {
                     cast[BoundExpression](
-                        BoundConversionExpression(nil, ClrNullability.GetParameterTypeSymbol(methodParameter), argument)
+                        BoundConversionExpression(
+                            nil,
+                            GetAdaptedParameterType(i + parameterOffset, methodParameter),
+                            argument
+                        )
                     )
                 } else {
                     argument
@@ -2250,6 +2269,13 @@ internal class LambdaBinder {
         }
         let methodReturnType = if method.ReturnType.IsSameAs(typeof(Void)) {
             TypeSymbol.Void
+        } else if hasSymbolicMethodTypeArgs &&
+            MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(
+            method,
+            group.SymbolicMethodTypeArguments,
+            receiverType: nil
+        ) is {} symbolicReturn {
+            symbolicReturn
         } else {
             ClrNullability.GetReturnTypeSymbol(method)
         }

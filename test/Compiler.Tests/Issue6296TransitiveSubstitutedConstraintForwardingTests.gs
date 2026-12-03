@@ -1357,6 +1357,161 @@ Console.WriteLine(ObjectHost.Pick(List[object]{}))
         }
     }
 
+    @Fact
+    func ExtensionMethodGroup_SameCompilationClassDelegateParameter_BindsEmitsVerifiesAndInvokes() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_mg_item_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "GoodItemExt.dll")
+            let goodLog = Compile(tempDir, "GoodItemExt.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+class Item {
+    public var Tag string = ""
+}
+
+class Items : List[Item] {}
+
+let xs = Items()
+let it = Item(){ Tag = "item-ok" }
+let fn Func[Item, Item] = xs.Ext
+Console.WriteLine(fn(it).Tag)
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "Same-compilation Item delegate method group must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodItemExt must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"item-ok"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "BadItemExt.dll")
+            let badLog = Compile(tempDir, "BadItemExt.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+class Item {}
+class Other {}
+class Items : List[Item] {}
+
+let xs = Items()
+let fn Func[Other, Other] = xs.Ext
+`, badPath, "/target:library", "/reference:" + libPath)
+            Assert.False(File.Exists(badPath), "Mismatched same-compilation Item/Other delegate must not emit. Log:\n$badLog")
+            Assert.Contains("error GS", badLog, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ExtensionMethodGroup_ByRefTransitiveTypeParameterReceiver_EmitsVerifiesAndMutates() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_mg_byref_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "GoodByRefExt.dll")
+            let goodLog = Compile(tempDir, "GoodByRefExt.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+func Run[V IList[string], W V](xs W) string {
+    let fn RefExt = xs.ExtRef
+    var cur = "before"
+    let prev = fn(ref cur)
+    return "$prev|$cur"
+}
+
+let xs = List[string]{}
+xs.Add("after")
+Console.WriteLine(Run[List[string], List[string]](xs))
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(goodPath), "By-ref transitive W extension method group must compile. Log:\n$goodLog")
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodByRefExt must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"before|after"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ExtensionMethodGroup_ValueTypeReceiverWithSymbolicTupleArg_BoxesReceiverEvaluatesOnceAndVerifies() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_mg_boxrecv_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "GoodBoxRecv.dll")
+            let goodLog = Compile(tempDir, "GoodBoxRecv.gs", `package P
+import System
+import ForwardingControl
+
+var evals = 0
+
+func GetReceiver() int32 {
+    evals = evals + 1
+    return 42
+}
+
+let fn Func[(int32, int32), (int32, int32)] = GetReceiver().Echo
+let a = fn((1, 2))
+let b = fn((3, 4))
+let a1 = a.Item1
+let a2 = a.Item2
+let b1 = b.Item1
+let b2 = b.Item2
+Console.WriteLine("$evals|$a1,$a2|$b1,$b2")
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "Value-type receiver with symbolic tuple arg must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodBoxRecv must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"1|1,2|3,4"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ExtensionMethodGroup_SourceStructReturnConvertedToObjectDelegate_BoxesResultAndVerifies() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_mg_boxret_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "GoodBoxRet.dll")
+            let goodLog = Compile(tempDir, "GoodBoxRet.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+struct Tag {
+    public var Value int32
+    public init(v int32) {
+        this.Value = v
+    }
+}
+
+let xs = List[Tag]{}
+xs.Add(Tag(77))
+let fn Func[object] = xs.Head
+let boxed = fn()
+let result = if boxed is Tag t { t.Value } else { -1 }
+Console.WriteLine(result)
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "Source struct return converted to Func[object] must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodBoxRet must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"77"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 60_000
 
@@ -1398,9 +1553,25 @@ public class StringHost : Host<string> { }
 
 public class ObjectHost : Host<object> { }
 
+public delegate string RefExt(ref string value);
+
 public static class ListExt
 {
     public static T Ext<T, U>(this U items, T value) where U : IList<T> => value;
+
+    public static T ExtRef<T, U>(this U items, ref T value) where U : IList<T>
+    {
+        var prev = value;
+        if (items.Count > 0)
+        {
+            value = items[0];
+        }
+        return prev;
+    }
+
+    public static T Echo<T>(this object receiver, T value) => value;
+
+    public static T Head<T>(this List<T> items) => items[0];
 }
 
 public static class Api

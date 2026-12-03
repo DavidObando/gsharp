@@ -4682,31 +4682,37 @@ internal shared class ClrOverloadResolution {
             if dependent {
                 continue
             }
-            if constraint.IsGenericType &&
-                TryEvaluateGenericConstraintSymbolically(
-                declaredParameter,
-                c,
-                constraint,
-                siblings,
-                Array.Empty[Type](),
-                default(ImmutableArray[TypeSymbol?]),
-                argument,
-                out var symbolicSatisfied
-            ) {
-                if symbolicSatisfied &&
-                    SatisfiesAnnotatedClrTypeConstraint(
+            if constraint.IsGenericType {
+                let metadataFailureMark = ClrNullability.MarkMetadataReadFailures()
+                if TryEvaluateGenericConstraintSymbolically(
                     declaredParameter,
                     c,
                     constraint,
                     siblings,
                     Array.Empty[Type](),
                     default(ImmutableArray[TypeSymbol?]),
-                    argument
+                    argument,
+                    out var symbolicSatisfied
                 ) {
-                    continue
+                    if symbolicSatisfied &&
+                        SatisfiesAnnotatedClrTypeConstraint(
+                        declaredParameter,
+                        c,
+                        constraint,
+                        siblings,
+                        Array.Empty[Type](),
+                        default(ImmutableArray[TypeSymbol?]),
+                        argument
+                    ) {
+                        continue
+                    }
+                    failedConstraint = constraint
+                    return false
                 }
-                failedConstraint = constraint
-                return false
+                if ClrNullability.MetadataReadFailedSince(metadataFailureMark) {
+                    failedConstraint = constraint
+                    return false
+                }
             }
             if TypeParameterSatisfiesClrBound(argument, constraint) &&
                 SatisfiesAnnotatedClrTypeConstraint(
@@ -8405,22 +8411,28 @@ internal shared class ClrOverloadResolution {
                     (
                     AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols) ||
                         IsErasedForDependentCheck(argSymbol)
-                ) &&
-                    TryEvaluateGenericConstraintSymbolically(
-                    param,
-                    c,
-                    rawConstraint,
-                    typeParams,
-                    typeArgs,
-                    typeArgSymbols,
-                    unwrappedArgSymbol ?? argSymbol,
-                    out var genericSatisfied
                 ) {
-                    if genericSatisfied {
-                        continue
+                    let metadataFailureMark = ClrNullability.MarkMetadataReadFailures()
+                    if TryEvaluateGenericConstraintSymbolically(
+                        param,
+                        c,
+                        rawConstraint,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols,
+                        unwrappedArgSymbol ?? argSymbol,
+                        out var genericSatisfied
+                    ) {
+                        if genericSatisfied {
+                            continue
+                        }
+                        failedConstraint = constraint
+                        return false
                     }
-                    failedConstraint = constraint
-                    return false
+                    if ClrNullability.MetadataReadFailedSince(metadataFailureMark) {
+                        failedConstraint = constraint
+                        return false
+                    }
                 }
                 if constraint!!.IsGenericParameter || constraint!!.ContainsGenericParameters {
                     continue
@@ -9405,7 +9417,7 @@ internal shared class ClrOverloadResolution {
     /// `AreRuntimeEquivalentIgnoringReferenceNullability` +
     /// `Conversion.HaveIdenticalTypeArgumentContracts`).
     /// @returns `true` when a definitive symbolic verdict (`satisfied`) was reached.
-    private func TryEvaluateGenericConstraintSymbolically(
+    internal func TryEvaluateGenericConstraintSymbolically(
         param Type,
         constraintIndex int32,
         rawConstraint Type,
@@ -9467,7 +9479,6 @@ internal shared class ClrOverloadResolution {
         }
         var sawAny = false
         var hasIncomplete = false
-        var sawCycle = false
         while pending.Count > 0 {
             let (current, ancestors) = pending.Dequeue()
             let currentOpen = TryGetGenericOpenDefinition(current)
@@ -9475,7 +9486,6 @@ internal shared class ClrOverloadResolution {
             if currentDef != nil && ancestors.Contains(currentDef) {
                 ClrNullability.RecordMetadataReadFailure()
                 hasIncomplete = true
-                sawCycle = true
                 continue
             }
             if currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef) {
@@ -9517,7 +9527,7 @@ internal shared class ClrOverloadResolution {
                 hasIncomplete = true
             }
         }
-        if (sawAny && !hasIncomplete) || sawCycle {
+        if sawAny && !hasIncomplete {
             satisfied = false
             return true
         }
