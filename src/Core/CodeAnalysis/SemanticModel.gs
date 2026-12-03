@@ -679,6 +679,11 @@ partial class SemanticModel {
                     SemanticModel.RecordDeclarations(caught, tree, declaredBySyntax)
                 }
             }
+            if !node.FailedCatchFilters.IsDefaultOrEmpty {
+                for failedFilter in node.FailedCatchFilters {
+                    RecordFailedCall(failedFilter)
+                }
+            }
             base.VisitTryStatement(node)
         }
 

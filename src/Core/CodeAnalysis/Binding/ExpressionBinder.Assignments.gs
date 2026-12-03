@@ -3964,7 +3964,7 @@ internal partial class ExpressionBinder {
             let converted = Conversion.Classify(combined.Type, pointeeType)
             if !converted.IsImplicit {
                 Diagnostics.ReportCannotConvert(syntax.Value.Location, combined.Type, pointeeType)
-                return BoundErrorExpression(nil)
+                return BoundErrorExpression.WithFailedOperands(pointer, rhsBound)
             }
             combined = BoundConversionExpression(nil, pointeeType, combined)
         }
