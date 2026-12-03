@@ -2609,7 +2609,8 @@ internal partial class ExpressionBinder {
         target BoundExpression,
         indexSyntax ExpressionSyntax,
         targetLocation TextLocation,
-        boundIndexOverride BoundExpression? = nil
+        boundIndexOverride BoundExpression? = nil,
+        capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
         var target = target
         // ADR-0186 §4/§5: an indexer receiver is a receiver. Checked and
@@ -2977,7 +2978,8 @@ internal partial class ExpressionBinder {
             ImmutableArray.Create(BoundIndexArg()),
             targetLocation,
             out var importedExtIndexerRead,
-            out _
+            out _,
+            capturedReceiverAddress
         ) {
             return importedExtIndexerRead
         }
@@ -3252,7 +3254,9 @@ internal partial class ExpressionBinder {
                 isReadOnly: isReadOnlyCapture
             )
             let refLocalName = "<idxRef${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
-            let refLocal = LocalVariableSymbol(refLocalName, isReadOnly: true, refAddr.Type)
+            let refLocal = LocalVariableSymbol(refLocalName, isReadOnly: true, refAddr.Type){
+                IsReadOnlyManagedPointer = isReadOnlyCapture
+            }
             $scope.TryDeclareVariable(refLocal)
             statements.Add(BoundVariableDeclaration(outerSyntax, refLocal, refAddr))
             capturedRefReceiver = BoundVariableExpression(nil, refLocal)
@@ -3281,12 +3285,16 @@ internal partial class ExpressionBinder {
                 let indexLocal = DeclareRangeTemp("index", boundSystemIndex.Type, boundSystemIndex, statements)
                 sharedIndex = BoundVariableExpression(nil, indexLocal)
             }
-            let readTarget BoundExpression = if capturedRefReceiver != nil {
-                cast[BoundExpression](BoundDereferenceExpression(nil, capturedRefReceiver))
-            } else {
-                BoundVariableExpression(nil, tempVar)
-            }
-            var indexRead = BindIndexAgainstTarget(readTarget, indexSyntax, diagnosticLocation, sharedIndex)
+            // Keep `tempVar` as the snapshot read target so by-value indexers read the pre-index copy,
+            // while forwarding `capturedRefReceiver` only when a `ref`/`in` extension indexer is selected (#6335).
+            let tempRef = BoundVariableExpression(nil, tempVar)
+            var indexRead = BindIndexAgainstTarget(
+                tempRef,
+                indexSyntax,
+                diagnosticLocation,
+                sharedIndex,
+                capturedRefReceiver
+            )
             if indexRead is BoundErrorExpression {
                 if compoundRhsSyntax != nil {
                     let _ = BindExpression(compoundRhsSyntax)
@@ -3329,7 +3337,13 @@ internal partial class ExpressionBinder {
                 indexRequiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(boundIndex)
                 let indexLocal = DeclareRangeTemp("index", boundIndex.Type, boundIndex, statements)
                 sharedIndex = BoundVariableExpression(nil, indexLocal)
-                indexRead = BindIndexAgainstTarget(readTarget, indexSyntax, diagnosticLocation, sharedIndex)
+                indexRead = BindIndexAgainstTarget(
+                    tempRef,
+                    indexSyntax,
+                    diagnosticLocation,
+                    sharedIndex,
+                    capturedRefReceiver
+                )
                 if indexRead is BoundErrorExpression {
                     return indexRead
                 }

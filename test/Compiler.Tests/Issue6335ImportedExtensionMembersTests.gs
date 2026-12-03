@@ -533,6 +533,44 @@ Console.WriteLine(List[int32].EchoNamed(value: "named-ok", ignored: 0))
     }
 
     @Fact
+    func ReviewRound4Regressions_HierarchyOrderByValueSnapshotStaticRefWriteAndConstantNarrowing_ExecuteAndVerify() {
+        const body = `
+// Finding 2: List<T> beats IEnumerable<T> for both extension property and indexer even when IEnumerable<T> is declared first.
+let nums = List[int32]()
+nums.Add(1)
+Console.WriteLine(nums.RankKind)
+Console.WriteLine(nums[OrderKey{}])
+
+// Finding 3: by-value Point extension indexer reads pre-index snapshot tempVar even when ref Point indexers are in scope.
+let snapPts = []Point{ Point{ X: 10, Y: 2 } }
+let mutateXAndTag = func() float64 {
+    snapPts[0].X = 999
+    return 1.0
+}
+snapPts[0][mutateXAndTag()] += 5
+Console.WriteLine(PointObserver.LastSum)
+
+// Finding 4: simple assignment and compound assignment on static ref-returning extension property.
+Box.StaticRefCounter = 41
+Console.WriteLine(Box.StaticRefCounter)
+Box.StaticRefCounter += 1
+Console.WriteLine(Box.StaticRefCounter)
+
+// Finding 5: constant integer 1 narrows to write-only this[byte] ahead of read/write this[long]; 300 uses this[long].
+let cb = ConstNarrowBox()
+cb[1] = "fit"
+Console.WriteLine(cb.Log)
+cb[300] = "wide"
+Console.WriteLine(cb.Log)
+`
+        RunAndExpect(
+            "review-round4-regressions",
+            body,
+            []string{"list", "list-idx", "25", "41", "42", "byte:1=fit", "long:300=wide"}
+        )
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -766,6 +804,8 @@ nums[cast[int64](0)] = 5`, "GS0267"}
 i.RefLongWriteOnly = 2`, "GS0158"}
             yield []object{"writeonly-ref-long-indexer-rejects-int32", true, `var i int32 = 1
 i["tag"] = 2`, "GS0116"}
+            yield []object{"ref-returning-ref-receiver-indexer-rejects-readonly-let-compound", true, `let ro = Point{ X: 1, Y: 2 }
+ro[cast[byte](0)] += 1`, "GS0127"}
         }
 
         private const Preamble string = `package App6335
@@ -793,6 +833,16 @@ public class Box
 public class NumericIndexBox
 {
     public string Log { get; set; } = "";
+}
+
+public class ConstNarrowBox
+{
+    public string Log { get; set; } = "";
+}
+
+public static class StaticRefStore
+{
+    public static int Counter;
 }
 
 public static class PointObserver
@@ -924,6 +974,20 @@ public static class BasicExtensions
     extension(Box)
     {
         public static int TypeOnlySeed => 99;
+        public static ref int StaticRefCounter => ref StaticRefStore.Counter;
+    }
+
+    extension(ConstNarrowBox cb)
+    {
+        public string this[long key]
+        {
+            get => "long:" + key;
+            set => cb.Log = "long:" + key + "=" + value;
+        }
+        public string this[byte key]
+        {
+            set => cb.Log = "byte:" + key + "=" + value;
+        }
     }
 
     extension(OwnMemberBox o)
@@ -1017,6 +1081,11 @@ public static class BasicExtensions
     {
         public int Manhattan => Math.Abs(p.X) + Math.Abs(p.Y);
         public int PreferConcrete { set { } }
+        public int this[double tag]
+        {
+            get => p.X;
+            set => PointObserver.LastSum = p.X + value;
+        }
     }
 
     extension(string s)
@@ -1043,6 +1112,23 @@ public static class StaticOnlyExtensions
     extension(Box)
     {
         public static int OnlyStaticProp => 7;
+    }
+}
+
+public struct OrderKey { }
+
+public static class OrderSensitiveExtensions
+{
+    extension<T>(IEnumerable<T> seq)
+    {
+        public string RankKind => "enumerable";
+        public string this[OrderKey key] => "enum-idx";
+    }
+
+    extension<T>(List<T> list)
+    {
+        public string RankKind => "list";
+        public string this[OrderKey key] => "list-idx";
     }
 }
 `

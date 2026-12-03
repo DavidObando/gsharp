@@ -378,7 +378,8 @@ internal partial class ExpressionBinder {
         boundIndices ImmutableArray[BoundExpression],
         targetLocation TextLocation,
         @NotNullWhen(true) out result BoundExpression?,
-        out reported bool
+        out reported bool,
+        capturedReceiverAddress BoundExpression? = nil
     ) bool {
         result = nil
         reported = false
@@ -405,9 +406,23 @@ internal partial class ExpressionBinder {
             reported = true
             return true
         }
+        let getterParams = closedGetter.GetParameters()
+        let getterRecvKind = if getterParams.Length > 0 {
+            RefCapabilities.GetParameterRefKind(getterParams[0])
+        } else {
+            RefKind.None
+        }
+        // Use the captured live address only when the selected getter takes its receiver by `ref`/`in`;
+        // by-value getters keep reading the snapshot `checkedTarget` (#6335).
+        let effectiveReceiver = if (getterRecvKind == RefKind.Ref || getterRecvKind == RefKind.In) &&
+            capturedReceiverAddress != nil {
+            capturedReceiverAddress
+        } else {
+            checkedTarget
+        }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         if !TryPrepareExtensionReceiverForCall(
-            checkedTarget,
+            effectiveReceiver,
             closedGetter,
             resolved.SymbolicTypeArgs,
             "this[]",
@@ -951,13 +966,36 @@ internal partial class ExpressionBinder {
         if outcome != ExtensionMemberResolutionKind.Resolved {
             return false
         }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
         let closedSetter = resolved.ClosedSetter
         if closedSetter == nil {
+            // Writable ref-returning static extension properties store through the returned reference (#6335).
+            if resolved.ClosedGetter is {} refGetter &&
+                refGetter.ReturnType.IsByRef &&
+                RefCapabilities.GetReturnRefKind(refGetter) == RefKind.Ref {
+                let getterExpr = BuildDirectExtensionCall(
+                    resolved.Property.HolderType,
+                    refGetter,
+                    resolved.SymbolicTypeArgs,
+                    ImmutableArray[BoundExpression].Empty,
+                    default(ImmutableArray[RefKind]),
+                    targetType,
+                    syntax: nil,
+                    autoDereference: false
+                )
+                let pointeeType = if getterExpr.Type is ByRefTypeSymbol byRef {
+                    byRef.PointeeType
+                } else {
+                    TypeSymbol.Error
+                }
+                let boundVal = BindAssignmentRhs(valueSyntax, pointeeType)
+                result = BoundIndirectAssignmentExpression(nil, getterExpr, boundVal)
+                return true
+            }
             Diagnostics.ReportCannotAssign(equalsLocation, propertyName)
             result = BoundErrorExpression(nil)
             return true
         }
-        let targetType = GetStaticExtensionTargetType(classSymbol)
         let valueType = GetExtensionSetterValueTypeSymbol(targetType, closedSetter, resolved.SymbolicTypeArgs)
         let boundValue = BindAssignmentRhs(valueSyntax, valueType)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -1607,37 +1645,8 @@ internal partial class ExpressionBinder {
             }
             argTypes[i + 1] = t
         }
-        if receiverType is ImportedTypeSymbol symbolicReceiver {
-            for candidate in candidates {
-                let primary = candidate.Getter ?? candidate.Setter
-                if primary == nil {
-                    continue
-                }
-                let ps = primary.GetParameters()
-                if ps.Length == 0 {
-                    continue
-                }
-                let p0 = UnwrapByRefClrType(ps[0].ParameterType)
-                if !p0.IsGenericType {
-                    continue
-                }
-                let openP0 = if p0.IsGenericTypeDefinition {
-                    p0
-                } else {
-                    p0.GetGenericTypeDefinition()
-                }
-                if MemberLookup.TryProjectConstructedHierarchyClrType(
-                    symbolicReceiver,
-                    openP0,
-                    out var projectedReceiver
-                ) &&
-                    projectedReceiver != nil {
-                    receiverClrType = projectedReceiver
-                    argTypes[0] = projectedReceiver
-                    break
-                }
-            }
-        }
+        // Keep the concrete reconstructed receiver type for shared overload ranking so metadata
+        // declaration order never forces a less-specific base/interface projection onto all candidates (#6335).
         let symbolicArgs = MemberLookup.BuildSymbolicArgTypeVector(
             receiverType,
             ImmutableArray.CreateRange(boundIndices.Select((arg BoundExpression) -> arg.Type))
@@ -1902,34 +1911,8 @@ internal partial class ExpressionBinder {
         best = nil
         symbolicTypeArgs = default(ImmutableArray[TypeSymbol?])
         ambiguous = ImmutableArray[MethodInfo].Empty
-        var effectiveReceiverClr = receiverClrType
-        if receiverType is ImportedTypeSymbol symbolicReceiver {
-            for candidate in candidates {
-                let ps = candidate.GetParameters()
-                if ps.Length == 0 {
-                    continue
-                }
-                let p0 = UnwrapByRefClrType(ps[0].ParameterType)
-                if !p0.IsGenericType {
-                    continue
-                }
-                let openP0 = if p0.IsGenericTypeDefinition {
-                    p0
-                } else {
-                    p0.GetGenericTypeDefinition()
-                }
-                if MemberLookup.TryProjectConstructedHierarchyClrType(
-                    symbolicReceiver,
-                    openP0,
-                    out var projectedReceiver
-                ) &&
-                    projectedReceiver != nil {
-                    effectiveReceiverClr = projectedReceiver
-                    break
-                }
-            }
-        }
-        let argTypes = []Type? {effectiveReceiverClr}
+        // Keep the concrete receiver for shared ranking; project per candidate only if erased resolution fails (#6335).
+        let argTypes = []Type? {receiverClrType}
         let symbolicArgs = ImmutableArray.Create(receiverType)
         let ResolveOnce = func () ClrOverloadResolution.Result[MethodInfo] {
             return ClrOverloadResolution.Resolve(
@@ -1955,14 +1938,105 @@ internal partial class ExpressionBinder {
             receiverType is NullableTypeSymbol &&
             NullableLifting.GetEffectiveClrType(receiverType) is {} liftedReceiverClr && !ClrTypeUtilities.AreSame(
             liftedReceiverClr,
-            effectiveReceiverClr
+            receiverClrType
         ) {
             argTypes[0] = liftedReceiverClr
             let liftedResolution = ResolveOnce()
             if liftedResolution.Outcome != ClrOverloadResolution.ResolutionOutcome.NoneApplicable {
                 resolution = liftedResolution
             } else {
-                argTypes[0] = effectiveReceiverClr
+                argTypes[0] = receiverClrType
+            }
+        }
+        // Per-candidate hierarchy projection fallback for erased symbolic receivers (e.g. generic over source types).
+        if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.NoneApplicable &&
+            receiverType is ImportedTypeSymbol symbolicReceiver {
+            let projectedMatches = List[(Open MethodInfo, Closed MethodInfo, ParamType Type)]()
+            for candidate in candidates {
+                let ps = candidate.GetParameters()
+                if ps.Length == 0 {
+                    continue
+                }
+                let p0 = UnwrapByRefClrType(ps[0].ParameterType)
+                if !p0.IsGenericType {
+                    continue
+                }
+                let openP0 = if p0.IsGenericTypeDefinition {
+                    p0
+                } else {
+                    p0.GetGenericTypeDefinition()
+                }
+                if !MemberLookup.TryProjectConstructedHierarchyClrType(
+                    symbolicReceiver,
+                    openP0,
+                    out var projectedReceiver
+                ) ||
+                    projectedReceiver == nil {
+                    continue
+                }
+                let singleRes = ClrOverloadResolution.Resolve(
+                    List[MethodInfo]{candidate},
+                    []Type? {projectedReceiver},
+                    explicitTypeArgs: nil,
+                    $scope.References!!.MapClrTypeToReferences,
+                    symbolicArgTypes: symbolicArgs
+                )
+                if singleRes.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved &&
+                    singleRes.Best is {} closed {
+                    let closedParam = UnwrapByRefClrType(closed.GetParameters()[0].ParameterType)
+                    projectedMatches.Add((candidate, closed, closedParam))
+                }
+            }
+            if projectedMatches.Count == 1 {
+                best = projectedMatches[0].Closed
+                symbolicTypeArgs = MemberLookup.BuildSymbolicMethodTypeArgs(
+                    best,
+                    default(ImmutableArray[TypeSymbol]),
+                    symbolicArgs,
+                    isExpanded: false
+                )
+                return ExtensionMemberResolutionKind.Resolved
+            }
+            if projectedMatches.Count > 1 {
+                var bestIdx = -1
+                for var i = 0; i < projectedMatches.Count; i++ {
+                    var betterThanAll = true
+                    for var j = 0; j < projectedMatches.Count; j++ {
+                        if i == j {
+                            continue
+                        }
+                        if !IsBetterExtensionCandidate(
+                            projectedMatches[i].Open,
+                            ImmutableArray.Create(projectedMatches[i].ParamType),
+                            projectedMatches[j].Open,
+                            ImmutableArray.Create(projectedMatches[j].ParamType),
+                            []Type? {receiverClrType}
+                        ) {
+                            betterThanAll = false
+                            break
+                        }
+                    }
+                    if betterThanAll {
+                        bestIdx = i
+                        break
+                    }
+                }
+                if bestIdx >= 0 {
+                    best = projectedMatches[bestIdx].Closed
+                    symbolicTypeArgs = MemberLookup.BuildSymbolicMethodTypeArgs(
+                        best,
+                        default(ImmutableArray[TypeSymbol]),
+                        symbolicArgs,
+                        isExpanded: false
+                    )
+                    return ExtensionMemberResolutionKind.Resolved
+                }
+                let ambBuilder = ImmutableArray.CreateBuilder[MethodInfo](projectedMatches.Count)
+                for m in projectedMatches {
+                    ambBuilder.Add(m.Closed)
+                }
+                ambiguous = ambBuilder.MoveToImmutable()
+                return ExtensionMemberResolutionKind.Ambiguous
             }
         }
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
@@ -2227,6 +2301,7 @@ internal partial class ExpressionBinder {
         if !IsReceiverClrAssignableToParameter(receiverType, receiverClrType, closedParams[0]) {
             return false
         }
+        let constantNarrowing = MakeConstantNarrowingArgumentCheck(boundIndices, argumentOffset: 1)
         for var k = 0; k < boundIndices.Length; k++ {
             var targetParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
                 receiverType,
@@ -2238,7 +2313,10 @@ internal partial class ExpressionBinder {
                 targetParamType = byRef.PointeeType
             }
             if !Conversion.Classify(boundIndices[k].Type, targetParamType).IsImplicit {
-                return false
+                let targetClr = targetParamType.ClrType ?? UnwrapByRefClrType(closedParams[k + 1].ParameterType)
+                if constantNarrowing == nil || !constantNarrowing(k + 1, targetClr) {
+                    return false
+                }
             }
         }
         closedSetter = effectiveSetter
@@ -2606,6 +2684,7 @@ internal partial class ExpressionBinder {
                 let addr = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: true)
                 if captureForOrdering && !(receiver is BoundVariableExpression) {
                     let addrLocal = DeclareExtensionTemp("extInAddr", addr.Type, addr, statements)
+                    addrLocal.IsReadOnlyManagedPointer = true
                     prepared = BoundVariableExpression(nil, addrLocal)
                 } else {
                     prepared = addr
