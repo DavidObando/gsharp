@@ -463,11 +463,226 @@ namespace Server
         Assert.Contains("Array.Empty[string?]()", appGs, StringComparison.Ordinal)
         Assert.Contains("prop Authors []string?", appGs, StringComparison.Ordinal)
         Assert.Contains("Authors: []string?{\"A\"}", serverGs, StringComparison.Ordinal)
-        Assert.Contains("System.Linq.Enumerable.ToArray[string?](authors)", serverGs, StringComparison.Ordinal)
+        Assert.Contains("func Make(authors []string?)", serverGs, StringComparison.Ordinal)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", serverGs, StringComparison.Ordinal)
         Assert.Contains("authors []string?", serverGs, StringComparison.Ordinal)
     }
 
+    @Fact
+    func SharedArrayStoragePromotion_PreservesAliasAndMutationSemanticsAtRuntime() {
+        let rendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351Alias
+{
+    public static class Sample
+    {
+        public static void Set(string?[] x)
+        {
+            x[0] = "changed";
+        }
+
+        public static void Forward(string[] items)
+        {
+            Set(items);
+        }
+
+        public static string Run()
+        {
+            var arr = new string[] { "before" };
+            Forward(arr);
+            return arr[0];
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", rendered, StringComparison.Ordinal)
+        Assert.Contains("func Forward(items []string?)", rendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            rendered,
+            "Console.WriteLine(Corpus.Issue6351Alias.Sample.Run())",
+            "changed"
+        )
+    }
+
+    @Fact
+    func UnpromotableArrayNullabilityConversion_ReportsUnsupportedInsteadOfCopying() {
+        let aliasDiagnostics = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351UnsupportedAlias
+{
+    public static class Sample
+    {
+        public static void Set(string?[] x)
+        {
+            x[0] = "changed";
+        }
+
+        public static string Run(string csv)
+        {
+            var arr = csv.Split(',');
+            Set(arr);
+            return arr[0];
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            aliasDiagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+
+        let widenDiagnostics = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351UnsupportedWiden
+{
+    public static class Sample
+    {
+        public static object?[] Widen(string csv)
+        {
+            return csv.Split(',');
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            widenDiagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func CovariantArrayCast_PreservesRuntimeType_ForPromotedLocal_DirectCreation_And_SiblingPromotedSink() {
+        let rendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351CovariantCast
+{
+    public static class Sample
+    {
+        public static object?[] MakeFromLocal()
+        {
+            var items = new string[] { "a" };
+            return items;
+        }
+
+        public static object?[] MakeDirectArrow() => new string[] { "a" };
+
+        public static object?[] MakeDirectBlock()
+        {
+            return new string[] { "a" };
+        }
+
+        public static string Run()
+        {
+            var a = MakeFromLocal();
+            var b = MakeDirectArrow();
+            var c = MakeDirectBlock();
+            var mismatchCount = 0;
+            foreach (var arr in new[] { a, b, c })
+            {
+                try
+                {
+                    arr[0] = 42;
+                }
+                catch (ArrayTypeMismatchException)
+                {
+                    mismatchCount++;
+                }
+            }
+            return $"{a[0]}|{b[0]}|{c[0]}|{mismatchCount}";
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", rendered, StringComparison.Ordinal)
+        Assert.Contains("cast[[]object?](items)", rendered, StringComparison.Ordinal)
+        Assert.Contains("cast[[]object?]([]string?{\"a\"})", rendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            rendered,
+            "Console.WriteLine(Corpus.Issue6351CovariantCast.Sample.Run())",
+            "a|a|a|3"
+        )
+
+        let siblingSource = `namespace Sibling6351
+{
+    public class Holder
+    {
+        public object[] Items { get; set; }
+
+        public void SeedNull()
+        {
+            Items = new object[] { null };
+        }
+    }
+}
+`
+        let consumerSource = `#nullable enable
+using Sibling6351;
+
+namespace Consumer6351
+{
+    public static class Writer
+    {
+        public static void WriteLocal(Holder holder)
+        {
+            var items = new string[] { "a" };
+            holder.Items = items;
+        }
+
+        public static void WriteDirect(Holder holder)
+        {
+            holder.Items = new string[] { "a" };
+        }
+    }
+}
+`
+        let siblingProject = LoadProject(siblingSource, "Sibling6351", NullableContextOptions.Disable, nil)
+        let siblingRef = siblingProject.Compilation.ToMetadataReference()
+        let consumerProject = LoadProject(
+            consumerSource,
+            "Consumer6351",
+            NullableContextOptions.Enable,
+            []MetadataReference{siblingRef}
+        )
+        let allCompilations = []CSharpCompilation{siblingProject.Compilation, consumerProject.Compilation}
+        let doc = Assert.Single(consumerProject.Documents)
+        let context = TranslationContext(
+            consumerProject.Compilation,
+            doc.SemanticModel,
+            doc.FilePath,
+            siblingCompilations: allCompilations
+        )
+        let unit = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        let consumerGs = GSharpPrinter.Print(unit)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", consumerGs, StringComparison.Ordinal)
+        Assert.Contains("cast[[]object?](items)", consumerGs, StringComparison.Ordinal)
+        Assert.Contains("cast[[]object?]([]string?{\"a\"})", consumerGs, StringComparison.Ordinal)
+    }
+
     shared {
+        private func TranslateDiagnostics(source string, nullable NullableContextOptions) IReadOnlyList[
+            TranslationDiagnostic
+        ] {
+            let project = LoadProject(source, "Test6351Diag", nullable, nil)
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
+            return context.Diagnostics
+        }
+
         private func AssertBinds(rendered string) {
             let result = TranslationTestValidation.AssertBinds(rendered)!!
             Assert.True(

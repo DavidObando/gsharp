@@ -184,17 +184,38 @@ internal class ObliviousContainerFlow {
     // Whether any storage holds a nullable position, so a read can need `!!`.
     prop HasNullable bool -> this.hasNullable
 
+    shared {
+        internal func DestinationDocId(symbol ISymbol?) string? {
+            if symbol == nil {
+                return nil
+            }
+            if symbol is IParameterSymbol parameter {
+                let owner = parameter.ContainingSymbol?.OriginalDefinition
+                if owner == nil {
+                    return nil
+                }
+                let ownerDocId string? = owner.GetDocumentationCommentId()
+                if string.IsNullOrEmpty(ownerDocId) {
+                    return nil
+                }
+                return ownerDocId + "#p" + parameter.Ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            }
+            if symbol is IPropertySymbol || symbol is IFieldSymbol || symbol is IMethodSymbol {
+                return symbol.OriginalDefinition.GetDocumentationCommentId()
+            }
+            return nil
+        }
+    }
+
     // Whether the translation states a nullable position, so a read can need `!!`.
     // A construction or an explicit type argument can state one without storage
     // (#5541).
     func Seal(spellsNullablePosition bool) {
         this.DestinationsByDocId.Clear()
         for entry in this.Destinations {
-            if entry.Key is IPropertySymbol || entry.Key is IFieldSymbol || entry.Key is IMethodSymbol {
-                let docId string? = entry.Key.OriginalDefinition.GetDocumentationCommentId()
-                if !string.IsNullOrEmpty(docId) {
-                    this.DestinationsByDocId[docId] = entry.Value
-                }
+            let docId string? = ObliviousContainerFlow.DestinationDocId(entry.Key)
+            if !string.IsNullOrEmpty(docId) {
+                this.DestinationsByDocId[docId] = entry.Value
             }
         }
         this.hasNullable = spellsNullablePosition ||
@@ -572,7 +593,13 @@ partial class CSharpToGSharpTranslator {
                 let parent SyntaxNode? = whole.Parent
                 let next ExpressionSyntax? = switch parent {
                     case parenthesized is ParenthesizedExpressionSyntax: parenthesized
-                    case castExpression is CastExpressionSyntax: castExpression
+                    case castExpression is CastExpressionSyntax: {
+                        let castType ITypeSymbol? = activeModel.GetTypeInfo(castExpression).Type
+                        if SameContainerShape(valueType, castType) {
+                            CollectAnnotatedPositions(castType, "", positions)
+                        }
+                        castExpression
+                    }
                     case checkedExpression is CheckedExpressionSyntax: checkedExpression
                     case conditional is ConditionalExpressionSyntax when conditional.Condition != whole: conditional
                     case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression): {
@@ -3134,58 +3161,12 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            // Issue #6351 / #6352: seed local array variables whose initializer only
-            // creates an array (or nil) when they flow into an explicitly annotated
-            // `T?[]` sink and no non-nullable `T[]` sink, avoiding unnecessary copies
-            // and preserving reference identity.
-            let localInitMap = Dictionary[ISymbol, ExpressionSyntax](SymbolEqualityComparer.Default)
-            for (local, value, _) in initializedLocals {
-                localInitMap[local.OriginalDefinition] = value
-            }
-            let nonNullArraySinks = HashSet[ISymbol](SymbolEqualityComparer.Default)
-            for (destination, value, model, prefix, kind) in edges {
-                if kind == 0 &&
-                    prefix == "" &&
-                    destination != nil &&
-                    StorageType(UnreducedDefinition(destination)) is IArrayTypeSymbol{
-                    Rank: 1,
-                    ElementType: {
-                        IsReferenceType: true,
-                        NullableAnnotation: Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-                    }
-                } &&
-                    Unparenthesize(value) is IdentifierNameSyntax id &&
-                    model.GetSymbolInfo(id).Symbol is ILocalSymbol sinkLocal {
-                    nonNullArraySinks.Add(sinkLocal.OriginalDefinition)
-                }
-            }
-            for (destination, value, model, prefix, kind) in edges {
-                if kind != 0 || prefix != "" || destination == nil {
-                    continue
-                }
-                if StorageType(UnreducedDefinition(destination)) is not IArrayTypeSymbol{
-                    Rank: 1,
-                    ElementType: {
-                        IsReferenceType: true,
-                        NullableAnnotation: Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                    }
-                } {
-                    continue
-                }
-                if Unparenthesize(value) is not IdentifierNameSyntax id || model.GetSymbolInfo(id)
-                    .Symbol is not ILocalSymbol local {
-                    continue
-                }
-                let localKey = local.OriginalDefinition
-                if assignedLocals.Contains(local) || nonNullArraySinks.Contains(localKey) ||
-                    !SymbolEqualityComparer.Default.Equals(local.ContainingAssembly, compilation.Assembly) ||
-                    local.Type is not IArrayTypeSymbol{Rank: 1, ElementType: {IsReferenceType: true}} localArr ||
-                    localArr.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                    !localInitMap.TryGetValue(localKey, out var initExpr) || !IsArrayCreationOnlyExpression(initExpr) {
-                    continue
-                }
-                AddPositions(flow.Destinations, localKey, HashSet[string](System.StringComparer.Ordinal){"0"})
-            }
+            // Issue #6351 / #6352 / #6353: promote connected components of promotable
+            // compilation-local rank-1 reference array storage (locals, parameters,
+            // fields, properties, method returns) flowing into annotated `T?[]` / `Base?[]`
+            // (or sibling-promoted `[]T?` / `[]Base?`) sinks so reference identity and
+            // runtime element types are preserved without copying.
+            this.SeedAnnotatedArrayStoragePromotion(compilation, flow, edges)
             // The positions only grow, and each storage has finitely many, so this
             // reaches a fixed point. The result does not depend on the edge order.
             var changed = true
@@ -3884,7 +3865,12 @@ partial class CSharpToGSharpTranslator {
         private func SiblingDeclaredContainerPositions(symbol ISymbol, currentCompilation Compilation) HashSet[
             string
         ]? {
-            if !(symbol is IPropertySymbol || symbol is IFieldSymbol || symbol is IMethodSymbol) {
+            if !(
+                symbol is IPropertySymbol ||
+                    symbol is IFieldSymbol ||
+                    symbol is IMethodSymbol ||
+                    symbol is IParameterSymbol
+            ) {
                 return nil
             }
             let targetAssembly = symbol.ContainingAssembly
@@ -3911,7 +3897,7 @@ partial class CSharpToGSharpTranslator {
                 return nil
             }
             try {
-                let docId string? = UnreducedDefinition(symbol).GetDocumentationCommentId()
+                let docId string? = ObliviousContainerFlow.DestinationDocId(UnreducedDefinition(symbol))
                 if string.IsNullOrEmpty(docId) {
                     return nil
                 }
@@ -3956,34 +3942,465 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        shared {
-            private func IsArrayCreationOnlyExpression(expression ExpressionSyntax?) bool {
-                let unwrapped = Unparenthesize(expression)
-                if unwrapped == nil {
-                    return false
+        private func SeedAnnotatedArrayStoragePromotion(
+            compilation Compilation,
+            flow ObliviousContainerFlow,
+            edges List[(Destination ISymbol?, Value ExpressionSyntax, Model SemanticModel, Prefix string, Kind int32)]
+        ) {
+            let candidateKey = func (symbol ISymbol?) ISymbol? {
+                if symbol == nil {
+                    return nil
                 }
-                if unwrapped is ArrayCreationExpressionSyntax ||
-                    unwrapped is ImplicitArrayCreationExpressionSyntax ||
-                    unwrapped is CollectionExpressionSyntax ||
-                    IsNullOrDefaultLiteral(unwrapped) ||
-                    IsNullOrSuppressedNull(unwrapped) {
-                    return true
+                let unreduced = UnreducedDefinition(symbol)
+                if !IsObliviousContainerStorageCandidate(unreduced, compilation) {
+                    return nil
                 }
-                if unwrapped is ConditionalExpressionSyntax conditional {
-                    return IsArrayCreationOnlyExpression(conditional.WhenTrue) &&
-                        IsArrayCreationOnlyExpression(conditional.WhenFalse)
+                if unreduced is IParameterSymbol param && param.RefKind != RefKind.None {
+                    return nil
                 }
-                if unwrapped is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
-                    return IsArrayCreationOnlyExpression(coalesce.Left) && IsArrayCreationOnlyExpression(coalesce.Right)
+                let key = SignatureKey(flow, unreduced, compilation)
+                if key == nil {
+                    return nil
                 }
-                if unwrapped is SwitchExpressionSyntax switchExpression {
-                    return switchExpression.Arms.Count > 0 && switchExpression.Arms.All(
-                        (arm SwitchExpressionArmSyntax) -> IsArrayCreationOnlyExpression(arm.Expression)
-                    )
+                if StorageType(key) is not IArrayTypeSymbol arr ||
+                    arr.Rank != 1 ||
+                    !arr.ElementType.IsReferenceType ||
+                    arr.ElementType.TypeKind == TypeKind.Error ||
+                    arr.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return nil
                 }
-                return false
+                if !MetadataGroupMembersAdmitPosition(flow, key, "0") {
+                    return nil
+                }
+                return key
             }
 
+            let seeds = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let blocked = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let incomingDeps = Dictionary[ISymbol, HashSet[ISymbol]](SymbolEqualityComparer.Default)
+            let outgoingDeps = Dictionary[ISymbol, HashSet[ISymbol]](SymbolEqualityComparer.Default)
+            let knownCandidates = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let addDep = func (depsMap Dictionary[ISymbol, HashSet[ISymbol]], from ISymbol, to ISymbol) {
+                if SymbolEqualityComparer.Default.Equals(from, to) {
+                    return
+                }
+                if !depsMap.TryGetValue(from, out var set) {
+                    set = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                    depsMap.Add(from, set)
+                }
+                set.Add(to)
+            }
+
+            let collectLeaves = func (expr ExpressionSyntax?, leaves List[ExpressionSyntax]) {
+                let stack = Stack[ExpressionSyntax]()
+                if expr != nil {
+                    stack.Push(expr)
+                }
+                while stack.Count > 0 {
+                    var current = Unparenthesize(stack.Pop())
+                    while current is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
+                        SyntaxKind.SuppressNullableWarningExpression
+                    ) {
+                        current = Unparenthesize(suppression.Operand)
+                    }
+                    if current == nil {
+                        continue
+                    }
+                    if current is ConditionalExpressionSyntax conditional {
+                        stack.Push(conditional.WhenTrue)
+                        stack.Push(conditional.WhenFalse)
+                    } else if current is BinaryExpressionSyntax coalesce && coalesce.IsKind(
+                        SyntaxKind.CoalesceExpression
+                    ) {
+                        stack.Push(coalesce.Left)
+                        stack.Push(coalesce.Right)
+                    } else if current is SwitchExpressionSyntax switchExpr {
+                        for arm in switchExpr.Arms {
+                            stack.Push(arm.Expression)
+                        }
+                    } else {
+                        leaves.Add(current)
+                    }
+                }
+            }
+
+            let sinkRequiresNullableElement = func (destination ISymbol, destType IArrayTypeSymbol) bool {
+                if destType.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return true
+                }
+                let unreduced = UnreducedDefinition(destination)
+                if DeclaredPositions(flow, unreduced)?.Contains("0") == true {
+                    return true
+                }
+                return this.SiblingDeclaredContainerPositions(destination, compilation)?.Contains("0") == true
+            }
+
+            let isArrayEmptyCall = func (expr ExpressionSyntax, model SemanticModel) bool {
+                return expr is InvocationExpressionSyntax inv && model.GetSymbolInfo(inv)
+                    .Symbol is IMethodSymbol method &&
+                    method.ContainingType?.SpecialType == SpecialType.System_Array &&
+                    method.Name == "Empty"
+            }
+
+            // Step 1: Analyze incoming producers and outgoing consumers across all flow edges.
+            for (destination, value, model, prefix, kind) in edges {
+                if kind == 3 || kind == 4 {
+                    continue
+                }
+                let leaves = List[ExpressionSyntax]()
+                collectLeaves(value, leaves)
+
+                // Incoming producer check for candidate destinations.
+                if (kind == 0 || kind == 1) && prefix == "" && destination != nil {
+                    let destKey = candidateKey(destination)
+                    if destKey != nil {
+                        knownCandidates.Add(destKey)
+                        let destType = StorageType(destKey)
+                        for leaf in leaves {
+                            if leaf is ArrayCreationExpressionSyntax ||
+                                leaf is ImplicitArrayCreationExpressionSyntax ||
+                                leaf is CollectionExpressionSyntax ||
+                                leaf is InitializerExpressionSyntax ||
+                                IsNullOrDefaultLiteral(leaf) ||
+                                IsNullOrSuppressedNull(leaf) ||
+                                isArrayEmptyCall(leaf, model) {
+                                continue
+                            }
+                            let leafType = model.GetTypeInfo(leaf).Type
+                            if leafType is IArrayTypeSymbol{
+                                Rank: 1,
+                                ElementType: {
+                                    IsReferenceType: true,
+                                    NullableAnnotation: Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                                }
+                            } {
+                                continue
+                            }
+                            let srcSym = ArgumentStorageSymbol(leaf, model)
+                            let srcKey = if srcSym != nil &&
+                                !(srcSym is IMethodSymbol && !(leaf is InvocationExpressionSyntax)) {
+                                candidateKey(srcSym)
+                            } else {
+                                nil
+                            }
+                            if srcKey != nil &&
+                                destType != nil &&
+                                StorageType(srcKey) is {} srcType &&
+                                compilation.ClassifyConversion(srcType, destType).IsImplicit {
+                                knownCandidates.Add(srcKey)
+                                addDep(incomingDeps, destKey, srcKey)
+                                addDep(outgoingDeps, srcKey, destKey)
+                                continue
+                            }
+                            if srcSym != nil &&
+                                (
+                                DeclaredPositions(flow, UnreducedDefinition(srcSym))?.Contains("0") == true ||
+                                    this.SiblingDeclaredContainerPositions(srcSym, compilation)?.Contains("0") == true
+                            ) {
+                                continue
+                            }
+                            blocked.Add(destKey)
+                        }
+                    }
+                }
+
+                // Outgoing consumer check for candidate sources.
+                for leaf in leaves {
+                    let srcSym = ArgumentStorageSymbol(leaf, model)
+                    if srcSym == nil || (srcSym is IMethodSymbol && !(leaf is InvocationExpressionSyntax)) {
+                        continue
+                    }
+                    let srcKey = candidateKey(srcSym)
+                    if srcKey == nil {
+                        continue
+                    }
+                    knownCandidates.Add(srcKey)
+                    if kind == 2 {
+                        continue
+                    }
+                    if destination == nil {
+                        blocked.Add(srcKey)
+                        continue
+                    }
+                    if leaf.Parent is ArgumentSyntax byRefArg && !byRefArg.RefKindKeyword.IsKind(SyntaxKind.None) {
+                        if destination is IParameterSymbol refParam &&
+                            refParam.Type is IArrayTypeSymbol{
+                            Rank: 1,
+                            ElementType: {
+                                IsReferenceType: true,
+                                NullableAnnotation: Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                            }
+                        } {
+                            seeds.Add(srcKey)
+                        } else {
+                            blocked.Add(srcKey)
+                        }
+                        continue
+                    }
+                    if this.IsTrustedReadOnlyNonAliasingArraySink(destination, prefix) {
+                        continue
+                    }
+                    let resolvedDestType ITypeSymbol? = if prefix == "" {
+                        if destination is IParameterSymbol paramDest {
+                            paramDest.Type
+                        } else {
+                            StorageType(UnreducedDefinition(destination))
+                        }
+                    } else if prefix == "0" && destination is IMethodSymbol {
+                        PositionType(StorageType(UnreducedDefinition(destination)), "0")
+                    } else if prefix == "0" &&
+                        destination is IParameterSymbol paramsDest &&
+                        paramsDest.Type is IArrayTypeSymbol paramsArr {
+                        paramsArr.ElementType
+                    } else {
+                        nil
+                    }
+                    if resolvedDestType == nil {
+                        blocked.Add(srcKey)
+                        continue
+                    }
+                    if resolvedDestType.SpecialType == SpecialType.System_Object ||
+                        resolvedDestType.SpecialType == SpecialType.System_Array ||
+                        resolvedDestType.SpecialType == SpecialType.System_Collections_IEnumerable ||
+                        (
+                        resolvedDestType is INamedTypeSymbol nonGenericIface &&
+                            !nonGenericIface.IsGenericType &&
+                            nonGenericIface.ContainingNamespace?.ToDisplayString() == "System.Collections" &&
+                            nonGenericIface.Name is "IList" or
+                            "ICollection"
+                    ) {
+                        continue
+                    }
+                    if resolvedDestType is IArrayTypeSymbol{Rank: 1, ElementType: {IsReferenceType: true}} destArr &&
+                        prefix == "" {
+                        if sinkRequiresNullableElement(destination, destArr) {
+                            seeds.Add(srcKey)
+                        } else if candidateKey(destination) is {} destKey {
+                            knownCandidates.Add(destKey)
+                            addDep(outgoingDeps, srcKey, destKey)
+                            addDep(incomingDeps, destKey, srcKey)
+                        } else {
+                            blocked.Add(srcKey)
+                        }
+                        continue
+                    }
+                    if resolvedDestType is INamedTypeSymbol genericDest &&
+                        genericDest.IsGenericType &&
+                        genericDest.TypeArguments.Length == 1 &&
+                        (
+                        genericDest.ContainingNamespace?.ToDisplayString() is "System.Collections.Generic" or "System"
+                    ) &&
+                        (
+                        genericDest.Name is "IEnumerable" or
+                            "IReadOnlyList" or
+                            "IReadOnlyCollection" or
+                            "IList" or
+                            "ICollection" or
+                            "ReadOnlySpan" or
+                            "Span" or
+                            "ReadOnlyMemory" or
+                            "Memory" or
+                            "ArraySegment"
+                    ) {
+                        let elemArg = genericDest.TypeArguments[0]
+                        if elemArg.IsReferenceType &&
+                            elemArg.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                            continue
+                        }
+                    }
+                    blocked.Add(srcKey)
+                }
+            }
+
+            if seeds.Count == 0 {
+                return
+            }
+
+            // Step 2: Scan all syntax occurrences of candidate symbols (and method groups of
+            // methods owning candidate parameters/returns) to block any non-edge usage that
+            // could become incompatible if the element type changes from T to T?.
+            let candidateOwners = Dictionary[ISymbol, List[ISymbol]](SymbolEqualityComparer.Default)
+            for key in knownCandidates {
+                let owner ISymbol? = if key is IParameterSymbol p {
+                    p.ContainingSymbol?.OriginalDefinition
+                } else if key is IMethodSymbol m {
+                    m.OriginalDefinition
+                } else {
+                    nil
+                }
+                if owner != nil {
+                    if !candidateOwners.TryGetValue(owner, out var list) {
+                        list = List[ISymbol]()
+                        candidateOwners.Add(owner, list)
+                    }
+                    list.Add(key)
+                }
+            }
+            for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {
+                let tree = root.SyntaxTree
+                let model = this.context.GetOwnedSemanticModel(tree, cast[CSharpCompilation](compilation))
+                for node in TranslationContext.GetEffectiveNodes(root, compilation) {
+                    if node is not IdentifierNameSyntax id {
+                        continue
+                    }
+                    let sym = model.GetSymbolInfo(id).Symbol
+                    if sym == nil {
+                        continue
+                    }
+                    if sym is IMethodSymbol methodSym && candidateOwners.TryGetValue(
+                        methodSym.OriginalDefinition,
+                        out var ownedKeys
+                    ) {
+                        let expr ExpressionSyntax = if id.Parent is MemberAccessExpressionSyntax ma && ma.Name == id {
+                            cast[ExpressionSyntax](ma)
+                        } else {
+                            cast[ExpressionSyntax](id)
+                        }
+                        let isDirectCall = expr.Parent is InvocationExpressionSyntax inv && inv.Expression == expr
+                        let isNameOf = expr.Parent is ArgumentSyntax arg &&
+                            arg.Parent?.Parent is InvocationExpressionSyntax nameOfInv &&
+                            nameOfInv.Expression is IdentifierNameSyntax{Identifier: {ValueText: "nameof"}} &&
+                            model.GetSymbolInfo(nameOfInv).Symbol == nil
+                        if !isDirectCall && !isNameOf {
+                            for owned in ownedKeys {
+                                blocked.Add(owned)
+                            }
+                        }
+                    }
+                    let key = candidateKey(sym)
+                    if key == nil || !knownCandidates.Contains(key) {
+                        continue
+                    }
+                    var expr ExpressionSyntax = if id.Parent is MemberAccessExpressionSyntax ma && ma.Name == id {
+                        cast[ExpressionSyntax](ma)
+                    } else {
+                        cast[ExpressionSyntax](id)
+                    }
+                    // Skip the method name part of `Make()` — we check the invocation node below.
+                    if sym is IMethodSymbol {
+                        if expr.Parent is InvocationExpressionSyntax call && call.Expression == expr {
+                            expr = call
+                        } else {
+                            continue
+                        }
+                    }
+                    while true {
+                        let p = expr.Parent
+                        if p is ParenthesizedExpressionSyntax paren {
+                            expr = paren
+                        } else if p is PostfixUnaryExpressionSyntax supp && supp.IsKind(
+                            SyntaxKind.SuppressNullableWarningExpression
+                        ) {
+                            expr = supp
+                        } else if p is ConditionalExpressionSyntax cond &&
+                            (cond.WhenTrue == expr || cond.WhenFalse == expr) {
+                            expr = cond
+                        } else if p is BinaryExpressionSyntax coal && coal.IsKind(SyntaxKind.CoalesceExpression) {
+                            expr = coal
+                        } else if p is SwitchExpressionArmSyntax arm &&
+                            arm.Expression == expr &&
+                            arm.Parent is SwitchExpressionSyntax sw {
+                            expr = sw
+                        } else {
+                            break
+                        }
+                    }
+                    let parent = expr.Parent
+                    let safeUse = switch parent {
+                        case ea is ElementAccessExpressionSyntax when ea.Expression == expr: true
+                        case assign is AssignmentExpressionSyntax when assign.IsKind(
+                            SyntaxKind.SimpleAssignmentExpression
+                        ): true
+                        case eq is EqualsValueClauseSyntax when eq.Value == expr: true
+                        case arg is ArgumentSyntax when arg.Expression == expr: true
+                        case ret is ReturnStatementSyntax when ret.Expression == expr: true
+                        case arrow is ArrowExpressionClauseSyntax when arrow.Expression == expr: true
+                        case fe is ForEachStatementSyntax when fe.Expression == expr: true
+                        case bin is BinaryExpressionSyntax when bin.IsKind(SyntaxKind.EqualsExpression) || bin.IsKind(
+                            SyntaxKind.NotEqualsExpression
+                        ): true
+                        case isPat is IsPatternExpressionSyntax when isPat.Expression == expr: isPat.Pattern is ConstantPatternSyntax ||
+                            isPat.Pattern is UnaryPatternSyntax{Pattern: ConstantPatternSyntax} ||
+                            isPat.Pattern is DiscardPatternSyntax
+                        case ma is MemberAccessExpressionSyntax when ma.Expression == expr: ma
+                            .Name
+                            .Identifier
+                            .ValueText is "Length" or
+                            "LongLength" or
+                            "Rank" or
+                            "GetLength" or
+                            "GetLowerBound" or
+                            "GetUpperBound" or
+                            "GetType" or
+                            "ToString" or
+                            "GetHashCode" or
+                            "Equals" or
+                            "CopyTo" or
+                            "SetValue" or
+                            "GetValue"
+                        case ca is ConditionalAccessExpressionSyntax when ca.Expression == expr: ca.WhenNotNull is ElementBindingExpressionSyntax ||
+                            (
+                            ca.WhenNotNull is MemberBindingExpressionSyntax mb &&
+                                mb.Name.Identifier.ValueText is "Length" or
+                                "LongLength" or
+                                "Rank" or
+                                "GetLength" or
+                                "GetLowerBound" or
+                                "GetUpperBound" or
+                                "GetType" or
+                                "ToString" or
+                                "GetHashCode" or
+                                "Equals"
+                        )
+                        default: false
+                    }
+                    if !safeUse {
+                        blocked.Add(key)
+                    }
+                }
+            }
+
+            // Step 3: For each connected component reachable from `seeds`, promote all nodes
+            // in the component iff NO node in the component is blocked.
+            let visited = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            for seed in seeds {
+                if !visited.Add(seed) {
+                    continue
+                }
+                let component = List[ISymbol]()
+                let queue = Queue[ISymbol]()
+                queue.Enqueue(seed)
+                var componentBlocked = false
+                while queue.Count > 0 {
+                    let current = queue.Dequeue()
+                    component.Add(current)
+                    if blocked.Contains(current) {
+                        componentBlocked = true
+                    }
+                    if incomingDeps.TryGetValue(current, out var ins) {
+                        for dep in ins {
+                            if visited.Add(dep) {
+                                queue.Enqueue(dep)
+                            }
+                        }
+                    }
+                    if outgoingDeps.TryGetValue(current, out var outs) {
+                        for dep in outs {
+                            if visited.Add(dep) {
+                                queue.Enqueue(dep)
+                            }
+                        }
+                    }
+                }
+                if !componentBlocked {
+                    for item in component {
+                        AddPositions(flow.Destinations, item, HashSet[string](System.StringComparer.Ordinal){"0"})
+                    }
+                }
+            }
+        }
+
+        shared {
             private let ObliviousContainerFlowCache ConditionalWeakTable[
                 object,
                 ConditionalWeakTable[Compilation, ObliviousContainerFlow]
@@ -4115,7 +4532,7 @@ partial class CSharpToGSharpTranslator {
                     parameter.ContainingSymbol is IMethodSymbol accessor &&
                     accessor.AssociatedSymbol is IPropertySymbol property {
                     let parameters = property.OriginalDefinition.Parameters
-                    if parameter.Ordinal < parameters.Length {
+                    if parameter.Ordinal >= 0 && parameter.Ordinal < parameters.Length {
                         return parameters[parameter.Ordinal]
                     }
                     if accessor.MethodKind == MethodKind.PropertySet {

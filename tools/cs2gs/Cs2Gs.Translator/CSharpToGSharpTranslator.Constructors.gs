@@ -3373,7 +3373,13 @@ partial class CSharpToGSharpTranslator {
                                 includeSelf: true,
                                 () -> List[GStatement]{
                                     ReturnStatement(
-                                        this.TranslateValueWithNullForgiveness(expression),
+                                        this.CoerceCovariantArrayConversion(
+                                            expression,
+                                            this.CoercePointerConversion(
+                                                expression,
+                                                this.TranslateValueWithNullForgiveness(expression)
+                                            )
+                                        ),
                                         isRef: isRefReturn
                                     )
                                 }

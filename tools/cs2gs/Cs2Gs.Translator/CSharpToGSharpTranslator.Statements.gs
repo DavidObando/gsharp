@@ -7268,7 +7268,8 @@ partial class CSharpToGSharpTranslator {
             targetType ITypeSymbol?
         ) GExpression? {
             if expression.Parent is ArgumentSyntax argSyntax && !argSyntax.RefKindKeyword.IsKind(SyntaxKind.None) ||
-                this.IsWithinExpressionTreeLambda(expression) {
+                this.IsWithinExpressionTreeLambda(expression) ||
+                translated is LiteralExpression{Kind: LiteralKind.Null} {
                 return translated
             }
             let info = this.context.GetTypeInfo(expression)
@@ -7281,21 +7282,36 @@ partial class CSharpToGSharpTranslator {
                 sourceElement.TypeKind != TypeKind.Error &&
                 targetElement.TypeKind != TypeKind.Error &&
                 this.context.Compilation.ClassifyConversion(source, target).IsImplicit {
+                let (directSink, directPrefix) = this.DirectValueSink(expression)
+                let sinkPromotesElement = directPrefix == "" &&
+                    directSink != nil &&
+                    (
+                    this.ObliviousContainerPositions(directSink)?.Contains("0") == true ||
+                        this.SiblingDeclaredContainerPositions(directSink, this.context.Compilation)?.Contains("0") ==
+                    true
+                )
+                let targetRequiresNullableElement = targetElement.NullableAnnotation == Microsoft
+                    .CodeAnalysis
+                    .NullableAnnotation
+                    .Annotated ||
+                    sinkPromotesElement
+                let sameElementType = SymbolEqualityComparer.Default.Equals(sourceElement, targetElement)
                 // Issue #6351 / #6352 / #6353: G# forbids converting `[]T` to `[]T?` (and `[]D` to
                 // `[]B?`) because arrays are invariant in element nullability (#4321).
-                // Project through `System.Linq.Enumerable.ToArray[TargetElem?]` when the
-                // target slot is explicitly `T?[]` (or sibling-promoted `[]T?`) and the
-                // translated array does not already carry a nullable or platform element.
-                let (directSink, directPrefix) = this.DirectValueSink(expression)
-                let siblingSinkPromotesElement = directPrefix == "" &&
-                    directSink != nil &&
-                    this.SiblingDeclaredContainerPositions(directSink, this.context.Compilation)?.Contains("0") == true
-                if (
-                    targetElement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                        siblingSinkPromotesElement
-                ) &&
-                    sourceElement.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
-                    if !this.TranslatedArrayAlreadyHasNullableElement(expression, translated) {
+                // Shared storage promotion preserves reference identity for promotable source
+                // storage. When the source still has a non-nullable element, only project through
+                // `System.Linq.Enumerable.ToArray[TargetElem?]` if the element type is unchanged
+                // and the copy cannot break aliasing or runtime store checks (a read-only
+                // non-aliasing BCL sink such as `string.Join`, or a freshly allocated BCL array
+                // value such as `Assembly.GetTypes()`). Otherwise report an unsupported conversion.
+                if targetRequiresNullableElement &&
+                    sourceElement.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !this.TranslatedArrayAlreadyHasNullableElement(expression, translated) {
+                    if sameElementType &&
+                        (
+                        this.IsTrustedReadOnlyNonAliasingArraySink(directSink, directPrefix) ||
+                            this.IsFreshUnaliasedSameElementArrayValue(expression, this.context.SemanticModel)
+                    ) {
                         var targetElementRef GTypeReference? = this.typeMapper.Map(
                             targetElement,
                             this.context,
@@ -7328,15 +7344,76 @@ partial class CSharpToGSharpTranslator {
                             }
                             return toArray(translated!!)
                         }
+                    } else {
+                        this.context.ReportUnsupported(
+                            expression,
+                            "cannot preserve array reference identity when converting '${source.ToDisplayString()}' to '${target.ToDisplayString()}' because G# arrays are invariant in element nullability."
+                        )
+                        return translated
                     }
-                    return translated
                 }
-                if !SymbolEqualityComparer.Default.Equals(sourceElement, targetElement) {
-                    let targetRef GTypeReference? = this.typeMapper.Map(target, this.context, expression.GetLocation())
+                if !sameElementType {
+                    var targetRef GTypeReference? = this.typeMapper.Map(target, this.context, expression.GetLocation())
+                    if targetRef != nil && targetRequiresNullableElement {
+                        targetRef = PromoteNestedPositions(
+                            targetRef,
+                            target,
+                            HashSet[string](System.StringComparer.Ordinal){"0"},
+                            ""
+                        )
+                    }
                     return ConversionExpression(targetRef, translated, isCheckedReferenceCast: true)
                 }
             }
             return translated
+        }
+
+        private func IsTrustedReadOnlyNonAliasingArraySink(sink ISymbol?, prefix string) bool -> prefix == "" &&
+            sink is IParameterSymbol parameter &&
+            parameter.ContainingSymbol is IMethodSymbol method &&
+            method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+            method.ContainingType?.SpecialType == SpecialType.System_String &&
+            (method.Name is "Join" or "Concat") &&
+            method.ReturnType.SpecialType == SpecialType.System_String
+
+        private func IsFreshUnaliasedSameElementArrayValue(expression ExpressionSyntax?, model SemanticModel) bool {
+            var unwrapped = Unparenthesize(expression)
+            while unwrapped is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
+                SyntaxKind.SuppressNullableWarningExpression
+            ) {
+                unwrapped = Unparenthesize(suppression.Operand)
+            }
+            if unwrapped == nil {
+                return false
+            }
+            if unwrapped is ConditionalExpressionSyntax conditional {
+                let leftFresh = IsNullOrDefaultLiteral(conditional.WhenTrue) ||
+                    this.IsFreshUnaliasedSameElementArrayValue(conditional.WhenTrue, model)
+                let rightFresh = IsNullOrDefaultLiteral(conditional.WhenFalse) ||
+                    this.IsFreshUnaliasedSameElementArrayValue(conditional.WhenFalse, model)
+                return leftFresh && rightFresh
+            }
+            if unwrapped is InvocationExpressionSyntax invocation && model.GetSymbolInfo(invocation)
+                .Symbol is IMethodSymbol method &&
+                method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                method.ContainingType != nil {
+                let owner = method.ContainingType.OriginalDefinition.ToDisplayString()
+                return (
+                    owner == "System.Reflection.Assembly" &&
+                        method.Name is "GetTypes" or
+                        "GetForwardedTypes" or
+                        "GetExportedTypes"
+                ) ||
+                    (method.ContainingType.SpecialType == SpecialType.System_String && method.Name == "Split") ||
+                    (
+                    method.Name == "ToArray" &&
+                        owner is "System.Linq.Enumerable" or
+                        "System.Linq.ImmutableArrayExtensions" or
+                        "System.Collections.Immutable.ImmutableArray<T>" or
+                        "System.Collections.Generic.List<T>"
+                )
+            }
+            return false
         }
 
         private func TranslatedArrayAlreadyHasNullableElement(
@@ -7347,14 +7424,14 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             let unwrapped = Unparenthesize(expression)
-            if unwrapped == nil ||
-                IsNullOrDefaultLiteral(unwrapped) ||
-                IsNullOrSuppressedNull(unwrapped) ||
-                unwrapped is ArrayCreationExpressionSyntax ||
+            if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) || IsNullOrSuppressedNull(unwrapped) {
+                return true
+            }
+            if unwrapped is ArrayCreationExpressionSyntax ||
                 unwrapped is ImplicitArrayCreationExpressionSyntax ||
                 unwrapped is CollectionExpressionSyntax ||
                 unwrapped is InitializerExpressionSyntax {
-                return true
+                return this.ObliviousArrayLiteralPositions(unwrapped).Contains("0")
             }
             if unwrapped is ConditionalExpressionSyntax conditional {
                 return this.TranslatedArrayAlreadyHasNullableElement(conditional.WhenTrue, nil) &&

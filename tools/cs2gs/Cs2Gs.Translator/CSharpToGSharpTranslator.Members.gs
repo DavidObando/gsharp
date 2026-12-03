@@ -910,9 +910,12 @@ partial class CSharpToGSharpTranslator {
                     }
                     initializer = staticLifted
                 } else if declarator.Initializer != nil {
-                    initializer = this.CoerceConstantToUnsigned(
+                    initializer = this.CoerceCovariantArrayConversion(
                         declarator.Initializer!!.Value,
-                        this.TranslateNullSeamExpression(declarator.Initializer!!.Value)
+                        this.CoerceConstantToUnsigned(
+                            declarator.Initializer!!.Value,
+                            this.TranslateNullSeamExpression(declarator.Initializer!!.Value)
+                        )
                     )
                     initializer = this.ForgiveNullableReferenceValue(
                         declarator.Initializer!!.Value,
@@ -2287,9 +2290,12 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             var type GTypeReference? = this.typeMapper.Map(symbol.Type, this.context, node.GetLocation())
-            var initializer GExpression? = this.CoerceConstantToUnsigned(
+            var initializer GExpression? = this.CoerceCovariantArrayConversion(
                 node.Initializer!!.Value,
-                this.TranslateNullSeamExpression(node.Initializer!!.Value)
+                this.CoerceConstantToUnsigned(
+                    node.Initializer!!.Value,
+                    this.TranslateNullSeamExpression(node.Initializer!!.Value)
+                )
             )
             initializer = this.ForgiveNullableReferenceValue(node.Initializer!!.Value, initializer, symbol.Type, symbol)
             // Issue #1072: a non-nullable reference static auto-property whose
@@ -2577,9 +2583,12 @@ partial class CSharpToGSharpTranslator {
             // seeds the compiler-synthesized backing field, not the property
             // itself — carry it over or the field silently starts at default(T).
             var backingInitializer GExpression? = if fieldKeywordBackingName != nil && node.Initializer != nil {
-                this.CoerceConstantToUnsigned(
+                this.CoerceCovariantArrayConversion(
                     node.Initializer!!.Value,
-                    this.TranslateNullSeamExpression(node.Initializer!!.Value)
+                    this.CoerceConstantToUnsigned(
+                        node.Initializer!!.Value,
+                        this.TranslateNullSeamExpression(node.Initializer!!.Value)
+                    )
                 )
             } else {
                 default(GExpression?)
