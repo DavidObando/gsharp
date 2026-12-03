@@ -436,21 +436,22 @@ func Bad(dict Dictionary[Key, List[string]]) int32 ->
     func ConstructedMultiProjectionInterface_MatchesAnyInstantiationRegardlessOfOrder() {
         let tempDir = Directory.CreateTempSubdirectory("gs_6296_constructed_multi_").FullName
         try {
-            let libPath = CompileCSharpObliviousProducer(tempDir)
-            let producerHashBefore = Sha256Hex(libPath)
+            let enabledLibPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let producerHashBefore = Sha256Hex(enabledLibPath)
 
-            // Native C# control: Roslyn compiles Both<A> -> Probe.Need<string, List<A>, W>().
+            // Native C# control: Roslyn compiles BothEnabled<A> -> ProbeEnabled.Need<string, List<A>, W>().
             let references = TrustedPlatformAssemblies().Select(
                 (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
             )
                 .ToList()
-            references.Add(MetadataReference.CreateFromFile(libPath))
+            references.Add(MetadataReference.CreateFromFile(enabledLibPath))
             let nativeCs = CSharpCompilation.Create(
                 "GoodNativeConstructedMulti",
                 []SyntaxTree{CSharpSyntaxTree.ParseText(NativeConstructedMultiSource)},
                 references,
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Disable
+                    NullableContextOptions.Enable
                 )
             )
             let nativeEmit = nativeCs.Emit(Path.Combine(tempDir, "GoodNativeConstructedMulti.dll"))
@@ -464,38 +465,38 @@ func Bad(dict Dictionary[Key, List[string]]) int32 ->
 
             let goodPath = Path.Combine(tempDir, "GoodConstructedMulti.dll")
             let goodLog = Compile(tempDir, "GoodConstructedMulti.gs", `import System.Collections.Generic
-import ObliviousForwardingControl
+import ForwardingControl
 
 class A {
 }
 
-func ForwardSecond[V Both[A], W V]() {
-    Probe.Need[string, List[A], W]()
+func ForwardSecond[V BothEnabled[A], W V]() {
+    ProbeEnabled.Need[string, List[A], W]()
 }
 
-func ForwardFirst[V Both[A], W V]() {
-    Probe.Need[A, A, W]()
+func ForwardFirst[V BothEnabled[A], W V]() {
+    ProbeEnabled.Need[A, A, W]()
 }
 
-func ReverseFirst[V BothRev[A], W V]() {
-    Probe.Need[string, List[A], W]()
+func ReverseFirst[V BothEnabledRev[A], W V]() {
+    ProbeEnabled.Need[string, List[A], W]()
 }
 
-func ReverseSecond[V BothRev[A], W V]() {
-    Probe.Need[A, A, W]()
+func ReverseSecond[V BothEnabledRev[A], W V]() {
+    ProbeEnabled.Need[A, A, W]()
 }
-`, goodPath, "/target:library", "/reference:" + libPath)
+`, goodPath, "/target:library", "/reference:" + enabledLibPath)
             Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
             Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
             Assert.True(
                 File.Exists(goodPath),
                 "Constructed multi-projection must compile in both orders. Log:\n$goodLog"
             )
-            IlVerifier.Verify(goodPath, []string{libPath})
+            IlVerifier.Verify(goodPath, []string{enabledLibPath})
 
             let badPath = Path.Combine(tempDir, "BadConstructedMulti.dll")
             let badLog = Compile(tempDir, "BadConstructedMulti.gs", `import System.Collections.Generic
-import ObliviousForwardingControl
+import ForwardingControl
 
 class A {
 }
@@ -503,23 +504,49 @@ class A {
 class B {
 }
 
-func Bad[V Both[A], W V]() {
-    Probe.Need[string, List[B], W]()
+func Bad[V BothEnabled[A], W V]() {
+    ProbeEnabled.Need[string, List[B], W]()
 }
-`, badPath, "/target:library", "/reference:" + libPath)
+`, badPath, "/target:library", "/reference:" + enabledLibPath)
             Assert.False(
                 File.Exists(badPath),
-                "List[B] must not match Both[A]'s IBound<string, List<A>>. Log:\n$badLog"
+                "List[B] must not match BothEnabled[A]'s IBoundEnabled<string, List<A>>. Log:\n$badLog"
             )
             Assert.DoesNotContain("GS9998", badLog, StringComparison.Ordinal)
             Assert.True(
                 badLog.Contains(
-                    "BadConstructedMulti.gs(11,11,11,37): error GS0159: Cannot find function Need.",
+                    "BadConstructedMulti.gs(11,18,11,44): error GS0159: Cannot find function Need.",
                     StringComparison.Ordinal
                 ),
                 "Expected exact GS0159 span for mismatched constructed projection List[B]. Log:\n$badLog"
             )
-            Assert.Equal(producerHashBefore, Sha256Hex(libPath))
+
+            // Oblivious Both<T> carries IBound<string!, List<T>!>, which must not satisfy
+            // non-null invariant IBound<string, List<A>>.
+            let badOblivPath = Path.Combine(tempDir, "BadObliviousPlatformInvariant.dll")
+            let badOblivLog = Compile(tempDir, "BadObliviousPlatformInvariant.gs", `import System.Collections.Generic
+import ObliviousForwardingControl
+
+class A {
+}
+
+func Bad[V Both[A], W V]() {
+    Probe.Need[string, List[A], W]()
+}
+`, badOblivPath, "/target:library", "/reference:" + obliviousLibPath)
+            Assert.False(
+                File.Exists(badOblivPath),
+                "Oblivious IBound<string!, List<A>!> must not satisfy non-null IBound<string, List<A>>. Log:\n$badOblivLog"
+            )
+            Assert.DoesNotContain("GS9998", badOblivLog, StringComparison.Ordinal)
+            Assert.True(
+                badOblivLog.Contains(
+                    "BadObliviousPlatformInvariant.gs(8,11,8,37): error GS0159: Cannot find function Need.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for oblivious invariant platform mismatch. Log:\n$badOblivLog"
+            )
+            Assert.Equal(producerHashBefore, Sha256Hex(enabledLibPath))
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }
@@ -766,6 +793,234 @@ Console.WriteLine(Transitive[int32, Fixed[int32], Fixed[int32]](f))
         }
     }
 
+    @Fact
+    func ObliviousPlatformElement_Covariant_RejectsNonNullTargetAndAcceptsNullableOrEnabled() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_legacy_plat_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let enabledLibPath = CompileCSharpProducer(tempDir)
+            let producerHashBefore = Sha256Hex(obliviousLibPath)
+
+            // Oblivious Legacy<T> : IEnumerable<string!> must NOT satisfy non-null object target
+            // (`Conversion.IsVarianceArgumentCompatible(string!, object, allowPlatformNilCheck: false)` is false).
+            let badPath = Path.Combine(tempDir, "BadLegacyPlatformCovariant.dll")
+            let badLog = Compile(tempDir, "BadLegacyPlatformCovariant.gs", `import ObliviousForwardingControl
+
+func Bad[X, V Legacy[X], W V]() {
+    ObliviousApi.NeedEnumerable[object, W]()
+}
+`, badPath, "/target:library", "/reference:" + obliviousLibPath)
+            Assert.False(
+                File.Exists(badPath),
+                "Oblivious Legacy[X] (IEnumerable[string!]) must not satisfy non-null IEnumerable[object]. Log:\n$badLog"
+            )
+            Assert.DoesNotContain("GS9998", badLog, StringComparison.Ordinal)
+            Assert.True(
+                badLog.Contains(
+                    "BadLegacyPlatformCovariant.gs(4,18,4,45): error GS0159: Cannot find function NeedEnumerable.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for oblivious string! -> non-null object. Log:\n$badLog"
+            )
+
+            // Widening string! -> object? and non-null EnabledLegacy (IEnumerable[string]) -> object both pass.
+            let goodPath = Path.Combine(tempDir, "GoodLegacyCovariant.dll")
+            let goodLog = Compile(tempDir, "GoodLegacyCovariant.gs", `import ForwardingControl
+import ObliviousForwardingControl
+
+func GoodNullable[X, V Legacy[X], W V]() {
+    ObliviousApi.NeedEnumerable[object?, W]()
+}
+
+func GoodEnabled[X, V EnabledLegacy[X], W V]() {
+    Api.NeedEnumerable[object, W]()
+}
+`, goodPath, "/target:library", "/reference:" + obliviousLibPath, "/reference:" + enabledLibPath)
+            Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(goodPath),
+                "Legacy[X] -> object? and EnabledLegacy[X] -> object must compile. Log:\n$goodLog"
+            )
+            IlVerifier.Verify(goodPath, []string{obliviousLibPath, enabledLibPath})
+            Assert.Equal(producerHashBefore, Sha256Hex(obliviousLibPath))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func OpenGenericTypeForwarding_FixedCarrierPasses_AndUnsatisfiedReportsGS0580() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_open_type_").FullName
+        try {
+            let libPath = CompileCSharpObliviousProducer(tempDir)
+            let producerHashBefore = Sha256Hex(libPath)
+
+            let references = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToList()
+            references.Add(MetadataReference.CreateFromFile(libPath))
+            let nativeCs = CSharpCompilation.Create(
+                "GoodNativeOpenType",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(NativeOpenTypeFixedSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Disable
+                )
+            )
+            let nativeEmit = nativeCs.Emit(Path.Combine(tempDir, "GoodNativeOpenType.dll"))
+            Assert.True(nativeEmit.Success, "Native C# open type Forward<X, V> : RequireStrings<V> must compile.")
+
+            let goodPath = Path.Combine(tempDir, "GoodOpenTypeFixed.dll")
+            let goodLog = Compile(tempDir, "GoodOpenTypeFixed.gs", `package P
+import System
+import ObliviousForwardingControl
+
+class Forward[X, V Fixed[X]] : RequireStrings[V] {
+}
+
+let f = Forward[int32, Fixed[int32]]()
+Console.WriteLine(f.Tag)
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0580", goodLog, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(goodPath),
+                "Open type Forward[X, V Fixed[X]] : RequireStrings[V] must compile. Log:\n$goodLog"
+            )
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exit, output) = RunDotnet(goodPath)
+            Assert.True(exit == 0, "GoodOpenTypeFixed must run cleanly. Exit $exit:\n$output")
+            Assert.Equal([]string{"strings-ok"}, SplitLines(output))
+
+            let badErasedPath = Path.Combine(tempDir, "BadOpenTypeErasedObj.dll")
+            let badErasedLog = Compile(tempDir, "BadOpenTypeErasedObj.gs", `import System.Collections.Generic
+import ObliviousForwardingControl
+
+class Bad[X, V IList[X]] : RequireObjectList[V] {
+}
+`, badErasedPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badErasedPath),
+                "IList[X] must not satisfy RequireObjectList<U>. Log:\n$badErasedLog"
+            )
+            Assert.DoesNotContain("GS9998", badErasedLog, StringComparison.Ordinal)
+            Assert.True(
+                badErasedLog.Contains("BadOpenTypeErasedObj.gs(4,28,4,45): error GS0580:", StringComparison.Ordinal),
+                "Expected exact GS0580 span for open-type erased IList[X] -> IList<object>. Log:\n$badErasedLog"
+            )
+
+            let badWrongPath = Path.Combine(tempDir, "BadOpenTypeWrongElem.dll")
+            let badWrongLog = Compile(tempDir, "BadOpenTypeWrongElem.gs", `import System.Collections.Generic
+import ObliviousForwardingControl
+
+class Bad[X, V IList[int32]] : RequireStrings[V] {
+}
+`, badWrongPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badWrongPath),
+                "IList[int32] must not satisfy RequireStrings<U>. Log:\n$badWrongLog"
+            )
+            Assert.DoesNotContain("GS9998", badWrongLog, StringComparison.Ordinal)
+            Assert.True(
+                badWrongLog.Contains("BadOpenTypeWrongElem.gs(4,32,4,46): error GS0580:", StringComparison.Ordinal),
+                "Expected exact GS0580 span for open-type IList[int32] -> IList<string>. Log:\n$badWrongLog"
+            )
+            Assert.Equal(producerHashBefore, Sha256Hex(libPath))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func DeclaringTypeParameterMethodConstraint_DeferredToReceiverValidation_AcceptsMatchAndRejectsMismatch() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_decl_tp_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let producerHashBefore = Sha256Hex(libPath)
+
+            let references = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToList()
+            references.Add(MetadataReference.CreateFromFile(libPath))
+            let goodCs = CSharpCompilation.Create(
+                "GoodNativeHost",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(NativeHostGoodSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            Assert.True(
+                goodCs.Emit(Path.Combine(tempDir, "GoodNativeHost.dll")).Success,
+                "Native Host<A>.Need<List<A>>() must compile."
+            )
+
+            let badCs = CSharpCompilation.Create(
+                "BadNativeHost",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(NativeHostBadSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let csErrors = badCs
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                .ToList()
+            Assert.NotEmpty(csErrors)
+            Assert.Contains(csErrors, (d Diagnostic) -> d.Id == "CS0311")
+
+            let goodPath = Path.Combine(tempDir, "GoodHostDeclTp.dll")
+            let goodLog = Compile(tempDir, "GoodHostDeclTp.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+class A {
+}
+
+Console.WriteLine(Host[A].Need[List[A]]())
+let h = Host[A]()
+Console.WriteLine(h.NeedInstance[List[A]]())
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "Host[A].Need[List[A]]() must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exit, output) = RunDotnet(goodPath)
+            Assert.True(exit == 0, "GoodHostDeclTp must run cleanly. Exit $exit:\n$output")
+            Assert.Equal([]string{"List`1", "List`1"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "BadHostDeclTp.dll")
+            let badLog = Compile(tempDir, "BadHostDeclTp.gs", `import System.Collections.Generic
+import ForwardingControl
+
+class A {
+}
+
+class B {
+}
+
+func Bad() string -> Host[A].Need[List[B]]()
+`, badPath, "/target:library", "/reference:" + libPath)
+            Assert.False(File.Exists(badPath), "Host[A].Need[List[B]]() must be rejected. Log:\n$badLog")
+            Assert.DoesNotContain("GS9998", badLog, StringComparison.Ordinal)
+            Assert.True(
+                badLog.Contains(
+                    "BadHostDeclTp.gs(10,30,10,45): error GS0159: Cannot find function Need.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for Host[A].Need[List[B]](). Log:\n$badLog"
+            )
+            Assert.Equal(producerHashBefore, Sha256Hex(libPath))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 60_000
 
@@ -778,6 +1033,25 @@ public class Box<T>
 {
     public T Value { get; }
     public Box(T value) => Value = value;
+}
+
+public interface IBoundEnabled<X, Y> { }
+
+public interface BothEnabled<T> : IBoundEnabled<T, T>, IBoundEnabled<string, List<T>> { }
+
+public interface BothEnabledRev<T> : IBoundEnabled<string, List<T>>, IBoundEnabled<T, T> { }
+
+public static class ProbeEnabled
+{
+    public static void Need<X, Y, Z>() where Z : IBoundEnabled<X, Y> { }
+}
+
+public interface EnabledLegacy<T> : IEnumerable<string> { }
+
+public class Host<T>
+{
+    public static string Need<U>() where U : IList<T> => typeof(U).Name;
+    public string NeedInstance<U>() where U : IList<T> => typeof(U).Name;
 }
 
 public static class Api
@@ -816,6 +1090,15 @@ public interface Both<T> : IBound<T, T>, IBound<string, List<T>> { }
 public interface BothRev<T> : IBound<string, List<T>>, IBound<T, T> { }
 
 public class Fixed<T> : List<string> { }
+
+public interface Legacy<T> : IEnumerable<string> { }
+
+public class RequireStrings<U> where U : IList<string>
+{
+    public string Tag => "strings-ok";
+}
+
+public class RequireObjectList<U> where U : IList<object> { }
 
 public static class Probe
 {
@@ -865,15 +1148,43 @@ public static class BadNativeErased
 `
 
         private const NativeConstructedMultiSource string = `using System.Collections.Generic;
-using ObliviousForwardingControl;
+using ForwardingControl;
 
 public class A { }
 
 public static class GoodNativeConstructed
 {
     public static void Forward<V, W>()
-        where V : Both<A>
-        where W : V => Probe.Need<string, List<A>, W>();
+        where V : BothEnabled<A>
+        where W : V => ProbeEnabled.Need<string, List<A>, W>();
+}
+`
+
+        private const NativeOpenTypeFixedSource string = `using ObliviousForwardingControl;
+
+public class Forward<X, V> : RequireStrings<V> where V : Fixed<X> { }
+`
+
+        private const NativeHostGoodSource string = `using System.Collections.Generic;
+using ForwardingControl;
+
+public class A { }
+
+public static class GoodHostUse
+{
+    public static string Call() => Host<A>.Need<List<A>>();
+}
+`
+
+        private const NativeHostBadSource string = `using System.Collections.Generic;
+using ForwardingControl;
+
+public class A { }
+public class B { }
+
+public static class BadHostUse
+{
+    public static string Call() => Host<A>.Need<List<B>>();
 }
 `
 

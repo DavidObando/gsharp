@@ -4682,6 +4682,32 @@ internal shared class ClrOverloadResolution {
             if dependent {
                 continue
             }
+            if constraint.IsGenericType &&
+                TryEvaluateGenericConstraintSymbolically(
+                declaredParameter,
+                c,
+                constraint,
+                siblings,
+                Array.Empty[Type](),
+                default(ImmutableArray[TypeSymbol?]),
+                argument,
+                out var symbolicSatisfied
+            ) {
+                if symbolicSatisfied &&
+                    SatisfiesAnnotatedClrTypeConstraint(
+                    declaredParameter,
+                    c,
+                    constraint,
+                    siblings,
+                    Array.Empty[Type](),
+                    default(ImmutableArray[TypeSymbol?]),
+                    argument
+                ) {
+                    continue
+                }
+                failedConstraint = constraint
+                return false
+            }
             if TypeParameterSatisfiesClrBound(argument, constraint) &&
                 SatisfiesAnnotatedClrTypeConstraint(
                 declaredParameter,
@@ -8298,6 +8324,8 @@ internal shared class ClrOverloadResolution {
                 // first and only fall through to the CLR comparison when it has
                 // no closed answer.
                 let rawConstraint = constraint
+                let deferredToReceiverAwareValidation = !typeParams.Any((tp Type) -> tp.DeclaringMethod == nil) &&
+                    OpenMethodConstraintMentionsDeclaringTypeParameter(param, c)
                 try {
                     for var p = 0; p < typeParams.Length; p++ {
                         constraint = SubstituteClrType(constraint!!, typeParams[p], typeArgs[p])
@@ -8310,13 +8338,6 @@ internal shared class ClrOverloadResolution {
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                     continue
                 }
-                if constraint!!.IsGenericParameter || constraint!!.ContainsGenericParameters {
-                    continue
-                }
-                // Issue #4032: from here on, every `return false` in this loop
-                // is a type-BOUND constraint failure, so name the bound that
-                // failed. Callers that only want a yes/no discard it.
-                failedConstraint = constraint
                 let annotatedCandidate = argSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
                     arg,
                     NullabilityFreeReason.TypeStructure
@@ -8335,6 +8356,7 @@ internal shared class ClrOverloadResolution {
                     typeArgSymbols,
                     annotatedCandidate
                 ) {
+                    failedConstraint = constraint
                     return false
                 }
                 // Issue #4041 / #6296: evaluate constructed generic constraints
@@ -8343,7 +8365,10 @@ internal shared class ClrOverloadResolution {
                 // parameter, checking every argument of each projection
                 // atomically (variance at top level only, identity inside
                 // invariant positions, inner nullability preserved).
-                if rawConstraint.IsGenericType &&
+                // Defer when the constraint mentions a declaring-type parameter
+                // whose actual receiver bindings are not yet in `typeParams`.
+                if !deferredToReceiverAwareValidation &&
+                    rawConstraint.IsGenericType &&
                     (
                     AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols) ||
                         IsErasedForDependentCheck(argSymbol)
@@ -8361,8 +8386,16 @@ internal shared class ClrOverloadResolution {
                     if genericSatisfied {
                         continue
                     }
+                    failedConstraint = constraint
                     return false
                 }
+                if constraint!!.IsGenericParameter || constraint!!.ContainsGenericParameters {
+                    continue
+                }
+                // Issue #4032: from here on, every `return false` in this loop
+                // is a type-BOUND constraint failure, so name the bound that
+                // failed. Callers that only want a yes/no discard it.
+                failedConstraint = constraint
                 // Issue #4041 / #4063: bare dependent bound (`where TDerived : TBase`)
                 // over an erased vector is answered via `Binder.SatisfiesDependentBound`.
                 if rawConstraint.IsGenericParameter &&
@@ -8398,11 +8431,8 @@ internal shared class ClrOverloadResolution {
                 if constraint!!.IsInterface &&
                     unwrappedArgSymbol is {} interfaceSymbol &&
                     interfaceSymbol.ClrType == nil {
-                    let targetExactOnClr = CanCheckSubstitutedConstraintOnClrType(
-                        rawConstraint,
-                        typeParams,
-                        typeArgSymbols
-                    )
+                    let targetExactOnClr = !deferredToReceiverAwareValidation &&
+                        CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgSymbols)
                     if ErasedSymbolSatisfiesInterfaceConstraint(
                         interfaceSymbol,
                         constraint!!,
@@ -9292,11 +9322,15 @@ internal shared class ClrOverloadResolution {
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return false
         }
-        let expectedArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(targetConstraintSymbol)
+        let expectedArgs = GSharp
+            .Core
+            .CodeAnalysis
+            .Binding
+            .Binder
+            .GetClrSlotAlignedArguments(PlatformTypeSymbol.StripTopLevel(targetConstraintSymbol))
         if expectedArgs.IsDefaultOrEmpty || expectedArgs.Length != openTargetParams.Length {
             return false
         }
-        let isObliviousTarget = targetConstraintSymbol.ReferenceNullability == ReferenceNullabilityKind.Platform
         let pending = Queue[TypeSymbol]()
         let visited = List[TypeSymbol]()
         let TryEnqueue = func (candidate TypeSymbol?) {
@@ -9329,12 +9363,7 @@ internal shared class ClrOverloadResolution {
                     for var k = 0; k < expectedArgs.Length; k++ {
                         let variance = openTargetParams[k].GenericParameterAttributes &
                         GenericParameterAttributes.VarianceMask
-                        if !IsProjectedConstraintArgumentCompatible(
-                            actualArgs[k],
-                            expectedArgs[k],
-                            variance,
-                            isObliviousTarget
-                        ) {
+                        if !IsProjectedConstraintArgumentCompatible(actualArgs[k], expectedArgs[k], variance) {
                             allMatch = false
                             break
                         }
@@ -9382,10 +9411,9 @@ internal shared class ClrOverloadResolution {
     private func IsProjectedConstraintArgumentCompatible(
         actualArg TypeSymbol,
         expectedArg TypeSymbol,
-        variance GenericParameterAttributes,
-        isObliviousTarget bool
+        variance GenericParameterAttributes
     ) bool {
-        if SameProjectedConstraintArgument(actualArg, expectedArg, isObliviousTarget) {
+        if SameProjectedConstraintArgument(actualArg, expectedArg) {
             return true
         }
         let l = PlatformTypeSymbol.StripTopLevel(actualArg)
@@ -9395,64 +9423,33 @@ internal shared class ClrOverloadResolution {
         }
         return switch variance & GenericParameterAttributes.VarianceMask {
             case GenericParameterAttributes.Covariant: Conversion.IsVarianceArgumentCompatible(
-                if isObliviousTarget {
-                    l
-                } else {
-                    actualArg
-                },
-                if isObliviousTarget {
-                    r
-                } else {
-                    expectedArg
-                },
+                actualArg,
+                expectedArg,
                 allowPlatformNilCheck: false
             )
             case GenericParameterAttributes.Contravariant: Conversion.IsVarianceArgumentCompatible(
-                if isObliviousTarget {
-                    r
-                } else {
-                    expectedArg
-                },
-                if isObliviousTarget {
-                    l
-                } else {
-                    actualArg
-                },
+                expectedArg,
+                actualArg,
                 allowPlatformNilCheck: false
             )
             default: false
         }
     }
 
-    private func SameProjectedConstraintArgument(
-        actualArg TypeSymbol,
-        expectedArg TypeSymbol,
-        isObliviousTarget bool
-    ) bool {
-        let left = if isObliviousTarget {
-            StripTopLevelPlatform(actualArg)
-        } else {
-            actualArg
+    private func SameProjectedConstraintArgument(actualArg TypeSymbol, expectedArg TypeSymbol) bool {
+        if actualArg is FunctionPointerTypeSymbol || expectedArg is FunctionPointerTypeSymbol {
+            return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(actualArg, expectedArg) &&
+                Conversion.HaveIdenticalTypeArgumentContracts(actualArg, expectedArg)
         }
-        let right = if isObliviousTarget {
-            StripTopLevelPlatform(expectedArg)
-        } else {
-            expectedArg
+        if GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(actualArg, expectedArg) {
+            return true
         }
-        if left is FunctionPointerTypeSymbol || right is FunctionPointerTypeSymbol {
-            return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(left, right) &&
-                Conversion.HaveIdenticalTypeArgumentContracts(left, right)
-        }
-        return GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(left, right)
-    }
-
-    private func StripTopLevelPlatform(symbol TypeSymbol) TypeSymbol {
-        let stripped = PlatformTypeSymbol.StripTopLevel(symbol)
-        if stripped is NullabilityAnnotatedTypeSymbol annotated &&
-            annotated.ReferenceNullability == ReferenceNullabilityKind.Platform {
-            return annotated.BaseType
-        }
-        return stripped
+        // Never strip platform wrappers from `actualArg` (preserves `string!`
+        // rejections against non-null `object`). Only allow a non-null actual
+        // argument to satisfy an oblivious target slot (`PlatformTypeSymbol`).
+        return actualArg.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
+            expectedArg is PlatformTypeSymbol expectedPlatform &&
+            GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(actualArg, expectedPlatform.UnderlyingType)
     }
 
     /// Issue #4041 / #4063: answers a BARE dependent bound (`where TDerived : TBase`)

@@ -2540,6 +2540,23 @@ internal partial class ExpressionBinder {
                 } else {
                     AsNullableElements(typeArgSymbols)
                 }
+                // Issue #6296: when the receiver carries symbolic declaring-type
+                // arguments, enforce method generic constraints against the real
+                // receiver arguments before binding or falling back to the erased
+                // static path.
+                if (classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver) is {
+                    OpenDefinition: {} symbolicStaticOpenDef,
+                    TypeArguments: {IsDefaultOrEmpty: false} symbolicStaticReceiverArgs
+                } &&
+                    !ClrOverloadResolution.SatisfiesMethodConstraintsWithReceiver(
+                    symbolicStaticOpenDef,
+                    symbolicStaticReceiverArgs,
+                    staticFn.Method,
+                    staticTypeArgSymbolsForCall
+                ) {
+                    Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
+                    return BoundErrorExpression(ce)
+                }
                 // Issue #1330 / #4627: when the receiver is a generic type constructed
                 // over an in-scope generic type parameter or source type (`Comparer[TResult]`,
                 // `ImmutableArray[TypeSymbol]`), bind the static call symbolically —
