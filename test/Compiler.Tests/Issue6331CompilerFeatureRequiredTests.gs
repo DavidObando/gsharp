@@ -131,6 +131,13 @@ Console.WriteLine(Describe(created))
     @InlineData("let _ = MarkedCtorStruct()")
     @InlineData("let _ = MarkedCtorStruct{ Value: 1 }")
     @InlineData("let h = MemberHost()\nlet _ = h is { MarkedProp: 1 }")
+    @InlineData("let _ = MarkedLengthList() is [_]")
+    @InlineData("let _ = MarkedLengthGetterList() is [_]")
+    @InlineData("let _ = MarkedIndexerList() is [1]")
+    @InlineData("let _ = MarkedIndexerGetterList() is [1]")
+    @InlineData(`HandlerApi.LogCtor("hello ${1}")`)
+    @InlineData(`HandlerApi.LogLiteral("hello ${1}")`)
+    @InlineData(`HandlerApi.LogFormatted("hello ${1}")`)
     @InlineData("for x in MarkedEnumerable() { let _ = x }")
     @InlineData("for x in MarkedCurrentEnumerable() { let _ = x }")
     @InlineData("for k, v in MarkedDict() { let _ = k; let _ = v }")
@@ -177,6 +184,15 @@ Console.WriteLine(Describe(created))
     @InlineData(
         "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedFieldCurrentAsyncEnumerable() { let _ = x } }"
     )
+    @InlineData(
+        "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedMoveNextAwaitableEnumerable() { let _ = x } }"
+    )
+    @InlineData(
+        "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedMoveNextIsCompletedEnumerable() { let _ = x } }"
+    )
+    @InlineData(
+        "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedDisposeAwaitableEnumerable() { let _ = x } }"
+    )
     func OverrideInterfaceAndAttributeRequiredFeature_IsRejectedWithGS0644(declaration string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = CompileFeatureLibrary(fixture)
@@ -214,6 +230,9 @@ let d = default(MarkedCtorStruct)
 let rs = RealRefStruct(3)
 let reqOk = RealRequiredType(7)
 for _ in UnusedDisposeClassEnumerable() { }
+let _ = MarkedIndexerList() is [_]
+let _ = MarkedIndexerGetterList() is [_, ..]
+HandlerApi.LogLiteral("${1}")
 Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
 `, "allowed-features", executable: true, "/r:" + library)
         IlVerifier.Verify(program, []string{library})
@@ -624,6 +643,127 @@ namespace FeatureLib6331 {
 
     public class NewFactory<T> where T : new() {
         public T Create() => new T();
+    }
+
+    public class MarkedLengthList {
+        [FeatureMarker("FutureMember")]
+        public int Length => 1;
+        public int this[int index] => index;
+    }
+
+    public class MarkedLengthGetterList {
+        public int Length {
+            [FeatureMarker("FutureMember")]
+            get => 1;
+        }
+        public int this[int index] => index;
+    }
+
+    public class MarkedIndexerList {
+        public int Length => 1;
+        [FeatureMarker("FutureMember")]
+        public int this[int index] => index;
+    }
+
+    public class MarkedIndexerGetterList {
+        public int Length => 1;
+        public int this[int index] {
+            [FeatureMarker("FutureMember")]
+            get => index;
+        }
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct MarkedCtorHandler {
+        [FeatureMarker("FutureMember")]
+        public MarkedCtorHandler(int literalLength, int formattedCount) {}
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct MarkedLiteralHandler {
+        public MarkedLiteralHandler(int literalLength, int formattedCount) {}
+        [FeatureMarker("FutureMember")]
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct MarkedFormattedHandler {
+        public MarkedFormattedHandler(int literalLength, int formattedCount) {}
+        public void AppendLiteral(string s) {}
+        [FeatureMarker("FutureMember")]
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    public static class HandlerApi {
+        public static void LogCtor(MarkedCtorHandler handler) {}
+        public static void LogLiteral(MarkedLiteralHandler handler) {}
+        public static void LogFormatted(MarkedFormattedHandler handler) {}
+    }
+
+    public struct MarkedBoolAwaitable {
+        [FeatureMarker("FutureMember")]
+        public PlainBoolAwaiter GetAwaiter() => new PlainBoolAwaiter();
+    }
+
+    public struct PlainBoolAwaiter : INotifyCompletion {
+        public bool IsCompleted => true;
+        public void OnCompleted(Action continuation) {}
+        public bool GetResult() => false;
+    }
+
+    public class MarkedMoveNextAwaitableEnumerable {
+        public MarkedMoveNextAwaitableEnumerator GetAsyncEnumerator() => new MarkedMoveNextAwaitableEnumerator();
+    }
+
+    public sealed class MarkedMoveNextAwaitableEnumerator {
+        public int Current => 0;
+        public MarkedBoolAwaitable MoveNextAsync() => new MarkedBoolAwaitable();
+    }
+
+    public struct MarkedIsCompletedBoolAwaitable {
+        public MarkedIsCompletedBoolAwaiter GetAwaiter() => new MarkedIsCompletedBoolAwaiter();
+    }
+
+    public struct MarkedIsCompletedBoolAwaiter : INotifyCompletion {
+        public bool IsCompleted {
+            [FeatureMarker("FutureMember")]
+            get => true;
+        }
+        public void OnCompleted(Action continuation) {}
+        public bool GetResult() => false;
+    }
+
+    public class MarkedMoveNextIsCompletedEnumerable {
+        public MarkedMoveNextIsCompletedEnumerator GetAsyncEnumerator() => new MarkedMoveNextIsCompletedEnumerator();
+    }
+
+    public sealed class MarkedMoveNextIsCompletedEnumerator {
+        public int Current => 0;
+        public MarkedIsCompletedBoolAwaitable MoveNextAsync() => new MarkedIsCompletedBoolAwaitable();
+    }
+
+    public struct MarkedGetResultVoidAwaitable {
+        public MarkedGetResultVoidAwaiter GetAwaiter() => new MarkedGetResultVoidAwaiter();
+    }
+
+    public struct MarkedGetResultVoidAwaiter : INotifyCompletion {
+        public bool IsCompleted => true;
+        public void OnCompleted(Action continuation) {}
+        [FeatureMarker("FutureMember")]
+        public void GetResult() {}
+    }
+
+    public class MarkedDisposeAwaitableEnumerable {
+        public MarkedDisposeAwaitableEnumerator GetAsyncEnumerator() => new MarkedDisposeAwaitableEnumerator();
+    }
+
+    public sealed class MarkedDisposeAwaitableEnumerator {
+        public int Current => 0;
+        public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(false);
+        public MarkedGetResultVoidAwaitable DisposeAsync() => new MarkedGetResultVoidAwaitable();
     }
 }`, "FeatureLib6331", shim)
             PromoteShimToCompilerFeatureRequired(library)

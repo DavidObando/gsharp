@@ -210,6 +210,30 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         base.VisitPropertyPattern(node)
     }
 
+    protected override func VisitListPattern(node BoundListPattern) {
+        let location = node.Syntax?.Location ?? currentAnchor?.Location ?? default(TextLocation)
+        if node.LengthProperty is {} lengthProperty && CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+            lengthProperty,
+            checkGetter: true,
+            checkSetter: false,
+            out var lengthUnsupported
+        ) {
+            ReportOnce(location, lengthUnsupported)
+        }
+        if node.IndexerProperty is {} indexerProperty && node.Elements.Any(
+            (element BoundPattern) -> element is not BoundSlicePattern && element.InputReadCount > 0
+        ) &&
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+            indexerProperty,
+            checkGetter: true,
+            checkSetter: false,
+            out var indexerUnsupported
+        ) {
+            ReportOnce(location, indexerUnsupported)
+        }
+        base.VisitListPattern(node)
+    }
+
     private func CheckExpression(node BoundExpression) {
         let location = node.Syntax?.Location ?? currentAnchor?.Location ?? default(TextLocation)
         switch node {
@@ -390,6 +414,9 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             case awaitExpr is BoundAwaitExpression {
                 CheckAwaitExpression(location, awaitExpr)
             }
+            case interp is BoundInterpolatedStringExpression {
+                CheckInterpolatedStringExpression(location, interp)
+            }
             default { }
         }
     }
@@ -485,6 +512,9 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             ReportOnce(location, moveNextUnsupported)
             return
         }
+        if CheckAwaitableType(location, protocol.MoveNextAsync.ReturnType) {
+            return
+        }
         if protocol.CurrentMember is PropertyInfo currentProp {
             if CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
                 currentProp,
@@ -501,11 +531,86 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 return
             }
         }
-        if protocol.DisposeAsync is {} disposeAsync && CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
-            disposeAsync,
-            out var disposeUnsupported
+        if protocol.DisposeAsync is {} disposeAsync {
+            if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+                disposeAsync,
+                out var disposeUnsupported
+            ) {
+                ReportOnce(location, disposeUnsupported)
+                return
+            }
+            CheckAwaitableType(location, disposeAsync.ReturnType)
+        }
+    }
+
+    private func CheckInterpolatedStringExpression(location TextLocation, node BoundInterpolatedStringExpression) {
+        if node.Handler is not{} info {
+            for part in node.Parts {
+                if part.IsLiteral || part.Value is not{} value || !TypeSymbol.IsByRefLike(value.Type) {
+                    continue
+                }
+                if value.Type.ClrType is {} byRefClr && byRefClr.GetMethod(
+                    "ToString",
+                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
+                    nil,
+                    Type.EmptyTypes,
+                    nil
+                ) is {} toString &&
+                    CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+                    toString,
+                    out var toStringUnsupported
+                ) {
+                    ReportOnce(part.HoleSyntax?.Location ?? value.Syntax?.Location ?? location, toStringUnsupported)
+                }
+            }
+            return
+        }
+        CheckTypeSymbol(location, info.HandlerType)
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+            info.Constructor,
+            out var ctorUnsupported
         ) {
-            ReportOnce(location, disposeUnsupported)
+            ReportOnce(location, ctorUnsupported)
+            return
+        }
+        var hasNonEmptyLiteral = false
+        for part in node.Parts {
+            if part.IsLiteral && part.Literal is {Length: > 0} {
+                hasNonEmptyLiteral = true
+                break
+            }
+        }
+        if hasNonEmptyLiteral && InterpolatedStringHandlerInfo.TryResolveAppendLiteral(
+            info.HandlerClrType,
+            out var appendLiteral
+        ) &&
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(appendLiteral, out var literalUnsupported) {
+            ReportOnce(location, literalUnsupported)
+            return
+        }
+        for part in node.Parts {
+            if part.IsLiteral || part.Value is not{} holeValue {
+                continue
+            }
+            let partLocation = part.HoleSyntax?.Location ?? holeValue.Syntax?.Location ?? location
+            if InterpolatedStringHandlerInfo.TryResolveAppendFormatted(
+                info.HandlerClrType,
+                part,
+                holeValue.Type,
+                out var appendFormatted,
+                out var typeArgs
+            ) {
+                if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+                    appendFormatted,
+                    out var formattedUnsupported
+                ) {
+                    ReportOnce(partLocation, formattedUnsupported)
+                } else if !typeArgs.IsDefaultOrEmpty {
+                    for arg in typeArgs {
+                        CheckTypeSymbol(partLocation, arg)
+                    }
+                }
+            }
         }
     }
 
@@ -517,17 +622,21 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             imported.OpenDefinition is {} openDef {
             awaitableClr = openDef
         }
+        CheckAwaitableType(location, awaitableClr)
+    }
+
+    private func CheckAwaitableType(location TextLocation, awaitableClr Type?) bool {
         let shape = AwaitableShape.Resolve(awaitableClr)
         if shape == nil {
-            return
+            return false
         }
         if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(shape.GetAwaiterMethod, out var unsupported) {
             ReportOnce(location, unsupported)
-            return
+            return true
         }
         if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeFeature(shape.AwaiterType, out var awaiterUnsupported) {
             ReportOnce(location, awaiterUnsupported)
-            return
+            return true
         }
         if CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
             shape.IsCompletedProperty,
@@ -536,14 +645,16 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             out var isCompletedUnsupported
         ) {
             ReportOnce(location, isCompletedUnsupported)
-            return
+            return true
         }
         if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
             shape.GetResultMethod,
             out var getResultUnsupported
         ) {
             ReportOnce(location, getResultUnsupported)
+            return true
         }
+        return false
     }
 
     private func CheckTypeSymbol(location TextLocation, type TypeSymbol?) {
