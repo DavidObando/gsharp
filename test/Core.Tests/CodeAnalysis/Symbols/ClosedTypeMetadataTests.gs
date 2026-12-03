@@ -233,12 +233,12 @@ namespace ClosedMeta6361 {
                 "-nullable:enable",
                 "-deterministic",
                 "-nostdlib+",
-                "-out:" + outputPath
+                "-out:\"" + outputPath + "\""
             }
             for refPath in Net11RefPaths {
-                lines.Add("-r:" + refPath)
+                lines.Add("-r:\"" + refPath + "\"")
             }
-            lines.Add(sourcePath)
+            lines.Add("\"" + sourcePath + "\"")
             File.WriteAllLines(rspPath, lines)
             RunDotnet("exec \"" + CscPath + "\" @\"" + rspPath + "\"")
             Assert.True(File.Exists(outputPath))

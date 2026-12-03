@@ -308,7 +308,8 @@ internal partial class StatementBinder {
             boundArms,
             $scope.GetDeclaredStructs(),
             Diagnostics,
-            $scope.ConsumerAssemblyName
+            $scope.ConsumerAssemblyName,
+            (declaringType Type) -> binderCtx.HasClrFamilyAccess(declaringType, getCurrentFunction())
         )
         Diagnostics.PopPremiseIf(exhaustivenessPushed)
         let result = BoundPatternSwitchStatement(syntax, discriminant, boundArms, isExhaustive)

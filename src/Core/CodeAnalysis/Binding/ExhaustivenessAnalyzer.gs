@@ -170,7 +170,8 @@ shared class ExhaustivenessAnalyzer {
         arms ImmutableArray[BoundSwitchExpressionArm],
         structs ImmutableArray[StructSymbol],
         diagnostics DiagnosticBag,
-        consumerAssemblyName string?
+        consumerAssemblyName string?,
+        canAccessProtected((Type) -> bool)? = nil
     ) {
         if TryGetMissingVariants(
             discriminantType,
@@ -179,6 +180,7 @@ shared class ExhaustivenessAnalyzer {
             ),
             structs,
             consumerAssemblyName,
+            canAccessProtected,
             out var discriminantDescription,
             out var missingNames
         ) &&
@@ -209,7 +211,8 @@ shared class ExhaustivenessAnalyzer {
         arms ImmutableArray[BoundPatternSwitchArm],
         structs ImmutableArray[StructSymbol],
         diagnostics DiagnosticBag,
-        consumerAssemblyName string?
+        consumerAssemblyName string?,
+        canAccessProtected((Type) -> bool)? = nil
     ) bool {
         if !IsExhaustiveDiscriminant(discriminantType) {
             return false
@@ -219,6 +222,7 @@ shared class ExhaustivenessAnalyzer {
             arms.Where((a BoundPatternSwitchArm) -> a.Guard == nil).Select((a BoundPatternSwitchArm) -> a.Pattern),
             structs,
             consumerAssemblyName,
+            canAccessProtected,
             out var discriminantDescription,
             out var missingNames
         ) &&
@@ -233,7 +237,8 @@ shared class ExhaustivenessAnalyzer {
         discriminantType TypeSymbol,
         unguardedPatterns IEnumerable[BoundPattern?],
         structs ImmutableArray[StructSymbol],
-        consumerAssemblyName string? = nil
+        consumerAssemblyName string? = nil,
+        canAccessProtected((Type) -> bool)? = nil
     ) bool {
         if !IsExhaustiveDiscriminant(discriminantType) {
             return false
@@ -244,6 +249,7 @@ shared class ExhaustivenessAnalyzer {
                 unguardedPatterns,
                 structs,
                 consumerAssemblyName,
+                canAccessProtected,
                 out var discriminantDescription,
                 out _
             ) &&
@@ -256,6 +262,7 @@ shared class ExhaustivenessAnalyzer {
         patterns IEnumerable[BoundPattern?],
         structs ImmutableArray[StructSymbol],
         consumerAssemblyName string?,
+        canAccessProtected((Type) -> bool)?,
         out discriminantDescription string?,
         out missingNames ImmutableArray[string]
     ) bool {
@@ -364,6 +371,7 @@ shared class ExhaustivenessAnalyzer {
                 closedRoot,
                 coveredPatterns,
                 consumerAssemblyName,
+                canAccessProtected,
                 visited,
                 missing,
                 missingSeen
@@ -399,8 +407,38 @@ shared class ExhaustivenessAnalyzer {
 
     private func TryGetImportedClosedBase(type TypeSymbol, out instance ClosedTypeInstance) bool {
         instance = default(ClosedTypeInstance)
-        if type is NullableTypeSymbol || type is StructSymbol || type is InterfaceSymbol || type is EnumSymbol {
+        if type is NullableTypeSymbol || type is InterfaceSymbol || type is EnumSymbol {
             return false
+        }
+        // Imported G# data classes and C# records are represented as CLR-backed StructSymbols with no Declaration.
+        if type is StructSymbol structSym {
+            if structSym.Declaration != nil || structSym.ClrType is not{} structClr {
+                return false
+            }
+            let openDef = if structClr.IsGenericType && !structClr.IsGenericTypeDefinition {
+                structClr.GetGenericTypeDefinition()
+            } else {
+                structClr
+            }
+            if !ClosedTypeMetadata.IsClosedType(openDef) {
+                return false
+            }
+            if !structSym.TypeArguments.IsDefaultOrEmpty {
+                let args = ImmutableArray.CreateBuilder[ClosedTypeArg](structSym.TypeArguments.Length)
+                for arg in structSym.TypeArguments {
+                    args.Add(BuildClosedTypeArgFromSymbol(arg))
+                }
+                instance = ClosedTypeInstance(openDef, args.MoveToImmutable())
+                return true
+            }
+            let clrArgs = ImmutableArray.CreateBuilder[ClosedTypeArg]()
+            if structClr.IsGenericType && !structClr.IsGenericTypeDefinition {
+                for arg in structClr.GetGenericArguments() {
+                    clrArgs.Add(BuildClosedTypeArgFromClr(arg, isCandidateTemplate: false))
+                }
+            }
+            instance = ClosedTypeInstance(openDef, clrArgs.ToImmutable())
+            return true
         }
         if type is ImportedTypeSymbol imported &&
             imported.OpenDefinition is {} openDef &&
@@ -469,6 +507,7 @@ shared class ExhaustivenessAnalyzer {
         current ClosedTypeInstance,
         coveredPatterns List[ClosedTypeArg],
         consumerAssemblyName string?,
+        canAccessProtected((Type) -> bool)?,
         visited HashSet[Type],
         missing List[string],
         missingSeen HashSet[string]
@@ -493,7 +532,7 @@ shared class ExhaustivenessAnalyzer {
                 AddMissingClosedName(FormatClosedDefinitionName(derivedDef), missing, missingSeen)
                 continue
             }
-            if !IsTypeAccessible(derivedDef, consumerAssemblyName) {
+            if !IsTypeAccessible(derivedDef, consumerAssemblyName, canAccessProtected) {
                 AddMissingClosedName(FormatClosedTypeName(derivedInstance), missing, missingSeen)
                 continue
             }
@@ -501,6 +540,7 @@ shared class ExhaustivenessAnalyzer {
                 derivedInstance,
                 coveredPatterns,
                 consumerAssemblyName,
+                canAccessProtected,
                 visited,
                 missing,
                 missingSeen
@@ -533,10 +573,7 @@ shared class ExhaustivenessAnalyzer {
             instance.Arguments
         )
         for pattern in coveredPatterns {
-            if pattern.Kind == ClosedTypeArgKind.NamedClr && pattern.ClrDefinition?.FullName == "System.Object" {
-                return true
-            }
-            if selfArg.EqualsArg(pattern) {
+            if IsClosedArgAssignableTo(selfArg, pattern, depth: 0) {
                 return true
             }
         }
@@ -559,7 +596,7 @@ shared class ExhaustivenessAnalyzer {
                 currentArgs
             )
             for pattern in coveredPatterns {
-                if baseArg.EqualsArg(pattern) {
+                if IsClosedArgAssignableTo(baseArg, pattern, depth: 0) {
                     return true
                 }
             }
@@ -569,19 +606,168 @@ shared class ExhaustivenessAnalyzer {
             currentDef = nextBaseDef
             currentArgs = baseArg.Arguments
         }
-        // Walk implemented interfaces with substituted type arguments.
+        // Walk implemented interfaces with substituted type arguments using variance-aware assignability.
         for iface in ClrTypeUtilities.SafeGetInterfaces(instance.Definition) {
             let ifaceArg = SubstituteCandidateTemplate(
                 BuildClosedTypeArgFromClr(iface, isCandidateTemplate: true),
                 instance.Arguments
             )
             for pattern in coveredPatterns {
-                if ifaceArg.EqualsArg(pattern) {
+                if IsClosedArgAssignableTo(ifaceArg, pattern, depth: 0) {
                     return true
                 }
             }
         }
         return false
+    }
+
+    private func IsClosedArgAssignableTo(source ClosedTypeArg, target ClosedTypeArg, depth int32) bool {
+        if depth > 16 {
+            return false
+        }
+        if source.EqualsArg(target) {
+            return true
+        }
+        if target.Kind == ClosedTypeArgKind.NamedClr && target.ClrDefinition?.FullName == "System.Object" {
+            return IsKnownReferenceClosedArg(source)
+        }
+        if source.Kind == ClosedTypeArgKind.Array &&
+            target.Kind == ClosedTypeArgKind.Array &&
+            source.ArrayRank == target.ArrayRank &&
+            source.Element is {} srcElem &&
+            target.Element is {} tgtElem {
+            return IsKnownReferenceClosedArg(srcElem) && IsClosedArgAssignableTo(srcElem, tgtElem, depth + 1)
+        }
+        if source.Kind == ClosedTypeArgKind.NamedClr &&
+            target.Kind == ClosedTypeArgKind.NamedClr &&
+            source.ClrDefinition is {} srcDef &&
+            target.ClrDefinition is {} tgtDef {
+            if ClrTypeUtilities.AreSame(srcDef, tgtDef) &&
+                srcDef.IsGenericTypeDefinition &&
+                source.Arguments.Length == target.Arguments.Length {
+                let genParams = srcDef.GetGenericArguments()
+                if genParams.Length == source.Arguments.Length {
+                    var allMatch = true
+                    for var i = 0; i < genParams.Length; i++ {
+                        let variance = genParams[i].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                        if variance == GenericParameterAttributes.Covariant {
+                            if !IsReferenceVarianceCompatible(source.Arguments[i], target.Arguments[i], depth + 1) {
+                                allMatch = false
+                                break
+                            }
+                        } else if variance == GenericParameterAttributes.Contravariant {
+                            if !IsReferenceVarianceCompatible(target.Arguments[i], source.Arguments[i], depth + 1) {
+                                allMatch = false
+                                break
+                            }
+                        } else if !source.Arguments[i].EqualsArg(target.Arguments[i]) {
+                            allMatch = false
+                            break
+                        }
+                    }
+                    if allMatch {
+                        return true
+                    }
+                }
+            }
+            if !IsKnownReferenceClosedArg(source) {
+                return false
+            }
+            // Walk source's base classes and interfaces for transitive variance assignability.
+            var walkDef = srcDef
+            var walkArgs = source.Arguments
+            let visited = HashSet[Type]()
+            while visited.Add(walkDef) {
+                var baseClr Type? = nil
+                try {
+                    baseClr = walkDef.BaseType
+                } catch {
+                    break
+                }
+                if baseClr == nil {
+                    break
+                }
+                let baseArg = SubstituteCandidateTemplate(
+                    BuildClosedTypeArgFromClr(baseClr, isCandidateTemplate: true),
+                    walkArgs
+                )
+                if IsClosedArgAssignableTo(baseArg, target, depth + 1) {
+                    return true
+                }
+                if baseArg.Kind != ClosedTypeArgKind.NamedClr || baseArg.ClrDefinition is not{} nextDef {
+                    break
+                }
+                walkDef = nextDef
+                walkArgs = baseArg.Arguments
+            }
+            for iface in ClrTypeUtilities.SafeGetInterfaces(srcDef) {
+                let ifaceArg = SubstituteCandidateTemplate(
+                    BuildClosedTypeArgFromClr(iface, isCandidateTemplate: true),
+                    source.Arguments
+                )
+                if IsClosedArgAssignableTo(ifaceArg, target, depth + 1) {
+                    return true
+                }
+            }
+        }
+        if source.Kind == ClosedTypeArgKind.TypeParam && source.TypeParameter is {} tp {
+            if tp.EffectiveClassConstraint is {} classBound &&
+                !(classBound is NullableTypeSymbol) &&
+                IsClosedArgAssignableTo(BuildClosedTypeArgFromSymbol(classBound), target, depth + 1) {
+                return true
+            }
+            if tp.ClrInterfaceConstraint is {} clrIface &&
+                IsClosedArgAssignableTo(BuildClosedTypeArgFromSymbol(clrIface), target, depth + 1) {
+                return true
+            }
+            if tp.InterfaceConstraint is {} userIface &&
+                IsClosedArgAssignableTo(BuildClosedTypeArgFromSymbol(userIface), target, depth + 1) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func IsReferenceVarianceCompatible(source ClosedTypeArg, target ClosedTypeArg, depth int32) bool {
+        if source.EqualsArg(target) {
+            return true
+        }
+        if !IsKnownReferenceClosedArg(source) {
+            return false
+        }
+        return IsClosedArgAssignableTo(source, target, depth)
+    }
+
+    private func IsKnownReferenceClosedArg(arg ClosedTypeArg) bool {
+        switch arg.Kind {
+            case ClosedTypeArgKind.Array {
+                return true
+            }
+            case ClosedTypeArgKind.NamedClr {
+                if arg.ClrDefinition is not{} def {
+                    return false
+                }
+                try {
+                    return !def.IsValueTypeSafe()
+                } catch {
+                    return false
+                }
+            }
+            case ClosedTypeArgKind.NamedSymbol {
+                return arg.SymbolDefinition is StructSymbol{IsClass: true} ||
+                    arg.SymbolDefinition is InterfaceSymbol ||
+                    arg.SymbolDefinition is DelegateTypeSymbol
+            }
+            case ClosedTypeArgKind.TypeParam {
+                if arg.TypeParameter is not{} tp {
+                    return false
+                }
+                return NullabilityImportRule.ClassifyArgument(tp) == TypeArgumentKind.Reference
+            }
+            default {
+                return false
+            }
+        }
     }
 
     private func TryInstantiateDerivedForBase(
@@ -663,7 +849,7 @@ shared class ExhaustivenessAnalyzer {
             }
             return ClosedUnifyStatus.Impossible
         }
-        if actual.Kind == ClosedTypeArgKind.TypeParam {
+        if actual.Kind == ClosedTypeArgKind.TypeParam || actual.Kind == ClosedTypeArgKind.Other {
             return ClosedUnifyStatus.Unspeakable
         }
         if pattern.Kind == ClosedTypeArgKind.Array {
@@ -771,10 +957,19 @@ shared class ExhaustivenessAnalyzer {
                     current = nullable.UnderlyingType
                     continue
                 }
-                if nullable.ClrType is {} nullableClr {
+                if NullableTypeSymbol.GetEffectiveClrType(nullable) is {} nullableClr {
                     return BuildClosedTypeArgFromClr(nullableClr, isCandidateTemplate: false)
                 }
-                break
+                return ClosedTypeArg(
+                    ClosedTypeArgKind.NamedClr,
+                    typeof(Nullable[int32]).GetGenericTypeDefinition(),
+                    nil,
+                    nil,
+                    -1,
+                    0,
+                    nil,
+                    ImmutableArray.Create(BuildClosedTypeArgFromSymbol(nullable.UnderlyingType))
+                )
             }
             break
         }
@@ -787,6 +982,18 @@ shared class ExhaustivenessAnalyzer {
                 -1,
                 0,
                 nil,
+                ImmutableArray[ClosedTypeArg].Empty
+            )
+        }
+        if current is ArrayTypeSymbol fixedArray {
+            return ClosedTypeArg(
+                ClosedTypeArgKind.Array,
+                nil,
+                nil,
+                nil,
+                -1,
+                1,
+                BuildClosedTypeArgFromSymbol(fixedArray.ElementType),
                 ImmutableArray[ClosedTypeArg].Empty
             )
         }
@@ -814,6 +1021,9 @@ shared class ExhaustivenessAnalyzer {
                 ImmutableArray[ClosedTypeArg].Empty
             )
         }
+        if current is TupleTypeSymbol tupleSym && !tupleSym.ElementTypes.IsDefaultOrEmpty {
+            return BuildClosedTupleArg(tupleSym.ElementTypes, 0)
+        }
         if current is ImportedTypeSymbol imported &&
             imported.OpenDefinition is {} openDef &&
             !imported.TypeArguments.IsDefaultOrEmpty {
@@ -822,6 +1032,17 @@ shared class ExhaustivenessAnalyzer {
                 args.Add(BuildClosedTypeArgFromSymbol(arg))
             }
             return ClosedTypeArg(ClosedTypeArgKind.NamedClr, openDef, nil, nil, -1, 0, nil, args.MoveToImmutable())
+        }
+        if current is StructSymbol structSym && structSym.ClrType is {} structClr {
+            if !structSym.TypeArguments.IsDefaultOrEmpty && structClr.IsGenericType {
+                let openDef = structClr.GetGenericTypeDefinition()
+                let args = ImmutableArray.CreateBuilder[ClosedTypeArg](structSym.TypeArguments.Length)
+                for arg in structSym.TypeArguments {
+                    args.Add(BuildClosedTypeArgFromSymbol(arg))
+                }
+                return ClosedTypeArg(ClosedTypeArgKind.NamedClr, openDef, nil, nil, -1, 0, nil, args.MoveToImmutable())
+            }
+            return BuildClosedTypeArgFromClr(structClr, isCandidateTemplate: false)
         }
         if current.ClrType is {} clrType {
             return BuildClosedTypeArgFromClr(clrType, isCandidateTemplate: false)
@@ -921,19 +1142,86 @@ shared class ExhaustivenessAnalyzer {
         )
     }
 
-    private func IsTypeAccessible(type Type, consumerAssemblyName string?) bool {
+    private func BuildClosedTupleArg(elements ImmutableArray[TypeSymbol], offset int32) ClosedTypeArg {
+        let remaining = elements.Length - offset
+        let directCount = if remaining > 7 {
+            7
+        } else {
+            remaining
+        }
+        let openDef = switch remaining {
+            case 1: typeof(ValueTuple[int32]).GetGenericTypeDefinition()
+            case 2: typeof(ValueTuple[int32, int32]).GetGenericTypeDefinition()
+            case 3: typeof(ValueTuple[int32, int32, int32]).GetGenericTypeDefinition()
+            case 4: typeof(ValueTuple[int32, int32, int32, int32]).GetGenericTypeDefinition()
+            case 5: typeof(ValueTuple[int32, int32, int32, int32, int32]).GetGenericTypeDefinition()
+            case 6: typeof(ValueTuple[int32, int32, int32, int32, int32, int32]).GetGenericTypeDefinition()
+            case 7: typeof(ValueTuple[int32, int32, int32, int32, int32, int32, int32]).GetGenericTypeDefinition()
+            default: typeof(
+                ValueTuple[int32, int32, int32, int32, int32, int32, int32, ValueTuple[int32]]
+            ).GetGenericTypeDefinition()
+        }
+        let args = ImmutableArray.CreateBuilder[ClosedTypeArg](
+            if remaining > 7 {
+                8
+            } else {
+                directCount
+            }
+        )
+        for var i = 0; i < directCount; i++ {
+            args.Add(BuildClosedTypeArgFromSymbol(elements[offset + i]))
+        }
+        if remaining > 7 {
+            args.Add(BuildClosedTupleArg(elements, offset + 7))
+        }
+        return ClosedTypeArg(ClosedTypeArgKind.NamedClr, openDef, nil, nil, -1, 0, nil, args.MoveToImmutable())
+    }
+
+    private func IsTypeAccessible(type Type, consumerAssemblyName string?, canAccessProtected((Type) -> bool)?) bool {
         var current Type? = type
         while current != nil {
             if current.IsNested {
+                let declaring = current.DeclaringType
                 if current.IsNestedPublic {
-                    current = current.DeclaringType
+                    current = declaring
                     continue
                 }
-                if current.IsNestedAssembly || current.IsNestedFamORAssem {
+                if current.IsNestedAssembly {
                     if !ImportedAssemblySemantics.GrantsInternalAccessTo(current.Assembly, consumerAssemblyName) {
                         return false
                     }
-                    current = current.DeclaringType
+                    current = declaring
+                    continue
+                }
+                if current.IsNestedFamily {
+                    if declaring == nil || canAccessProtected == nil || !canAccessProtected(declaring) {
+                        return false
+                    }
+                    current = declaring
+                    continue
+                }
+                if current.IsNestedFamORAssem {
+                    let hasInternal = ImportedAssemblySemantics.GrantsInternalAccessTo(
+                        current.Assembly,
+                        consumerAssemblyName
+                    )
+                    let hasFamily = declaring != nil && canAccessProtected != nil && canAccessProtected(declaring)
+                    if !hasInternal && !hasFamily {
+                        return false
+                    }
+                    current = declaring
+                    continue
+                }
+                if current.IsNestedFamANDAssem {
+                    let hasInternal = ImportedAssemblySemantics.GrantsInternalAccessTo(
+                        current.Assembly,
+                        consumerAssemblyName
+                    )
+                    let hasFamily = declaring != nil && canAccessProtected != nil && canAccessProtected(declaring)
+                    if !hasInternal || !hasFamily {
+                        return false
+                    }
+                    current = declaring
                     continue
                 }
                 return false

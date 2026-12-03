@@ -357,16 +357,23 @@ func DescribeShape(s Shape) int32 {
     }
 }
 
+func DescribeTagged(t Tagged) int32 {
+    return switch t {
+        case ti is TaggedInt: ti.Tag + ti.Value
+    }
+}
+
 let cs = ConcreteSealed(99)
 Console.WriteLine(DescribeExpr(Lit(7)))
 Console.WriteLine(DescribeExpr(Neg(Lit(4))))
 Console.WriteLine(DescribeShape(Circle(3)))
 Console.WriteLine(DescribeShape(Square(5)))
 Console.WriteLine(DescribeShape(Empty{}))
+Console.WriteLine(DescribeTagged(TaggedInt(10, 5)))
 Console.WriteLine(cs.Tag)
 `, "GSharpConsumer", executable: true, []string{gsLib})
         IlVerifier.Verify(gsConsumer, []string{gsLib})
-        Assert.Equal("7\n-4\n3\n5\n0\n99\n", env.RunExecutable(gsConsumer))
+        Assert.Equal("7\n-4\n3\n5\n0\n15\n99\n", env.RunExecutable(gsConsumer))
 
         // Real C# 15 consumer (LangVersion=15, -warnaserror+) gets exhaustive switches over G# Expr & Shape!
         let csConsumer = env.CompileCSharp15(`using System;
@@ -438,6 +445,258 @@ public enum Union { A(x int32); B }
             expectCfrOnCtors: false,
             expectedDerived: Array.Empty[string]()
         )
+    }
+
+    @Fact
+    func ImportedClosedHierarchy_SymbolicNullableFixedArrayAndTupleDiscriminants_PreserveApplicableSubtypes() {
+        using let env = ClosedInteropEnv("cs15 symbolic shapes")
+        let csLib = env.CompileCSharp15(`using System;
+namespace SymbolicClosed6361 {
+    public closed class NullableRoot<T, U> { }
+    public sealed class NullableAny<T, U> : NullableRoot<T, U> { }
+    public sealed class NullableIntLeaf<T> : NullableRoot<T, int?> { }
+
+    public closed class ArrayRoot<T> { }
+    public sealed class ArrayAny<U> : ArrayRoot<U> { }
+    public sealed class ArrayElemLeaf<V> : ArrayRoot<V[]> { }
+
+    public closed class TupleRoot<T> { }
+    public sealed class TupleAny<T> : TupleRoot<T> { }
+    public sealed class TuplePairLeaf : TupleRoot<(int, int)> { }
+}
+`, "SymbolicClosed6361")
+
+        // Finding #1: Root[X, int32?] must still require NullableIntLeaf[X] (not erase int32? to int32).
+        let (nullMissCode, nullMissOut) = env.TryCompileGSharpNet11(`import SymbolicClosed6361
+func Check[X any](r NullableRoot[X, int32?]) int32 {
+    return switch r {
+        case _ is NullableAny[X, int32?]: 1
+    }
+}
+`, "sym-null-miss", executable: false, []string{csLib})
+        Assert.NotEqual(0, nullMissCode)
+        Assert.Contains("GS0177", nullMissOut, StringComparison.Ordinal)
+        Assert.Contains("NullableIntLeaf", nullMissOut, StringComparison.Ordinal)
+
+        // Finding #2: ArrayRoot[[3]X] must still require ArrayElemLeaf[X] (fixed array emits as X[]).
+        let (arrMissCode, arrMissOut) = env.TryCompileGSharpNet11(`import SymbolicClosed6361
+func Check[X any](r ArrayRoot[[3]X]) int32 {
+    return switch r {
+        case _ is ArrayAny[[3]X]: 1
+    }
+}
+`, "sym-fixed-arr-miss", executable: false, []string{csLib})
+        Assert.NotEqual(0, arrMissCode)
+        Assert.Contains("GS0177", arrMissOut, StringComparison.Ordinal)
+        Assert.Contains("ArrayElemLeaf", arrMissOut, StringComparison.Ordinal)
+
+        // Finding #3: TupleRoot[(X, int32)] must NOT discard TuplePairLeaf as impossible (X could be int32).
+        let (tupleMissCode, tupleMissOut) = env.TryCompileGSharpNet11(`import SymbolicClosed6361
+func Check[X any](r TupleRoot[(X, int32)]) int32 {
+    return switch r {
+        case _ is TupleAny[(X, int32)]: 1
+    }
+}
+`, "sym-tuple-miss", executable: false, []string{csLib})
+        Assert.NotEqual(0, tupleMissCode)
+        Assert.Contains("GS0177", tupleMissOut, StringComparison.Ordinal)
+        Assert.Contains("TuplePairLeaf", tupleMissOut, StringComparison.Ordinal)
+
+        // Positive controls: covering all applicable variants or genuinely impossible instantiations compile & run!
+        let okProg = env.CompileGSharpNet11(`import System
+import SymbolicClosed6361
+
+func CheckNullableOk[X any](r NullableRoot[X, int32?]) int32 {
+    return switch r {
+        case _ is NullableAny[X, int32?]: 1
+        case _ is NullableIntLeaf[X]: 2
+    }
+}
+
+func CheckNonNullable[X any](r NullableRoot[X, int32]) int32 {
+    return switch r {
+        case _ is NullableAny[X, int32]: 3
+    }
+}
+
+func CheckFixedArrayOk[X any](r ArrayRoot[[3]X]) int32 {
+    return switch r {
+        case _ is ArrayAny[[3]X]: 4
+        case _ is ArrayElemLeaf[X]: 5
+    }
+}
+
+func CheckImpossibleTuple(r TupleRoot[(string, int32)]) int32 {
+    return switch r {
+        case _ is TupleAny[(string, int32)]: 6
+    }
+}
+
+Console.WriteLine(CheckNullableOk[string](NullableIntLeaf[string]()))
+Console.WriteLine(CheckNonNullable[string](NullableAny[string, int32]()))
+Console.WriteLine(CheckFixedArrayOk[int32](ArrayElemLeaf[int32]()))
+Console.WriteLine(CheckImpossibleTuple(TupleAny[(string, int32)]()))
+`, "sym-shapes-ok", executable: true, []string{csLib})
+        IlVerifier.Verify(okProg, []string{csLib})
+        Assert.Equal("2\n3\n5\n6\n", env.RunExecutable(okProg))
+    }
+
+    @Fact
+    func ImportedCSharp15ClosedRecord_SupportsExhaustiveSwitch() {
+        using let env = ClosedInteropEnv("cs15-closed-record")
+        let csLib = env.CompileCSharp15(`namespace ClosedRecord6361 {
+    public closed record class GateRecord;
+    public sealed record class ClosedRec : GateRecord;
+    public sealed record class OpenRec(int Percent) : GateRecord;
+}
+`, "ClosedRecord6361")
+
+        let (missCode, missOut) = env.TryCompileGSharpNet11(`import ClosedRecord6361
+func Check(r GateRecord) int32 {
+    return switch r {
+        case _ is ClosedRec: 1
+    }
+}
+`, "rec-miss", executable: false, []string{csLib})
+        Assert.NotEqual(0, missCode)
+        Assert.Contains("GS0177", missOut, StringComparison.Ordinal)
+        Assert.Contains("OpenRec", missOut, StringComparison.Ordinal)
+
+        let okProg = env.CompileGSharpNet11(`import System
+import ClosedRecord6361
+func Describe(r GateRecord) int32 {
+    return switch r {
+        case _ is ClosedRec: 0
+        case o is OpenRec: o.Percent
+    }
+}
+Console.WriteLine(Describe(ClosedRec()))
+Console.WriteLine(Describe(OpenRec(88)))
+`, "rec-ok", executable: true, []string{csLib})
+        IlVerifier.Verify(okProg, []string{csLib})
+        Assert.Equal("0\n88\n", env.RunExecutable(okProg))
+    }
+
+    @Fact
+    func ImportedClosedHierarchy_VarianceAwareInterfaceCoverage() {
+        using let env = ClosedInteropEnv("cs15-variance-iface")
+        let csLib = env.CompileCSharp15(`namespace VarianceClosed6361 {
+    public interface IOut<out T> { }
+    public interface IIn<in T> { }
+
+    public closed class CovBase { }
+    public sealed class CovLeafA : CovBase, IOut<string> { }
+    public sealed class CovLeafB : CovBase, IOut<string> { }
+
+    public closed class ContraBase { }
+    public sealed class ContraLeaf : ContraBase, IIn<object> { }
+
+    public closed class ValueArgBase { }
+    public sealed class ValueArgLeaf : ValueArgBase, IOut<int> { }
+}
+`, "VarianceClosed6361")
+
+        // Finding #6: covariant IOut<string> covered by IOut[object]; contravariant IIn<object> covered by IIn[string].
+        let okProg = env.CompileGSharpNet11(`import System
+import VarianceClosed6361
+
+func CheckCov(x CovBase) int32 {
+    return switch x {
+        case _ is IOut[object]: 11
+    }
+}
+
+func CheckContra(x ContraBase) int32 {
+    return switch x {
+        case _ is IIn[string]: 22
+    }
+}
+
+Console.WriteLine(CheckCov(CovLeafA()))
+Console.WriteLine(CheckCov(CovLeafB()))
+Console.WriteLine(CheckContra(ContraLeaf()))
+`, "variance-ok", executable: true, []string{csLib})
+        IlVerifier.Verify(okProg, []string{csLib})
+        Assert.Equal("11\n11\n22\n", env.RunExecutable(okProg))
+
+        // Value-type argument IOut<int> must NOT be covered by IOut[object] (CLR forbids boxing variance).
+        let (valCode, valOut) = env.TryCompileGSharpNet11(`import VarianceClosed6361
+func CheckVal(x ValueArgBase) int32 {
+    return switch x {
+        case _ is IOut[object]: 1
+    }
+}
+`, "variance-value-reject", executable: false, []string{csLib})
+        Assert.NotEqual(0, valCode)
+        Assert.Contains("GS0177", valOut, StringComparison.Ordinal)
+        Assert.Contains("ValueArgLeaf", valOut, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ImportedClosedHierarchy_ProtectedAndProtectedInternalNestedSubtypes_HonorFamilyAccess() {
+        using let env = ClosedInteropEnv("cs15-family-access")
+        let csLib = env.CompileCSharp15(`namespace FamilyClosed6361 {
+    public closed class ProtBase { }
+    public closed class ProtIntBase { }
+    public class Host {
+        public sealed class PublicLeaf : ProtBase { }
+        protected sealed class ProtectedLeaf : ProtBase { }
+        public sealed class PublicLeaf2 : ProtIntBase { }
+        protected internal sealed class ProtIntLeaf : ProtIntBase { }
+        public static ProtBase MakeProtected() => new ProtectedLeaf();
+        public static ProtIntBase MakeProtInt() => new ProtIntLeaf();
+    }
+}
+`, "FamilyClosed6361")
+
+        // Outside a Host subclass (no family access, no friend access): ProtectedLeaf is inaccessible -> GS0177.
+        let (outsideCode, outsideOut) = env.TryCompileGSharpNet11(`import FamilyClosed6361
+func Check(x ProtBase) int32 {
+    return switch x {
+        case _ is Host.PublicLeaf: 1
+    }
+}
+`, "family-outside", executable: false, []string{csLib})
+        Assert.NotEqual(0, outsideCode)
+        Assert.Contains("GS0177", outsideOut, StringComparison.Ordinal)
+
+        // Finding #7: inside a G# class deriving from Host, ProtectedLeaf and ProtIntLeaf ARE accessible and exhaust the switch!
+        let derivedProg = env.CompileGSharpNet11(`import System
+import FamilyClosed6361
+
+class DerivedHost : Host {
+    public func CheckProtExpr(x ProtBase) int32 {
+        return switch x {
+            case _ is Host.PublicLeaf: 1
+            case _ is Host.ProtectedLeaf: 2
+        }
+    }
+
+    public func CheckProtStmt(x ProtBase) int32 {
+        var r = 0
+        switch x {
+            case _ is Host.PublicLeaf { r = 3 }
+            case _ is Host.ProtectedLeaf { r = 4 }
+        }
+        return r
+    }
+
+    public func CheckProtInt(x ProtIntBase) int32 {
+        return switch x {
+            case _ is Host.PublicLeaf2: 5
+            case _ is Host.ProtIntLeaf: 6
+        }
+    }
+}
+
+let d = DerivedHost()
+Console.WriteLine(d.CheckProtExpr(Host.PublicLeaf()))
+Console.WriteLine(d.CheckProtExpr(Host.MakeProtected()))
+Console.WriteLine(d.CheckProtStmt(Host.MakeProtected()))
+Console.WriteLine(d.CheckProtInt(Host.MakeProtInt()))
+`, "family-derived-ok", executable: true, []string{csLib})
+        IlVerifier.Verify(derivedProg, []string{csLib})
+        Assert.Equal("1\n2\n4\n6\n", env.RunExecutable(derivedProg))
     }
 
     shared {
@@ -616,20 +875,20 @@ namespace ClosedFixture6361 {
                 "-nullable:enable",
                 "-deterministic",
                 "-nostdlib+",
-                "-out:" + outputPath
+                "-out:\"" + outputPath + "\""
             }
             if warnAsError {
                 lines.Add("-warnaserror+")
             }
             for refPath in Net11RefPaths {
-                lines.Add("-r:" + refPath)
+                lines.Add("-r:\"" + refPath + "\"")
             }
             if references is {} extraRefs {
                 for r in extraRefs {
-                    lines.Add("-r:" + r)
+                    lines.Add("-r:\"" + r + "\"")
                 }
             }
-            lines.Add(sourcePath)
+            lines.Add("\"" + sourcePath + "\"")
             File.WriteAllLines(rspPath, lines)
             return RunDotnet("exec \"" + CscPath + "\" @\"" + rspPath + "\"")
         }
