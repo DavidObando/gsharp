@@ -1432,6 +1432,32 @@ partial class CSharpToGSharpTranslator {
                     }
                     for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
                         let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
+                        for eventDecl in root.DescendantNodes().OfType[EventDeclarationSyntax]() {
+                            if model.GetDeclaredSymbol(eventDecl) is not IEventSymbol enclosingEvent {
+                                continue
+                            }
+                            let addParam IParameterSymbol? = enclosingEvent.AddMethod?.Parameters.FirstOrDefault()
+                            let removeParam IParameterSymbol? = enclosingEvent.RemoveMethod?.Parameters.FirstOrDefault()
+                            for assign in eventDecl.DescendantNodes().OfType[AssignmentExpressionSyntax]() {
+                                if !assign.IsKind(SyntaxKind.AddAssignmentExpression) && !assign.IsKind(
+                                    SyntaxKind.SubtractAssignmentExpression
+                                ) {
+                                    continue
+                                }
+                                let rhsSym ISymbol? = model.GetSymbolInfo(Unparenthesize(assign.Right)!!).Symbol
+                                if rhsSym != nil &&
+                                    (
+                                    (addParam != nil && SymbolEqualityComparer.Default.Equals(rhsSym, addParam)) ||
+                                        (
+                                        removeParam != nil && SymbolEqualityComparer.Default.Equals(rhsSym, removeParam)
+                                    )
+                                ) &&
+                                    model.GetSymbolInfo(assign.Left).Symbol is IEventSymbol lhsEvent &&
+                                    SymbolEqualityComparer.Default.Equals(lhsEvent.OriginalDefinition, remapped) {
+                                    enqueue(enclosingEvent)
+                                }
+                            }
+                        }
                         for typeDecl in root.DescendantNodes().OfType[BaseTypeDeclarationSyntax]() {
                             if model.GetDeclaredSymbol(typeDecl) is not INamedTypeSymbol declaredType {
                                 continue
@@ -1476,8 +1502,136 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                 }
+                // Custom add/remove accessors that forward `value` into another event
+                // (`_backing += value` / `_backing -= value`) couple both events' contracts.
+                if current.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is EventDeclarationSyntax eventDecl {
+                    let ownerComp CSharpCompilation? = compilations.FirstOrDefault(
+                        (c CSharpCompilation) -> c.SyntaxTrees.Contains(eventDecl.SyntaxTree)
+                    )
+                    if ownerComp != nil {
+                        let model = TranslationContext.GetEffectiveSemanticModel(ownerComp, eventDecl.SyntaxTree)
+                        let addParam IParameterSymbol? = current.AddMethod?.Parameters.FirstOrDefault()
+                        let removeParam IParameterSymbol? = current.RemoveMethod?.Parameters.FirstOrDefault()
+                        for assign in eventDecl.DescendantNodes().OfType[AssignmentExpressionSyntax]() {
+                            if !assign.IsKind(SyntaxKind.AddAssignmentExpression) && !assign.IsKind(
+                                SyntaxKind.SubtractAssignmentExpression
+                            ) {
+                                continue
+                            }
+                            let rhsSym ISymbol? = model.GetSymbolInfo(Unparenthesize(assign.Right)!!).Symbol
+                            if rhsSym != nil &&
+                                (
+                                (addParam != nil && SymbolEqualityComparer.Default.Equals(rhsSym, addParam)) ||
+                                    (removeParam != nil && SymbolEqualityComparer.Default.Equals(rhsSym, removeParam))
+                            ) &&
+                                model.GetSymbolInfo(assign.Left).Symbol is IEventSymbol forwardedEvent {
+                                enqueue(forwardedEvent)
+                            }
+                        }
+                    }
+                }
             }
             return group
+        }
+
+        private func CustomEventAccessorStorageCanPromote(
+            member IEventSymbol,
+            compilations List[CSharpCompilation]
+        ) bool {
+            if member.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not EventDeclarationSyntax eventDecl {
+                return true
+            }
+            let ownerComp CSharpCompilation? = compilations.FirstOrDefault(
+                (c CSharpCompilation) -> c.SyntaxTrees.Contains(eventDecl.SyntaxTree)
+            )
+            if ownerComp == nil {
+                return false
+            }
+            let model = TranslationContext.GetEffectiveSemanticModel(ownerComp, eventDecl.SyntaxTree)
+            let isPromotableDelegateStorage = func (target ISymbol?) bool {
+                if target == nil {
+                    return false
+                }
+                if target is IEventSymbol {
+                    return true
+                }
+                let unreduced = UnreducedDefinition(target)
+                let storageType ITypeSymbol? = StorageType(unreduced)
+                if storageType == nil {
+                    return false
+                }
+                if storageType.SpecialType == SpecialType.System_Object ||
+                    storageType.SpecialType == SpecialType.System_Delegate ||
+                    storageType.SpecialType == SpecialType.System_MulticastDelegate {
+                    return true
+                }
+                if storageType is not INamedTypeSymbol targetDelegate || !this.IsSystemFuncDelegate(targetDelegate) ||
+                    targetDelegate.DelegateInvokeMethod is not{} targetInvoke ||
+                    targetInvoke.ReturnType is not INamedTypeSymbol targetTask ||
+                    !IsGenericTaskLike(targetTask) {
+                    return false
+                }
+                let targetInner = targetTask.TypeArguments[0]
+                if !targetInner.IsReferenceType {
+                    return false
+                }
+                if targetInner.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return true
+                }
+                if targetInner.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None ||
+                    !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(targetInner) {
+                    return false
+                }
+                return !unreduced.DeclaringSyntaxReferences.IsDefaultOrEmpty && SymbolEqualityComparer.Default.Equals(
+                    unreduced.ContainingAssembly,
+                    ownerComp.Assembly
+                )
+            }
+            let accessors = List[(Node AccessorDeclarationSyntax, Param IParameterSymbol)]()
+            if eventDecl.AccessorList is {} accessorList {
+                for accessor in accessorList.Accessors {
+                    if accessor.IsKind(SyntaxKind.AddAccessorDeclaration) &&
+                        member.AddMethod?.Parameters.FirstOrDefault() is {} addParam {
+                        accessors.Add((accessor, addParam))
+                    } else if accessor.IsKind(SyntaxKind.RemoveAccessorDeclaration) &&
+                        member.RemoveMethod?.Parameters.FirstOrDefault() is {} removeParam {
+                        accessors.Add((accessor, removeParam))
+                    }
+                }
+            }
+            for (accessor, valParam) in accessors {
+                for id in accessor.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                    if !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(id).Symbol, valParam) {
+                        continue
+                    }
+                    var expr ExpressionSyntax = id
+                    while expr.Parent is ParenthesizedExpressionSyntax paren {
+                        expr = paren
+                    }
+                    let ok = switch expr.Parent {
+                        case assign is AssignmentExpressionSyntax when assign.Right == expr &&
+                            (
+                            assign.IsKind(SyntaxKind.SimpleAssignmentExpression) || assign.IsKind(
+                                SyntaxKind.AddAssignmentExpression
+                            ) ||
+                                assign.IsKind(SyntaxKind.SubtractAssignmentExpression)
+                        ): isPromotableDelegateStorage(model.GetSymbolInfo(assign.Left).Symbol)
+                        case bin is BinaryExpressionSyntax when bin.IsKind(SyntaxKind.EqualsExpression) || bin.IsKind(
+                            SyntaxKind.NotEqualsExpression
+                        ): true
+                        case _ is IsPatternExpressionSyntax: true
+                        case arg is ArgumentSyntax when arg.Expression == expr: (
+                            model.GetOperation(arg) is IArgumentOperation{Parameter: {} argParam} &&
+                                isPromotableDelegateStorage(argParam)
+                        )
+                        default: false
+                    }
+                    if !ok {
+                        return false
+                    }
+                }
+            }
+            return true
         }
 
         private let reportedDelegateGroupUnsupported HashSet[ISymbol] = HashSet[ISymbol](SymbolEqualityComparer.Default)
@@ -1781,6 +1935,10 @@ partial class CSharpToGSharpTranslator {
                         break
                     }
                 }
+                if !this.CustomEventAccessorStorageCanPromote(member, compilations) {
+                    groupCanChange = false
+                    break
+                }
             }
             var sawNullableSubscriber = false
             for comp in compilations {
@@ -1816,6 +1974,12 @@ partial class CSharpToGSharpTranslator {
                         }
                         let rhs = Unparenthesize(assignment.Right)
                         if rhs == nil || IsNullOrDefaultLiteral(rhs) {
+                            continue
+                        }
+                        if model.GetSymbolInfo(rhs).Symbol is IParameterSymbol rhsParam &&
+                            rhsParam.ContainingSymbol is IMethodSymbol rhsAccessor &&
+                            rhsAccessor.AssociatedSymbol is IEventSymbol rhsEvent &&
+                            targetEventDefs.Contains(rhsEvent.OriginalDefinition) {
                             continue
                         }
                         if this.DelegateArgumentReturnsNullable(rhs, model, isAsync: true) {

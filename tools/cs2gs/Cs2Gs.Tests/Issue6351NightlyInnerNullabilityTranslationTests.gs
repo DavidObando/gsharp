@@ -1285,16 +1285,24 @@ namespace Corpus.Issue6351ExplicitEvent
     public interface IChanged
     {
         event Func<string, Task<string>> Changed;
+        event Func<string, Task<string>> Forwarded;
     }
 
     public class Impl : IChanged
     {
         private Func<string, Task<string>> _handler;
+        private event Func<string, Task<string>> _backing;
 
         event Func<string, Task<string>> IChanged.Changed
         {
             add { _handler = value; }
             remove { _handler = null; }
+        }
+
+        event Func<string, Task<string>> IChanged.Forwarded
+        {
+            add { _backing += value; }
+            remove { _backing -= value; }
         }
 
         public static void Subscribe(IChanged target)
@@ -1304,14 +1312,84 @@ namespace Corpus.Issue6351ExplicitEvent
                 await Task.Yield();
                 return s.Length > 0 ? s : null;
             };
+            target.Forwarded += async s =>
+            {
+                await Task.Yield();
+                return s.Length > 0 ? s : null;
+            };
         }
     }
 }
 `, nullable: NullableContextOptions.Disable)
-        // Both interface event and explicit-interface custom accessor event must promote consistently.
+        // Interface events, explicit-interface custom accessor events, backing field, and
+        // forwarded backing event must all promote consistently and bind cleanly.
         Assert.Contains("event (IChanged) Changed Func[string, Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("event (IChanged) Forwarded Func[string, Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("event _backing Func[string, Task[string?]]", rendered, StringComparison.Ordinal)
         Assert.DoesNotContain("event Changed Func[string, Task[string]]", rendered, StringComparison.Ordinal)
         Assert.DoesNotContain("event (IChanged) Changed Func[string, Task[string]]", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+
+        // When a custom event accessor passes `value` to unmodifiable external storage,
+        // promotion cannot keep backing storage compatible and reports Unsupported.
+        let externalSinkSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace ExternalEventSink6351
+{
+    public static class Sink
+    {
+        public static Func<string, Task<string>>? Stored;
+    }
+}
+`
+        let implSource = `using System;
+using System.Threading.Tasks;
+using ExternalEventSink6351;
+
+namespace ImplEventSink6351
+{
+    public class Host
+    {
+        public event Func<string, Task<string>> Changed
+        {
+            add { Sink.Stored = value; }
+            remove { Sink.Stored = null; }
+        }
+
+        public void Subscribe()
+        {
+            Changed += async s =>
+            {
+                await Task.Yield();
+                return s.Length > 0 ? s : null;
+            };
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSinkSource, "ExternalEventSink6351", NullableContextOptions.Enable, nil)
+        let peStream = MemoryStream()
+        let emitResult = extProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "External sink PE emit must succeed.")
+        let extRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let implProject = LoadProject(
+            implSource,
+            "ImplEventSink6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+        let doc = Assert.Single(implProject.Documents)
+        let context = TranslationContext(implProject.Compilation, doc.SemanticModel, doc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "unmodifiable member",
+                StringComparison.Ordinal
+            ) == true
+        )
     }
 
     @Fact

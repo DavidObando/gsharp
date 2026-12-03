@@ -2909,6 +2909,41 @@ partial class CSharpToGSharpTranslator {
                             for (local, prefix) in InferredDeconstructionLocals(assignment, model) {
                                 edges.Add((local, assignment.Right, model, prefix, 4))
                             }
+                        } else if assignment.IsKind(SyntaxKind.AddAssignmentExpression) || assignment.IsKind(
+                            SyntaxKind.SubtractAssignmentExpression
+                        ) {
+                            let destination ISymbol? = model.GetSymbolInfo(assignment.Left).Symbol
+                            if destination != nil &&
+                                !(destination is IEventSymbol) &&
+                                StorageType(UnreducedDefinition(destination)) is INamedTypeSymbol{
+                                TypeKind: TypeKind.Delegate
+                            } {
+                                if destination is ILocalSymbol {
+                                    assignedLocals.Add(destination)
+                                }
+                                edges.Add((destination, assignment.Right, model, "", 0))
+                            }
+                        }
+                    } else if node is EventDeclarationSyntax eventDecl {
+                        if model.GetDeclaredSymbol(eventDecl) is IEventSymbol eventSym &&
+                            eventSym.Type is INamedTypeSymbol eventDelegate &&
+                            this.IsSystemFuncDelegate(eventDelegate) &&
+                            this.ObliviousTaskEventHasPromotedNullableResult(eventSym) {
+                            let pos = IndexPosition(eventDelegate.TypeArguments.Length - 1) + ".0"
+                            if eventSym.AddMethod?.Parameters.FirstOrDefault() is {} addParam {
+                                AddPositions(
+                                    flow.Destinations,
+                                    addParam.OriginalDefinition,
+                                    HashSet[string](System.StringComparer.Ordinal){pos}
+                                )
+                            }
+                            if eventSym.RemoveMethod?.Parameters.FirstOrDefault() is {} removeParam {
+                                AddPositions(
+                                    flow.Destinations,
+                                    removeParam.OriginalDefinition,
+                                    HashSet[string](System.StringComparer.Ordinal){pos}
+                                )
+                            }
                         }
                     } else if node is VariableDeclaratorSyntax{Initializer: {} declaratorInitializer} declarator {
                         let declared ISymbol? = model.GetDeclaredSymbol(declarator)
@@ -6028,6 +6063,62 @@ partial class CSharpToGSharpTranslator {
                         type
                     } else {
                         cast[GTypeReference](ArrayTypeReference(element, array.Rank){IsNullable = array.IsNullable})
+                    }
+                }
+                if type is ArrowTypeReference arrow &&
+                    declared is INamedTypeSymbol funcSymbol &&
+                    funcSymbol.TypeKind == TypeKind.Delegate &&
+                    funcSymbol.Name == "Func" &&
+                    funcSymbol.ContainingType == nil &&
+                    funcSymbol.ContainingNamespace?.ToDisplayString() == "System" &&
+                    funcSymbol.TypeArguments.Length == arrow.ParameterTypes.Count +
+                    1 {
+                    let paramTypes = List[GTypeReference](arrow.ParameterTypes.Count)
+                    var arrowChanged = false
+                    for var i = 0; i < arrow.ParameterTypes.Count; i++ {
+                        let promotedParam = PromoteNestedPosition(
+                            arrow.ParameterTypes[i],
+                            funcSymbol.TypeArguments[i],
+                            positions,
+                            prefix + IndexPosition(i)
+                        )
+                        arrowChanged |= !object.ReferenceEquals(promotedParam, arrow.ParameterTypes[i])
+                        paramTypes.Add(promotedParam)
+                    }
+                    let returnTypes = List[GTypeReference](arrow.ReturnTypes)
+                    let retIndex = arrow.ParameterTypes.Count
+                    if arrow.IsAsync &&
+                        returnTypes.Count == 1 &&
+                        funcSymbol.TypeArguments[retIndex] is INamedTypeSymbol taskRet &&
+                        IsGenericTaskLike(taskRet) {
+                        let promotedRet = PromoteNestedPosition(
+                            returnTypes[0],
+                            taskRet.TypeArguments[0],
+                            positions,
+                            prefix + IndexPosition(retIndex) + ".0"
+                        )
+                        if !object.ReferenceEquals(promotedRet, returnTypes[0]) {
+                            returnTypes[0] = promotedRet
+                            arrowChanged = true
+                        }
+                    } else if !arrow.IsAsync && returnTypes.Count == 1 {
+                        let promotedRet = PromoteNestedPosition(
+                            returnTypes[0],
+                            funcSymbol.TypeArguments[retIndex],
+                            positions,
+                            prefix + IndexPosition(retIndex)
+                        )
+                        if !object.ReferenceEquals(promotedRet, returnTypes[0]) {
+                            returnTypes[0] = promotedRet
+                            arrowChanged = true
+                        }
+                    }
+                    return if arrowChanged {
+                        cast[GTypeReference](
+                            ArrowTypeReference(paramTypes, returnTypes, arrow.IsAsync){IsNullable = arrow.IsNullable}
+                        )
+                    } else {
+                        type
                     }
                 }
                 if type is NamedTypeReference named &&
