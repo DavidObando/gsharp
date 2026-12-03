@@ -13,6 +13,16 @@ import System.Collections.Immutable
 import System.Linq
 
 partial class DiagnosticBag : IEnumerable[Diagnostic] {
+    /// Reports GS0644 when an imported CLR symbol requires an unsupported compiler feature (#6331).
+    /// @param location The source location referencing the symbol.
+    /// @param symbolName The display name of the imported symbol.
+    /// @param featureName The unsupported required feature name.
+    internal func ReportUnsupportedCompilerFeatureRequired(
+        location TextLocation,
+        symbolName string,
+        featureName string
+    ) -> Report(location, DiagnosticDescriptors.UnsupportedCompilerFeatureRequired, symbolName, featureName)
+
     internal func ReportNullableTypeParameterRequiresKind(location TextLocation, parameterName string) -> Report(
         location,
         DiagnosticDescriptors.NullableTypeParameterRequiresKind,

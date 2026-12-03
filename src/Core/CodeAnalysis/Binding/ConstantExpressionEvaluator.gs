@@ -670,7 +670,9 @@ internal shared class ConstantExpressionEvaluator {
         }
         let valueType = GetNonNullableTarget(conversion.Type)
         let storageType = GetConstantStorageType(valueType)
-        var result = cast[BoundExpression](BoundLiteralExpression(conversion.Syntax, converted, storageType))
+        var result = cast[BoundExpression](
+            BoundLiteralExpression.Adapt(conversion.Syntax, converted, storageType, conversion)
+        )
         if !object.ReferenceEquals(storageType, valueType) {
             result = BoundConversionExpression(conversion.Syntax, valueType, result)
         }

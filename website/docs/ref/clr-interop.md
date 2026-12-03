@@ -293,6 +293,8 @@ On a named delegate, annotations target the delegate type by default. Use `@retu
 
 Compiler-synthesized attributes such as `CompilerGenerated`, `Extension`, `AsyncStateMachine`, `Nullable`, and `NullableContext` are reserved. `@DllImport` opts a function into P/Invoke (see [Unmanaged interop (P/Invoke)](#unmanaged-interop-pinvoke) below); the historical blanket-rejection at `GS0211` no longer fires.
 
+Imported CLR types, constructors, and members decorated with a non-optional `System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute` (`IsOptional == false`) are checked against the compiler features `gsc` enforces (`RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1`). Any unsupported required feature—such as C# 15 `ClosedClasses` on constructors, `RequiredMembers` on constructors without `[SetsRequiredMembers]`, or unknown future features—reports `GS0644`. When `CompilerFeatureRequiredAttribute` appears only on constructors (as in C# 15 closed classes), referencing the type and calling its unmarked methods remain allowed while instantiation and derivation are rejected.
+
 ### Scoped conditional symbols
 
 The development compiler implements scoped conditional symbols (ADR-0230) and
