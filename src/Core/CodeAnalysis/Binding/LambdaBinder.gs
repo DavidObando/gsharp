@@ -2216,18 +2216,38 @@ internal class LambdaBinder {
         } else {
             true
         }
-        var invokeParameters[]ParameterInfo
         var exactSignature = false
         if !hasHiddenContext && !hasSymbolicMethodTypeArgs && directClosedStaticSupportsReceiver {
             let invoke MethodInfo? = targetFunctionType.ClrType?.GetMethodSafe("Invoke")
             if invoke != nil {
-                invokeParameters = invoke.GetParameters()
+                let invokeParameters = invoke.GetParameters()
                 exactSignature = invoke.ReturnType.IsSameAs(method.ReturnType) &&
                     invokeParameters.Length == targetFunctionType.ParameterTypes.Length
                 for var i = 0; exactSignature && i < invokeParameters.Length; i++ {
                     exactSignature = invokeParameters[i].ParameterType.IsSameAs(
                         methodParameters[i + parameterOffset].ParameterType
                     )
+                }
+            } else if targetFunctionType.ClrType is {} delegateClr && ClrLoadContext.TryGetDelegateSignature(
+                delegateClr,
+                out var crossContextParams,
+                out var crossContextReturn
+            ) {
+                let crossContextRefKinds = DelegateRefKindUtilities.GetDelegateParameterRefKinds(
+                    delegateClr,
+                    crossContextParams.Length,
+                    out _
+                )
+                exactSignature = !method.ReturnType.IsByRef && crossContextReturn.IsSameAs(method.ReturnType) &&
+                    crossContextParams.Length == targetFunctionType.ParameterTypes.Length
+                for var i = 0; exactSignature && i < crossContextParams.Length; i++ {
+                    let expectedParamType = if i < crossContextRefKinds.Length &&
+                        crossContextRefKinds[i] != RefKind.None {
+                        crossContextParams[i].MakeByRefType()
+                    } else {
+                        crossContextParams[i]
+                    }
+                    exactSignature = expectedParamType.IsSameAs(methodParameters[i + parameterOffset].ParameterType)
                 }
             }
         }
