@@ -4541,7 +4541,11 @@ internal class ReflectionMetadataEmitter {
                 let operandType = awaitExpr.Expression.Type
                 let bare = PlatformTypeSymbol.StripTopLevel(operandType)
                 let clr = bare.ClrType
-                if clr == nil || MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(clr, out _) {
+                if clr == nil || MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(
+                    clr,
+                    this.outer.emitCtx.RuntimeAsyncCapabilities,
+                    out _
+                ) {
                     continue
                 }
                 let shape = AwaitableShape.Resolve(clr)

@@ -427,6 +427,76 @@ public async func Main() int32 {
     }
 
     @Fact
+    func NonCorlibAwaitableNamesake_FallsBackToGenericAwaitAwaiter_InsteadOfSpecializedHelper() {
+        using let work = Workspace()
+        let namesakeLibPath = work.CompileNet11CSharpLibrary("FakeAwaitableNamesake", `using System;
+using System.Runtime.CompilerServices;
+using System.Threading;
+
+namespace System.Runtime.CompilerServices
+{
+    public readonly struct ConfiguredTaskAwaitable
+    {
+        private readonly int _value;
+        public ConfiguredTaskAwaitable(int value) { _value = value; }
+        public FakeAwaiter GetAwaiter() => new FakeAwaiter(_value);
+
+        public struct FakeAwaiter : INotifyCompletion
+        {
+            private readonly int _value;
+            public FakeAwaiter(int value) { _value = value; }
+            public bool IsCompleted => false;
+            public void OnCompleted(Action continuation) => ThreadPool.QueueUserWorkItem(_ => continuation());
+            public int GetResult() => _value;
+        }
+    }
+}
+
+namespace NamesakeFactory
+{
+    public static class AwaitableFactory
+    {
+        public static global::System.Runtime.CompilerServices.ConfiguredTaskAwaitable Create(int value)
+            => new global::System.Runtime.CompilerServices.ConfiguredTaskAwaitable(value);
+    }
+}`)
+        let source = `package Probe.NamesakeAwaitable
+
+import System
+import NamesakeFactory
+
+async func RunNamesakeAsync() int32 {
+    let result = await AwaitableFactory.Create(42)
+    return result
+}
+
+public async func Main() int32 {
+    let value = await RunNamesakeAsync()
+    Console.WriteLine(value)
+    return 0
+}`
+        let appPath = work.CompileApp(
+            "Probe.NamesakeAwaitable.dll",
+            "NamesakeAwaitable.gs",
+            source,
+            runtimeAsync: true,
+            extraReferences: []string{namesakeLibPath}
+        )
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "RunNamesakeAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
+        Assert.Empty(StateMachineTypeNames(appPath))
+        let refs = MemberRefNames(appPath)
+        Assert.Contains("AsyncHelpers::AwaitAwaiter", refs)
+        IlVerifier.Verify(
+            appPath,
+            []string{namesakeLibPath},
+            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
+            ignoredErrorScope: "RunNamesakeAsync|\\.Main$"
+        )
+        Assert.Equal("42" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
+    }
+
+    @Fact
     func InheritedInterfaceBridges_OnConstructedGenericBase_WithRuntimeAsyncMethods_VerifyAndExecuteOnNet11() {
         using let work = Workspace()
         let csharpLibPath = work.CompileNet11CSharpLibrary("GenericStaticBridgeFixture", `using System.Threading.Tasks;

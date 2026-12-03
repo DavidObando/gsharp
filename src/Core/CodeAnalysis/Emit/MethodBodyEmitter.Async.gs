@@ -98,7 +98,11 @@ internal partial class MethodBodyEmitter {
             "an awaited operand has a resolved CLR type",
             expression: "bare.ClrType"
         )
-        if MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(clrType, out var kind) {
+        if MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(
+            clrType,
+            this.outer.emitCtx.RuntimeAsyncCapabilities,
+            out var kind
+        ) {
             // Keep the awaitable call immediately before AsyncHelpers.Await for JIT async-call optimization.
             this.EmitExpression(node.Expression)
             let token EntityHandle = switch kind {
@@ -240,57 +244,117 @@ internal partial class MethodBodyEmitter {
     }
 
     shared {
-        /// Classifies the eight BCL awaitable types with specialized `AsyncHelpers.Await` overloads (ADR-0232 D4).
-        internal func TryClassifySpecializedRuntimeAwaitable(clrType Type?, out kind SpecializedRuntimeAwaitKind) bool {
+        /// Classifies the eight target-corlib BCL awaitable types with specialized `AsyncHelpers.Await` overloads (ADR-0232 D4).
+        /// Non-corlib namesake types return `false` and fall back to the general `AwaitAwaiter`/`UnsafeAwaitAwaiter` path.
+        internal func TryClassifySpecializedRuntimeAwaitable(
+            clrType Type?,
+            capabilities RuntimeAsyncCapabilities?,
+            out kind SpecializedRuntimeAwaitKind
+        ) bool {
             kind = default(SpecializedRuntimeAwaitKind)
-            if clrType == nil {
+            if clrType == nil || capabilities == nil {
                 return false
             }
             if clrType.IsGenericType {
-                let defName = clrType.GetGenericTypeDefinition().FullName
-                switch defName {
-                    case "System.Threading.Tasks.Task`1" {
-                        kind = SpecializedRuntimeAwaitKind.GenericTask
-                        return true
-                    }
-                    case "System.Threading.Tasks.ValueTask`1" {
-                        kind = SpecializedRuntimeAwaitKind.GenericValueTask
-                        return true
-                    }
-                    case "System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1" {
-                        kind = SpecializedRuntimeAwaitKind.GenericConfiguredTaskAwaitable
-                        return true
-                    }
-                    case "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable`1" {
-                        kind = SpecializedRuntimeAwaitKind.GenericConfiguredValueTaskAwaitable
-                        return true
-                    }
-                    default {
-                        return false
-                    }
+                let def = clrType.GetGenericTypeDefinition()
+                if IsMatchingCorlibAwaitableType(def, capabilities.AwaitGenericTask) {
+                    kind = SpecializedRuntimeAwaitKind.GenericTask
+                    return true
                 }
+                if IsMatchingCorlibAwaitableType(def, capabilities.AwaitGenericValueTask) {
+                    kind = SpecializedRuntimeAwaitKind.GenericValueTask
+                    return true
+                }
+                if IsMatchingCorlibAwaitableType(def, capabilities.AwaitGenericConfiguredTaskAwaitable) {
+                    kind = SpecializedRuntimeAwaitKind.GenericConfiguredTaskAwaitable
+                    return true
+                }
+                if IsMatchingCorlibAwaitableType(def, capabilities.AwaitGenericConfiguredValueTaskAwaitable) {
+                    kind = SpecializedRuntimeAwaitKind.GenericConfiguredValueTaskAwaitable
+                    return true
+                }
+                return false
             }
-            switch clrType.FullName {
-                case "System.Threading.Tasks.Task" {
-                    kind = SpecializedRuntimeAwaitKind.Task
-                    return true
-                }
-                case "System.Threading.Tasks.ValueTask" {
-                    kind = SpecializedRuntimeAwaitKind.ValueTask
-                    return true
-                }
-                case "System.Runtime.CompilerServices.ConfiguredTaskAwaitable" {
-                    kind = SpecializedRuntimeAwaitKind.ConfiguredTaskAwaitable
-                    return true
-                }
-                case "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable" {
-                    kind = SpecializedRuntimeAwaitKind.ConfiguredValueTaskAwaitable
-                    return true
-                }
-                default {
-                    return false
-                }
+            if IsMatchingCorlibAwaitableType(clrType, capabilities.AwaitTask) {
+                kind = SpecializedRuntimeAwaitKind.Task
+                return true
             }
+            if IsMatchingCorlibAwaitableType(clrType, capabilities.AwaitValueTask) {
+                kind = SpecializedRuntimeAwaitKind.ValueTask
+                return true
+            }
+            if IsMatchingCorlibAwaitableType(clrType, capabilities.AwaitConfiguredTaskAwaitable) {
+                kind = SpecializedRuntimeAwaitKind.ConfiguredTaskAwaitable
+                return true
+            }
+            if IsMatchingCorlibAwaitableType(clrType, capabilities.AwaitConfiguredValueTaskAwaitable) {
+                kind = SpecializedRuntimeAwaitKind.ConfiguredValueTaskAwaitable
+                return true
+            }
+            return false
         }
+
+        private func IsMatchingCorlibAwaitableType(candidate Type, helperMethod MethodInfo) bool {
+            let expectedParam = helperMethod.GetParameters()[0].ParameterType
+            let expected = if expectedParam.IsGenericType {
+                expectedParam.GetGenericTypeDefinition()
+            } else {
+                expectedParam
+            }
+            if !string.Equals(candidate.FullName, expected.FullName, StringComparison.Ordinal) {
+                return false
+            }
+            if object.ReferenceEquals(candidate.Assembly, expected.Assembly) {
+                return true
+            }
+            // Allow matching across System.Runtime facade and System.Private.CoreLib implementation
+            // only when both assemblies carry verified Microsoft core-library identity and public key tokens.
+            let candidateName = candidate.Assembly.GetName()
+            let expectedName = expected.Assembly.GetName()
+            if !IsCoreBclAssemblyIdentity(candidateName) || !IsCoreBclAssemblyIdentity(expectedName) {
+                return false
+            }
+            return true
+        }
+
+        private func IsCoreBclAssemblyIdentity(assemblyName AssemblyName) bool {
+            let simpleName = assemblyName.Name
+            if !string.Equals(simpleName, "System.Runtime", StringComparison.OrdinalIgnoreCase) && !string.Equals(
+                simpleName,
+                "System.Private.CoreLib",
+                StringComparison.OrdinalIgnoreCase
+            ) &&
+                !string.Equals(simpleName, "System.Threading.Tasks", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(simpleName, "mscorlib", StringComparison.OrdinalIgnoreCase) {
+                return false
+            }
+            let token = assemblyName.GetPublicKeyToken()
+            if token == nil || token.Length != 8 {
+                return false
+            }
+            // Known Microsoft core-library public key tokens: b03f5f7f11d50a3a, 7cec85d7bea7798e, b77a5c561934e089.
+            return MatchesPublicKeyToken(token, 0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A) ||
+                MatchesPublicKeyToken(token, 0x7C, 0xEC, 0x85, 0xD7, 0xBE, 0xA7, 0x79, 0x8E) ||
+                MatchesPublicKeyToken(token, 0xB7, 0x7A, 0x5C, 0x56, 0x19, 0x34, 0xE0, 0x89)
+        }
+
+        private func MatchesPublicKeyToken(
+            token[]uint8,
+            b0 uint8,
+            b1 uint8,
+            b2 uint8,
+            b3 uint8,
+            b4 uint8,
+            b5 uint8,
+            b6 uint8,
+            b7 uint8
+        ) bool -> token[0] == b0 &&
+            token[1] == b1 &&
+            token[2] == b2 &&
+            token[3] == b3 &&
+            token[4] == b4 &&
+            token[5] == b5 &&
+            token[6] == b6 &&
+            token[7] == b7
     }
 }
