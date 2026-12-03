@@ -150,6 +150,8 @@ func Inspect(b Box) {
     let v = b.Doubled
     b.MutableValue = v
     Box.StaticWriteOnly = v
+    b.PrivateGetProp = v
+    b["a", "b"] = v
     Console.WriteLine(v)
 }`
             let tree = SyntaxTree.Parse(SourceText.From(source, "SemTest6335.gs"))
@@ -191,6 +193,26 @@ func Inspect(b Box) {
             Assert.Equal(TypeSymbol.Int32, staticWriteSym.Type)
             Assert.False(staticWriteSym.HasGetter)
             Assert.True(staticWriteSym.HasSetter)
+
+            // Round-11 Finding 3: public property/indexer with `private get; set;` reports Public declared accessibility.
+            let privGetPropOffset = source.IndexOf("b.PrivateGetProp", StringComparison.Ordinal) + 2
+            let privGetPropToken = tree.Root.FindToken(privGetPropOffset)!!
+            let privGetPropSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(privGetPropToken).Symbol)
+            Assert.Equal("PrivateGetProp", privGetPropSym.Name)
+            Assert.Equal(Accessibility.Public, privGetPropSym.Accessibility)
+            Assert.Equal(Accessibility.Private, privGetPropSym.GetterAccessibility)
+            Assert.Equal(Accessibility.Public, privGetPropSym.SetterAccessibility)
+
+            let privGetIdxOffset = source.IndexOf("b[\"a\", \"b\"] = v", StringComparison.Ordinal)
+            var privGetIdxNode SyntaxNode? = tree.Root.FindToken(privGetIdxOffset)?.Parent
+            while privGetIdxNode != nil && !(privGetIdxNode is IndexAssignmentExpressionSyntax) {
+                privGetIdxNode = privGetIdxNode.Parent
+            }
+            Assert.NotNull(privGetIdxNode)
+            let privGetIdxSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(privGetIdxNode!!).Symbol)
+            Assert.Equal(Accessibility.Public, privGetIdxSym.Accessibility)
+            Assert.Equal(Accessibility.Private, privGetIdxSym.GetterAccessibility)
+            Assert.Equal(Accessibility.Public, privGetIdxSym.SetterAccessibility)
 
             let nullableLabel = Assert.Single(
                 members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "NullableLabel")
@@ -330,6 +352,16 @@ public static class BasicExtensions
         }
         public int WriteOnly
         {
+            set => b.Value = value;
+        }
+        public int PrivateGetProp
+        {
+            private get => b.Value;
+            set => b.Value = value;
+        }
+        public int this[string a, string c]
+        {
+            private get => a.Length + c.Length;
             set => b.Value = value;
         }
         public string? NullableLabel => b.Value > 0 ? b.Value.ToString() : null;

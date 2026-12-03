@@ -1189,9 +1189,11 @@ partial class SemanticModel {
             associatedProperty
         )
         case block is BoundBlockExpression when block.Statements.Length > 0 &&
-            block.Statements[^1] is BoundExpressionStatement{
-            Expression: BoundImportedCallExpression{Function: {AssociatedExtensionProperty: not nil}} extSetter
-        }: ReferencedImportedSymbol(extSetter)
+            block.Statements[^1] is BoundExpressionStatement{Expression: BoundImportedCallExpression extSetter} &&
+            (
+            extSetter.Function.AssociatedExtensionProperty != nil ||
+                extSetter.Function.AssociatedExtensionIndexer != nil
+        ): ReferencedImportedSymbol(extSetter)
         case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression{
             Function: {AssociatedExtensionProperty: not nil}
         } extRefGetter: ReferencedImportedSymbol(extRefGetter)

@@ -300,8 +300,61 @@ internal partial class ExpressionBinder {
                     syntax.Value,
                     syntax.OperatorToken,
                     syntax.ReturnsPreviousValue,
+                    syntax.IsIncrementDecrement,
                     refStatements
                 )
+            }
+            // Allow getter-only reference-type extension properties with user-defined in-place compound operators (#6335).
+            let getterType = GetExtensionGetterReturnTypeSymbol(
+                checkedReceiver.Type,
+                closedGetter,
+                resolved.SymbolicTypeArgs
+            )
+            if CanHaveInPlaceReferenceCompoundOperator(getterType, syntax.OperatorToken.Kind) {
+                let roStatements = ImmutableArray.CreateBuilder[BoundStatement]()
+                if !TryPrepareExtensionReceiverForCall(
+                    checkedReceiver,
+                    closedGetter,
+                    resolved.SymbolicTypeArgs,
+                    propertyName,
+                    syntax.OperatorToken.Location,
+                    roStatements,
+                    captureForOrdering: false,
+                    out var roRecv,
+                    out var roRecvKind
+                ) {
+                    return BoundErrorExpression(syntax)
+                }
+                let roRead = BuildDirectExtensionCall(
+                    resolved.Property.HolderType,
+                    closedGetter,
+                    resolved.SymbolicTypeArgs,
+                    ImmutableArray.Create(roRecv),
+                    ImmutableArray.Create(roRecvKind),
+                    checkedReceiver.Type,
+                    syntax: nil,
+                    autoDereference: true,
+                    associatedProperty: resolved.Property
+                )
+                ApplySubExpressionNarrowingEffects(memberNameSyntax, roRead)
+                let roRhs = BindExpression(syntax.Value)
+                if roRhs is BoundErrorExpression || roRhs.Type == TypeSymbol.Error {
+                    let _ = ReportUnresolvedTargetlessValues(roRhs)
+                    return BoundErrorExpression(syntax)
+                }
+                if TryBindExtensionUserCompoundOperator(
+                    syntax,
+                    syntax.OperatorToken,
+                    syntax.ReturnsPreviousValue,
+                    syntax.IsIncrementDecrement,
+                    syntax.Value,
+                    roRead,
+                    roRhs,
+                    roStatements,
+                    writeBack: nil
+                ) is {} roUserCompound {
+                    return roUserCompound
+                }
             }
             Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, propertyName)
             return BoundErrorExpression(syntax)
@@ -339,6 +392,59 @@ internal partial class ExpressionBinder {
         )
         ApplySubExpressionNarrowingEffects(memberNameSyntax, leftRead)
         let boundRhs = BindExpression(syntax.Value)
+        if boundRhs is BoundErrorExpression || boundRhs.Type == TypeSymbol.Error {
+            let _ = ReportUnresolvedTargetlessValues(boundRhs)
+            return BoundErrorExpression(syntax)
+        }
+        let hasBorrowedPropReceiver = (
+            setterReceiverRefKind == RefKind.Ref &&
+                (sharedReceiver is BoundAddressOfExpression || sharedReceiver.Type is ByRefTypeSymbol)
+        ) ||
+            (
+            setterReceiverRefKind == RefKind.In &&
+                sharedReceiver is BoundVariableExpression &&
+                sharedReceiver.Type is ByRefTypeSymbol
+        )
+        if hasBorrowedPropReceiver && AsyncBoundTreeQueries.HasAwait(boundRhs) {
+            Diagnostics.ReportManagedReference(
+                syntax.OperatorToken.Location,
+                "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
+            )
+            return BoundErrorExpression(syntax)
+        }
+        let valueType = GetExtensionSetterValueTypeSymbol(checkedReceiver.Type, closedSetter, resolved.SymbolicTypeArgs)
+        let capturedSharedReceiver BoundExpression = sharedReceiver
+        let EmitPropSetter = func (valExpr BoundExpression) BoundExpression {
+            let convertedVal = conversions.BindConversion(syntax.Value.Location, valExpr, valueType)
+            let resultLocal = DeclareExtensionTemp("extPropVal", valueType, convertedVal, statements)
+            let resultRead = BoundVariableExpression(nil, resultLocal)
+            let setterCall = BuildDirectExtensionCall(
+                resolved.Property.HolderType,
+                closedSetter,
+                resolved.SymbolicTypeArgs,
+                ImmutableArray.Create[BoundExpression](capturedSharedReceiver, resultRead),
+                ImmutableArray.Create(setterReceiverRefKind, RefKind.None),
+                checkedReceiver.Type,
+                syntax: nil,
+                autoDereference: false,
+                associatedProperty: resolved.Property
+            )
+            statements.Add(BoundExpressionStatement(syntax, setterCall))
+            return resultRead
+        }
+        if TryBindExtensionUserCompoundOperator(
+            syntax,
+            syntax.OperatorToken,
+            syntax.ReturnsPreviousValue,
+            syntax.IsIncrementDecrement,
+            syntax.Value,
+            leftRead,
+            boundRhs,
+            statements,
+            EmitPropSetter
+        ) is {} userCompoundProp {
+            return userCompoundProp
+        }
         let previousValue = CapturePostfixCompoundValue(
             syntax.ReturnsPreviousValue,
             syntax,
@@ -354,7 +460,7 @@ internal partial class ExpressionBinder {
             boundRhs,
             syntax.Value.Location
         )
-        if binary == nil {
+        if binary is not{} resolvedBinary {
             Diagnostics.ReportUndefinedBinaryOperator(
                 syntax.OperatorToken.Location,
                 syntax.OperatorToken.Text,
@@ -365,22 +471,7 @@ internal partial class ExpressionBinder {
             KeepCapturedOperands(failed, statements)
             return failed
         }
-        let valueType = GetExtensionSetterValueTypeSymbol(checkedReceiver.Type, closedSetter, resolved.SymbolicTypeArgs)
-        let converted = conversions.BindConversion(syntax.Value.Location, binary, valueType)
-        let resultLocal = DeclareExtensionTemp("extPropVal", valueType, converted, statements)
-        let resultRead = BoundVariableExpression(nil, resultLocal)
-        let setterCall = BuildDirectExtensionCall(
-            resolved.Property.HolderType,
-            closedSetter,
-            resolved.SymbolicTypeArgs,
-            ImmutableArray.Create[BoundExpression](sharedReceiver, resultRead),
-            ImmutableArray.Create(setterReceiverRefKind, RefKind.None),
-            checkedReceiver.Type,
-            syntax: nil,
-            autoDereference: false,
-            associatedProperty: resolved.Property
-        )
-        statements.Add(BoundExpressionStatement(syntax, setterCall))
+        let resultRead = EmitPropSetter(resolvedBinary)
         let tail BoundExpression = previousValue ?? resultRead
         return BoundBlockExpression(syntax, statements.ToImmutable(), tail)
     }
@@ -915,8 +1006,77 @@ internal partial class ExpressionBinder {
                     syntax.Value,
                     syntax.OperatorToken,
                     syntax.ReturnsPreviousValue,
+                    syntax.IsIncrementDecrement,
                     refStatements
                 )
+            }
+            // Allow getter-only reference-type extension indexers with user-defined in-place compound operators (#6335).
+            let roIdxGetterType = GetExtensionGetterReturnTypeSymbol(
+                checkedTarget.Type,
+                closedGetter,
+                resolved.SymbolicTypeArgs
+            )
+            if CanHaveInPlaceReferenceCompoundOperator(roIdxGetterType, syntax.OperatorToken.Kind) {
+                let roIdxStatements = ImmutableArray.CreateBuilder[BoundStatement]()
+                if !TryPrepareExtensionReceiverForCall(
+                    checkedTarget,
+                    closedGetter,
+                    resolved.SymbolicTypeArgs,
+                    "this[]",
+                    syntax.OperatorToken.Location,
+                    roIdxStatements,
+                    captureForOrdering: false,
+                    out var roIdxRecv,
+                    out var roIdxRecvKind
+                ) {
+                    return FailedMultiIndexError(checkedTarget, boundIndices)
+                }
+                let roIdxArgs = BindExtensionIndexerArguments(
+                    checkedTarget.Type,
+                    closedGetter,
+                    resolved.SymbolicTypeArgs,
+                    resolvedArgs,
+                    ExtractIndexLocations(indexSyntaxes),
+                    syntax.Target.Target.Location,
+                    indexCount: resolved.Indexer.IndexParameterCount,
+                    isExpanded: resolved.IsExpanded,
+                    out var roIdxKinds
+                )
+                let roCallArgs = ImmutableArray.CreateBuilder[BoundExpression](1 + roIdxArgs.Length)
+                roCallArgs.Add(roIdxRecv)
+                roCallArgs.AddRange(roIdxArgs)
+                let roCallKinds = ImmutableArray.CreateBuilder[RefKind](1 + roIdxKinds.Length)
+                roCallKinds.Add(roIdxRecvKind)
+                roCallKinds.AddRange(roIdxKinds)
+                let roIdxRead = BuildDirectExtensionCall(
+                    resolved.Indexer.HolderType,
+                    closedGetter,
+                    resolved.SymbolicTypeArgs,
+                    roCallArgs.MoveToImmutable(),
+                    roCallKinds.MoveToImmutable(),
+                    checkedTarget.Type,
+                    syntax: nil,
+                    autoDereference: true,
+                    associatedIndexer: resolved.Indexer
+                )
+                let roIdxRhs = BindExpression(syntax.Value)
+                if roIdxRhs is BoundErrorExpression || roIdxRhs.Type == TypeSymbol.Error {
+                    let _ = ReportUnresolvedTargetlessValues(roIdxRhs)
+                    return BoundErrorExpression(syntax)
+                }
+                if TryBindExtensionUserCompoundOperator(
+                    syntax,
+                    syntax.OperatorToken,
+                    syntax.ReturnsPreviousValue,
+                    syntax.IsIncrementDecrement,
+                    syntax.Value,
+                    roIdxRead,
+                    roIdxRhs,
+                    roIdxStatements,
+                    writeBack: nil
+                ) is {} roIdxUserCompound {
+                    return roIdxUserCompound
+                }
             }
             Diagnostics.ReportTypeNotIndexable(syntax.Target.Target.Location, checkedTarget.Type)
             return FailedMultiIndexError(checkedTarget, boundIndices)
@@ -978,15 +1138,6 @@ internal partial class ExpressionBinder {
             autoDereference: true,
             associatedIndexer: resolved.Indexer
         )
-        let previousValue = CapturePostfixCompoundValue(
-            syntax.ReturnsPreviousValue,
-            syntax,
-            &read,
-            out var previousDeclaration
-        )
-        if previousDeclaration != nil {
-            statements.Add(previousDeclaration)
-        }
         let rhs = BindExpression(syntax.Value)
         if rhs is BoundErrorExpression || rhs.Type == TypeSymbol.Error {
             let _ = ReportUnresolvedTargetlessValues(rhs)
@@ -1008,8 +1159,58 @@ internal partial class ExpressionBinder {
             )
             return BoundErrorExpression(syntax)
         }
+        let valueType = GetExtensionSetterValueTypeSymbol(checkedTarget.Type, closedSetter, resolved.SymbolicTypeArgs)
+        let capturedIdxSharedReceiver BoundExpression = sharedReceiver
+        let EmitIdxSetter = func (valExpr BoundExpression) BoundExpression {
+            let convertedVal = conversions.BindConversion(syntax.Value.Location, valExpr, valueType)
+            let resultLocal = DeclareExtensionTemp("extIdxVal", valueType, convertedVal, statements)
+            let resultRead = BoundVariableExpression(nil, resultLocal)
+            let setterArgs = ImmutableArray.CreateBuilder[BoundExpression](2 + sharedIndices.Length)
+            setterArgs.Add(capturedIdxSharedReceiver)
+            setterArgs.AddRange(sharedIndices)
+            setterArgs.Add(resultRead)
+            let setterKinds = ImmutableArray.CreateBuilder[RefKind](2 + indexRefKinds.Length)
+            setterKinds.Add(setterReceiverRefKind)
+            setterKinds.AddRange(indexRefKinds)
+            setterKinds.Add(RefKind.None)
+            let setterCall = BuildDirectExtensionCall(
+                resolved.Indexer.HolderType,
+                closedSetter,
+                resolved.SymbolicTypeArgs,
+                setterArgs.MoveToImmutable(),
+                setterKinds.MoveToImmutable(),
+                checkedTarget.Type,
+                syntax: nil,
+                autoDereference: false,
+                associatedIndexer: resolved.Indexer
+            )
+            statements.Add(BoundExpressionStatement(syntax, setterCall))
+            return resultRead
+        }
+        if TryBindExtensionUserCompoundOperator(
+            syntax,
+            syntax.OperatorToken,
+            syntax.ReturnsPreviousValue,
+            syntax.IsIncrementDecrement,
+            syntax.Value,
+            read,
+            rhs,
+            statements,
+            EmitIdxSetter
+        ) is {} userCompoundIdx {
+            return userCompoundIdx
+        }
+        let previousValue = CapturePostfixCompoundValue(
+            syntax.ReturnsPreviousValue,
+            syntax,
+            &read,
+            out var previousDeclaration
+        )
+        if previousDeclaration != nil {
+            statements.Add(previousDeclaration)
+        }
         let combined BoundExpression? = TryBindCompoundBinaryOperation(baseOperator, read, rhs, syntax.Value.Location)
-        if combined == nil {
+        if combined is not{} resolvedCombined {
             Diagnostics.ReportUndefinedBinaryOperator(
                 syntax.OperatorToken.Location,
                 syntax.OperatorToken.Text,
@@ -1020,30 +1221,7 @@ internal partial class ExpressionBinder {
             KeepCapturedOperands(failed, statements)
             return failed
         }
-        let valueType = GetExtensionSetterValueTypeSymbol(checkedTarget.Type, closedSetter, resolved.SymbolicTypeArgs)
-        let converted = conversions.BindConversion(syntax.Value.Location, combined, valueType)
-        let resultLocal = DeclareExtensionTemp("extIdxVal", valueType, converted, statements)
-        let resultRead = BoundVariableExpression(nil, resultLocal)
-        let setterArgs = ImmutableArray.CreateBuilder[BoundExpression](2 + sharedIndices.Length)
-        setterArgs.Add(sharedReceiver)
-        setterArgs.AddRange(sharedIndices)
-        setterArgs.Add(resultRead)
-        let setterKinds = ImmutableArray.CreateBuilder[RefKind](2 + indexRefKinds.Length)
-        setterKinds.Add(setterReceiverRefKind)
-        setterKinds.AddRange(indexRefKinds)
-        setterKinds.Add(RefKind.None)
-        let setterCall = BuildDirectExtensionCall(
-            resolved.Indexer.HolderType,
-            closedSetter,
-            resolved.SymbolicTypeArgs,
-            setterArgs.MoveToImmutable(),
-            setterKinds.MoveToImmutable(),
-            checkedTarget.Type,
-            syntax: nil,
-            autoDereference: false,
-            associatedIndexer: resolved.Indexer
-        )
-        statements.Add(BoundExpressionStatement(syntax, setterCall))
+        let resultRead = EmitIdxSetter(resolvedCombined)
         let tail BoundExpression = previousValue ?? resultRead
         return BoundBlockExpression(syntax, statements.ToImmutable(), tail)
     }
@@ -1243,8 +1421,48 @@ internal partial class ExpressionBinder {
                     syntax.Value,
                     syntax.OperatorToken,
                     syntax.ReturnsPreviousValue,
+                    syntax.IsIncrementDecrement,
                     refStatements
                 )
+            }
+            // Allow getter-only reference-type static extension properties with user-defined compound operators (#6335).
+            let roStaticGetterType = GetExtensionGetterReturnTypeSymbol(
+                targetType,
+                closedGetter,
+                resolved.SymbolicTypeArgs
+            )
+            if CanHaveInPlaceReferenceCompoundOperator(roStaticGetterType, syntax.OperatorToken.Kind) {
+                let roStaticStatements = ImmutableArray.CreateBuilder[BoundStatement]()
+                let roStaticRead = BuildDirectExtensionCall(
+                    resolved.Property.HolderType,
+                    closedGetter,
+                    resolved.SymbolicTypeArgs,
+                    ImmutableArray[BoundExpression].Empty,
+                    default(ImmutableArray[RefKind]),
+                    targetType,
+                    syntax: nil,
+                    autoDereference: true,
+                    associatedProperty: resolved.Property
+                )
+                ApplySubExpressionNarrowingEffects(memberNameSyntax, roStaticRead)
+                let roStaticRhs = BindExpression(syntax.Value)
+                if roStaticRhs is BoundErrorExpression || roStaticRhs.Type == TypeSymbol.Error {
+                    let _ = ReportUnresolvedTargetlessValues(roStaticRhs)
+                    return BoundErrorExpression(syntax)
+                }
+                if TryBindExtensionUserCompoundOperator(
+                    syntax,
+                    syntax.OperatorToken,
+                    syntax.ReturnsPreviousValue,
+                    syntax.IsIncrementDecrement,
+                    syntax.Value,
+                    roStaticRead,
+                    roStaticRhs,
+                    roStaticStatements,
+                    writeBack: nil
+                ) is {} roStaticUserCompound {
+                    return roStaticUserCompound
+                }
             }
             Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, propertyName)
             return BoundErrorExpression(syntax)
@@ -1263,6 +1481,42 @@ internal partial class ExpressionBinder {
         )
         ApplySubExpressionNarrowingEffects(memberNameSyntax, leftRead)
         let boundRhs = BindExpression(syntax.Value)
+        if boundRhs is BoundErrorExpression || boundRhs.Type == TypeSymbol.Error {
+            let _ = ReportUnresolvedTargetlessValues(boundRhs)
+            return BoundErrorExpression(syntax)
+        }
+        let valueType = GetExtensionSetterValueTypeSymbol(targetType, closedSetter, resolved.SymbolicTypeArgs)
+        let EmitStaticPropSetter = func (valExpr BoundExpression) BoundExpression {
+            let convertedVal = conversions.BindConversion(syntax.Value.Location, valExpr, valueType)
+            let resultLocal = DeclareExtensionTemp("extStaticPropVal", valueType, convertedVal, statements)
+            let resultRead = BoundVariableExpression(nil, resultLocal)
+            let setterCall = BuildDirectExtensionCall(
+                resolved.Property.HolderType,
+                closedSetter,
+                resolved.SymbolicTypeArgs,
+                ImmutableArray.Create[BoundExpression](resultRead),
+                ImmutableArray.Create(RefKind.None),
+                targetType,
+                syntax: nil,
+                autoDereference: false,
+                associatedProperty: resolved.Property
+            )
+            statements.Add(BoundExpressionStatement(syntax, setterCall))
+            return resultRead
+        }
+        if TryBindExtensionUserCompoundOperator(
+            syntax,
+            syntax.OperatorToken,
+            syntax.ReturnsPreviousValue,
+            syntax.IsIncrementDecrement,
+            syntax.Value,
+            leftRead,
+            boundRhs,
+            statements,
+            EmitStaticPropSetter
+        ) is {} userCompoundStaticProp {
+            return userCompoundStaticProp
+        }
         let previousValue = CapturePostfixCompoundValue(
             syntax.ReturnsPreviousValue,
             syntax,
@@ -1278,7 +1532,7 @@ internal partial class ExpressionBinder {
             boundRhs,
             syntax.Value.Location
         )
-        if binary == nil {
+        if binary is not{} resolvedStaticBinary {
             Diagnostics.ReportUndefinedBinaryOperator(
                 syntax.OperatorToken.Location,
                 syntax.OperatorToken.Text,
@@ -1289,22 +1543,7 @@ internal partial class ExpressionBinder {
             KeepCapturedOperands(failed, statements)
             return failed
         }
-        let valueType = GetExtensionSetterValueTypeSymbol(targetType, closedSetter, resolved.SymbolicTypeArgs)
-        let converted = conversions.BindConversion(syntax.Value.Location, binary, valueType)
-        let resultLocal = DeclareExtensionTemp("extStaticPropVal", valueType, converted, statements)
-        let resultRead = BoundVariableExpression(nil, resultLocal)
-        let setterCall = BuildDirectExtensionCall(
-            resolved.Property.HolderType,
-            closedSetter,
-            resolved.SymbolicTypeArgs,
-            ImmutableArray.Create[BoundExpression](resultRead),
-            ImmutableArray.Create(RefKind.None),
-            targetType,
-            syntax: nil,
-            autoDereference: false,
-            associatedProperty: resolved.Property
-        )
-        statements.Add(BoundExpressionStatement(syntax, setterCall))
+        let resultRead = EmitStaticPropSetter(resolvedStaticBinary)
         let tail BoundExpression = previousValue ?? resultRead
         return BoundBlockExpression(syntax, statements.ToImmutable(), tail)
     }
@@ -1585,7 +1824,8 @@ internal partial class ExpressionBinder {
             ce,
             autoDereference: true
         )
-        result = WrapWithHandlerPrelude(call, prelude, ce)
+        let completed = CompleteImportedSuspendingCall(call, best, ce.Location)
+        result = WrapWithHandlerPrelude(completed, prelude, ce)
         return true
     }
 
@@ -3479,6 +3719,97 @@ internal partial class ExpressionBinder {
         return false
     }
 
+    /// Returns the effective return TypeSymbol of an imported extension getter accessor (#6335).
+    private func GetExtensionGetterReturnTypeSymbol(
+        receiverType TypeSymbol,
+        closedGetter MethodInfo,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?]
+    ) TypeSymbol {
+        let merged = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(closedGetter, symbolicTypeArgs)
+        var ret = MemberLookup.GetClrMethodReturnTypeSymbol(receiverType, closedGetter, merged)
+        if ret is ByRefTypeSymbol byRef {
+            ret = byRef.PointeeType
+        }
+        return NormalizeImportedSemanticAggregate(ret, closedGetter)
+    }
+
+    /// Returns true when [`type`](paramref) is a source-defined class declaring a non-static compound operator (#6335).
+    private func CanHaveInPlaceReferenceCompoundOperator(type TypeSymbol, operatorKind SyntaxKind) bool {
+        if type is not StructSymbol targetStruct || !targetStruct.IsClass {
+            return false
+        }
+        let operatorName string? = OperatorNames.TryGetCompoundAssignmentName(operatorKind)
+        if operatorName == nil {
+            return false
+        }
+        return TypeMemberModel.TryGetMethodIncludingInherited(targetStruct, operatorName, out var op) &&
+            op != nil &&
+            !op.IsStatic
+    }
+
+    /// Attempts to bind a user-defined compound-assignment operator (`operator +=`, `operator ++`, etc.)
+    /// against an imported extension property/indexer getter result, staging value types for setter write-back
+    /// and mutating reference types in place without requiring a setter (#6335).
+    private func TryBindExtensionUserCompoundOperator(
+        outerSyntax SyntaxNode,
+        operatorToken SyntaxToken,
+        returnsPreviousValue bool,
+        isIncrementDecrement bool,
+        rhsSyntax ExpressionSyntax,
+        leftRead BoundExpression,
+        boundRhs BoundExpression,
+        statements ImmutableArray[BoundStatement].Builder,
+        writeBack((BoundExpression) -> BoundExpression)?
+    ) BoundExpression? {
+        let isValueType = ReflectionMetadataEmitter.IsValueTypeSymbol(leftRead.Type)
+        if isValueType && writeBack == nil {
+            return nil
+        }
+        let stageLocal = LocalVariableSymbol(
+            "<extCompound${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
+            isReadOnly: !isValueType,
+            leftRead.Type
+        )
+        let stageRead = BoundVariableExpression(nil, stageLocal)
+        let userCompound BoundExpression? = TryBindUserCompoundAssignmentOperator(
+            operatorToken.Kind,
+            stageRead,
+            boundRhs,
+            rhsSyntax.Location
+        )
+        if userCompound == nil {
+            return nil
+        }
+        $scope.TryDeclareVariable(stageLocal)
+        statements.Add(BoundVariableDeclaration(outerSyntax, stageLocal, leftRead))
+        var prevTarget BoundExpression = stageRead
+        let previousValue = CapturePostfixCompoundValue(
+            returnsPreviousValue,
+            outerSyntax,
+            &prevTarget,
+            out var previousDeclaration
+        )
+        if isValueType {
+            if previousDeclaration != nil {
+                statements.Add(previousDeclaration)
+            }
+            statements.Add(BoundExpressionStatement(outerSyntax, userCompound))
+            let written = writeBack!!(stageRead)
+            let tail BoundExpression = previousValue ?? written
+            return BoundBlockExpression(outerSyntax, statements.ToImmutable(), tail)
+        }
+        return FinishUserCompoundIncrement(
+            outerSyntax,
+            returnsPreviousValue,
+            isIncrementDecrement,
+            stageRead,
+            userCompound,
+            previousDeclaration,
+            previousValue,
+            statements
+        )
+    }
+
     /// Captures a writable `ref T`-returning extension getter once and performs an indirect compound write (#6335).
     private func BindRefReturningExtensionCompoundAssignment(
         outerSyntax SyntaxNode,
@@ -3487,6 +3818,7 @@ internal partial class ExpressionBinder {
         rhsSyntax ExpressionSyntax,
         operatorToken SyntaxToken,
         returnsPreviousValue bool,
+        isIncrementDecrement bool,
         statements ImmutableArray[BoundStatement].Builder
     ) BoundExpression {
         let pointeeType = if refGetterCall.Type is ByRefTypeSymbol byRef {
@@ -3497,15 +3829,6 @@ internal partial class ExpressionBinder {
         let refLocal = DeclareExtensionTemp("extRefTarget", refGetterCall.Type, refGetterCall, statements)
         let refRead = BoundVariableExpression(nil, refLocal)
         var derefRead BoundExpression = BoundDereferenceExpression(nil, refRead)
-        let previousValue = CapturePostfixCompoundValue(
-            returnsPreviousValue,
-            outerSyntax,
-            &derefRead,
-            out var previousDeclaration
-        )
-        if previousDeclaration != nil {
-            statements.Add(previousDeclaration)
-        }
         let boundRhs = BindExpression(rhsSyntax)
         if boundRhs is BoundErrorExpression || boundRhs.Type == TypeSymbol.Error {
             let _ = ReportUnresolvedTargetlessValues(boundRhs)
@@ -3517,6 +3840,40 @@ internal partial class ExpressionBinder {
                 "a ref-returning assignment target cannot survive suspension; evaluate the value before selecting the target"
             )
             return BoundErrorExpression(outerSyntax)
+        }
+        let userCompound BoundExpression? = TryBindUserCompoundAssignmentOperator(
+            operatorToken.Kind,
+            derefRead,
+            boundRhs,
+            rhsSyntax.Location
+        )
+        if userCompound != nil {
+            var prevRefTarget = derefRead
+            let userPrev = CapturePostfixCompoundValue(
+                returnsPreviousValue,
+                outerSyntax,
+                &prevRefTarget,
+                out var userPrevDecl
+            )
+            return FinishUserCompoundIncrement(
+                outerSyntax,
+                returnsPreviousValue,
+                isIncrementDecrement,
+                derefRead,
+                userCompound,
+                userPrevDecl,
+                userPrev,
+                statements
+            )
+        }
+        let previousValue = CapturePostfixCompoundValue(
+            returnsPreviousValue,
+            outerSyntax,
+            &derefRead,
+            out var previousDeclaration
+        )
+        if previousDeclaration != nil {
+            statements.Add(previousDeclaration)
         }
         let binary BoundExpression? = TryBindCompoundBinaryOperation(
             baseOpSyntaxKind,

@@ -6290,7 +6290,11 @@ internal class MemberLookup {
                 out var declaringTypeArguments
             ) &&
                 openDefinition != nil {
-                let openMethod MethodInfo? = TryGetOpenMethodOnDeclaringType(openDefinition, closedMethod)
+                var openMethod MethodInfo? = TryGetOpenMethodOnDeclaringType(openDefinition, closedMethod)
+                if !methodTypeArguments.IsDefaultOrEmpty &&
+                    openMethod is {IsGenericMethod: true, IsGenericMethodDefinition: false} constructedMethod {
+                    openMethod = constructedMethod.GetGenericMethodDefinition()
+                }
                 if openMethod != nil {
                     return GetClrOpenMethodReturnTypeSymbol(
                         openMethod,
@@ -6308,8 +6312,13 @@ internal class MemberLookup {
             // imported `string?` return as non-null `string` — the unsound
             // direction. Route it through the same reader the siblings use.
             return if !methodTypeArguments.IsDefault {
+                let openMethod = if closedMethod.IsGenericMethod && !closedMethod.IsGenericMethodDefinition {
+                    closedMethod.GetGenericMethodDefinition()
+                } else {
+                    closedMethod
+                }
                 GetClrOpenMethodReturnTypeSymbol(
-                    closedMethod,
+                    openMethod,
                     openDefinition: nil,
                     ImmutableArray[TypeSymbol].Empty,
                     methodTypeArguments

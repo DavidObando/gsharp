@@ -1124,6 +1124,98 @@ func Main() {
     }
 
     @Fact
+    func ReviewRound11Regressions_UserCompoundOperatorsAndSuspendingStaticExtension_ExecuteAndVerify() {
+        let dir = CreateWorkDir("review-round11-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6335R11
+import System
+import System.Threading.Tasks
+import ExtDemo6335
+
+class AccClass {
+    var Total int32
+    func operator +=(n int32) {
+        Total += n * 10
+    }
+    shared {
+        func operator +(a AccClass, n int32) AccClass -> AccClass{ Total: a.Total + n }
+    }
+}
+
+struct AccStruct {
+    var Total int32
+    func operator +=(n int32) {
+        Total += n * 10
+    }
+    shared {
+        func operator +(a AccStruct, n int32) AccStruct -> AccStruct{ Total: a.Total + n }
+    }
+}
+
+func Main() {
+    // Finding 1a: instance, getter-only reference, ref-returning, and multi-index compound operators on class.
+    let hc = Holder6335[AccClass]()
+    hc.Item = AccClass{ Total: 1 }
+    hc.MutableProp += 2
+    Console.WriteLine(hc.Item.Total)
+    hc.ReadOnlyProp += 3
+    Console.WriteLine(hc.Item.Total)
+    hc.RefProp += 4
+    Console.WriteLine(hc.Item.Total)
+    hc.SetGrid(0, 1, AccClass{ Total: 5 })
+    hc[0, 1] += 2
+    Console.WriteLine(hc.GetGrid(0, 1).Total)
+    hc[0, 1, true] += 3
+    Console.WriteLine(hc.GetGrid(0, 1).Total)
+
+    // Finding 1b: static, getter-only static, and static ref-returning compound operators on class.
+    Holder6335[AccClass].StaticMutableProp = AccClass{ Total: 2 }
+    Holder6335[AccClass].StaticMutableProp += 1
+    Console.WriteLine(Holder6335[AccClass].StaticReadOnlyProp.Total)
+    Holder6335[AccClass].StaticReadOnlyProp += 2
+    Console.WriteLine(Holder6335[AccClass].StaticReadOnlyProp.Total)
+    Holder6335[AccClass].StaticRefProp += 3
+    Console.WriteLine(Holder6335[AccClass].StaticReadOnlyProp.Total)
+
+    // Finding 1c: value-struct compound operators stage, mutate in place, and write back via setter or ref.
+    let hs = Holder6335[AccStruct]()
+    hs.Item = AccStruct{ Total: 1 }
+    hs.MutableProp += 2
+    Console.WriteLine(hs.Item.Total)
+    hs.RefProp += 3
+    Console.WriteLine(hs.Item.Total)
+    hs.SetGrid(1, 0, AccStruct{ Total: 4 })
+    hs[1, 0] += 5
+    Console.WriteLine(hs.GetGrid(1, 0).Total)
+    Holder6335[AccStruct].StaticMutableProp = AccStruct{ Total: 6 }
+    Holder6335[AccStruct].StaticMutableProp += 2
+    Console.WriteLine(Holder6335[AccStruct].StaticReadOnlyProp.Total)
+    Holder6335[AccStruct].StaticRefProp += 1
+    Console.WriteLine(Holder6335[AccStruct].StaticReadOnlyProp.Total)
+
+    // Finding 2: [Gsharp.Concurrency.Suspending] static extension returns logical int32, not ValueTask[int32].
+    let value int32 = Box.FetchSuspended(23)
+    Console.WriteLine(value)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Round-11 regression suite must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{"21", "51", "91", "25", "55", "12", "32", "62", "21", "51", "54", "26", "36", "123"},
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -1402,7 +1494,8 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
-namespace ExtDemo6335;
+namespace ExtDemo6335
+{
 
 public class Box
 {
@@ -1541,6 +1634,15 @@ public class RestrictedSetterIdxBox
     public int Value = 10;
 }
 
+public class Holder6335<T>
+{
+    public T Item = default!;
+    public static T StaticItem = default!;
+    public T[,] Grid = new T[2, 2];
+    public T GetGrid(int r, int c) => Grid[r, c];
+    public void SetGrid(int r, int c, T v) => Grid[r, c] = v;
+}
+
 public static class Helper6335
 {
     public static string Convert(int x) => "int:" + x;
@@ -1608,6 +1710,9 @@ public static class BasicExtensions
         public static int Apply(Func<int, int> f) => f(41);
         public static bool TryValue(out int value) { value = 77; return true; }
         public static U MapFromGroup<U>(Func<int, U> f) => f(5);
+        [global::Gsharp.Concurrency.Suspending]
+        public static global::System.Threading.Tasks.ValueTask<int> FetchSuspended(int seed) =>
+            new global::System.Threading.Tasks.ValueTask<int>(seed + 100);
         public static string Pick(int x) => "non-generic";
         public static string Pick<T>(int x) => typeof(T).Name;
         public ref int this[int row, int col, bool byRef] => ref b.Items[row * 4 + col];
@@ -1869,6 +1974,30 @@ public static class BasicExtensions
         }
     }
 
+    extension<T>(Holder6335<T> h)
+    {
+        public T MutableProp
+        {
+            get => h.Item;
+            set => h.Item = value;
+        }
+        public T ReadOnlyProp => h.Item;
+        public ref T RefProp => ref h.Item;
+        public T this[int r, int c]
+        {
+            get => h.Grid[r, c];
+            set => h.Grid[r, c] = value;
+        }
+        public T this[int r, int c, bool ro] => h.Grid[r, c];
+        public static T StaticMutableProp
+        {
+            get => Holder6335<T>.StaticItem;
+            set => Holder6335<T>.StaticItem = value;
+        }
+        public static T StaticReadOnlyProp => Holder6335<T>.StaticItem;
+        public static ref T StaticRefProp => ref Holder6335<T>.StaticItem;
+    }
+
     extension<T>(InvariantPair<T, T>)
     {
         public static string SamePair => typeof(T).Name;
@@ -2012,6 +2141,15 @@ public static class DualPickBHolder
     extension<T>(IUnrelB<T>)
     {
         public static string DualPick() => "B";
+    }
+}
+}
+
+namespace Gsharp.Concurrency
+{
+    [global::System.AttributeUsage(global::System.AttributeTargets.Method)]
+    internal sealed class SuspendingAttribute : global::System.Attribute
+    {
     }
 }
 `

@@ -848,11 +848,7 @@ partial class SemanticModel {
             } else {
                 propType
             },
-            if primaryAccessor != nil {
-                ClrAccessibility(primaryAccessor.Attributes)
-            } else {
-                Accessibility.Public
-            },
+            ClrAccessibility(extProperty.SkeletonProperty.GetAccessors(true)),
             hasGetter: extProperty.Getter != nil,
             hasSetter: extProperty.Setter != nil,
             isAutoProperty: false,
@@ -930,11 +926,7 @@ partial class SemanticModel {
             } else {
                 propType
             },
-            if primaryAccessor != nil {
-                ClrAccessibility(primaryAccessor.Attributes)
-            } else {
-                Accessibility.Public
-            },
+            ClrAccessibility(extIndexer.SkeletonProperty.GetAccessors(true)),
             hasGetter: extIndexer.Getter != nil,
             hasSetter: extIndexer.Setter != nil,
             isAutoProperty: false,
