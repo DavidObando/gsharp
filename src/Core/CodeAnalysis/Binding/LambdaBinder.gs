@@ -2161,7 +2161,12 @@ internal class LambdaBinder {
         if logicalParameterCount != targetFunctionType.ParameterTypes.Length + parameterOffset {
             return group
         }
-        if !hasHiddenContext && methodParameters.Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef) {
+        if !hasHiddenContext &&
+            (
+            method.ReturnType.IsByRef || methodParameters.Any(
+                (parameter ParameterInfo) -> parameter.ParameterType.IsByRef
+            )
+        ) {
             return group
         }
         var invokeParameters[]ParameterInfo

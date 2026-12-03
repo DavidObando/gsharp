@@ -1740,6 +1740,25 @@ public static class Program
             Assert.True(nativeExit == 0, "NativeRefPick must run cleanly. Exit $nativeExit:\n$nativeOutput")
             Assert.Equal([]string{"generic|object"}, SplitLines(nativeOutput))
 
+            let nativeClosedBad = CSharpCompilation.Create(
+                "NativeClosedRefPickBad",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+using ForwardingControl;
+public sealed class Item { }
+public static class Probe
+{
+    public static RefPick<Item> Bad() => "r".ClosedPick;
+}
+`)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let nativeClosedBadResult = nativeClosedBad.Emit(Path.Combine(tempDir, "NativeClosedRefPickBad.dll"))
+            Assert.False(nativeClosedBadResult.Success)
+            Assert.Contains(nativeClosedBadResult.Diagnostics, (d Diagnostic) -> d.Id == "CS0123")
+
             let goodPath = Path.Combine(tempDir, "GoodRefPick.dll")
             let goodLog = Compile(tempDir, "GoodRefPick.gs", `package P
 import System
@@ -1783,6 +1802,160 @@ func Probe() {
                 (line string) -> line.Contains(": error GS", StringComparison.Ordinal)
             )
             Assert.True(errorCount == 1, "Expected 1 error, got $errorCount. Log:\n$badLog")
+
+            // Non-generic closed by-ref extension method (single-candidate fastpath):
+            // RefPick[object] binds/emits/verifies/runs; RefPick[Item] must be rejected with GS0218.
+            let closedGoodPath = Path.Combine(tempDir, "GoodClosedRefPick.dll")
+            let closedGoodLog = Compile(tempDir, "GoodClosedRefPick.gs", `package P
+import System
+import ForwardingControl
+
+let pickObj RefPick[object] = "r".ClosedPick
+var obj object = "x"
+Console.WriteLine(pickObj(ref obj))
+`, closedGoodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", closedGoodLog, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(closedGoodPath),
+                "RefPick[object] against non-generic ClosedPick must compile. Log:\n$closedGoodLog"
+            )
+            IlVerifier.Verify(closedGoodPath, []string{libPath})
+            let (closedExit, closedOutput) = RunDotnet(closedGoodPath)
+            Assert.True(closedExit == 0, "GoodClosedRefPick must run cleanly. Exit $closedExit:\n$closedOutput")
+            Assert.Equal([]string{"object"}, SplitLines(closedOutput))
+
+            let closedBadPath = Path.Combine(tempDir, "BadClosedRefPick.dll")
+            let closedBadLog = Compile(tempDir, "BadClosedRefPick.gs", `package P
+import System
+import ForwardingControl
+
+class Item {}
+
+func Probe() {
+    let bad RefPick[Item] = "r".ClosedPick
+    let _ = bad
+}
+`, closedBadPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(closedBadPath),
+                "RefPick[Item] against non-generic ClosedPick(ref object) must not emit. Log:\n$closedBadLog"
+            )
+            Assert.Contains("(8,29,8,43): error GS0218:", closedBadLog, StringComparison.Ordinal)
+            let closedErrorCount = SplitLines(closedBadLog).Count(
+                (line string) -> line.Contains(": error GS", StringComparison.Ordinal)
+            )
+            Assert.True(closedErrorCount == 1, "Expected 1 error, got $closedErrorCount. Log:\n$closedBadLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ExtensionMethodGroup_ByRefReturn_BindsEmitsVerifiesAndMutatesThroughReturnedRef() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_mg_refret_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
+                .Split(Path.PathSeparator)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+                .ToList()
+            references.Add(MetadataReference.CreateFromFile(libPath))
+            let nativeCs = CSharpCompilation.Create("NativeRefReturn", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+using System;
+using ForwardingControl;
+public static class Program
+{
+    public static void Main()
+    {
+        var cell = new Cell<int> { Value = 10 };
+        Getter<int> getter = cell.Borrow;
+        ref int slot = ref getter();
+        slot = 42;
+        Console.WriteLine(cell.Value);
+    }
+}
+`)}, references, CSharpCompilationOptions(
+                    OutputKind.ConsoleApplication
+                ).WithNullableContextOptions(NullableContextOptions.Enable))
+            let nativeExe = Path.Combine(tempDir, "NativeRefReturn.dll")
+            Assert.True(nativeCs.Emit(nativeExe).Success)
+            File.WriteAllText(Path.Combine(tempDir, "NativeRefReturn.runtimeconfig.json"), `{
+  "runtimeOptions": {
+    "tfm": "net10.0",
+    "framework": {
+      "name": "Microsoft.NETCore.App",
+      "version": "10.0.0"
+    }
+  }
+}`)
+            let (nativeExit, nativeOutput) = RunDotnet(nativeExe)
+            Assert.True(nativeExit == 0, "NativeRefReturn must run cleanly. Exit $nativeExit:\n$nativeOutput")
+            Assert.Equal([]string{"42"}, SplitLines(nativeOutput))
+
+            let goodPath = Path.Combine(tempDir, "GoodRefReturn.dll")
+            let goodLog = Compile(tempDir, "GoodRefReturn.gs", `package P
+import System
+import ForwardingControl
+
+func Run() int32 {
+    let cell = Cell[int32]()
+    cell.Value = 10
+    let getter Getter[int32] = cell.Borrow
+    let ref slot = getter()
+    slot = 42
+    return cell.Value
+}
+
+Console.WriteLine(Run())
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "Generic extension ref-return method group must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodRefReturn must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"42"}, SplitLines(output))
+
+            let badPointeePath = Path.Combine(tempDir, "BadRefReturnPointee.dll")
+            let badPointeeLog = Compile(tempDir, "BadRefReturnPointee.gs", `package P
+import System
+import ForwardingControl
+
+class A {}
+class B {}
+
+func Probe() {
+    let cell = Cell[A]()
+    let bad Getter[B] = cell.Borrow
+    let _ = bad
+}
+`, badPointeePath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badPointeePath),
+                "Incompatible ref-return pointee Getter[B] = Cell[A].Borrow must not emit. Log:\n$badPointeeLog"
+            )
+            Assert.Contains("(10,25,10,36): error GS0218:", badPointeeLog, StringComparison.Ordinal)
+            let badPointeeCount = SplitLines(badPointeeLog).Count(
+                (line string) -> line.Contains(": error GS", StringComparison.Ordinal)
+            )
+            Assert.True(badPointeeCount == 1, "Expected 1 error, got $badPointeeCount. Log:\n$badPointeeLog")
+
+            let badReadOnlyPath = Path.Combine(tempDir, "BadRefReturnReadOnly.dll")
+            let badReadOnlyLog = Compile(tempDir, "BadRefReturnReadOnly.gs", `package P
+import System
+import ForwardingControl
+
+func Probe() {
+    let cell = Cell[int32]()
+    let bad Getter[int32] = cell.BorrowReadOnly
+    let _ = bad
+}
+`, badReadOnlyPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badReadOnlyPath),
+                "ref-readonly return assigned to mutable ref-return Getter must not emit. Log:\n$badReadOnlyLog"
+            )
+            Assert.Contains("error GS", badReadOnlyLog, StringComparison.Ordinal)
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }
@@ -1833,6 +2006,13 @@ public delegate string RefExt(ref string value);
 
 public delegate string RefPick<A>(ref A value);
 
+public sealed class Cell<T>
+{
+    public T Value = default!;
+}
+
+public delegate ref T Getter<T>();
+
 public static class ListExt
 {
     public static T Ext<T, U>(this U items, T value) where U : IList<T> => value;
@@ -1864,6 +2044,12 @@ public static class ListExt
     public static string Pick<R, A>(this R receiver, ref A value) => "generic";
 
     public static string PickOnlyObject<R>(this R receiver, ref object value) => "object";
+
+    public static string ClosedPick(this string receiver, ref object value) => "object";
+
+    public static ref T Borrow<T>(this Cell<T> cell) => ref cell.Value;
+
+    public static ref readonly T BorrowReadOnly<T>(this Cell<T> cell) => ref cell.Value;
 }
 
 public static class Api
