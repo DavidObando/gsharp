@@ -1146,6 +1146,34 @@ internal shared class KnownAttributes {
         return default(MethodImplOptions)
     }
 
+    /// ECMA-335 MethodImplAttributes.Async / MethodImplOptions.Async bit (ADR-0232, #6340).
+    internal const MethodImplAsyncBit int32 = 0x2000
+
+    /// Returns `true` when [`attribute`](paramref) sets the `MethodImplOptions.Async` (`0x2000`) bit.
+    /// @param attribute A bound attribute application; may be `null`.
+    /// @returns `true` when the `0x2000` bit is set on `@MethodImpl`.
+    func HasMethodImplAsyncBit(attribute BoundAttribute?) bool {
+        if !IsMethodImpl(attribute) {
+            return false
+        }
+        return (int32(GetMethodImplOptions(attribute)) & MethodImplAsyncBit) != 0
+    }
+
+    /// Returns `true` when any `@MethodImpl` in [`attributes`](paramref) sets `MethodImplOptions.Synchronized`.
+    /// @param attributes The declaration attributes.
+    /// @returns `true` when `Synchronized` is set.
+    func HasMethodImplSynchronizedBit(attributes ImmutableArray[BoundAttribute]) bool {
+        if attributes.IsDefaultOrEmpty {
+            return false
+        }
+        for attr in attributes {
+            if IsMethodImpl(attr) && (int32(GetMethodImplOptions(attr)) & int32(MethodImplOptions.Synchronized)) != 0 {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Returns `true` when [`clrType`](paramref) is
     /// (cref:System.Runtime.InteropServices.MarshalAsAttribute).
     /// ADR-0096 / issue #762: `@MarshalAs(UnmanagedType.…)` is a

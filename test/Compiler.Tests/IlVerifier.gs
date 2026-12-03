@@ -75,6 +75,15 @@ internal shared class IlVerifier {
         /// by #132944) and drop this bundle once a stable ilverify release
         /// recognises the static-virtual pattern.
         let StaticVirtualInterface[]string = []string{"CallAbstract", "Constrained"}
+
+        /// ADR-0232 D5 (#6340): `dotnet-ilverify 10.0.8` validates `ret` inside
+        /// `MethodImplAttributes.Async` (`0x2000`) methods against the declared
+        /// `Task`/`ValueTask` wrapper return type instead of the unwrapped
+        /// runtime-async return type, reporting `ReturnMissing` (non-generic)
+        /// and `StackUnexpected` (generic) on valid `.NET 11` Runtime Async IL.
+        /// Always pair with `ignoredErrorScope` targeting only runtime-async
+        /// methods and live `.NET 11` CoreCLR execution.
+        let RuntimeAsync[]string = []string{"ReturnMissing", "StackUnexpected"}
     }
 
     private const SkipEnvVar string = "GSHARP_SKIP_ILVERIFY"

@@ -249,6 +249,9 @@ open class Program {
             }
         }
 
+        /// Gets or sets whether eligible async methods emit .NET 11 Runtime Async IL (ADR-0232, #6340).
+        prop RuntimeAsync bool
+
         /// Gets or sets a value indicating whether a /debug, /debug+, or /debug- switch was observed on the
         /// command line. Used so that a bare /pdb:<path> can default the format to Portable without overriding
         /// a later /debug-.
@@ -367,6 +370,7 @@ open class Program {
                 CompilationMeasurements.SetProperty("nullability", parsed.Nullability.ToString())
                 CompilationMeasurements.SetProperty("optimize", parsed.Optimize.ToString())
                 CompilationMeasurements.SetProperty("deterministic", parsed.Deterministic.ToString())
+                CompilationMeasurements.SetProperty("runtime-async", parsed.RuntimeAsync.ToString())
                 // Issue #2215: when /analyzer: paths are supplied, spawn gsgen (a
                 // sibling process — ADR-0027 keeps Roslyn out of gsc) to run the
                 // project's source generators and fold the generated .gs into this
@@ -510,6 +514,7 @@ open class Program {
                         PreprocessorSymbols = parsed.ConditionalSymbols.ToImmutableHashSet(StringComparer.Ordinal),
                         IsLibrary = parsed.Target == OutputTarget.Library,
                         Optimize = parsed.Optimize,
+                        RuntimeAsync = parsed.RuntimeAsync,
                         Logger = logger,
                         AssemblyName = parsed.AssemblyName,
                         EmbeddedResources = parsed
@@ -1265,6 +1270,7 @@ Options:
   /nowarn:<ids>                 Suppress the given diagnostic IDs (comma/semicolon separated).
   /warnaserror[+|-][:<ids>]     Treat warnings as errors, globally or for specific IDs.
   /optimize[+|-]                Enable/disable JIT optimization (default: enabled).
+  /runtime-async[+|-]           Enable/disable opt-in .NET 11 Runtime Async emission (default: disabled).
   /debug[+|-][:<value>]         Emit debug info: none, portable, full, pdbonly, embedded.
   /pdb:<file>                   Sidecar PDB path.
   /doc:<file>                   XML documentation output path.
@@ -1550,6 +1556,15 @@ Options:
                         }
                         case "optimize-" {
                             result.Optimize = false
+                        }
+                        case "runtime-async", "runtimeasync" {
+                            result.RuntimeAsync = ParseBoolFlag(value!!, defaultIfEmpty: true)
+                        }
+                        case "runtime-async+", "runtimeasync+" {
+                            result.RuntimeAsync = true
+                        }
+                        case "runtime-async-", "runtimeasync-" {
+                            result.RuntimeAsync = false
                         }
                         case "debug" {
                             result.DebugFormat = ParseDebugValue(value!!)

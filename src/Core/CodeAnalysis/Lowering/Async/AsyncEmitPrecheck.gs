@@ -45,8 +45,8 @@ shared class AsyncEmitPrecheck {
                 continue
             }
             // Gate: async methods that have no successfully synthesized state machine
-            // (e.g. builder resolution failed). These remain blocked.
-            if function.StateMachineType == nil {
+            // and are not emitted via Runtime Async remain blocked (ADR-0232 D3).
+            if function.StateMachineType == nil && !function.IsRuntimeAsyncEmitted {
                 let location = LocateAsyncFunction(function)
                 builder.Add(
                     Diagnostic(location, "GS0190", DiagnosticSeverity.Error, AsyncStateMachineUnavailableMessage)
@@ -55,7 +55,7 @@ shared class AsyncEmitPrecheck {
             }
         }
         if program.EntryPoint is {} entry && entry.IsAsync && !program.Functions.ContainsKey(entry) {
-            if entry.StateMachineType == nil {
+            if entry.StateMachineType == nil && !entry.IsRuntimeAsyncEmitted {
                 builder.Add(
                     Diagnostic(
                         LocateAsyncFunction(entry),

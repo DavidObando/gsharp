@@ -351,6 +351,7 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, Sys
   method public Boolean get_Optimize()
   method public Boolean get_PlatformNilChecks()
   method public Boolean get_RecordMemberGroups()
+  method public Boolean get_RuntimeAsync()
   method public Boolean get_WarnOnMissingDocumentation()
   method public GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzers WithAnalyzers(System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Analyzers.GSharpDiagnosticAnalyzer> analyzers, GSharp.Core.CodeAnalysis.Analyzers.CompilationWithAnalyzersOptions options = null)
   method public GSharp.Core.CodeAnalysis.Analyzers.DiagnosticSuppressionMap get_DiagnosticSuppressions()
@@ -404,6 +405,7 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, Sys
   method public Void set_PlatformNilChecks(Boolean value)
   method public Void set_PreprocessorSymbols(System.Collections.Immutable.ImmutableHashSet`1<String> value)
   method public Void set_RecordMemberGroups(Boolean value)
+  method public Void set_RuntimeAsync(Boolean value)
   method public Void set_Submission(GSharp.Core.CodeAnalysis.Binding.SubmissionBindingOptions value)
   method public Void set_WarnOnMissingDocumentation(Boolean value)
   method public Void set_WorkBudget(GSharp.Core.CodeAnalysis.Compilation.CompilationWorkBudget value)
@@ -416,6 +418,7 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, Sys
   property public Boolean Optimize { get; set; }
   property public Boolean PlatformNilChecks { get; set; }
   property public Boolean RecordMemberGroups { get; set; }
+  property public Boolean RuntimeAsync { get; set; }
   property public Boolean WarnOnMissingDocumentation { get; set; }
   property public GSharp.Core.CodeAnalysis.Analyzers.DiagnosticSuppressionMap DiagnosticSuppressions { get; }
   property public GSharp.Core.CodeAnalysis.Binding.BoundGlobalScope GlobalScope { get; }

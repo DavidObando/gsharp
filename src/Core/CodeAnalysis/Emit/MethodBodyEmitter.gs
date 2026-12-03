@@ -97,6 +97,8 @@ internal partial class MethodBodyEmitter {
     private let hasFixedReturns bool
     private let fixedReturnSlot int32
     private var fixedReturnLabel LabelHandle?
+    private let isRuntimeAsync bool
+    private let runtimeAsyncAwaitSlots Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]?
 
     // Issue #503 follow-up: when this MethodBodyEmitter is emitting the Invoke
     // method of a synthesized closure class, captures of the *enclosing*
@@ -169,7 +171,9 @@ internal partial class MethodBodyEmitter {
         stackAllocResultSlots Dictionary[BoundStackAllocExpression, int32]? = nil,
         hasFixedReturns bool = false,
         fixedReturnSlot int32 = -1,
-        recordLocalSequencePoint((int32, SyntaxNode?) -> void)? = nil
+        recordLocalSequencePoint((int32, SyntaxNode?) -> void)? = nil,
+        isRuntimeAsync bool = false,
+        runtimeAsyncAwaitSlots Dictionary[BoundAwaitExpression, (AwaitableSlot int32, AwaiterSlot int32)]? = nil
     ) {
         this.coordinator = outer
         this.recordLocalSequencePoint = recordLocalSequencePoint
@@ -197,6 +201,8 @@ internal partial class MethodBodyEmitter {
         this.stackAllocResultSlots = stackAllocResultSlots ?? Dictionary[BoundStackAllocExpression, int32]()
         this.hasFixedReturns = hasFixedReturns
         this.fixedReturnSlot = fixedReturnSlot
+        this.isRuntimeAsync = isRuntimeAsync
+        this.runtimeAsyncAwaitSlots = runtimeAsyncAwaitSlots
     }
 
     private func ResolveCurrentStateMachineFieldToken(field FieldSymbol) EntityHandle {

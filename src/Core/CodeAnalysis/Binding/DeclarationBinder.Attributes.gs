@@ -615,6 +615,10 @@ internal partial class DeclarationBinder {
             }
         }
         let bound = BoundAttribute(annotation, attrType, targetKind, positional.ToImmutable(), named.ToImmutable())
+        if !hadArgumentError && KnownAttributes.HasMethodImplAsyncBit(bound) {
+            Diagnostics.ReportMethodImplAsyncNotAllowed(GetAnnotationNameLocation(annotation))
+            return nil
+        }
         if !hadArgumentError && attrType.ClrType is {} clrType {
             let attrLocation = GetAnnotationNameLocation(annotation)
             let resolvedCtor = CustomAttributeEncoder.TryResolveImportedAttributeConstructor(

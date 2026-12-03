@@ -269,6 +269,19 @@ open class Compilation : IDisposable {
         }
     }
 
+    /// Gets or sets whether eligible async methods emit .NET 11 Runtime Async IL (ADR-0232, #6340).
+    /// Defaults to `false`.
+    private var _runtimeAsync bool = false
+
+    prop RuntimeAsync bool {
+        get {
+            return _runtimeAsync
+        }
+        set {
+            _runtimeAsync = value
+        }
+    }
+
     /// Gets or sets the base symbols for scoped queries, inclusion, and conditional call-site elision (ADRs 0230 and 0231).
     /// A call to a function marked
     /// `[Conditional("SYMBOL")]` is elided when *none* of the named
@@ -1641,6 +1654,7 @@ open class Compilation : IDisposable {
         successor.PlatformNilChecks = PlatformNilChecks
         successor.IsLibrary = IsLibrary
         successor.Optimize = Optimize
+        successor.RuntimeAsync = RuntimeAsync
         successor.PreprocessorSymbols = PreprocessorSymbols
         successor.DebugInformation = CloneDebugInformation(DebugInformation)
         successor.WarnOnMissingDocumentation = WarnOnMissingDocumentation
@@ -1993,7 +2007,10 @@ open class Compilation : IDisposable {
         expressionTreePhase?.Dispose()
         let (lowered, loweredProgram, lowerDiagnostics) = LowerForEmit(
             program,
-            References ?? ReferenceResolver.Default()
+            References ?? ReferenceResolver.Default(),
+            RuntimeAsync,
+            EffectiveConsumerAssemblyName,
+            SyntaxTrees
         )
         if lowerDiagnostics.Any((d Diagnostic) -> d.IsError) {
             return (nil, program, lowerDiagnostics)
@@ -2043,7 +2060,8 @@ open class Compilation : IDisposable {
                 targetFrameworkMoniker,
                 embeddedResources,
                 Optimize,
-                WorkBudget
+                WorkBudget,
+                RuntimeAsync
             )
         } finally {
             NativeProtocolSafety.EndMemo()
@@ -2155,12 +2173,29 @@ open class Compilation : IDisposable {
         /// precheck cannot move before the rewriters without losing the ability
         /// to distinguish successfully-lowered async methods from those that
         /// failed builder resolution.
-        private func LowerForEmit(program BoundProgram, references ReferenceResolver?)(
-            Lowered LoweredProgram,
-            Program BoundProgram,
-            Diagnostics ImmutableArray[Diagnostic]
-        ) {
+        private func LowerForEmit(
+            program BoundProgram,
+            references ReferenceResolver?,
+            runtimeAsync bool,
+            consumerAssemblyName string?,
+            syntaxTrees ImmutableArray[SyntaxTree]
+        )(Lowered LoweredProgram, Program BoundProgram, Diagnostics ImmutableArray[Diagnostic]) {
             var program = program
+            var runtimeAsyncCapabilities RuntimeAsyncCapabilities? = nil
+            if runtimeAsync {
+                runtimeAsyncCapabilities = RuntimeAsyncCapabilities.TryProbe(references, consumerAssemblyName)
+                if runtimeAsyncCapabilities == nil {
+                    let location = FindRuntimeAsyncDiagnosticLocation(program, syntaxTrees)
+                    let bag = DiagnosticBag()
+                    bag.ReportRuntimeAsyncUnsupportedByTargetFramework(location)
+                    let emptyLowered = LoweredProgram(
+                        AsyncStateMachineRewriteResult(program, ImmutableArray[AsyncStateMachinePlan].Empty),
+                        IteratorRewriteResult(program, ImmutableArray[IteratorStateMachinePlan].Empty),
+                        AsyncIteratorRewriteResult(program, ImmutableArray[AsyncIteratorPlan].Empty)
+                    )
+                    return (emptyLowered, program, bag.ToImmutableArray())
+                }
+            }
             // Run the rewriter passes.
             // Issue #1467: route base.M() calls inside async/iterator bodies through
             // synthesized non-virtual forwarders BEFORE the state-machine rewriters,
@@ -2170,7 +2205,7 @@ open class Compilation : IDisposable {
             program = BaseCallForwarderRewriter.Rewrite(program)
             baseCallPhase?.Dispose()
             using let asyncPhase = CompilationMeasurements.BeginPhase("lowering.async")
-            let asyncRewriteResult = AsyncStateMachineRewriter.Rewrite(program, references)
+            let asyncRewriteResult = AsyncStateMachineRewriter.Rewrite(program, references, runtimeAsyncCapabilities)
             asyncPhase?.Dispose()
             using let iteratorPhase = CompilationMeasurements.BeginPhase("lowering.iterators")
             let iteratorRewriteResult = IteratorRewriter.Rewrite(program)
@@ -2189,6 +2224,21 @@ open class Compilation : IDisposable {
                 .ToImmutableArray()
             let lowered = LoweredProgram(asyncRewriteResult, iteratorRewriteResult, asyncIteratorRewriteResult)
             return (lowered, program, diagnostics)
+        }
+
+        private func FindRuntimeAsyncDiagnosticLocation(
+            program BoundProgram,
+            syntaxTrees ImmutableArray[SyntaxTree]
+        ) TextLocation {
+            for pair in BoundProgramOrder.Functions(program) {
+                if pair.Key.IsAsync && pair.Key.Declaration is {} decl {
+                    return decl.AsyncModifier?.Location ?? decl.Identifier.Location
+                }
+            }
+            if !syntaxTrees.IsDefaultOrEmpty {
+                return TextLocation(syntaxTrees[0].Text, TextSpan(0, 0))
+            }
+            return default(TextLocation)
         }
 
         // The metadata name the emitter gives a declared type (TypeDefEmitter): package and dot, or the

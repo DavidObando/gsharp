@@ -614,6 +614,9 @@ internal partial class MethodBodyEmitter {
                     EmitDiagnosticException.Throw(expression.Syntax, msg)
                 }
             }
+            case awaitExpr is BoundAwaitExpression when this.isRuntimeAsync {
+                this.EmitRuntimeAsyncAwaitExpression(awaitExpr)
+            }
             default {
                 EmitDiagnosticException.Throw(
                     expression.Syntax,

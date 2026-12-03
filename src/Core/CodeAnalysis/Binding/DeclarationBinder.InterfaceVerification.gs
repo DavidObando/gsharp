@@ -3216,6 +3216,7 @@ internal partial class DeclarationBinder {
                 IsSpecialName = method.IsSpecialName,
                 IsInitOnlySetter = method.IsInitOnlySetter,
                 StateMachineType = method.StateMachineType,
+                IsRuntimeAsyncEmitted = method.IsRuntimeAsyncEmitted,
                 TypeParameters = method.TypeParameters,
                 OriginalDefinition = method.OriginalDefinition ?? method
             }
@@ -3273,6 +3274,7 @@ internal partial class DeclarationBinder {
                 IsSpecialName = method.IsSpecialName,
                 IsInitOnlySetter = method.IsInitOnlySetter,
                 StateMachineType = method.StateMachineType,
+                IsRuntimeAsyncEmitted = method.IsRuntimeAsyncEmitted,
                 TypeParameters = method.TypeParameters,
                 OriginalDefinition = method.OriginalDefinition ?? method
             }
