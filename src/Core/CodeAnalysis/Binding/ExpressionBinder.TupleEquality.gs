@@ -285,7 +285,7 @@ internal partial class ExpressionBinder {
             out _
         ) &&
             ConstantExpressionEvaluator.TryEvaluate(source, out var value) && IsIntegerLiteralValue(value) {
-            return BoundLiteralExpression(source.Syntax, value, source.Type)
+            return BoundLiteralExpression.Adapt(source.Syntax, value, source.Type, source)
         }
         return element
     }

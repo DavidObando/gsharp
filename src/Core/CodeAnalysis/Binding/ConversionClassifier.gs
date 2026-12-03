@@ -1501,7 +1501,7 @@ internal class ConversionClassifier {
             // Adapt the constant before the ordinary value-nullable lift (#5414).
             return BindConversion(
                 diagnosticLocation,
-                BoundLiteralExpression(expression.Syntax, adaptedConstant, integerType),
+                BoundLiteralExpression.Adapt(expression.Syntax, adaptedConstant, integerType, expression),
                 type,
                 allowExplicit,
                 callParameter
@@ -4195,6 +4195,7 @@ internal class ConversionClassifier {
         if bound == nil || bound is BoundErrorExpression || parameter.Type == TypeSymbol.Error {
             return
         }
+        CompilerFeatureRequiredAnalyzer.AnalyzeExpression(bound, defaultValue, Diagnostics)
         // The default must be a compile-time constant of one of the kinds the CLR
         // parameter Constant table can represent.
         if !TryExtractConstantDefault(bound, parameter.Type, out var constant, out var reason) {

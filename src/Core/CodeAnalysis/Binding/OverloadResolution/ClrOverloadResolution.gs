@@ -8265,7 +8265,20 @@ internal shared class ClrOverloadResolution {
                 // `where T : new()` — arg must have a public parameterless
                 // constructor. Value types always satisfy this implicitly;
                 // reference types require an actual ctor.
-                if !arg.IsValueType && !argIsUserValueType {
+                if arg.IsValueType && !argIsUserValueType {
+                    try {
+                        let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
+                        if ctor != nil &&
+                            ctor.IsPublic &&
+                            CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+                            ctor,
+                            out _,
+                            checkDeclaringType: false
+                        ) {
+                            return false
+                        }
+                    } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
+                } else if !arg.IsValueType && !argIsUserValueType {
                     let unwrappedArgSymbol = if argSymbol is NullableTypeSymbol nullableArg &&
                         !NullableLifting.IsAnyValueTypeNullable(nullableArg) {
                         nullableArg.UnderlyingType
@@ -8287,7 +8300,13 @@ internal shared class ClrOverloadResolution {
                     } else {
                         try {
                             let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
-                            if ctor == nil || !ctor.IsPublic {
+                            if ctor == nil ||
+                                !ctor.IsPublic ||
+                                CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+                                ctor,
+                                out _,
+                                checkDeclaringType: false
+                            ) {
                                 return false
                             }
                         } catch (ex Exception) when IsMetadataLoadFailure(ex) {

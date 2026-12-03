@@ -369,7 +369,7 @@ internal class PatternBinder {
             expression.Type != adaptTarget &&
             TryGetConstantIntegerLiteralValue(expression, out var literalValue) &&
             ExpressionBinder.TryAdaptIntegerLiteral(literalValue, adaptTarget, out var adaptedValue) {
-            expression = BoundLiteralExpression(syntax.Expression, adaptedValue)
+            expression = BoundLiteralExpression.Adapt(syntax.Expression, adaptedValue, expression)
         }
         // A successful type pattern can narrow `object` to a non-nullable
         // reference type before the right side of `and` is bound. Keep
