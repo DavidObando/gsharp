@@ -107,12 +107,28 @@ class Issue6335ExtensionBlockMetadataTests {
                 Assert.False(resolver.TryResolveNestedType(holderType, nested.Name, out _))
                 Assert.False(resolver.TryResolveNestedType(holderType, nested.Name, out _, out _))
                 Assert.False(resolver.TryResolveType(nested.FullName ?? nested.Name, out _))
+                Assert.True(
+                    resolver.TryResolveType(
+                        nested.FullName ?? nested.Name,
+                        requireExternalVisibility: false,
+                        out var rawNested
+                    )
+                )
+                Assert.Equal(nested.FullName, rawNested.FullName)
                 let nestedMarkers = nested.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
                 Assert.NotEmpty(nestedMarkers)
                 for marker in nestedMarkers {
                     Assert.True(ImportedExtensionBlockMetadata.IsSyntheticExtensionType(marker))
                     Assert.False(resolver.TryResolveNestedType(nested, marker.Name, out _))
                     Assert.False(resolver.TryResolveType(marker.FullName ?? marker.Name, out _))
+                    Assert.True(
+                        resolver.TryResolveType(
+                            marker.FullName ?? marker.Name,
+                            requireExternalVisibility: false,
+                            out var rawMarker
+                        )
+                    )
+                    Assert.Equal(marker.FullName, rawMarker.FullName)
                 }
             }
         } finally {
