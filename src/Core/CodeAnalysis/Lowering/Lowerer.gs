@@ -1695,7 +1695,11 @@ class Lowerer : BoundTreeRewriter {
                     } else {
                         cast[BoundStatement](Flatten(t.FinallyBlock))
                     }
-                    builder.Add(BoundTryStatement(nil, flatTry, flatCatches.ToImmutable(), flatFinally))
+                    builder.Add(
+                        BoundTryStatement(nil, flatTry, flatCatches.ToImmutable(), flatFinally){
+                            FailedCatchFilters = t.FailedCatchFilters
+                        }
+                    )
                 } else if current is BoundFixedStatement fixedStmt {
                     // ADR-0125 / issue #1026: flatten the fixed body so the emitter
                     // sees a flat statement list (lowered gotos/conditionals) inside

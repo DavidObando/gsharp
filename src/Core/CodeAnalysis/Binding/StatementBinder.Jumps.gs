@@ -2317,7 +2317,7 @@ internal partial class StatementBinder {
                             returnValue.Type,
                             function!!.Type
                         )
-                        expression = BoundErrorExpression(syntax.Expression)
+                        expression = BoundErrorExpression.WithFailedOperands(returnValue)
                     } else {
                         expression = conversions.BindConversion(
                             Invariant.Required(

@@ -46,4 +46,14 @@ class BoundTryStatement : BoundStatement {
     prop FinallyBlock BoundStatement? {
         get;
     }
+
+    /// Gets the failed `when` filter errors kept for the semantic model only (#6190).
+    /// Each clause's (cref:BoundCatchClause.Filter) stays `null` on error so catch reachability,
+    /// liveness, lowering, and emit see no valid filter. Walkers and rewriters do not visit this
+    /// property, and storing it here leaves (cref:BoundCatchClause)'s public `data class` surface
+    /// unchanged.
+    internal prop FailedCatchFilters ImmutableArray[BoundErrorExpression] {
+        get;
+        init;
+    }
 }

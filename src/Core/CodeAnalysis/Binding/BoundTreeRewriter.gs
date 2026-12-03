@@ -291,7 +291,9 @@ abstract class BoundTreeRewriter {
         if tryBlock == node.TryBlock && !clausesChanged && finallyBlock == node.FinallyBlock {
             return node
         }
-        return BoundTryStatement(node.Syntax, tryBlock, rewrittenClauses.ToImmutable(), finallyBlock)
+        return BoundTryStatement(node.Syntax, tryBlock, rewrittenClauses.ToImmutable(), finallyBlock){
+            FailedCatchFilters = node.FailedCatchFilters
+        }
     }
 
     /// Rewrites a rethrow statement (ADR-0176).

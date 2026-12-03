@@ -421,6 +421,7 @@ internal partial class StatementBinder {
             return BindErrorStatement()
         }
         let catches = ImmutableArray.CreateBuilder[BoundCatchClause]()
+        var failedCatchFilters ImmutableArray[BoundErrorExpression].Builder? = nil
         // ADR-0177 D: exception types an earlier *unfiltered* clause already
         // catches unconditionally. A filtered clause never covers its type,
         // because the filter can decline at run time and hand the exception to
@@ -465,7 +466,7 @@ internal partial class StatementBinder {
                 bindLocalVariable(catchSyntax.Identifier, true, catchType)
             }
             let filterAliasesAtEntry = CaptureExternalCallableAliases()
-            let filter BoundExpression? = BindCatchFilter(catchSyntax)
+            let filter BoundExpression? = BindCatchFilter(catchSyntax, out var failedFilter)
             callableExceptionalEntry.ExceptWith(ApplyHeaderCallableEffects(filter) ?? HashSet[VariableSymbol]())
             // ADR-0208 R10 (#5168): a filter runs before its handler is chosen. A
             // false or throwing filter continues the search (ADR-0177), so its
@@ -505,6 +506,10 @@ internal partial class StatementBinder {
             $scope = $scope.Pop()
             if filter == nil && catchTypeResolved {
                 unfilteredCoverage.Add(catchType)
+            }
+            if failedFilter != nil {
+                failedCatchFilters ??= ImmutableArray.CreateBuilder[BoundErrorExpression]()
+                failedCatchFilters.Add(failedFilter)
             }
             catches.Add(BoundCatchClause(catchType, variable, filter, body, exitsThroughFinally: false))
             let callableCatchExit = CaptureExternalCallableAliases()
@@ -582,7 +587,9 @@ internal partial class StatementBinder {
                 Diagnostics.ReportYieldInsideTryWithCatch(yieldLocation)
             }
         }
-        let result = BoundTryStatement(syntax, tryBlock, catches.ToImmutable(), finallyBlock)
+        let result = BoundTryStatement(syntax, tryBlock, catches.ToImmutable(), finallyBlock){
+            FailedCatchFilters = failedCatchFilters?.ToImmutable() ?? ImmutableArray[BoundErrorExpression].Empty
+        }
         var exit = NarrowingState.Join(joinExits)
         if finallyBlock != nil && finallyExit != nil {
             let normalAliases = finallyEntryExternalCallableAliases[syntax.FinallyClause!!]
@@ -828,17 +835,24 @@ internal partial class StatementBinder {
     /// handler regions, making a `rethrow` inside it GS0570), and it cannot
     /// suspend (so an `await` inside it is GS0572).
     /// @param catchSyntax The catch clause being bound.
+    /// @param failedFilter Semantic-only error carrying a failed filter's operand (#6190), or `null`.
     /// @returns The bound filter, or `null` when the clause has none or the filter is in error.
-    private func BindCatchFilter(catchSyntax CatchClauseSyntax) BoundExpression? {
+    private func BindCatchFilter(
+        catchSyntax CatchClauseSyntax,
+        out failedFilter BoundErrorExpression?
+    ) BoundExpression? {
+        failedFilter = nil
         if catchSyntax.Filter is not{} filterSyntax {
             return nil
         }
         let filter = OutsideExceptionHandlers(() -> bindExpression(filterSyntax, false))
-        if filter is BoundErrorExpression {
+        if filter is BoundErrorExpression filterError {
+            failedFilter = filterError
             return nil
         }
         if filter.Type != TypeSymbol.Bool {
             Diagnostics.ReportCannotConvert(filterSyntax.Location, filter.Type, TypeSymbol.Bool)
+            failedFilter = BoundErrorExpression.WithFailedOperands(filter)
             return nil
         }
         for awaitLocation in AwaitFinder.Locations(filter) {
@@ -930,7 +944,7 @@ internal partial class StatementBinder {
                     expression.Type ?? TypeSymbol.Error,
                     exceptionType
                 )
-                return BindErrorStatement()
+                return BoundExpressionStatement(nil, BoundErrorExpression.WithFailedOperands(expression))
             }
         }
         return BoundThrowStatement(syntax, expression)

@@ -10873,7 +10873,7 @@ internal partial class StatementBinder {
         // (ldelema) instead of ICEing on the block wrapper.
         var boundInitializer BoundExpression
         if !rhsValid {
-            boundInitializer = BoundErrorExpression(nil)
+            boundInitializer = BoundErrorExpression.WithFailedOperands(initializer)
         } else if initializer is BoundBlockExpression block {
             boundInitializer = BoundBlockExpression(
                 syntax.Initializer,

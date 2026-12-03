@@ -181,7 +181,7 @@ internal shared class MethodGroupDiagnostics {
     ) BoundErrorExpression {
         let (kind, name) = Describe(expression)
         diagnostics.ReportMethodGroupRequiresTarget(GetNameLocation(expression.Syntax, fallbackLocation), kind, name)
-        return BoundErrorExpression(nil)
+        return BoundErrorExpression.WithFailedOperands(expression)
     }
 
     func ReportUnresolved(root BoundNode, diagnostics DiagnosticBag) {

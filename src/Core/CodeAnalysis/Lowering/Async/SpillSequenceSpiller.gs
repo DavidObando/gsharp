@@ -752,7 +752,7 @@ shared class SpillSequenceSpiller {
                         tryStmt.CatchClauses
                     },
                     finallyBlock
-                )
+                ){FailedCatchFilters = tryStmt.FailedCatchFilters}
             )
             return true
         }
