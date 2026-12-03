@@ -1585,7 +1585,8 @@ internal shared class PrefixBindingContext {
         excludeCallLambdas bool = false,
         fixedCallSpan TextSpan? = nil,
         cut PrefixCut? = nil,
-        activeCode ConditionalCompilationMap? = nil
+        activeCode ConditionalCompilationMap? = nil,
+        publicationEnds Dictionary[string, int32]? = nil
     ) {
         if skipSubtree != nil && object.ReferenceEquals(node, skipSubtree) {
             return
@@ -1614,7 +1615,8 @@ internal shared class PrefixBindingContext {
                             excludeCallLambdas,
                             fixedCallSpan,
                             cut,
-                            activeCode
+                            activeCode,
+                            publicationEnds
                         )
                     }
                 }
@@ -1630,6 +1632,13 @@ internal shared class PrefixBindingContext {
                     names.Add(token.ValueText)
                     if declared && declaredSpans != nil {
                         declaredSpans[token.ValueText] = token.Span
+                    }
+                    if declared && publicationEnds != nil {
+                        let pubEnd = GetDeclarationPublicationEnd(node)
+                        if !publicationEnds.TryGetValue(token.ValueText, out var existingPubEnd) ||
+                            pubEnd < existingPubEnd {
+                            publicationEnds[token.ValueText] = pubEnd
+                        }
                     }
                 }
                 continue
@@ -1669,7 +1678,8 @@ internal shared class PrefixBindingContext {
                                     excludeCallLambdas,
                                     fixedCallSpan,
                                     cut,
-                                    activeCode
+                                    activeCode,
+                                    publicationEnds
                                 )
                             }
                             let blockReturns = List[ReturnStatementSyntax]()
@@ -1693,7 +1703,8 @@ internal shared class PrefixBindingContext {
                                     excludeCallLambdas,
                                     fixedCallSpan,
                                     cut,
-                                    activeCode
+                                    activeCode,
+                                    publicationEnds
                                 )
                             }
                         }
@@ -1713,9 +1724,36 @@ internal shared class PrefixBindingContext {
                 excludeCallLambdas,
                 fixedCallSpan,
                 cut,
-                activeCode
+                activeCode,
+                publicationEnds
             )
         }
+    }
+
+    // Returns the source position at which a header declaration inside [`node`](paramref) becomes
+    // visible in scope: after its initializer/range expression rather than at its identifier token
+    // (mirroring StatementBinder.Narrowing, where ordinary initializers bind before publishing the
+    // local) (#6247).
+    private func GetDeclarationPublicationEnd(node SyntaxNode) int32 {
+        if node is ForRangeStatementSyntax forRange {
+            return forRange.Collection.Span.End
+        }
+        if node is AwaitForRangeStatementSyntax awaitForRange {
+            return awaitForRange.Stream.Span.End
+        }
+        if node is ForEllipsisStatementSyntax forEllipsis {
+            return forEllipsis.UpperBound.Span.End
+        }
+        if node is MultiAssignmentDeclarationExpressionSyntax || node is NameExpressionSyntax {
+            var cur SyntaxNode? = node
+            while cur != nil {
+                if cur is MultiAssignmentStatementSyntax multi {
+                    return multi.Span.End
+                }
+                cur = cur.Parent
+            }
+        }
+        return node.Span.End
     }
 
     // Whether an identifier whose parent is [`parent`](paramref) declares a name (with
@@ -1948,15 +1986,19 @@ internal shared class PrefixBindingContext {
         }
         if statement is ReturnStatementSyntax {
             if context.Function is {} fn {
-                if fn.Type is {} returnType && ResolveTypeClause(
-                    returnType,
-                    context.TypeParameters,
-                    nil,
-                    context.EnclosingType,
-                    context.PackageName,
-                    context.Index,
-                    depth
-                ).Kind == LaterTypeKind.Dependent {
+                if fn.Type is {} returnType {
+                    if ResolveTypeClause(
+                        returnType,
+                        context.TypeParameters,
+                        nil,
+                        context.EnclosingType,
+                        context.PackageName,
+                        context.Index,
+                        depth
+                    ).Kind == LaterTypeKind.Dependent {
+                        return false
+                    }
+                } else if HasInferredAnonymousReturn(fn.Body) {
                     return false
                 }
                 // An `out` parameter's definite-assignment check on `return` depends on reachability and
@@ -1970,12 +2012,191 @@ internal shared class PrefixBindingContext {
         if statement is YieldStatementSyntax {
             return false
         }
+        // Implicit disposal lookup (`Dispose` / `DisposeAsync`) walks the resource type's declared
+        // methods and inherited base hierarchy, which a later hiding base type can alter (#6247).
+        if statement is UsingStatementSyntax usingStmt {
+            if !IsDisposalTargetIndependent(usingStmt, usingStmt.Declaration, "Dispose", context, depth - 1, visited) {
+                return false
+            }
+        } else if statement is AwaitUsingStatementSyntax awaitUsingStmt {
+            if !IsDisposalTargetIndependent(
+                awaitUsingStmt,
+                awaitUsingStmt.Declaration,
+                "DisposeAsync",
+                context,
+                depth - 1,
+                visited
+            ) {
+                return false
+            }
+        } else if statement is VariableDeclarationSyntax {
+            let parent = context.Tree.GetParent(statement)
+            if parent is UsingStatementSyntax parentUsing && object.ReferenceEquals(
+                parentUsing.Declaration,
+                statement
+            ) {
+                if !IsDisposalTargetIndependent(
+                    parentUsing,
+                    parentUsing.Declaration,
+                    "Dispose",
+                    context,
+                    depth - 1,
+                    visited
+                ) {
+                    return false
+                }
+            } else if parent is AwaitUsingStatementSyntax parentAwaitUsing && object.ReferenceEquals(
+                parentAwaitUsing.Declaration,
+                statement
+            ) {
+                if !IsDisposalTargetIndependent(
+                    parentAwaitUsing,
+                    parentAwaitUsing.Declaration,
+                    "DisposeAsync",
+                    context,
+                    depth - 1,
+                    visited
+                ) {
+                    return false
+                }
+            }
+        }
         if statement is GuardLetStatementSyntax guardLet &&
             !SubtreeIsIndependent(guardLet.ElseStatement, context, depth - 1, visited, requireKeywordTargets: false) {
             return false
         }
         return HeaderNodeIsIndependent(statement, statement, false, context, depth, visited)
     }
+
+    // Verifies that the implicit `Dispose` / `DisposeAsync` lookup for a `using` / `await using`
+    // resource cannot change under a later hiding type (#6247).
+    private func IsDisposalTargetIndependent(
+        usingNode StatementSyntax,
+        declaration VariableDeclarationSyntax,
+        disposeMethodName string,
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object]
+    ) bool {
+        if depth < 0 {
+            return false
+        }
+        let resourceShape = if declaration.TypeClause is {} typeClause {
+            ResolveTypeClause(
+                typeClause,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            )
+        } else if declaration.Initializer is {} initializer {
+            ResolveExpressionShape(initializer, usingNode, context, depth, visited)
+        } else {
+            LaterTypeShape.Dependent
+        }
+        if resourceShape.Kind == LaterTypeKind.Keyword {
+            return true
+        }
+        if resourceShape.Kind != LaterTypeKind.SourceStruct || resourceShape.StructDecl is not{} structDecl {
+            return false
+        }
+        return IsDisposalTypeHierarchyIndependent(
+            structDecl,
+            resourceShape.TypeArgMap,
+            disposeMethodName,
+            context,
+            depth
+        )
+    }
+
+    // Verifies that [`decl`](paramref)'s own disposal methods and transitive base hierarchy are
+    // non-partial and immune to hiding by a later source type (#6247).
+    private func IsDisposalTypeHierarchyIndependent(
+        decl StructDeclarationSyntax,
+        typeArgMap Dictionary[string, LaterTypeShape]?,
+        disposeMethodName string,
+        context LaterTypeContext,
+        depth int32
+    ) bool {
+        if depth < 0 {
+            return false
+        }
+        if context.Index.GetStructParts(decl) is not{} parts {
+            return false
+        }
+        let declPkg = LaterTypeIndex.GetPackageName(decl.SyntaxTree.Root, context.ActiveCode)
+        for part in parts {
+            if part.IsPartial {
+                return false
+            }
+            let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part)
+            let outerScope = part.SyntaxTree.GetParent(part)
+            for baseClause in part.BaseTypeClauses {
+                let baseShape = ResolveTypeClause(
+                    baseClause,
+                    partTypeParams,
+                    typeArgMap,
+                    outerScope,
+                    declPkg,
+                    context.Index,
+                    depth - 1
+                )
+                if baseShape.Kind == LaterTypeKind.Keyword {
+                    continue
+                }
+                if baseShape.Kind == LaterTypeKind.SourceStruct && baseShape.StructDecl is {} baseDecl {
+                    if !IsDisposalTypeHierarchyIndependent(
+                        baseDecl,
+                        baseShape.TypeArgMap,
+                        disposeMethodName,
+                        context,
+                        depth - 1
+                    ) {
+                        return false
+                    }
+                    continue
+                }
+                return false
+            }
+            if !part.IsShared {
+                for method in part.Methods {
+                    if !context.ActiveCode.IsActive(method) ||
+                        method.HasStaticModifier ||
+                        method.IsExtension ||
+                        method.HasExplicitInterfaceClause ||
+                        method.Identifier.ValueText != disposeMethodName ||
+                        method.Parameters.Count != 0 {
+                        continue
+                    }
+                    if method.Type is {} retType {
+                        if ResolveTypeClause(
+                            retType,
+                            partTypeParams,
+                            typeArgMap,
+                            part,
+                            declPkg,
+                            context.Index,
+                            depth - 1
+                        ).Kind == LaterTypeKind.Dependent {
+                            return false
+                        }
+                    } else if HasInferredAnonymousReturn(method.Body) {
+                        return false
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    // Matches `DeclarationBinder.InferAnonymousClassLiteralReturnType` (#6247): an omitted return-type
+    // clause whose desugared body is a single `return <anonymous-class-literal>` infers a non-void
+    // return type (synthesized anonymous class or declared supertype) rather than defaulting to `void`.
+    private func HasInferredAnonymousReturn(body BlockStatementSyntax?) bool -> body != nil &&
+        body.Statements.Length == 1 &&
+        body.Statements[0] is ReturnStatementSyntax{Expression: AnonymousClassExpressionSyntax}
 
     // Verifies every enclosing and earlier statement in the body up to [`statement`](paramref).
     private func EarlierAndEnclosingAreIndependent(
@@ -2922,6 +3143,8 @@ internal shared class PrefixBindingContext {
                 }
                 let retShape = if method.Type is {} retType {
                     ResolveTypeClause(retType, ownerTypeParams, typeArgMap, owner, declPkg, context.Index, depth - 1)
+                } else if HasInferredAnonymousReturn(method.Body) {
+                    LaterTypeShape.Dependent
                 } else {
                     LaterTypeShape.Keyword
                 }
@@ -3320,20 +3543,21 @@ internal shared class PrefixBindingContext {
             return LaterTypeShape.Dependent
         }
         // A declaration in the current statement's own header (such as `if var x = m.Get(); x.Sb.Length`)
-        // is visible at later positions in the same header and shadows any outer homonym (#6247).
+        // is visible only after its declaration publication boundary (after its initializer/range
+        // expression), never inside its own initializer where outer homonyms remain visible (#6247).
         let selfDeclared = HashSet[string](StringComparer.Ordinal)
-        let selfDeclaredSpans = Dictionary[string, TextSpan](StringComparer.Ordinal)
+        let selfPubEnds = Dictionary[string, int32](StringComparer.Ordinal)
         CollectHeaderNames(
             statement,
             statement,
             false,
             selfDeclared,
             declared: true,
-            declaredSpans: selfDeclaredSpans,
-            activeCode: context.ActiveCode
+            activeCode: context.ActiveCode,
+            publicationEnds: selfPubEnds
         )
-        if selfDeclaredSpans.TryGetValue(name, out var selfDeclSpan) &&
-            selfDeclSpan.End <= readPosition &&
+        if selfPubEnds.TryGetValue(name, out var selfPubEnd) &&
+            selfPubEnd <= readPosition &&
             !IsPlainAssignmentStatement(statement, name) {
             return InferDeclaredNameShape(statement, name, context, depth - 1, visited, out _)
         }
@@ -3349,10 +3573,21 @@ internal shared class PrefixBindingContext {
                 }
             }
             let declared = HashSet[string](StringComparer.Ordinal)
-            CollectHeaderNames(candidate, candidate, false, declared, declared: true, activeCode: context.ActiveCode)
+            let candPubEnds = Dictionary[string, int32](StringComparer.Ordinal)
+            CollectHeaderNames(
+                candidate,
+                candidate,
+                false,
+                declared,
+                declared: true,
+                activeCode: context.ActiveCode,
+                publicationEnds: candPubEnds
+            )
             let read = HashSet[string](StringComparer.Ordinal)
             CollectHeaderNames(candidate, candidate, false, read, declared: false, activeCode: context.ActiveCode)
-            if !declared.Contains(name) && !read.Contains(name) {
+            let declaresAtRead = declared.Contains(name) &&
+                (!encloses || (candPubEnds.TryGetValue(name, out var candPubEnd) && candPubEnd <= readPosition))
+            if !declaresAtRead && !read.Contains(name) {
                 continue
             }
             if !IsIndependentOfLaterTypes(candidate, context, depth - 1, visited) {
@@ -3364,7 +3599,7 @@ internal shared class PrefixBindingContext {
             if StatementNarrowsToNonKeyword(candidate, name, context, depth - 1) {
                 return LaterTypeShape.Dependent
             }
-            if declared.Contains(name) && !IsPlainAssignmentStatement(candidate, name) {
+            if declaresAtRead && !IsPlainAssignmentStatement(candidate, name) {
                 if !encloses {
                     if !DeclarationPersistsAfterStatement(
                         candidate,
@@ -3924,15 +4159,19 @@ internal shared class PrefixBindingContext {
         context LaterTypeContext,
         depth int32
     ) bool {
-        if literal.ReturnTypeClause is {} returnType && ResolveTypeClause(
-            returnType,
-            context.TypeParameters,
-            nil,
-            context.EnclosingType,
-            context.PackageName,
-            context.Index,
-            depth
-        ).Kind != LaterTypeKind.Keyword {
+        if literal.ReturnTypeClause is {} returnType {
+            if ResolveTypeClause(
+                returnType,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            ).Kind != LaterTypeKind.Keyword {
+                return false
+            }
+        } else if HasInferredAnonymousReturn(literal.Body) {
             return false
         }
         for parameter in literal.Parameters {

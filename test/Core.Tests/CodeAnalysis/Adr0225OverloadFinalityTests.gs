@@ -1953,6 +1953,16 @@ class Math {
         "}\n",
         "}\n\nclass String {\n    prop Length bool -> false\n}\n"
     )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x = \"hi\"; x.Length {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Resource {\n    func Dispose() {\n    }\n}\n\nfunc Use(r Resource) {\n    using let res = r\n    let bad bool = 1\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
     func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
         prefix string,
         closer string,
@@ -2274,6 +2284,36 @@ class Math {
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
     )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x bool = x.Sb.Length; true {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    let x bool = x.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    for var x bool = x.Sb.Length; false; {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Maker {\n    private func Make() -> object {\n        var Sb StringBuilder = StringBuilder()\n        func Marker() {\n        }\n    }\n\n    func Use() {\n        let bad bool = this.Make().Sb.Length\n    }\n}\nlet done = 0\n",
+        "",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Maker {\n    public func Make() -> object : Base {\n    }\n\n    func Use() {\n        let bad bool = this.Make().Sb.Length\n    }\n}\nlet done = 0\n",
+        "",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
     func AdversarialLaterTypeRegressions_StayFutureDependent(
         prefix string,
         closer string,
@@ -2289,6 +2329,78 @@ class Math {
             Assert.NotEqual("later-type", d.Reason)
         }
         // Chained cuts forward and back on `prefix + closer` must match binds from scratch.
+        let complete = prefix + closer
+        let tree = SyntaxTree.Parse(SourceText.From(complete, "prefix.gs"))
+        let compilation = Compilation(tree)
+        let body = tree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .Last((f FunctionDeclarationSyntax) -> f.Body != nil)
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+        let cuts = body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        cuts.Add(prefix.Length)
+        cuts.Add(cuts[0])
+        var previous PrefixBindResult? = nil
+        for cut in cuts {
+            let scratch = compilation.BindPrefix(tree, cut, options)
+            let chained = compilation.BindPrefix(tree, cut, options, previous)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            previous = chained
+        }
+    }
+
+    /// #6247: implicit `using`/`await using` disposal lookups respect base hierarchy hiding, while
+    /// keyword-disposal errors and plain void methods without inferred anonymous returns stay `Final`.
+    @Theory
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box : Exception {\n}\n\nfunc Use(b Box) {\n    using let resource = b\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception {\n    func Dispose() {\n    }\n}\n",
+        "GS0119",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\nimport System.Threading.Tasks\n\nclass Box : Exception {\n}\n\nasync func Use(b Box) Task {\n    await using let resource = b\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception {\n    func DisposeAsync() ValueTask -> ValueTask()\n}\n",
+        "GS0272",
+        false
+    )
+    @InlineData(
+        "package P\n\nfunc Use() {\n    using let resource = 1\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception {\n    func Dispose() {\n    }\n}\n",
+        "GS0119",
+        true
+    )
+    @InlineData(
+        "package P\n\nclass Maker {\n    private func Ping() {\n    }\n\n    func Use() {\n        let bad bool = this.Ping()\n    }\n}\nlet done = 0\n",
+        "",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "GS0124",
+        true
+    )
+    func ImplicitDisposalAndVoidReturnFinality_MatchWitnessAndChainedCuts(
+        prefix string,
+        closer string,
+        witness string,
+        diagnosticId string,
+        expectFinal bool
+    ) {
+        let result = BindNothing(prefix, []string{closer, witness})
+        if expectFinal {
+            let matches = result.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == diagnosticId).ToList()
+            Assert.NotEmpty(matches)
+            for d in matches {
+                Assert.Equal(DiagnosticFinality.Final, d.Finality)
+                Assert.Equal(string.Empty, d.Reason)
+            }
+        } else {
+            AssertWitness(prefix + witness, diagnosticId)
+            AssertFutureDependent(result, diagnosticId, "later-type")
+        }
         let complete = prefix + closer
         let tree = SyntaxTree.Parse(SourceText.From(complete, "prefix.gs"))
         let compilation = Compilation(tree)
