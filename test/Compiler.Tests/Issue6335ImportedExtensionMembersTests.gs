@@ -1026,6 +1026,47 @@ func Main() {
     }
 
     @Fact
+    func ReviewRound9Regressions_ParamsCompoundWriteBackDefaultIndexAndGenericBlockMethodGroup_ExecuteAndVerify() {
+        let dir = CreateWorkDir("review-round9-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6335R9
+import System
+import System.Collections.Generic
+import ExtDemo6335
+
+func Main() {
+    // Finding 1: b[1] += 5 must retain the selected params extension indexer on write-back, not ordinary this[int[]].
+    let overlap = ArrayIdxOverlapBox()
+    overlap[1] += 5
+    Console.WriteLine(overlap.LastSetter)
+
+    // Finding 2: bare default index argument binds against unique extension indexer this[int] (read, write, compound).
+    let defBox = DefaultIdxBox()
+    Console.WriteLine(defBox[default])
+    defBox[default] = 7
+    Console.WriteLine(defBox[default])
+    defBox[default] += 2
+    Console.WriteLine(defBox[default])
+
+    // Finding 3: generic-block static method infers own type argument U from overloaded method group.
+    Console.WriteLine(List[int32].MapBlock(5, Helper6335.Convert))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Round-9 regression suite must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"ext:1=15", "0", "7", "9", "int:5"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -1417,6 +1458,21 @@ public class WriteOnlyMultiIdxBox
     public int this[int r, int c] { set => Last = r + c + value; }
 }
 
+public class ArrayIdxOverlapBox
+{
+    public string LastSetter = "";
+    public int this[int[] keys]
+    {
+        get => -1;
+        set => LastSetter = "instance:" + value;
+    }
+}
+
+public class DefaultIdxBox
+{
+    public int Last;
+}
+
 public static class Helper6335
 {
     public static string Convert(int x) => "int:" + x;
@@ -1698,6 +1754,24 @@ public static class BasicExtensions
     extension(WriteOnlyMultiIdxBox b)
     {
         public int this[int r, int c] => 999;
+    }
+
+    extension(ArrayIdxOverlapBox b)
+    {
+        public int this[params int[] keys]
+        {
+            get => 10;
+            set => b.LastSetter = "ext:" + string.Join(",", keys) + "=" + value;
+        }
+    }
+
+    extension(DefaultIdxBox b)
+    {
+        public int this[int i]
+        {
+            get => b.Last + i;
+            set => b.Last = i * 10 + value;
+        }
     }
 
     extension<T>(InvariantPair<T, T>)

@@ -6502,12 +6502,6 @@ internal shared class ClrOverloadResolution {
         var candidate = rawCandidate
         var paramTypeRewrite((Type) -> Type)? = nil
         var resolvedTypeArgSymbols = default(ImmutableArray[TypeSymbol?])
-        let rawParameters = rawCandidate.GetParameters()
-        let rawIgnoredTrailingParameters = Math.Clamp(
-            trailingParameterCountToIgnore?(rawCandidate) ?? 0,
-            0,
-            rawParameters.Length
-        )
         // Issue #506 follow-up: close open generic candidates before applicability
         // classification. Explicit type arguments win; otherwise infer from the
         // supplied positional/named args (trailing positionals beyond the params
@@ -6578,7 +6572,7 @@ internal shared class ClrOverloadResolution {
                 methodGroupInference,
                 methodGroupArgumentCheck,
                 out typeArgs,
-                trailingParameterCountToIgnore: rawIgnoredTrailingParameters
+                trailingParameterCountToIgnore: trailingParameterCountToIgnore?(mi) ?? 0
             ) &&
                 !TryRecoverErasedTypeArguments(mi, symbolicTypeArgs, projectTypeArgument, out typeArgs) {
                 return

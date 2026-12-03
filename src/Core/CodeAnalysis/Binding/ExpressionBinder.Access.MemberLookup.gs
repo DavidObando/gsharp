@@ -2972,9 +2972,6 @@ internal partial class ExpressionBinder {
             }
             clrIndexerOutcome = outcome
         }
-        if boundIndex != nil && ReportUnresolvedTargetlessValues(boundIndex, indexSyntax.Location) {
-            return BoundErrorExpression.WithFailedOperands(target, boundIndex)
-        }
         if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
             TryBindImportedExtensionIndexerRead(
             target,
@@ -2986,6 +2983,9 @@ internal partial class ExpressionBinder {
             capturedReceiverAddress
         ) {
             return importedExtIndexerRead
+        }
+        if boundIndex != nil && ReportUnresolvedTargetlessValues(boundIndex, indexSyntax.Location) {
+            return BoundErrorExpression.WithFailedOperands(target, boundIndex)
         }
         if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location) &&
             target.Type != TypeSymbol.Error {
@@ -3420,6 +3420,32 @@ internal partial class ExpressionBinder {
             } else if valueTemp != nil {
                 userCompoundTarget = BoundVariableExpression(nil, valueTemp)
             }
+            let selectedExtensionIndexerCall = compoundTarget as BoundImportedCallExpression
+            let BindCompoundWriteBack = func (newValue BoundExpression) BoundExpression {
+                if selectedExtensionIndexerCall is {} extCall &&
+                    extCall.Function.AssociatedExtensionIndexer != nil &&
+                    sharedIndex != nil {
+                    return BindSelectedImportedExtensionIndexerWriteBack(
+                        tempVar,
+                        extCall,
+                        sharedIndex,
+                        newValue,
+                        diagnosticLocation,
+                        boundReceiver,
+                        capturedRefReceiver
+                    )
+                }
+                return BindIndexedAssignmentToVariableWithBoundValue(
+                    tempVar,
+                    indexSyntax,
+                    newValue,
+                    diagnosticLocation,
+                    sharedIndex,
+                    boundReceiver,
+                    sharedCountedOffset,
+                    capturedRefReceiver
+                )
+            }
             let userCompound BoundExpression? = TryBindUserCompoundAssignmentOperator(
                 compoundOperatorToken.Kind,
                 userCompoundTarget,
@@ -3467,16 +3493,7 @@ internal partial class ExpressionBinder {
                         statements.Add(previousDeclaration)
                     }
                     statements.Add(BoundExpressionStatement(outerSyntax, userCompound))
-                    let writeBack = BindIndexedAssignmentToVariableWithBoundValue(
-                        tempVar,
-                        indexSyntax,
-                        userCompoundTarget,
-                        diagnosticLocation,
-                        sharedIndex,
-                        boundReceiver,
-                        sharedCountedOffset,
-                        capturedRefReceiver
-                    )
+                    let writeBack = BindCompoundWriteBack(userCompoundTarget)
                     if previousValue != nil {
                         statements.Add(BoundExpressionStatement(outerSyntax, writeBack))
                         return BoundBlockExpression(outerSyntax, statements.ToImmutable(), previousValue)
@@ -3562,16 +3579,7 @@ internal partial class ExpressionBinder {
                     )
                 )
             } else {
-                BindIndexedAssignmentToVariableWithBoundValue(
-                    tempVar,
-                    indexSyntax,
-                    combined,
-                    diagnosticLocation,
-                    sharedIndex,
-                    boundReceiver,
-                    sharedCountedOffset,
-                    capturedRefReceiver
-                )
+                BindCompoundWriteBack(combined)
             }
         } else if boundValueOverride != nil {
             assignment = BindIndexedAssignmentToVariableWithBoundValue(
@@ -4403,9 +4411,6 @@ internal partial class ExpressionBinder {
             }
             clrIndexerOutcome = outcome
         }
-        if cachedIndexValue != nil && ReportUnresolvedTargetlessValues(cachedIndexValue, indexSyntax.Location) {
-            return BoundErrorExpression(nil)
-        }
         if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
             TryBindImportedExtensionIndexerWrite(
             target,
@@ -4420,6 +4425,9 @@ internal partial class ExpressionBinder {
             out _
         ) {
             return importedExtIndexerWrite
+        }
+        if cachedIndexValue != nil && ReportUnresolvedTargetlessValues(cachedIndexValue, indexSyntax.Location) {
+            return BoundErrorExpression(nil)
         }
         if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location) &&
             targetType != TypeSymbol.Error {
