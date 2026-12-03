@@ -50,6 +50,7 @@ class Issue6335ExtensionBlockMetadataTests {
             Assert.Contains("WriteOnly", instPropNames)
             Assert.Contains("IsEmpty", instPropNames)
             Assert.Contains("Sum", instPropNames)
+            Assert.Contains("FirstStructOrNull", instPropNames)
 
             let staticPropNames = basicMembers
                 .AllStaticProperties
@@ -312,6 +313,11 @@ public static class BasicExtensions
             set => list[int.Parse(tag)] = value;
         }
         public static List<T> EmptyList => new List<T>();
+    }
+
+    extension<T>(List<T> list) where T : struct
+    {
+        public T? FirstStructOrNull => list.Count > 0 ? list[0] : null;
     }
 
     extension(ref Point p)

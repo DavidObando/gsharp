@@ -3237,15 +3237,19 @@ internal partial class ExpressionBinder {
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         var capturedRefReceiver BoundExpression? = nil
         var tempInitializer = boundReceiver
-        // Capture a writable value-type lvalue address once when a ref-receiver extension indexer may bind (#6335).
+        // Capture a value-type lvalue address once when a `ref` or `in` extension indexer may bind (#6335).
         if !Binder.IsReferenceTypeForConstraint(boundReceiver.Type) &&
             IsLvalue(boundReceiver) &&
-            !RefCapabilities.IsReadOnlyStorage(boundReceiver) && HasRefReceiverExtensionIndexer(boundReceiver.Type) {
+            TryGetByRefExtensionIndexerCaptureKind(
+            boundReceiver.Type,
+            RefCapabilities.IsReadOnlyStorage(boundReceiver),
+            out var isReadOnlyCapture
+        ) {
             let refAddr = BoundAddressOfExpression(
                 boundReceiver.Syntax,
                 boundReceiver,
                 unmanaged: false,
-                isReadOnly: false
+                isReadOnly: isReadOnlyCapture
             )
             let refLocalName = "<idxRef${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
             let refLocal = LocalVariableSymbol(refLocalName, isReadOnly: true, refAddr.Type)

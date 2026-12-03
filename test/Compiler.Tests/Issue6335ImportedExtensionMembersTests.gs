@@ -482,6 +482,57 @@ Console.WriteLine(nb.Log)
     }
 
     @Fact
+    func ReviewRound3Regressions_RefIdentityInAndRefReturnIndexersStaticSpecificityParamsAndNamedGeneric_ExecuteAndVerify() {
+        const body = `
+// Finding 1: exact ref long receiver succeeds on int64 (int32 rejected in DiagnosticCases).
+var lval int64 = 1
+lval.RefLongWriteOnly = 99
+Console.WriteLine(lval)
+lval["set-long"] = 123
+Console.WriteLine(lval)
+
+// Finding 3: in Point extension indexer on array element evaluates index once and observes live storage.
+let inPts = []Point{ Point{ X: 5, Y: 6 } }
+var inIdxCalls = 0
+let pickIn = func() int32 {
+    inIdxCalls++
+    return 0
+}
+let mutateIn = func(v int32) int32 {
+    inPts[0].X = 70
+    return v
+}
+inPts[pickIn()]["live"] = mutateIn(9)
+Console.WriteLine(inIdxCalls)
+Console.WriteLine(PointObserver.LastSum)
+
+// Finding 4: writable ref-returning indexer in extension(ref Point p) mutates array element via captured address.
+let refPts = []Point{ Point{ X: 1, Y: 2 } }
+var refIdxCalls = 0
+let pickRef = func() int32 {
+    refIdxCalls++
+    return 0
+}
+refPts[pickRef()][cast[byte](0)] = 444
+Console.WriteLine(refIdxCalls)
+Console.WriteLine(refPts[0].X)
+
+// Finding 5: concrete static extension property beats generic static extension property on List[int32].
+Console.WriteLine(List[int32].SpecificStatic)
+Console.WriteLine(List[string].SpecificStatic)
+
+// Finding 6 & 7: expanded params and reordered named arguments on generic static extension methods in generic blocks.
+Console.WriteLine(List[int32].Head("first", "second"))
+Console.WriteLine(List[int32].EchoNamed(value: "named-ok", ignored: 0))
+`
+        RunAndExpect(
+            "review-round3-regressions",
+            body,
+            []string{"99", "123", "1", "79", "1", "444", "int-list", "generic-list", "first", "named-ok"}
+        )
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -508,6 +559,11 @@ func Main() {
     Console.WriteLine(s.Length)
     let maybe string? = o.Tag
     Console.WriteLine(maybe ?? "nil")
+
+    // Finding 2: oblivious factory result OblivMultiBox! must prefer own multi-arg instance indexer over extension.
+    let mb = OblivMultiBox.Create()
+    mb[1, 2] = "v"
+    Console.WriteLine(mb.LastSource)
 }
 `
             let log = Compile(dir, "App.gs", src, appPath, "/target:exe", "/reference:" + obliviousLib)
@@ -516,7 +572,7 @@ func Main() {
             IlVerifier.Verify(appPath, []string{obliviousLib})
             let (exit, output) = RunDotnet(appPath)
             Assert.Equal(0, exit)
-            Assert.Equal([]string{"2", "ok"}, NonEmptyLines(output))
+            Assert.Equal([]string{"2", "ok", "instance:1,2=v"}, NonEmptyLines(output))
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -706,6 +762,10 @@ Console.WriteLine(wb["specific"])`, "GS0116"}
 nums.ClassWriteOnly = 5`, "GS0158"}
             yield []object{"writeonly-generic-indexer-constraint-violation", true, `let nums = List[int32]()
 nums[cast[int64](0)] = 5`, "GS0267"}
+            yield []object{"writeonly-ref-long-property-rejects-int32", true, `var i int32 = 1
+i.RefLongWriteOnly = 2`, "GS0158"}
+            yield []object{"writeonly-ref-long-indexer-rejects-int32", true, `var i int32 = 1
+i["tag"] = 2`, "GS0116"}
         }
 
         private const Preamble string = `package App6335
@@ -895,6 +955,20 @@ public static class BasicExtensions
             get => ListStaticStore.Counter;
             set => ListStaticStore.Counter = value;
         }
+        public static string SpecificStatic => "generic-list";
+        public static U Head<U>(params U[] values) => values[0];
+        public static U EchoNamed<U>(int ignored, U value) => value;
+    }
+
+    extension(List<int> intList)
+    {
+        public static string SpecificStatic => "int-list";
+    }
+
+    extension(ref long n)
+    {
+        public int RefLongWriteOnly { set => n = value; }
+        public int this[string tag] { set => n = value; }
     }
 
     extension<T>(List<T> xs) where T : class
@@ -928,6 +1002,7 @@ public static class BasicExtensions
             get => axis == 0 ? p.X : p.Y;
             set { if (axis == 0) p.X = value; else p.Y = value; }
         }
+        public ref int this[byte axis] => ref (axis == 0 ? ref p.X : ref p.Y);
         public void Bump(int dx) { p.X += dx; }
     }
 
@@ -935,6 +1010,7 @@ public static class BasicExtensions
     {
         public int InManhattan => Math.Abs(p.X) + Math.Abs(p.Y);
         public int InObserve { set => PointObserver.LastSum = p.X + value; }
+        public int this[string tag] { set => PointObserver.LastSum = p.X + value; }
     }
 
     extension(Point p)
@@ -991,11 +1067,31 @@ namespace ObliviousExt6335;
 
 public class OblivBox { }
 
+public class OblivMultiBox
+{
+    public string LastSource { get; set; } = "";
+    public static OblivMultiBox Create() => new OblivMultiBox();
+    public string this[int r, int c]
+    {
+        get => LastSource;
+        set => LastSource = "instance:" + r + "," + c + "=" + value;
+    }
+}
+
 public static class OblivExtensions
 {
     extension(OblivBox b)
     {
         public string Tag => "ok";
+    }
+
+    extension(OblivMultiBox b)
+    {
+        public string this[int r, int c]
+        {
+            get => "ext";
+            set => b.LastSource = "ext:" + value;
+        }
     }
 }
 `

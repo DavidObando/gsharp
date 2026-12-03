@@ -1242,6 +1242,11 @@ internal shared class ImportedExtensionBlockMetadata {
             }
             return true
         }
+        if s is NullableTypeSymbol || i is NullableTypeSymbol {
+            return s is NullableTypeSymbol sn &&
+                i is NullableTypeSymbol in_ &&
+                MetadataSignatureTypesMatch(sn.UnderlyingType, in_.UnderlyingType, groupingArity)
+        }
         return object.ReferenceEquals(s, i)
     }
 
