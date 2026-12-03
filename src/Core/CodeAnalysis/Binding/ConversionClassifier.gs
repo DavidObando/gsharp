@@ -3097,8 +3097,13 @@ internal class ConversionClassifier {
                 invokeParameterTypes.Length,
                 out var targetReturnRefKind
             )
+            let deferGenericParameterChecks = candidate.IsGenericMethodDefinition &&
+                (!hasHiddenContext || !hasByRefTarget)
             if RefCapabilities.GetReturnRefKind(candidate) != targetReturnRefKind ||
-                !IsMethodGroupReturnCompatible(candidate.ReturnType, invokeReturnType) {
+                (
+                !(deferGenericParameterChecks && candidate.ReturnType.ContainsGenericParameters) &&
+                    !IsMethodGroupReturnCompatible(candidate.ReturnType, invokeReturnType)
+            ) {
                 continue
             }
             var candidateRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(
@@ -3115,8 +3120,6 @@ internal class ConversionClassifier {
             // Ordinary open generic methods defer slot compatibility until
             // inference closes them. Hidden-context by-ref adapters do not yet
             // support generic closure, so keep rejecting those safely.
-            let deferGenericParameterChecks = candidate.IsGenericMethodDefinition &&
-                (!hasHiddenContext || !hasByRefTarget)
             for var i = 0; i < targetParameterRefKinds.Length; i++ {
                 let candidateParameterType = candidateParameters[
                     i +
@@ -3162,6 +3165,20 @@ internal class ConversionClassifier {
             // already checked every closed slot, so a sole closed by-ref
             // candidate is final. Open generic candidates still need inference.
             using let _ = CallCandidateRecorder.Enter(false)
+            var symbolicMethodGroupArgs = default(ImmutableArray[TypeSymbol])
+            if closesExtensionReceiver && group.Receiver is {} extensionReceiver {
+                let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol](argTypes.Length)
+                symBuilder.Add(extensionReceiver.Type)
+                for var i = 0; i < invokeParameterTypes.Length; i++ {
+                    symBuilder.Add(
+                        TypeSymbol.FromClrTypeWithoutNullability(
+                            invokeParameterTypes[i],
+                            NullabilityFreeReason.TypeStructure
+                        )
+                    )
+                }
+                symbolicMethodGroupArgs = symBuilder.MoveToImmutable()
+            }
             var resolvedMethod MethodInfo? = if hasByRefTarget &&
                 applicable.Count == 1 &&
                 !applicable[0].IsGenericMethodDefinition {
@@ -3170,6 +3187,16 @@ internal class ConversionClassifier {
                 ClrOverloadResolution.Resolve(
                     applicable,
                     argTypes,
+                    recoverTypeArgSymbols: if !symbolicMethodGroupArgs.IsDefaultOrEmpty {
+                        (closed MethodInfo, isExpanded bool) -> MemberLookup.BuildSymbolicMethodTypeArgs(
+                            closed,
+                            ImmutableArray[TypeSymbol].Empty,
+                            symbolicMethodGroupArgs,
+                            isExpanded
+                        )
+                    } else {
+                        default(((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?)
+                    },
                     trailingParameterCountToIgnore: (candidate MethodBase) -> if candidate is MethodInfo method &&
                         ImportedFunctionSymbol.HasHiddenContextParameter(method) {
                         1
@@ -3178,6 +3205,9 @@ internal class ConversionClassifier {
                     }
                 )
                     .Best
+            }
+            if resolvedMethod != nil && !IsMethodGroupReturnCompatible(resolvedMethod.ReturnType, invokeReturnType) {
+                resolvedMethod = nil
             }
             if resolvedMethod != nil && hasByRefTarget {
                 let resolvedParameters = ImportedFunctionSymbol.GetLogicalParameters(resolvedMethod, out _)
@@ -3211,6 +3241,14 @@ internal class ConversionClassifier {
                         expression: "targetType"
                     )
                 )
+                if !symbolicMethodGroupArgs.IsDefaultOrEmpty && resolvedMethod.IsGenericMethod {
+                    resolved.SymbolicMethodTypeArguments = MemberLookup.BuildSymbolicMethodTypeArgs(
+                        resolvedMethod,
+                        ImmutableArray[TypeSymbol].Empty,
+                        symbolicMethodGroupArgs,
+                        isExpanded: false
+                    )
+                }
                 let requiredTargetType = Invariant.Required(
                     targetType,
                     "method-group conversion has a target type",

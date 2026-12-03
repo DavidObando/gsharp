@@ -1232,32 +1232,21 @@ class Items : List[string] {
 
 let xs = Items()
 Console.WriteLine(xs.Ext("hi"))
+let fn Func[string, string] = xs.Ext
+Console.WriteLine(fn("mg-hi"))
 `, goodPath, "/target:exe", "/reference:" + libPath)
             Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0158", goodLog, StringComparison.Ordinal)
             Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0218", goodLog, StringComparison.Ordinal)
             Assert.True(
                 File.Exists(goodPath),
-                "Extension method Ext<T, U>(this U, T) on Items : List[string] must compile. Log:\n$goodLog"
+                "Extension method and Func[string, string] method group on Items : List[string] must compile. Log:\n$goodLog"
             )
             IlVerifier.Verify(goodPath, []string{libPath})
             let (exit, output) = RunDotnet(goodPath)
             Assert.True(exit == 0, "GoodExtPartial must run cleanly. Exit $exit:\n$output")
-            Assert.Equal([]string{"hi"}, SplitLines(output))
-
-            // Method-group lookup on `Items` exercises `SatisfiesSingleGenericParameterConstraints`
-            // with only `[U]` bound (position 1); it must NOT reject `Ext` as missing (`GS0158`).
-            let mgPath = Path.Combine(tempDir, "ExtMethodGroupLookup.dll")
-            let mgLog = Compile(tempDir, "ExtMethodGroupLookup.gs", `import System
-import System.Collections.Generic
-import ForwardingControl
-
-class Items : List[string] {
-}
-
-func Probe(xs Items) Func[string, string] -> xs.Ext
-`, mgPath, "/target:library", "/reference:" + libPath)
-            Assert.DoesNotContain("GS9998", mgLog, StringComparison.Ordinal)
-            Assert.DoesNotContain("GS0158", mgLog, StringComparison.Ordinal)
+            Assert.Equal([]string{"hi", "mg-hi"}, SplitLines(output))
 
             let badPath = Path.Combine(tempDir, "BadExtPartial.dll")
             let badLog = Compile(tempDir, "BadExtPartial.gs", `import System.Collections.Generic
@@ -1293,9 +1282,75 @@ func Bad(xs Items) Func[int32, int32] -> xs.Ext
 `, badMgPath, "/target:library", "/reference:" + libPath)
             Assert.False(
                 File.Exists(badMgPath),
-                "Items.Ext method group as func(int32) int32 must be rejected. Log:\n$badMgLog"
+                "Items.Ext method group as Func[int32, int32] must be rejected. Log:\n$badMgLog"
             )
             Assert.DoesNotContain("GS9998", badMgLog, StringComparison.Ordinal)
+            Assert.True(
+                badMgLog.Contains(
+                    "BadExtMethodGroup.gs(8,42,8,48): error GS0218: Cannot convert method group 'Ext' to 'System.Func[int32, int32]'.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0218 span for Items.Ext as Func[int32, int32]. Log:\n$badMgLog"
+            )
+            Assert.Equal(producerHashBefore, Sha256Hex(libPath))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func NonGenericDerivedHostOverloadFallback_ExplicitAndInferred_SelectsSecondOverload() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_host_fallback_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let producerHashBefore = Sha256Hex(libPath)
+
+            let references = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToList()
+            references.Add(MetadataReference.CreateFromFile(libPath))
+            let nativeCs = CSharpCompilation.Create(
+                "NativeHostFallback",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(NativeHostFallbackSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.ConsoleApplication).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let nativeExe = Path.Combine(tempDir, "NativeHostFallback.dll")
+            Assert.True(nativeCs.Emit(nativeExe).Success)
+            File.WriteAllText(Path.Combine(tempDir, "NativeHostFallback.runtimeconfig.json"), `{
+  "runtimeOptions": {
+    "tfm": "net10.0",
+    "framework": {
+      "name": "Microsoft.NETCore.App",
+      "version": "10.0.0"
+    }
+  }
+}`)
+            let (nativeExit, nativeOutput) = RunDotnet(nativeExe)
+            Assert.True(nativeExit == 0, "NativeHostFallback must run cleanly. Exit $nativeExit:\n$nativeOutput")
+            let expectedLines = SplitLines(nativeOutput)
+            Assert.Equal([]string{"fallback", "fallback-nongeneric", "constrained"}, expectedLines)
+
+            let goodPath = Path.Combine(tempDir, "GoodHostFallback.dll")
+            let goodLog = Compile(tempDir, "GoodHostFallback.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+Console.WriteLine(ObjectHost.Pick[string]("x"))
+Console.WriteLine(ObjectHost.Pick("x"))
+Console.WriteLine(ObjectHost.Pick(List[object]{}))
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "ObjectHost.Pick fallback overloads must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (gsExit, gsOutput) = RunDotnet(goodPath)
+            Assert.True(gsExit == 0, "GoodHostFallback must run cleanly. Exit $gsExit:\n$gsOutput")
+            Assert.Equal(expectedLines, SplitLines(gsOutput))
             Assert.Equal(producerHashBefore, Sha256Hex(libPath))
         } finally {
             Directory.Delete(tempDir, recursive: true)
@@ -1334,6 +1389,9 @@ public class Host<T>
     public static string Need<U>() where U : IList<T> => typeof(U).Name;
     public string NeedInstance<U>() where U : IList<T> => typeof(U).Name;
     public static string NeedBase<U>() where U : Box<T> => typeof(U).Name;
+    public static string Pick<U>(U value) where U : IList<T> => "constrained";
+    public static string Pick<U>(object value) => "fallback";
+    public static string Pick(object value) => "fallback-nongeneric";
 }
 
 public class StringHost : Host<string> { }
@@ -1525,6 +1583,21 @@ public class Items : List<string> { }
 public static class BadExtUse
 {
     public static int Call() => new Items().Ext(42);
+}
+`
+
+        private const NativeHostFallbackSource string = `using System;
+using System.Collections.Generic;
+using ForwardingControl;
+
+public static class Program
+{
+    public static void Main()
+    {
+        Console.WriteLine(ObjectHost.Pick<string>("x"));
+        Console.WriteLine(ObjectHost.Pick("x"));
+        Console.WriteLine(ObjectHost.Pick(new List<object>()));
+    }
 }
 `
 

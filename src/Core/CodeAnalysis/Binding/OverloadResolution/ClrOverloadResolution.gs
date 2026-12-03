@@ -9447,9 +9447,10 @@ internal shared class ClrOverloadResolution {
         if expectedArgs.IsDefaultOrEmpty || expectedArgs.Length != openTargetParams.Length {
             return false
         }
-        let pending = Queue[TypeSymbol]()
+        let pending = Queue[(Current TypeSymbol, Ancestors ImmutableHashSet[Type])]()
+        let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
         let visited = List[TypeSymbol]()
-        let TryEnqueue = func (candidate TypeSymbol?) {
+        let TryEnqueue = func (candidate TypeSymbol?, ancestors ImmutableHashSet[Type]) {
             if candidate == nil {
                 return
             }
@@ -9459,17 +9460,25 @@ internal shared class ClrOverloadResolution {
                 }
             }
             visited.Add(candidate)
-            pending.Enqueue(candidate)
+            pending.Enqueue((candidate, ancestors))
         }
         for root in EnumerateProjectedRoots(argSymbol) {
-            TryEnqueue(root)
+            TryEnqueue(root, noAncestors)
         }
         var sawAny = false
         var hasIncomplete = false
+        var sawCycle = false
         while pending.Count > 0 {
-            let current = pending.Dequeue()
-            if TryGetGenericOpenDefinition(current) is {} currentOpen &&
-                SameOpenDefinitionName(currentOpen, openTargetDef) {
+            let (current, ancestors) = pending.Dequeue()
+            let currentOpen = TryGetGenericOpenDefinition(current)
+            let currentDef = currentOpen ?? UnwrapNullableAndPlatformForProjection(current)?.ClrType
+            if currentDef != nil && ancestors.Contains(currentDef) {
+                ClrNullability.RecordMetadataReadFailure()
+                hasIncomplete = true
+                sawCycle = true
+                continue
+            }
+            if currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef) {
                 let actualArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(current)
                 if actualArgs.IsDefaultOrEmpty || actualArgs.Length != expectedArgs.Length {
                     hasIncomplete = true
@@ -9490,9 +9499,14 @@ internal shared class ClrOverloadResolution {
                     }
                 }
             }
+            let childAncestors = if currentDef != nil {
+                ancestors.Add(currentDef)
+            } else {
+                ancestors
+            }
             try {
                 for relationship in MemberLookup.GetClrRelationshipTypeSymbols(current) {
-                    TryEnqueue(relationship)
+                    TryEnqueue(relationship, childAncestors)
                 }
             } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
                 ex is System.IO.InvalidDataException ||
@@ -9503,7 +9517,7 @@ internal shared class ClrOverloadResolution {
                 hasIncomplete = true
             }
         }
-        if sawAny && !hasIncomplete {
+        if (sawAny && !hasIncomplete) || sawCycle {
             satisfied = false
             return true
         }

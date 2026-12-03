@@ -2165,8 +2165,9 @@ internal class LambdaBinder {
             return group
         }
         var invokeParameters[]ParameterInfo
+        let hasSymbolicMethodTypeArgs = !group.SymbolicMethodTypeArguments.IsDefaultOrEmpty
         var exactSignature = false
-        if !hasHiddenContext {
+        if !hasHiddenContext && !hasSymbolicMethodTypeArgs {
             let invoke MethodInfo? = targetFunctionType.ClrType?.GetMethodSafe("Invoke")
             if invoke == nil {
                 return group
@@ -2198,16 +2199,23 @@ internal class LambdaBinder {
         }
         if closesStaticReceiver {
             let receiverRefKind = methodRefKinds[0]
+            let requiredReceiver = Invariant.Required(
+                adapterReceiver,
+                "a closed static method-group adapter has a receiver",
+                expression: "adapterReceiver"
+            )
             arguments.Add(
-                BoundConversionExpression(
-                    nil,
-                    ClrNullability.GetParameterTypeSymbol(methodParameters[0]),
-                    Invariant.Required(
-                        adapterReceiver,
-                        "a closed static method-group adapter has a receiver",
-                        expression: "adapterReceiver"
+                if hasSymbolicMethodTypeArgs {
+                    requiredReceiver
+                } else {
+                    cast[BoundExpression](
+                        BoundConversionExpression(
+                            nil,
+                            ClrNullability.GetParameterTypeSymbol(methodParameters[0]),
+                            requiredReceiver
+                        )
                     )
-                )
+                }
             )
             argumentRefKinds.Add(receiverRefKind)
         }
@@ -2247,7 +2255,23 @@ internal class LambdaBinder {
         }
         let callArguments = arguments.MoveToImmutable()
         let callRefKinds = argumentRefKinds.MoveToImmutable()
-        let call BoundExpression = if method.IsStatic {
+        let call BoundExpression = if method.IsStatic && hasSymbolicMethodTypeArgs {
+            cast[BoundExpression](
+                BoundImportedCallExpression(
+                    nil,
+                    ImportedFunctionSymbol(
+                        method.Name,
+                        ImportedClassSymbol(method.DeclaringType!!, declaration: nil),
+                        method,
+                        declaration: nil,
+                        returnTypeOverride: methodReturnType
+                    ),
+                    callArguments,
+                    callRefKinds,
+                    typeArgumentSymbols: group.SymbolicMethodTypeArguments
+                )
+            )
+        } else if method.IsStatic {
             cast[BoundExpression](
                 BoundClrStaticCallExpression(nil, method, methodReturnType, callArguments, callRefKinds)
             )

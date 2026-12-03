@@ -91,6 +91,11 @@ class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
         get;
     }
 
+    internal prop SymbolicMethodTypeArguments ImmutableArray[TypeSymbol?] {
+        get;
+        set;
+    }
+
     override prop Type TypeSymbol -> DelegateType ?? TypeSymbol.Error
 
     /// ```xmldoc
