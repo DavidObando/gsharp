@@ -2731,6 +2731,26 @@ internal partial class ExpressionBinder {
             ) {
                 return nestedCtorResult
             }
+            let hasPriorArgumentError = arguments.Any(
+                (argument BoundExpression) -> argument.Type == TypeSymbol.Error &&
+                    !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
+            )
+            // Try imported static extension methods before terminal type-argument or named-argument diagnostics
+            // on the receiver type while preserving precedence for resolved ordinary static members (#6335).
+            if !hasUnresolvedTypeArguments &&
+                !hasPriorArgumentError &&
+                TryBindImportedStaticExtensionCall(
+                classSymbol,
+                methodName,
+                arguments,
+                ce,
+                explicitTypeArgs,
+                typeArgSymbols,
+                argumentNames,
+                out var staticExtCall
+            ) {
+                return staticExtCall
+            }
             // Issue #1833: a value-type-erased type argument (a concrete
             // non-enum struct, or a bare `[T struct]` type parameter) explicitly
             // supplied to a generic BCL method whose type parameter carries an
@@ -2787,24 +2807,8 @@ internal partial class ExpressionBinder {
             // argument) as already-diagnosed; an unresolved method group must
             // still fall through to the "cannot find function" diagnostic
             // below so the failure is reported once, cleanly, here.
-            if arguments.Any(
-                (argument BoundExpression) -> argument.Type == TypeSymbol.Error &&
-                    !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
-            ) {
+            if hasPriorArgumentError {
                 return BoundErrorExpression(ce)
-            }
-            // Try static extension methods before terminal named-argument diagnostics on the receiver type (#6335).
-            if TryBindImportedStaticExtensionCall(
-                classSymbol,
-                methodName,
-                arguments,
-                ce,
-                explicitTypeArgs,
-                typeArgSymbols,
-                argumentNames,
-                out var staticExtCall
-            ) {
-                return staticExtCall
             }
             // Issue #343: a named-argument call that resolves to no candidate
             // is most actionably explained by the first unknown name (if any),

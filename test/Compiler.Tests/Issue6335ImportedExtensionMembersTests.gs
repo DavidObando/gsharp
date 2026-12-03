@@ -571,6 +571,174 @@ Console.WriteLine(cb.Log)
     }
 
     @Fact
+    func ReviewRound5Regressions_AssignmentConversionsInIndexersStaticInheritanceSpecificityAndOptionalRanking_ExecuteAndVerify() {
+        const extraDecls = `
+func RunByValOnIn(in p Point, mutate () -> int32) {
+    p.ByValueObserve = mutate()
+}
+`
+        const body = `
+// Findings 1 & 2: assignment conversions (numeric widening & boxing) on static/instance property, ref-property, and indexer writes.
+Box.StaticLong = 123
+Console.WriteLine(Box.StaticLong)
+Box.StaticRefLong = 321
+Console.WriteLine(Box.StaticRefLong)
+let wb = Box()
+wb.LongValue = 456
+Console.WriteLine(wb.LongValue)
+wb[cast[object]("box")] = 789
+Console.WriteLine(wb.BoxedLast)
+
+// Finding 3 (positive control): exact Cell[object] matches extension(ref Cell<object>).
+var objCell = Cell[object]()
+objCell.RefObjWriteOnly = 77
+Console.WriteLine(objCell.Value)
+
+// Finding 4: this[in InKey, int] captures key address once before RHS in both simple and compound writes.
+let ikb = InKeyBox()
+let keys = []InKey{ InKey{ Id: 1 }, InKey{ Id: 2 } }
+var simpleCalls = 0
+let pickSimple = func() int32 {
+    let idx = simpleCalls
+    simpleCalls++
+    return idx
+}
+let rhsMutate = func() int32 {
+    simpleCalls = 1
+    return 55
+}
+ikb[keys[pickSimple()], 10] = rhsMutate()
+Console.WriteLine(simpleCalls)
+Console.WriteLine(ikb.LastWrite)
+
+var compCalls = 0
+let pickComp = func() int32 {
+    let idx = compCalls
+    compCalls++
+    return idx
+}
+ikb[keys[pickComp()], 20] += 5
+Console.WriteLine(compCalls)
+Console.WriteLine(ikb.LastWrite)
+
+// Finding 5: MakeBox()[MakeKey()] evaluates receiver before implicit in index spill, and explicit in key works.
+let evalLog = List[string]()
+let makeBox = func() InKeyBox {
+    evalLog.Add("box")
+    return ikb
+}
+let makeKey = func() InKey {
+    evalLog.Add("key")
+    return InKey{ Id: 9 }
+}
+let r1 = makeBox()[makeKey()]
+Console.WriteLine(string.Join(",", evalLog) + ":" + r1.ToString())
+let explicitKey = InKey{ Id: 42 }
+Console.WriteLine(ikb[in explicitKey])
+
+// Finding 6: static extension methods and properties match derived receivers and generic base/interface patterns.
+Console.WriteLine(DerivedExtTarget.BaseSeed())
+Console.WriteLine(DerivedExtTarget.BaseStaticProp)
+Console.WriteLine(List[int32].EnumerableStatic())
+
+// Finding 7: static extension method ranking preserves receiver specificity (List<T> beats T).
+Console.WriteLine(List[int32].PickSpecific())
+Console.WriteLine(Box.PickSpecific())
+
+// Finding 8: generic static extension PickOverload<T>(int) binds even when Box defines non-generic PickOverload(int).
+Console.WriteLine(Box.PickOverload(5))
+Console.WriteLine(Box.PickOverload[string](5))
+
+// Finding 9: by-value extension setter on in Point parameter observes pre-RHS snapshot even if RHS mutates backing storage.
+var aliasPt = Point{ X: 12, Y: 0 }
+RunByValOnIn(in aliasPt, () -> {
+    aliasPt.X = 900
+    return 3
+})
+Console.WriteLine(PointObserver.LastSum)
+
+// Finding 10: read/write this[int] beats write-only this[int, int = 0] via shared optional-parameter tie-breaker.
+let optBox = OptIdxBox()
+Console.WriteLine(optBox[1])
+optBox[2] = "v"
+Console.WriteLine(optBox.Log)
+optBox[2, 3] = "w"
+Console.WriteLine(optBox.Log)
+`
+        let dir = CreateWorkDir("review-round5-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            let fullSource = "package App6335\nimport System\nimport System.Collections.Generic\nimport ExtDemo6335\n" +
+                extraDecls +
+                "\nfunc Main() {\n" +
+                body +
+                "\n}\n"
+            let log = Compile(dir, "App.gs", fullSource, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "'review-round5-regressions' must compile. Log:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "123",
+                    "321",
+                    "456",
+                    "789",
+                    "77",
+                    "1",
+                    "1:10=55",
+                    "1",
+                    "1:20=60",
+                    "box,key:9",
+                    "42",
+                    "from-base",
+                    "base-prop",
+                    "enum-static:Int32",
+                    "from-List",
+                    "from-T",
+                    "ordinary:5",
+                    "ext:String:5",
+                    "15",
+                    "one:1",
+                    "one:2=v",
+                    "opt:2,3=w"
+                },
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func CellOfSourceClass_RejectedOnRefCellObjectExtensionProperty() {
+        let dir = CreateWorkDir("diag_ref_cell_object")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const src = `package DiagCell6335
+import System
+import ExtDemo6335
+
+class MyGsItem { }
+
+func Main() {
+    var cell = Cell[MyGsItem]()
+    cell.RefObjWriteOnly = 1
+}
+`
+            let log = Compile(dir, "App.gs", src, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.False(File.Exists(appPath), "Cell[MyGsItem] must not bind to extension(ref Cell<object>):\n" + log)
+            Assert.Contains("GS0158", ErrorIds(log))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -806,6 +974,22 @@ i.RefLongWriteOnly = 2`, "GS0158"}
 i["tag"] = 2`, "GS0116"}
             yield []object{"ref-returning-ref-receiver-indexer-rejects-readonly-let-compound", true, `let ro = Point{ X: 1, Y: 2 }
 ro[cast[byte](0)] += 1`, "GS0127"}
+            yield []object{"incompatible-string-into-instance-extension-property", true, `let b = Box()
+b.MutableValue = "bad"`, "GS0155"}
+            yield []object{
+                "incompatible-string-into-static-extension-property",
+                true,
+                `Box.StaticLong = "bad"`,
+                "GS0155"
+            }
+            yield []object{
+                "incompatible-string-into-static-ref-extension-property",
+                true,
+                `Box.StaticRefCounter = "bad"`,
+                "GS0155"
+            }
+            yield []object{"incompatible-string-into-extension-indexer", true, `let b = Box()
+b[0] = "bad"`, "GS0155"}
         }
 
         private const Preamble string = `package App6335
@@ -826,8 +1010,35 @@ namespace ExtDemo6335;
 public class Box
 {
     public int Value { get; set; }
+    public long LongStore { get; set; }
+    public object? BoxedLast { get; set; }
     public int[] Items { get; } = new int[16];
     public int RefIndexCalls { get; set; }
+    public static string PickOverload(int x) => "ordinary:" + x;
+}
+
+public struct Cell<T>
+{
+    public T Value;
+}
+
+public struct InKey
+{
+    public int Id;
+}
+
+public class InKeyBox
+{
+    public int Stored { get; set; }
+    public string LastWrite { get; set; } = "";
+}
+
+public class BaseExtTarget { }
+public class DerivedExtTarget : BaseExtTarget { }
+
+public class OptIdxBox
+{
+    public string Log { get; set; } = "";
 }
 
 public class NumericIndexBox
@@ -843,6 +1054,8 @@ public class ConstNarrowBox
 public static class StaticRefStore
 {
     public static int Counter;
+    public static long LongCounter;
+    public static long LongProp;
 }
 
 public static class PointObserver
@@ -889,6 +1102,23 @@ public static class BasicExtensions
             get => b.Value;
             set => b.Value = value;
         }
+        public long LongValue
+        {
+            get => b.LongStore;
+            set => b.LongStore = value;
+        }
+        public object this[object key]
+        {
+            get => b.BoxedLast ?? "";
+            set => b.BoxedLast = value;
+        }
+        public static long StaticLong
+        {
+            get => StaticRefStore.LongProp;
+            set => StaticRefStore.LongProp = value;
+        }
+        public static ref long StaticRefLong => ref StaticRefStore.LongCounter;
+        public static string PickOverload<T>(int x) => "ext:" + typeof(T).Name + ":" + x;
         public int WriteOnly
         {
             set => b.Value = value;
@@ -1081,10 +1311,54 @@ public static class BasicExtensions
     {
         public int Manhattan => Math.Abs(p.X) + Math.Abs(p.Y);
         public int PreferConcrete { set { } }
+        public int ByValueObserve { set => PointObserver.LastSum = p.X + value; }
         public int this[double tag]
         {
             get => p.X;
             set => PointObserver.LastSum = p.X + value;
+        }
+    }
+
+    extension(ref Cell<object> c)
+    {
+        public int RefObjWriteOnly { set => c.Value = value; }
+    }
+
+    extension(InKeyBox b)
+    {
+        public int this[in InKey k] => k.Id;
+        public int this[in InKey k, int tag]
+        {
+            get => b.Stored;
+            set
+            {
+                b.Stored = value;
+                b.LastWrite = k.Id + ":" + tag + "=" + value;
+            }
+        }
+    }
+
+    extension(BaseExtTarget)
+    {
+        public static string BaseSeed() => "from-base";
+        public static string BaseStaticProp => "base-prop";
+    }
+
+    extension<T>(IEnumerable<T>)
+    {
+        public static string EnumerableStatic() => "enum-static:" + typeof(T).Name;
+    }
+
+    extension(OptIdxBox b)
+    {
+        public string this[int i]
+        {
+            get => "one:" + i;
+            set => b.Log = "one:" + i + "=" + value;
+        }
+        public string this[int i, int j = 0]
+        {
+            set => b.Log = "opt:" + i + "," + j + "=" + value;
         }
     }
 
@@ -1129,6 +1403,22 @@ public static class OrderSensitiveExtensions
     {
         public string RankKind => "list";
         public string this[OrderKey key] => "list-idx";
+    }
+}
+
+public static class StaticPickGenericTHolder
+{
+    extension<T>(T)
+    {
+        public static string PickSpecific() => "from-T";
+    }
+}
+
+public static class StaticPickGenericListHolder
+{
+    extension<T>(List<T>)
+    {
+        public static string PickSpecific() => "from-List";
     }
 }
 `
