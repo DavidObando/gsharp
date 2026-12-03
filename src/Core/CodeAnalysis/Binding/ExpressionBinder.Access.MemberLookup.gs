@@ -2433,6 +2433,10 @@ internal partial class ExpressionBinder {
                 )
                 return FailedMultiIndexError(target, multiClrArguments)
             }
+            if multiOutcome == ClrIndexerResolutionOutcome.Resolved {
+                Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
+                return FailedMultiIndexError(target, multiClrArguments)
+            }
             if !allowProtectedMultiIndexer && this.memberLookup.TryResolveClrIndexer(
                 target.Type,
                 multiClrTarget,

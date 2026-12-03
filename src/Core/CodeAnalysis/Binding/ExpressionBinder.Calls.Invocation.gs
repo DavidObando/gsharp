@@ -340,6 +340,11 @@ internal partial class ExpressionBinder {
                 result.Add(stripped)
             }
         }
+        if classSymbol != nil {
+            for extMethod in CollectApplicableStaticExtensionProbeMethods(classSymbol, methodName) {
+                result.Add(extMethod.GetParameters())
+            }
+        }
         return result
     }
 
@@ -907,18 +912,49 @@ internal partial class ExpressionBinder {
             methodName,
             includeExtensions: classSymbol == nil && receiverType?.ClrType != nil
         )
-        if probes.Count == 0 {
-            return
+        if probes.Count > 0 {
+            ResolveDeferredArrowLambdaArgumentsWithProbes(
+                probes,
+                receiverType,
+                ce,
+                explicitTypeArgs,
+                explicitTypeArgSymbols,
+                deferredIndices,
+                boundArgs
+            )
         }
-        ResolveDeferredArrowLambdaArgumentsWithProbes(
-            probes,
-            receiverType,
-            ce,
-            explicitTypeArgs,
-            explicitTypeArgSymbols,
-            deferredIndices,
-            boundArgs
-        )
+        if classSymbol != nil && deferredIndices.Any((idx int32) -> boundArgs[idx] is BoundErrorExpression) {
+            TryResolveDeferredArrowLambdaArgumentsFromStaticExtensions(
+                classSymbol,
+                methodName,
+                ce,
+                explicitTypeArgs,
+                explicitTypeArgSymbols,
+                deferredIndices,
+                boundArgs
+            )
+        }
+        if classSymbol != nil && deferredIndices.Any((idx int32) -> boundArgs[idx] is BoundErrorExpression) {
+            let staticExtMethods = CollectApplicableStaticExtensionProbeMethods(
+                classSymbol,
+                methodName,
+                explicitTypeArgs
+            )
+            if staticExtMethods.Count > 0 {
+                let extProbes = List[MemberLookup.ImportedMethodProbe]{
+                    MemberLookup.ImportedMethodProbe(staticExtMethods, receiverParameterOffset: 0)
+                }
+                ResolveDeferredArrowLambdaArgumentsWithProbes(
+                    extProbes,
+                    receiverType,
+                    ce,
+                    explicitTypeArgs,
+                    explicitTypeArgSymbols,
+                    deferredIndices,
+                    boundArgs
+                )
+            }
+        }
     }
 
     private func ResolveDeferredArrowLambdaArgumentsWithProbes(
@@ -1704,12 +1740,13 @@ internal partial class ExpressionBinder {
         resolvedMethod MethodInfo,
         parameterMapping ImmutableArray[int32],
         receiverType TypeSymbol? = nil,
-        typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
+        typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
+        explicitSymbolicMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
     ) ImmutableArray[BoundExpression] {
         var rebuilt ImmutableArray[BoundExpression].Builder? = nil
         var parameters[]?ParameterInfo = nil
-        var symbolicMethodTypeArgs = default(ImmutableArray[TypeSymbol?])
-        var symbolicMethodTypeArgsComputed = false
+        var symbolicMethodTypeArgs = explicitSymbolicMethodTypeArgs
+        var symbolicMethodTypeArgsComputed = !explicitSymbolicMethodTypeArgs.IsDefault
         for var i = 0; i < arguments.Length; i++ {
             if !TryGetInlineOutVarArgument(ce, i, out var refArg) {
                 continue
@@ -2733,7 +2770,8 @@ internal partial class ExpressionBinder {
             }
             let hasPriorArgumentError = arguments.Any(
                 (argument BoundExpression) -> argument.Type == TypeSymbol.Error &&
-                    !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
+                    !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) &&
+                    !(argument is BoundDefaultExpression)
             )
             // Try imported static extension methods before terminal type-argument or named-argument diagnostics
             // on the receiver type while preserving precedence for resolved ordinary static members (#6335).

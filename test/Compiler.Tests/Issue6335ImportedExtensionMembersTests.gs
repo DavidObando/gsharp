@@ -958,6 +958,74 @@ func Main() {
     }
 
     @Fact
+    func ReviewRound8Regressions_WriteOnlyMultiIdxAndStaticExtCallParity_ExecuteAndVerify() {
+        let dir = CreateWorkDir("review-round8-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+
+            // Positive execution checks: Findings 2, 3, 4, and 5.
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6335R8
+import System
+import System.Collections.Generic
+import ExtDemo6335
+
+class MyGsA {
+    var Id int32
+}
+
+func Main() {
+    // Finding 2: deferred untyped default argument binds through static extension overload resolution.
+    Console.WriteLine(Box.StaticAdder(default, 1))
+
+    // Finding 3: untyped arrow lambdas resolve delegate targets against static extensions (non-generic & generic block).
+    Console.WriteLine(Box.Apply((x) -> x + 1))
+    Console.WriteLine(List[MyGsA].ApplyUser(MyGsA{ Id: 19 }, (a) -> a.Id + 1))
+    Console.WriteLine(List[int32].MapBlock(7, (n) -> n * 3))
+
+    // Finding 4: inline out var binds and declares the typed local on static extensions (non-generic & generic block).
+    if Box.TryValue(out var v) {
+        Console.WriteLine(v)
+    }
+    if List[MyGsA].TryMake(MyGsA{ Id: 88 }, out var outA) {
+        Console.WriteLine(outA.Id)
+    }
+
+    // Finding 5: overloaded method-group argument infers U on generic static extension.
+    Console.WriteLine(Box.MapFromGroup(Helper6335.Convert))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Round-8 positive suite must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"1", "42", "20", "21", "77", "88", "int:5"}, NonEmptyLines(output))
+
+            // Finding 1 negative: reading a write-only multi-param instance indexer must be rejected, not fall through to extension.
+            let woPath = Path.Combine(dir, "WriteOnlyMultiIdx.dll")
+            const woSrc = `package WriteOnlyMultiIdx6335
+import System
+import ExtDemo6335
+
+func Main() {
+    let b = WriteOnlyMultiIdxBox()
+    Console.WriteLine(b[1, 2])
+}
+`
+            let woLog = Compile(dir, "WriteOnlyMultiIdx.gs", woSrc, woPath, "/target:exe", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(woPath),
+                "Write-only multi-param instance indexer read must not fall through to extension:\n" + woLog
+            )
+            Assert.Contains("GS0116", ErrorIds(woLog))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -1343,6 +1411,18 @@ public class ComparableWidget : IComparable<ComparableWidget>
     public int CompareTo(ComparableWidget? other) => Score.CompareTo(other?.Score ?? 0);
 }
 
+public class WriteOnlyMultiIdxBox
+{
+    public int Last;
+    public int this[int r, int c] { set => Last = r + c + value; }
+}
+
+public static class Helper6335
+{
+    public static string Convert(int x) => "int:" + x;
+    public static int Convert(string s) => s.Length;
+}
+
 public struct Point
 {
     public int X;
@@ -1401,6 +1481,9 @@ public static class BasicExtensions
         }
         public static int DefaultSeed => 42;
         public static int StaticAdder(int a, int c) => a + c;
+        public static int Apply(Func<int, int> f) => f(41);
+        public static bool TryValue(out int value) { value = 77; return true; }
+        public static U MapFromGroup<U>(Func<int, U> f) => f(5);
         public static string Pick(int x) => "non-generic";
         public static string Pick<T>(int x) => typeof(T).Name;
         public ref int this[int row, int col, bool byRef] => ref b.Items[row * 4 + col];
@@ -1607,6 +1690,14 @@ public static class BasicExtensions
         }
         public static string PickParam(T x) => "typed:" + typeof(T).Name;
         public static string PickParam(object x, int tag = 0) => "obj:" + tag;
+        public static int ApplyUser(T item, Func<T, int> f) => f(item);
+        public static U MapBlock<U>(T item, Func<T, U> f) => f(item);
+        public static bool TryMake(T src, out T dst) { dst = src; return true; }
+    }
+
+    extension(WriteOnlyMultiIdxBox b)
+    {
+        public int this[int r, int c] => 999;
     }
 
     extension<T>(InvariantPair<T, T>)

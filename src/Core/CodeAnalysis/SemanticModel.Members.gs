@@ -810,7 +810,14 @@ partial class SemanticModel {
         }
         let propType = if extProperty.Getter is {} getter {
             MemberLookup.GetClrMethodReturnTypeSymbol(receiver, getter, methodTypeArgs)
-        } else if extProperty.Setter is {} setter && setter.GetParameters().Length >= 2 {
+        } else if extProperty.Setter is {} setter && setter.GetParameters()
+            .Length >= (
+            if extProperty.IsStatic {
+                1
+            } else {
+                2
+            }
+        ) {
             MemberLookup.GetClrMethodParameterTypeSymbol(
                 receiver,
                 setter,

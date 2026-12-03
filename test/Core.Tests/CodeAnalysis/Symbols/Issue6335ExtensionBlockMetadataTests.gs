@@ -149,6 +149,7 @@ import ExtMeta6335
 func Inspect(b Box) {
     let v = b.Doubled
     b.MutableValue = v
+    Box.StaticWriteOnly = v
     Console.WriteLine(v)
 }`
             let tree = SyntaxTree.Parse(SourceText.From(source, "SemTest6335.gs"))
@@ -181,6 +182,15 @@ func Inspect(b Box) {
             let mutableSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(mutableToken).Symbol)
             Assert.Equal("MutableValue", mutableSym.Name)
             Assert.True(mutableSym.HasSetter)
+
+            // Round-8 Finding 6: write-only static extension property has 1-param lowered setter and must expose int32, not Error.
+            let staticWriteOffset = source.IndexOf("Box.StaticWriteOnly", StringComparison.Ordinal) + 4
+            let staticWriteToken = tree.Root.FindToken(staticWriteOffset)!!
+            let staticWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(staticWriteToken).Symbol)
+            Assert.Equal("StaticWriteOnly", staticWriteSym.Name)
+            Assert.Equal(TypeSymbol.Int32, staticWriteSym.Type)
+            Assert.False(staticWriteSym.HasGetter)
+            Assert.True(staticWriteSym.HasSetter)
 
             let nullableLabel = Assert.Single(
                 members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "NullableLabel")
@@ -299,6 +309,7 @@ public class Box
 {
     public int Value { get; set; }
     public int[] Items { get; } = new int[16];
+    public static int StaticSink;
 }
 
 public struct Point
@@ -333,6 +344,7 @@ public static class BasicExtensions
             set => b.Items[row * 4 + col] = value;
         }
         public static int DefaultSeed => 42;
+        public static int StaticWriteOnly { set => Box.StaticSink = value; }
         public static int StaticAdder(int a, int c) => a + c;
     }
 

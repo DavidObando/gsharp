@@ -1230,6 +1230,38 @@ internal partial class ExpressionBinder {
         let targetType = GetStaticExtensionTargetType(classSymbol)
         let argTypes = [arguments.Length]Type?
         for var i = 0; i < arguments.Length; i++ {
+            if arguments[i] is BoundDefaultExpression{Type: var defType} && defType == TypeSymbol.Error {
+                argTypes[i] = ClrOverloadResolution.DefaultLiteralArgumentType
+                continue
+            }
+            if arguments[i].Type == TypeSymbol.Never {
+                argTypes[i] = ClrOverloadResolution.NeverArgumentType
+                continue
+            }
+            if TryGetInlineOutVarArgument(ce, i, out _) ||
+                (
+                arguments[i] is BoundAddressOfExpression{Operand: {Type: var outVarPointee}} &&
+                    outVarPointee == TypeSymbol.Error
+            ) {
+                argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
+                continue
+            }
+            if arguments[i] is BoundAddressOfExpression{Operand: {Type: var byRefPointee}} &&
+                (
+                (byRefPointee is EnumSymbol or StructSymbol and {IsClass: false}) ||
+                    byRefPointee is TypeParameterSymbol &&
+                    byRefPointee.HasValueTypeConstraint == true
+            ) &&
+                byRefPointee.ClrType == nil {
+                argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
+                continue
+            }
+            if arguments[i] is BoundAddressOfExpression{Operand: {Type: {} refPointee}} &&
+                refPointee.ClrType == nil &&
+                (refPointee is StructSymbol and {IsClass: true} or InterfaceSymbol or DelegateTypeSymbol) {
+                argTypes[i] = ClrOverloadResolution.SymbolicByRefArgumentType
+                continue
+            }
             var t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
                 if !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(arguments[i]) {
@@ -1371,24 +1403,51 @@ internal partial class ExpressionBinder {
         if declaringType == nil {
             return false
         }
+        let reboundArguments = RebindInlineOutVarArguments(
+            ce,
+            arguments,
+            best,
+            resolution.ParameterMapping,
+            targetType,
+            typeArgSymbols,
+            savedBlockArgs
+        )
         var symbolicArgs = savedBlockArgs
         if symbolicArgs.IsDefault && best.IsGenericMethod {
-            let argSymbols = ImmutableArray.CreateRange(arguments.Select((a BoundExpression) -> a.Type))
+            let argSymbols = ImmutableArray.CreateRange(reboundArguments.Select((a BoundExpression) -> a.Type))
+            let argNameList IReadOnlyList[string?]? = if argumentNames.IsDefault {
+                default(IReadOnlyList[string?]?)
+            } else {
+                cast[IReadOnlyList[string?]](argumentNames)
+            }
+            let refinedArgSymbols = RefineSymbolicArgsForMethodGroups(
+                best,
+                reboundArguments,
+                argSymbols,
+                receiverArgCount: 0,
+                isExpanded: resolution.IsExpanded,
+                argumentNames: argNameList,
+                parameterMapping: resolution.ParameterMapping,
+                methodGroupSlots: out var methodGroupSlots
+            )
+            methodGroupSlots = MergeMethodGroupArgumentSlots(
+                reboundArguments,
+                receiverArgCount: 0,
+                refinedArgSymbols.Length,
+                methodGroupSlots
+            )
             symbolicArgs = MemberLookup.BuildSymbolicMethodTypeArgs(
                 best,
                 typeArgSymbols,
-                argSymbols,
+                refinedArgSymbols,
                 resolution.IsExpanded,
-                if argumentNames.IsDefault {
-                    default(IReadOnlyList[string]?)
-                } else {
-                    argumentNames
-                }
+                argNameList,
+                methodGroupSlots
             )
         }
         let parameters = best.GetParameters()
         let boundArgs = BuildResolvedClrCallArguments(
-            arguments,
+            reboundArguments,
             ce.Arguments,
             parameters,
             resolution.ParameterMapping,
@@ -1430,6 +1489,239 @@ internal partial class ExpressionBinder {
         )
         result = WrapWithHandlerPrelude(call, prelude, ce)
         return true
+    }
+
+    /// Collects applicable imported static extension method candidates for delegate-target
+    /// and deferred arrow-lambda probing, substituting generic extension-block type arguments (#6335).
+    private func CollectApplicableStaticExtensionProbeMethods(
+        classSymbol ImportedClassSymbol,
+        methodName string,
+        explicitTypeArgs[]?Type = nil
+    ) List[MethodInfo] {
+        let result = List[MethodInfo]()
+        let rawCandidates = this.memberLookup.CollectImportedStaticExtensionMethods(methodName)
+        if rawCandidates.Count == 0 {
+            return result
+        }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
+        let hasExplicitTypeArgs = explicitTypeArgs != nil && explicitTypeArgs.Length > 0
+        for candidate in rawCandidates {
+            if !TryMatchStaticExtensionReceiver(
+                candidate.GroupingType,
+                candidate.MarkerMethod,
+                classSymbol.ClassType,
+                targetType,
+                out var blockClrArgs,
+                out var blockSymbolicArgs,
+                out _,
+                out _
+            ) {
+                continue
+            }
+            let impl = candidate.Implementation
+            let groupingArity = blockClrArgs.Length
+            let implArity = if impl.IsGenericMethodDefinition {
+                impl.GetGenericArguments().Length
+            } else {
+                0
+            }
+            let ownMethodArity = implArity - groupingArity
+            if groupingArity == 0 {
+                result.Add(impl)
+                continue
+            }
+            if ownMethodArity == 0 {
+                if TryCloseGenericMethodChecked(impl, blockClrArgs, blockSymbolicArgs, out var closedImpl) {
+                    result.Add(closedImpl)
+                }
+                continue
+            }
+            if hasExplicitTypeArgs && ownMethodArity == explicitTypeArgs!!.Length {
+                let combinedClr = [implArity]Type
+                let combinedSym = ImmutableArray.CreateBuilder[TypeSymbol?](implArity)
+                for var i = 0; i < groupingArity; i++ {
+                    combinedClr[i] = blockClrArgs[i]
+                    combinedSym.Add(blockSymbolicArgs[i])
+                }
+                for var i = 0; i < explicitTypeArgs!!.Length; i++ {
+                    let mappedClr = $scope.References!!.MapClrTypeToReferences(explicitTypeArgs!![i]) ??
+                        explicitTypeArgs!![i]
+                    combinedClr[groupingArity + i] = mappedClr
+                    combinedSym.Add(
+                        TypeSymbol.FromClrTypeWithoutNullability(mappedClr, NullabilityFreeReason.TypeStructure)
+                    )
+                }
+                if TryCloseGenericMethodChecked(
+                    impl,
+                    combinedClr,
+                    combinedSym.MoveToImmutable(),
+                    out var closedExplicit
+                ) {
+                    result.Add(closedExplicit)
+                }
+            }
+        }
+        return result
+    }
+
+    /// Resolves deferred untyped arrow-lambda arguments against generic-block static extension methods
+    /// whose block type arguments contain same-compilation user types or whose own method type parameters
+    /// are inferred from the lambda body (#6335).
+    private func TryResolveDeferredArrowLambdaArgumentsFromStaticExtensions(
+        classSymbol ImportedClassSymbol,
+        methodName string,
+        ce CallExpressionSyntax,
+        explicitTypeArgs[]?Type,
+        explicitTypeArgSymbols ImmutableArray[TypeSymbol],
+        deferredIndices List[int32],
+        boundArgs[]BoundExpression
+    ) {
+        let rawCandidates = this.memberLookup.CollectImportedStaticExtensionMethods(methodName)
+        if rawCandidates.Count == 0 {
+            return
+        }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
+        let hasExplicitTypeArgs = explicitTypeArgs != nil && explicitTypeArgs.Length > 0
+        let agreedTargets = Dictionary[int32, (FnType FunctionTypeSymbol, InferReturn bool)]()
+        let conflicted = HashSet[int32]()
+        var matchedAny = false
+        for candidate in rawCandidates {
+            if !TryMatchStaticExtensionReceiver(
+                candidate.GroupingType,
+                candidate.MarkerMethod,
+                classSymbol.ClassType,
+                targetType,
+                out var blockClrArgs,
+                out var blockSymbolicArgs,
+                out _,
+                out _
+            ) {
+                continue
+            }
+            let groupingArity = blockClrArgs.Length
+            if groupingArity == 0 {
+                continue
+            }
+            let impl = candidate.Implementation
+            let implArity = if impl.IsGenericMethodDefinition {
+                impl.GetGenericArguments().Length
+            } else {
+                0
+            }
+            let ownMethodArity = implArity - groupingArity
+            if hasExplicitTypeArgs && ownMethodArity != explicitTypeArgs!!.Length {
+                continue
+            }
+            let hasSymbolicBlockArg = blockSymbolicArgs.Any(
+                (s TypeSymbol?) -> s != nil && TypeSymbol.ContainsSameCompilationUserType(s)
+            )
+            if !hasSymbolicBlockArg && ownMethodArity == 0 {
+                continue
+            }
+            let parameters = impl.GetParameters()
+            let symTypeArgsArray = [implArity]TypeSymbol?
+            for var i = 0; i < groupingArity; i++ {
+                symTypeArgsArray[i] = blockSymbolicArgs[i]
+            }
+            for var i = 0; i < ownMethodArity; i++ {
+                if !explicitTypeArgSymbols.IsDefault && i < explicitTypeArgSymbols.Length {
+                    symTypeArgsArray[groupingArity + i] = explicitTypeArgSymbols[i]
+                }
+            }
+            let symTypeArgs = ImmutableArray.CreateRange(symTypeArgsArray)
+            for idx in deferredIndices {
+                if !(boundArgs[idx] is BoundErrorExpression) || conflicted.Contains(idx) {
+                    continue
+                }
+                let inner = OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                if OverloadResolver.GetLambdaArgumentSyntax(inner) is not{} lambdaSyntax {
+                    continue
+                }
+                let paramIndex = MapSourceArgumentToParameter(parameters, ce, idx, offset: 0)
+                if paramIndex < 0 || paramIndex >= parameters.Length {
+                    continue
+                }
+                let paramType = parameters[paramIndex].ParameterType
+                if paramType.IsByRef || paramType.GetMethod("Invoke") is not{} invoke {
+                    continue
+                }
+                let invokeParams = invoke.GetParameters()
+                if invokeParams.Length != lambdaSyntax.Parameters.Count {
+                    continue
+                }
+                var allInputsKnown = true
+                for p in invokeParams {
+                    if !AllMethodTypeParametersResolved(p.ParameterType, impl, symTypeArgsArray) {
+                        allInputsKnown = false
+                        break
+                    }
+                }
+                if !allInputsKnown {
+                    continue
+                }
+                let substitutedParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                    targetType,
+                    impl,
+                    paramIndex,
+                    symTypeArgs
+                )
+                if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(substitutedParamType, out var fnType) ||
+                    fnType == nil ||
+                    fnType.ParameterTypes.Length != lambdaSyntax.Parameters.Count {
+                    continue
+                }
+                for pType in fnType.ParameterTypes {
+                    if pType == TypeSymbol.Error {
+                        allInputsKnown = false
+                        break
+                    }
+                }
+                if !allInputsKnown {
+                    continue
+                }
+                let inferReturn = !AllMethodTypeParametersResolved(invoke.ReturnType, impl, symTypeArgsArray) ||
+                    fnType.ReturnType == TypeSymbol.Error
+                let effectiveFnType = if inferReturn {
+                    FunctionTypeSymbol.Get(fnType.ParameterTypes, TypeSymbol.Object)
+                } else {
+                    fnType
+                }
+                matchedAny = true
+                if agreedTargets.TryGetValue(idx, out var existing) {
+                    var same = existing.FnType.ParameterTypes.Length == effectiveFnType.ParameterTypes.Length
+                    if same {
+                        for var pi = 0; pi < existing.FnType.ParameterTypes.Length; pi++ {
+                            if !existing.FnType.ParameterTypes[pi].Equals(effectiveFnType.ParameterTypes[pi]) {
+                                same = false
+                                break
+                            }
+                        }
+                    }
+                    if !same {
+                        conflicted.Add(idx)
+                        agreedTargets.Remove(idx)
+                    }
+                } else {
+                    agreedTargets[idx] = (effectiveFnType, inferReturn)
+                }
+            }
+        }
+        if !matchedAny || agreedTargets.Count == 0 {
+            return
+        }
+        for idx in deferredIndices {
+            if !(boundArgs[idx] is BoundErrorExpression) || !agreedTargets.TryGetValue(idx, out var target) {
+                continue
+            }
+            let inner = OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+            if OverloadResolver.GetLambdaArgumentSyntax(inner) is {} lambdaSyntax {
+                boundArgs[idx] = lambdas.BindLambdaExpression(
+                    lambdaSyntax,
+                    target.FnType,
+                    inferReturnTypeFromBody: target.InferReturn
+                )
+            }
+        }
     }
 
     // Core resolution and lowering helpers.
@@ -3271,6 +3563,19 @@ internal partial class ExpressionBinder {
         hasNamedArgs bool,
         isExpanded bool
     ) ImmutableArray[TypeSymbol?] {
+        let InferenceArgType = func (arg BoundExpression) TypeSymbol? {
+            if arg is BoundDefaultExpression{Type: var defType} && defType == TypeSymbol.Error {
+                return nil
+            }
+            if arg is BoundAddressOfExpression{Operand: {Type: var outVarPointee}} &&
+                outVarPointee == TypeSymbol.Error {
+                return nil
+            }
+            if ClrOverloadResolution.IsUnresolvedMethodGroupArgument(arg) {
+                return nil
+            }
+            return arg.Type
+        }
         if !hasNamedArgs {
             let count = if isExpanded {
                 Math.Max(arguments.Length, methodParams.Length - 1)
@@ -3281,7 +3586,7 @@ internal partial class ExpressionBinder {
             for var i = 0; i < count; i++ {
                 builder.Add(
                     if i < arguments.Length {
-                        arguments[i].Type
+                        InferenceArgType(arguments[i])
                     } else {
                         default(TypeSymbol?)
                     }
@@ -3303,7 +3608,7 @@ internal partial class ExpressionBinder {
             for var i = 0; i < arguments.Length && i < mapping.Length; i++ {
                 let targetSlot = mapping[i]
                 if targetSlot >= 0 && targetSlot < slots.Length {
-                    slots[targetSlot] = arguments[i].Type
+                    slots[targetSlot] = InferenceArgType(arguments[i])
                 }
             }
             return ImmutableArray.CreateRange(slots)
@@ -3314,9 +3619,9 @@ internal partial class ExpressionBinder {
         for var i = 0; i < arguments.Length && i < mapping.Length; i++ {
             let targetSlot = mapping[i]
             if targetSlot == paramsIndex {
-                expandedTail.Add(arguments[i].Type)
+                expandedTail.Add(InferenceArgType(arguments[i]))
             } else if targetSlot >= 0 && targetSlot < paramsIndex {
-                fixedSlots[targetSlot] = arguments[i].Type
+                fixedSlots[targetSlot] = InferenceArgType(arguments[i])
             }
         }
         let expandedBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](paramsIndex + expandedTail.Count)
@@ -3430,24 +3735,59 @@ internal partial class ExpressionBinder {
             return symbolicClassifier?(index, targetClr, parameter, effectiveSymArgs)
         }
         let ResolveMethods = func (methods List[MethodInfo]) ClrOverloadResolution.Result[MethodInfo] {
+            let nullableArgNames IReadOnlyList[string?]? = if argumentNames.IsDefault {
+                default(IReadOnlyList[string?]?)
+            } else {
+                cast[IReadOnlyList[string?]](argumentNames)
+            }
             return ClrOverloadResolution.Resolve(
                 methods,
                 argTypes,
                 explicitTypeArgs: nil,
                 $scope.References!!.MapClrTypeToReferences,
                 argumentNames: argNameList,
-                recoverTypeArgSymbols: (method MethodInfo, isExpanded bool) -> MemberLookup.BuildSymbolicMethodTypeArgs(
-                    method,
-                    default(ImmutableArray[TypeSymbol]),
-                    argSymbols,
-                    isExpanded,
-                    argNameList
-                ),
+                recoverTypeArgSymbols: (method MethodInfo, isExpanded bool) -> {
+                    let refinedArgs = RefineSymbolicArgsForMethodGroups(
+                        method,
+                        arguments,
+                        argSymbols,
+                        receiverArgCount: 0,
+                        isExpanded: isExpanded,
+                        argumentNames: nullableArgNames,
+                        parameterMapping: default(ImmutableArray[int32]),
+                        methodGroupSlots: out var groupSlots
+                    )
+                    groupSlots = MergeMethodGroupArgumentSlots(
+                        arguments,
+                        receiverArgCount: 0,
+                        refinedArgs.Length,
+                        groupSlots
+                    )
+                    return MemberLookup.BuildSymbolicMethodTypeArgs(
+                        method,
+                        default(ImmutableArray[TypeSymbol]),
+                        refinedArgs,
+                        isExpanded,
+                        nullableArgNames,
+                        groupSlots
+                    )
+                },
                 constantNarrowingArgumentCheck: constCheck,
+                structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(
+                    arguments,
+                    nativeConversions: conversions
+                ),
                 erasedArgumentMismatchCheck: (index int32, targetClr Type) -> IsErasedArgumentApplicabilityMismatch(
                     arguments[index].Type,
                     targetClr
                 ),
+                delegateArgumentCheck: MakeDelegateArgumentCheck(arguments),
+                methodGroupInference: MakeMethodGroupInference(
+                    arguments,
+                    GetEffectiveArgumentClrTypeForOverloadResolution
+                ),
+                methodGroupArgumentCheck: MakeMethodGroupArgumentCheck(arguments),
+                openLiteralArgumentCheck: MakeOpenLiteralArgumentCheck(arguments),
                 symbolicArgTypes: argSymbols,
                 symbolicArgumentConversionClassifier: effectiveClassifier
             )
