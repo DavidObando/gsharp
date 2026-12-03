@@ -8921,6 +8921,12 @@ internal shared class ClrOverloadResolution {
                 return nil
             }
             return constraints[constraintIndex]
+        } catch (ex Exception) when ex is System.IO.InvalidDataException ||
+            ex is System.IO.IOException ||
+            ex is BadImageFormatException ||
+            ex is NotSupportedException {
+            ClrNullability.RecordMetadataReadFailure()
+            return nil
         } catch (Exception) {
             return nil
         }

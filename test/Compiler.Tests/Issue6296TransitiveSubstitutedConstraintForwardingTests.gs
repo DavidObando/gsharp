@@ -1406,7 +1406,65 @@ let fn Func[Other, Other] = xs.Ext
                 File.Exists(badPath),
                 "Mismatched same-compilation Item/Other delegate must not emit. Log:\n$badLog"
             )
-            Assert.Contains("error GS", badLog, StringComparison.Ordinal)
+            Assert.Contains("error GS0218:", badLog, StringComparison.Ordinal)
+
+            let badRetPath = Path.Combine(tempDir, "BadItemReturnExt.dll")
+            let badRetLog = Compile(tempDir, "BadItemReturnExt.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+class A {}
+class B {}
+class Items : List[A] {}
+
+let xs = Items()
+let fn Func[A, B] = xs.Ext
+`, badRetPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badRetPath),
+                "Incompatible same-compilation return type Func[A, B] must not emit. Log:\n$badRetLog"
+            )
+            Assert.Contains("(11,21,11,27): error GS0218:", badRetLog, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ExtensionMethodGroup_ByRefTransitiveTypeParameterReceiverCapturedInLambda_PreservesSymbolicArgsAndVerifies() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_mg_byref_cap_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "GoodByRefCapExt.dll")
+            let goodLog = Compile(tempDir, "GoodByRefCapExt.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+func Run[V IList[string], W V](xs W) string {
+    let make = () -> {
+        let fn RefExt = xs.ExtRef
+        var cur = "before"
+        let prev = fn(ref cur)
+        return "$prev|$cur"
+    }
+    return make()
+}
+
+let xs = List[string]{}
+xs.Add("after")
+Console.WriteLine(Run[List[string], List[string]](xs))
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.True(
+                File.Exists(goodPath),
+                "Captured by-ref transitive W extension method group must compile. Log:\n$goodLog"
+            )
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodByRefCapExt must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"before|after"}, SplitLines(output))
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }

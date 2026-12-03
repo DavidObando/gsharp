@@ -3197,13 +3197,13 @@ internal class ConversionClassifier {
             // candidate is final. Open generic candidates still need inference.
             using let _ = CallCandidateRecorder.Enter(false)
             var symbolicMethodGroupArgs = default(ImmutableArray[TypeSymbol])
+            let targetFunctionForSymbols FunctionTypeSymbol? = if targetType != nil &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var lambdaTargetFn) {
+                lambdaTargetFn
+            } else {
+                default(FunctionTypeSymbol?)
+            }
             if closesExtensionReceiver && group.Receiver is {} extensionReceiver {
-                let targetFunctionForSymbols FunctionTypeSymbol? = if targetType != nil &&
-                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(targetType, out var lambdaTargetFn) {
-                    lambdaTargetFn
-                } else {
-                    default(FunctionTypeSymbol?)
-                }
                 let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol](argTypes.Length)
                 symBuilder.Add(extensionReceiver.Type)
                 for var i = 0; i < invokeParameterTypes.Length; i++ {
@@ -3256,6 +3256,30 @@ internal class ConversionClassifier {
             if resolvedMethod != nil && !IsMethodGroupReturnCompatible(resolvedMethod.ReturnType, invokeReturnType) {
                 resolvedMethod = nil
             }
+            var resolvedSymbolicArgs = default(ImmutableArray[TypeSymbol?])
+            if resolvedMethod != nil && !symbolicMethodGroupArgs.IsDefaultOrEmpty && resolvedMethod.IsGenericMethod {
+                resolvedSymbolicArgs = MemberLookup.BuildSymbolicMethodTypeArgs(
+                    resolvedMethod,
+                    ImmutableArray[TypeSymbol].Empty,
+                    symbolicMethodGroupArgs,
+                    isExpanded: false
+                )
+                if targetFunctionForSymbols != nil &&
+                    targetFunctionForSymbols.ReturnType != TypeSymbol.Void &&
+                    targetFunctionForSymbols.ReturnType != TypeSymbol.Error &&
+                    MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(
+                    resolvedMethod,
+                    resolvedSymbolicArgs,
+                    receiverType: nil
+                ) is {} symbolicReturn &&
+                    symbolicReturn != TypeSymbol.Void &&
+                    symbolicReturn != TypeSymbol.Error {
+                    let returnConversion = Conversion.Classify(symbolicReturn, targetFunctionForSymbols.ReturnType)
+                    if !returnConversion.IsImplicit || returnConversion.RequiresPlatformNilCheck {
+                        resolvedMethod = nil
+                    }
+                }
+            }
             if resolvedMethod != nil && hasByRefTarget {
                 let resolvedParameters = ImportedFunctionSymbol.GetLogicalParameters(resolvedMethod, out _)
                 for var i = 0; i < targetParameterRefKinds.Length; i++ {
@@ -3286,16 +3310,9 @@ internal class ConversionClassifier {
                         targetType,
                         "method-group conversion has a target type",
                         expression: "targetType"
-                    )
+                    ),
+                    resolvedSymbolicArgs
                 )
-                if !symbolicMethodGroupArgs.IsDefaultOrEmpty && resolvedMethod.IsGenericMethod {
-                    resolved.SymbolicMethodTypeArguments = MemberLookup.BuildSymbolicMethodTypeArgs(
-                        resolvedMethod,
-                        ImmutableArray[TypeSymbol].Empty,
-                        symbolicMethodGroupArgs,
-                        isExpanded: false
-                    )
-                }
                 let requiredTargetType = Invariant.Required(
                     targetType,
                     "method-group conversion has a target type",

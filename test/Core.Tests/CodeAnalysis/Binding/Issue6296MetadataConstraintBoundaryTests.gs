@@ -71,6 +71,64 @@ class Issue6296MetadataConstraintBoundaryTests {
     }
 
     @Fact
+    func UnreadableTargetAssemblyImage_RecordsMetadataFailureAndReturnsIndeterminate() {
+        // Dynamically emitted target method has no PE image on disk, so
+        // `ClrNullability.GetGenericParameterConstraintTypeSymbols` throws `InvalidDataException`.
+        let dynamicAsm = AssemblyBuilder.DefineDynamicAssembly(
+            AssemblyName("Issue6296DynamicNoImageTarget"),
+            AssemblyBuilderAccess.Run
+        )
+        let dynamicMod = dynamicAsm.DefineDynamicModule("Main")
+        let hostBuilder = dynamicMod.DefineType(
+            "Issue6296DynamicNoImageTarget.Api",
+            TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed
+        )
+        let methodBuilder = hostBuilder.DefineMethod(
+            "NeedStringList",
+            MethodAttributes.Public | MethodAttributes.Static,
+            typeof(Void),
+            Array.Empty[Type]()
+        )
+        let genParams = methodBuilder.DefineGenericParameters("U")
+        genParams[0].SetInterfaceConstraints(typeof(IList[string]))
+        let il = methodBuilder.GetILGenerator()
+        il.Emit(OpCodes.Ret)
+        let hostType = hostBuilder.CreateType()
+        let method = hostType.GetMethod("NeedStringList")!!
+        let siblings = method.GetGenericArguments()
+        let uParam = siblings[0]
+        let rawConstraint = uParam.GetGenericParameterConstraints()[0]
+
+        let candidateSym = ImportedTypeSymbol.GetConstructed(
+            typeof(IList[string]),
+            typeof(IList[string]).GetGenericTypeDefinition(),
+            ImmutableArray.Create(TypeSymbol.String)
+        )
+        let tp = TypeParameterSymbol("V", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
+            ClrInterfaceConstraint = candidateSym
+        }
+
+        let evalMark = ClrNullability.MarkMetadataReadFailures()
+        let decided = ClrOverloadResolution.TryEvaluateGenericConstraintSymbolically(
+            uParam,
+            0,
+            rawConstraint,
+            siblings,
+            Array.Empty[Type](),
+            default(ImmutableArray[TypeSymbol?]),
+            tp,
+            out _
+        )
+        Assert.False(decided)
+        Assert.True(ClrNullability.MetadataReadFailedSince(evalMark))
+
+        let mark = ClrNullability.MarkMetadataReadFailures()
+        let satisfied = ClrOverloadResolution.SatisfiesSingleGenericParameterConstraints(uParam, typeof(object), tp)
+        Assert.True(ClrNullability.MetadataReadFailedSince(mark))
+        Assert.False(satisfied)
+    }
+
+    @Fact
     func CyclicInterfaceHierarchy_TerminatesAndRecordsMetadataFailure() {
         using let targetFixture = CSharpFixture(TargetContract)
         let tempDir = Directory.CreateTempSubdirectory("gs_6296_cycle_").FullName
