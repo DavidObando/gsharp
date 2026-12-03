@@ -399,6 +399,89 @@ Console.WriteLine(rb.Items[6])
     }
 
     @Fact
+    func ReviewRound2Regressions_SingleRefIndexerGenericStaticNamedArgsTieBreakInLiveAndNumericWidening_ExecuteAndVerify() {
+        const body = `
+// Finding 1: single-arg ref-returning extension indexer evaluates getter once per compound/postfix write.
+let rb = Box()
+rb.Items[0] = 50
+rb.RefIndexCalls = 0
+rb[cast[byte](0)] += 5
+Console.WriteLine(rb.RefIndexCalls)
+Console.WriteLine(rb.Items[0])
+let oldSingleRef = rb[cast[byte](0)]++
+Console.WriteLine(rb.RefIndexCalls)
+Console.WriteLine(oldSingleRef)
+Console.WriteLine(rb.Items[0])
+
+// Finding 2: constructed generic static extension property write and compound write.
+List[int32].StaticCounter = 10
+Console.WriteLine(List[int32].StaticCounter)
+List[int32].StaticCounter += 5
+Console.WriteLine(List[int32].StaticCounter)
+
+// Finding 3: named arguments (in-order and reordered) on static extension methods.
+Console.WriteLine(Box.StaticAdder(a: 11, c: 22))
+Console.WriteLine(Box.StaticAdder(c: 20, a: 15))
+
+// Finding 4: non-generic beats generic even with unrelated or applicable write-only property of same name.
+let b = Box()
+Console.WriteLine(b.PreferConcrete)
+Console.WriteLine(b.MixedTieBreak)
+
+// Finding 5: in-receiver setter keeps live lvalue reference when RHS mutates receiver storage.
+var lp = Point{ X: 1, Y: 2 }
+let mutateLive = func(v int32) int32 {
+    lp.X = 50
+    return v
+}
+lp.InObserve = mutateLive(10)
+Console.WriteLine(PointObserver.LastSum)
+
+let liveArr = []Point{ Point{ X: 3, Y: 4 } }
+var liveIdxCalls = 0
+let pickLive = func() int32 {
+    liveIdxCalls++
+    return 0
+}
+let mutateElem = func(v int32) int32 {
+    liveArr[0].X = 80
+    return v
+}
+liveArr[pickLive()].InObserve = mutateElem(7)
+Console.WriteLine(liveIdxCalls)
+Console.WriteLine(PointObserver.LastSum)
+
+// Finding 6: mixed getter/write-only indexer pool ranks int32 -> long ahead of int32 -> double.
+let nb = NumericIndexBox()
+Console.WriteLine(nb[5])
+nb[5] = "ok"
+Console.WriteLine(nb.Log)
+`
+        RunAndExpect(
+            "review-round2-regressions",
+            body,
+            []string{
+                "1",
+                "55",
+                "2",
+                "55",
+                "56",
+                "10",
+                "15",
+                "33",
+                "35",
+                "concrete",
+                "box-non-generic",
+                "60",
+                "1",
+                "87",
+                "long:5",
+                "long:5=ok"
+            }
+        )
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -644,6 +727,22 @@ public class Box
 {
     public int Value { get; set; }
     public int[] Items { get; } = new int[16];
+    public int RefIndexCalls { get; set; }
+}
+
+public class NumericIndexBox
+{
+    public string Log { get; set; } = "";
+}
+
+public static class PointObserver
+{
+    public static int LastSum { get; set; }
+}
+
+public static class ListStaticStore
+{
+    public static int Counter { get; set; }
 }
 
 public class OwnMemberBox
@@ -707,6 +806,40 @@ public static class BasicExtensions
         public static string Pick(int x) => "non-generic";
         public static string Pick<T>(int x) => typeof(T).Name;
         public ref int this[int row, int col, bool byRef] => ref b.Items[row * 4 + col];
+        public ref int this[byte slot]
+        {
+            get
+            {
+                b.RefIndexCalls++;
+                return ref b.Items[slot];
+            }
+        }
+        public string PreferConcrete => "concrete";
+        public string MixedTieBreak => "box-non-generic";
+    }
+
+    extension<T>(T value)
+    {
+        public string PreferConcrete => "generic";
+        public string MixedTieBreak => "generic";
+    }
+
+    extension(object o)
+    {
+        public string MixedTieBreak { set { } }
+    }
+
+    extension(NumericIndexBox nb)
+    {
+        public string this[long key]
+        {
+            get => "long:" + key;
+            set => nb.Log = "long:" + key + "=" + value;
+        }
+        public string this[double key]
+        {
+            set => nb.Log = "double:" + key + "=" + value;
+        }
     }
 
     extension(WriteOnlyOverloadBox wb)
@@ -757,6 +890,11 @@ public static class BasicExtensions
         }
         public static List<T> EmptyList => new List<T>();
         public static U Echo<U>(U value) => value;
+        public static int StaticCounter
+        {
+            get => ListStaticStore.Counter;
+            set => ListStaticStore.Counter = value;
+        }
     }
 
     extension<T>(List<T> xs) where T : class
@@ -796,11 +934,13 @@ public static class BasicExtensions
     extension(in Point p)
     {
         public int InManhattan => Math.Abs(p.X) + Math.Abs(p.Y);
+        public int InObserve { set => PointObserver.LastSum = p.X + value; }
     }
 
     extension(Point p)
     {
         public int Manhattan => Math.Abs(p.X) + Math.Abs(p.Y);
+        public int PreferConcrete { set { } }
     }
 
     extension(string s)

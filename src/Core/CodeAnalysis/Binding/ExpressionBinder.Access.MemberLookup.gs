@@ -3362,7 +3362,7 @@ internal partial class ExpressionBinder {
             let refReturningElement = RefCapabilities.IsNativeRefReturningCall(compoundTarget) &&
                 !RefCapabilities.IsReadOnlyStorage(compoundTarget) && IsLvalue(compoundTarget)
             var addressTemp LocalVariableSymbol? = nil
-            var elementAddress BoundAddressOfExpression? = nil
+            var elementAddress BoundExpression? = nil
             var valueTemp LocalVariableSymbol? = nil
             if refReturningElement {
                 let boundAddress = BoundAddressOfExpression(nil, compoundTarget, unmanaged: false)
@@ -3371,6 +3371,17 @@ internal partial class ExpressionBinder {
                     "<idxRef${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
                     isReadOnly: true,
                     boundAddress.Type
+                )
+            } else if compoundTarget is BoundDereferenceExpression{
+                Operand: BoundImportedCallExpression importedRefCall
+            } &&
+                importedRefCall.Function.ReturnRefKind == RefKind.Ref {
+                // Hoist a writable ref-returning imported extension indexer getter once so read and store share one reference (#6335).
+                elementAddress = importedRefCall
+                addressTemp = LocalVariableSymbol(
+                    "<idxRef${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
+                    isReadOnly: true,
+                    importedRefCall.Type
                 )
             } else if ReflectionMetadataEmitter.IsValueTypeSymbol(compoundTarget.Type) &&
                 !(compoundTarget is BoundDereferenceExpression) &&

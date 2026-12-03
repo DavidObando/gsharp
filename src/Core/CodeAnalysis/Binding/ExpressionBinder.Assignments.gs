@@ -3655,7 +3655,12 @@ internal partial class ExpressionBinder {
             $scope.CreateImportedClassSymbol(clrReceiverType, memberNameSyntax, symbolicContainerType)
         )
         if !importedClass.TryLookupMember(memberName, ne: nil, out var staticMember) {
-            return nil
+            return TryBindImportedStaticExtensionPropertyCompoundAssignment(
+                importedClass,
+                memberNameSyntax,
+                syntax,
+                baseOpSyntaxKind
+            )
         }
         if !TryGetWritableClrMember(
             staticMember,
@@ -5840,6 +5845,16 @@ internal partial class ExpressionBinder {
                 staticTargetSymbol,
                 staticContainerType: constructedImported.SymbolicReceiver
             )
+        }
+        if constructedImported != nil &&
+            TryBindImportedStaticExtensionPropertyAssignment(
+            constructedImported,
+            syntax.FieldIdentifier,
+            syntax.EqualsToken.Location,
+            syntax.Value,
+            out var constructedStaticExtWrite
+        ) {
+            return constructedStaticExtWrite
         }
         let importedTargetType = constructedImported?.ConstructedReceiver ?? constructedImported?.SymbolicReceiver
         Diagnostics.ReportUnableToFindMember(

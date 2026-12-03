@@ -2762,18 +2762,6 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(nil)
             }
-            // Issue #343: a named-argument call that resolves to no candidate
-            // is most actionably explained by the first unknown name (if any),
-            // since the missing parameter is the prevailing cause.
-            if !argumentNames.IsDefault && overloads.TryReportUnknownNamedArgumentForClr(
-                classSymbol.ClassType,
-                methodName,
-                BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public,
-                ce,
-                argumentNames
-            ) {
-                return BoundErrorExpression(nil)
-            }
             // An argument that already failed to bind cannot participate in
             // overload resolution. Preserve its primary diagnostic instead of
             // adding a misleading "cannot find function" cascade at this call.
@@ -2805,6 +2793,7 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(ce)
             }
+            // Try static extension methods before terminal named-argument diagnostics on the receiver type (#6335).
             if TryBindImportedStaticExtensionCall(
                 classSymbol,
                 methodName,
@@ -2816,6 +2805,18 @@ internal partial class ExpressionBinder {
                 out var staticExtCall
             ) {
                 return staticExtCall
+            }
+            // Issue #343: a named-argument call that resolves to no candidate
+            // is most actionably explained by the first unknown name (if any),
+            // since the missing parameter is the prevailing cause.
+            if !argumentNames.IsDefault && overloads.TryReportUnknownNamedArgumentForClr(
+                classSymbol.ClassType,
+                methodName,
+                BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public,
+                ce,
+                argumentNames
+            ) {
+                return BoundErrorExpression(nil)
             }
             if TryReportValueNullableByRefArgument(
                 ce,

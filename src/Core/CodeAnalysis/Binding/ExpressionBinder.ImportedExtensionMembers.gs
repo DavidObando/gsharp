@@ -185,8 +185,17 @@ internal partial class ExpressionBinder {
             return true
         }
         let boundValue = BindExtensionAssignedValue(valueSyntax, boundValueOverride, valueType, equalsLocation)
-        if receiverRefKind == RefKind.Ref &&
-            (preparedReceiver is BoundAddressOfExpression || preparedReceiver.Type is ByRefTypeSymbol) &&
+        if (
+            (
+                receiverRefKind == RefKind.Ref &&
+                    (preparedReceiver is BoundAddressOfExpression || preparedReceiver.Type is ByRefTypeSymbol)
+            ) ||
+                (
+                receiverRefKind == RefKind.In &&
+                    preparedReceiver is BoundVariableExpression &&
+                    preparedReceiver.Type is ByRefTypeSymbol
+            )
+        ) &&
             AsyncBoundTreeQueries.HasAwait(boundValue) {
             Diagnostics.ReportManagedReference(
                 equalsLocation,
@@ -950,6 +959,123 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    /// Attempts to bind a static compound assignment (`Type.Prop op= rhs`, `Type.Prop++`) on a C# 14 static extension property (#6335).
+    private func TryBindImportedStaticExtensionPropertyCompoundAssignment(
+        classSymbol ImportedClassSymbol,
+        memberNameSyntax NameExpressionSyntax,
+        syntax EventSubscriptionExpressionSyntax,
+        baseOpSyntaxKind SyntaxKind
+    ) BoundExpression? {
+        let propertyName = memberNameSyntax.IdentifierToken.ValueText
+        let outcome = TryResolveImportedStaticExtensionProperty(
+            classSymbol,
+            propertyName,
+            out var resolved,
+            out var ambiguous
+        )
+        if outcome == ExtensionMemberResolutionKind.Ambiguous {
+            Diagnostics.ReportAmbiguousOverload(
+                memberNameSyntax.IdentifierToken.Location,
+                propertyName,
+                ambiguous.Length,
+                ambiguous.Select(FormatExtensionPropertySignature)
+            )
+            return BoundErrorExpression(syntax)
+        }
+        if outcome != ExtensionMemberResolutionKind.Resolved {
+            return nil
+        }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
+        let closedGetter = resolved.ClosedGetter
+        let closedSetter = resolved.ClosedSetter
+        if closedGetter == nil {
+            Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, propertyName)
+            return BoundErrorExpression(syntax)
+        }
+        if closedSetter == nil {
+            if closedGetter.ReturnType.IsByRef && RefCapabilities.GetReturnRefKind(closedGetter) == RefKind.Ref {
+                let refStatements = ImmutableArray.CreateBuilder[BoundStatement]()
+                let refGetterCall = BuildDirectExtensionCall(
+                    resolved.Property.HolderType,
+                    closedGetter,
+                    resolved.SymbolicTypeArgs,
+                    ImmutableArray[BoundExpression].Empty,
+                    default(ImmutableArray[RefKind]),
+                    targetType,
+                    syntax: nil,
+                    autoDereference: false
+                )
+                return BindRefReturningExtensionCompoundAssignment(
+                    syntax,
+                    refGetterCall,
+                    baseOpSyntaxKind,
+                    syntax.Value,
+                    syntax.OperatorToken,
+                    syntax.ReturnsPreviousValue,
+                    refStatements
+                )
+            }
+            Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, propertyName)
+            return BoundErrorExpression(syntax)
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        var leftRead = BuildDirectExtensionCall(
+            resolved.Property.HolderType,
+            closedGetter,
+            resolved.SymbolicTypeArgs,
+            ImmutableArray[BoundExpression].Empty,
+            default(ImmutableArray[RefKind]),
+            targetType,
+            syntax: nil,
+            autoDereference: true
+        )
+        ApplySubExpressionNarrowingEffects(memberNameSyntax, leftRead)
+        let boundRhs = BindExpression(syntax.Value)
+        let previousValue = CapturePostfixCompoundValue(
+            syntax.ReturnsPreviousValue,
+            syntax,
+            &leftRead,
+            out var previousDeclaration
+        )
+        if previousDeclaration != nil {
+            statements.Add(previousDeclaration)
+        }
+        let binary BoundExpression? = TryBindCompoundBinaryOperation(
+            baseOpSyntaxKind,
+            leftRead,
+            boundRhs,
+            syntax.Value.Location
+        )
+        if binary == nil {
+            Diagnostics.ReportUndefinedBinaryOperator(
+                syntax.OperatorToken.Location,
+                syntax.OperatorToken.Text,
+                leftRead.Type,
+                boundRhs.Type
+            )
+            let failed = BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? leftRead, boundRhs)
+            KeepCapturedOperands(failed, statements)
+            return failed
+        }
+        let valueType = GetExtensionSetterValueTypeSymbol(targetType, closedSetter, resolved.SymbolicTypeArgs)
+        let converted = conversions.BindConversion(syntax.Value.Location, binary, valueType)
+        let resultLocal = DeclareExtensionTemp("extStaticPropVal", valueType, converted, statements)
+        let resultRead = BoundVariableExpression(nil, resultLocal)
+        let setterCall = BuildDirectExtensionCall(
+            resolved.Property.HolderType,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            ImmutableArray.Create[BoundExpression](resultRead),
+            ImmutableArray.Create(RefKind.None),
+            targetType,
+            syntax: nil,
+            autoDereference: false
+        )
+        statements.Add(BoundExpressionStatement(syntax, setterCall))
+        let tail BoundExpression = previousValue ?? resultRead
+        return BoundBlockExpression(syntax, statements.ToImmutable(), tail)
+    }
+
     /// Attempts to bind a static call (`Type.Method(...)`) on an imported C# 14 static extension method (#6335).
     private func TryBindImportedStaticExtensionCall(
         classSymbol ImportedClassSymbol,
@@ -1197,8 +1323,42 @@ internal partial class ExpressionBinder {
                 writeOnlyCandidates.Add(candidate)
             }
         }
-        // When all candidates have a getter, use ClrOverloadResolution directly over the 1-arg getter methods.
-        if writeOnlyCandidates.Count == 0 {
+        // Filter write-only candidates by actual receiver applicability first so unrelated write-only
+        // properties do not bypass ClrOverloadResolution for getter-bearing overloads (#6335).
+        let applicableWriteOnly = List[
+            (
+                Prop ImportedExtensionProperty,
+                OpenAccessor MethodInfo,
+                ClosedSetter MethodInfo?,
+                ParamTypes ImmutableArray[Type],
+                SymbolicArgs ImmutableArray[TypeSymbol?]
+            )
+        ]()
+        for candidate in writeOnlyCandidates {
+            if candidate.Setter is {} candidateSetter &&
+                TryMatchWriteOnlyPropertyReceiver(
+                receiverType,
+                receiverClrType,
+                candidateSetter,
+                out var closedSetter,
+                out var symArgs
+            ) {
+                let visSetter = if this.memberLookup.GetVisibleExtensionSetter(candidate) != nil {
+                    closedSetter
+                } else {
+                    default(MethodInfo?)
+                }
+                let recvParamType = UnwrapByRefClrType(closedSetter.GetParameters()[0].ParameterType)
+                applicableWriteOnly.Add(
+                    (candidate, candidateSetter, visSetter, ImmutableArray.Create(recvParamType), symArgs)
+                )
+            }
+        }
+        // When no write-only candidate applies, use ClrOverloadResolution directly over getter methods.
+        if applicableWriteOnly.Count == 0 {
+            if getterMethods.Count == 0 {
+                return ExtensionMemberResolutionKind.NoneApplicable
+            }
             let outcome = ResolveSingleReceiverExtensionMethods(
                 receiver,
                 receiverType,
@@ -1244,21 +1404,26 @@ internal partial class ExpressionBinder {
             }
             let visibleSetter = CloseSiblingAccessor(
                 this.memberLookup.GetVisibleExtensionSetter(matchedProp),
-                bestGetter
+                bestGetter,
+                symbolicTypeArgs
             )
             resolved = ResolvedExtensionProperty(matchedProp, visibleGetter, visibleSetter, symbolicTypeArgs)
             return ExtensionMemberResolutionKind.Resolved
         }
-        // Mixed or write-only candidate set: evaluate receiver applicability for every candidate uniformly.
+        // Mixed applicable getter + write-only pool: rank uniformly with shared conversion and tie-break rules (#6335).
         let applicable = List[
             (
                 Prop ImportedExtensionProperty,
+                OpenAccessor MethodInfo,
                 ClosedGetter MethodInfo?,
                 ClosedSetter MethodInfo?,
-                ReceiverParam Type,
+                ParamTypes ImmutableArray[Type],
                 SymbolicArgs ImmutableArray[TypeSymbol?]
             )
         ]()
+        for item in applicableWriteOnly {
+            applicable.Add((item.Prop, item.OpenAccessor, nil, item.ClosedSetter, item.ParamTypes, item.SymbolicArgs))
+        }
         for candidate in candidates {
             if candidate.Getter is {} candidateGetter {
                 let singleOutcome = ResolveSingleReceiverExtensionMethods(
@@ -1278,26 +1443,20 @@ internal partial class ExpressionBinder {
                     }
                     let visSetter = CloseSiblingAccessor(
                         this.memberLookup.GetVisibleExtensionSetter(candidate),
-                        closedGetter
+                        closedGetter,
+                        symArgs
                     )
                     let recvParamType = UnwrapByRefClrType(closedGetter.GetParameters()[0].ParameterType)
-                    applicable.Add((candidate, visGetter, visSetter, recvParamType, symArgs))
-                }
-            } else if candidate.Setter is {} candidateSetter {
-                if TryMatchWriteOnlyPropertyReceiver(
-                    receiverType,
-                    receiverClrType,
-                    candidateSetter,
-                    out var closedSetter,
-                    out var symArgs
-                ) {
-                    let visSetter = if this.memberLookup.GetVisibleExtensionSetter(candidate) != nil {
-                        closedSetter
-                    } else {
-                        default(MethodInfo?)
-                    }
-                    let recvParamType = UnwrapByRefClrType(closedSetter.GetParameters()[0].ParameterType)
-                    applicable.Add((candidate, nil, visSetter, recvParamType, symArgs))
+                    applicable.Add(
+                        (
+                            candidate,
+                            candidateGetter,
+                            visGetter,
+                            visSetter,
+                            ImmutableArray.Create(recvParamType),
+                            symArgs
+                        )
+                    )
                 }
             }
         }
@@ -1314,7 +1473,7 @@ internal partial class ExpressionBinder {
             )
             return ExtensionMemberResolutionKind.Resolved
         }
-        // Rank by receiver parameter specificity (more specific type wins).
+        let actualReceiverTypes = []Type? {receiverClrType}
         var bestIndex = -1
         for var i = 0; i < applicable.Count; i++ {
             var betterThanAll = true
@@ -1322,10 +1481,12 @@ internal partial class ExpressionBinder {
                 if i == j {
                     continue
                 }
-                if !IsMoreSpecificReceiverType(
-                    applicable[i].ReceiverParam,
-                    applicable[j].ReceiverParam,
-                    receiverClrType
+                if !IsBetterExtensionCandidate(
+                    applicable[i].OpenAccessor,
+                    applicable[i].ParamTypes,
+                    applicable[j].OpenAccessor,
+                    applicable[j].ParamTypes,
+                    actualReceiverTypes
                 ) {
                     betterThanAll = false
                     break
@@ -1461,8 +1622,46 @@ internal partial class ExpressionBinder {
             receiverType,
             ImmutableArray.CreateRange(boundIndices.Select((arg BoundExpression) -> arg.Type))
         )
-        // Fast path when every candidate has a getter: ClrOverloadResolution ranks all candidates together.
-        if writeOnlyCandidates.Count == 0 {
+        // Filter write-only indexers by applicability first so unrelated write-only candidates
+        // keep getter-bearing indexers on ClrOverloadResolution (#6335).
+        let applicableWriteOnly = List[
+            (
+                Indexer ImportedExtensionIndexer,
+                OpenAccessor MethodInfo,
+                ClosedSetter MethodInfo?,
+                ParamTypes ImmutableArray[Type],
+                SymbolicArgs ImmutableArray[TypeSymbol?]
+            )
+        ]()
+        for candidate in writeOnlyCandidates {
+            if candidate.Setter is {} candidateSetter &&
+                TryMatchWriteOnlyIndexerReceiverAndIndices(
+                receiverType,
+                receiverClrType,
+                boundIndices,
+                candidateSetter,
+                candidate.IndexParameterCount,
+                out var closedSetter,
+                out var symArgs
+            ) {
+                let visSetter = if this.memberLookup.GetVisibleExtensionIndexerSetter(candidate) != nil {
+                    closedSetter
+                } else {
+                    default(MethodInfo?)
+                }
+                let closedParams = closedSetter.GetParameters()
+                let pTypes = ImmutableArray.CreateBuilder[Type](1 + boundIndices.Length)
+                for var k = 0; k < 1 + boundIndices.Length && k < closedParams.Length; k++ {
+                    pTypes.Add(UnwrapByRefClrType(closedParams[k].ParameterType))
+                }
+                applicableWriteOnly.Add((candidate, candidateSetter, visSetter, pTypes.MoveToImmutable(), symArgs))
+            }
+        }
+        // Fast path when no write-only indexer applies: ClrOverloadResolution ranks all getter candidates together.
+        if applicableWriteOnly.Count == 0 {
+            if getterMethods.Count == 0 {
+                return ExtensionMemberResolutionKind.NoneApplicable
+            }
             let ResolveGetters = func () ClrOverloadResolution.Result[MethodInfo] {
                 return ClrOverloadResolution.Resolve(
                     getterMethods,
@@ -1540,12 +1739,18 @@ internal partial class ExpressionBinder {
         let applicable = List[
             (
                 Indexer ImportedExtensionIndexer,
+                OpenAccessor MethodInfo,
                 ClosedGetter MethodInfo?,
                 ClosedSetter MethodInfo?,
                 ParamTypes ImmutableArray[Type],
                 SymbolicArgs ImmutableArray[TypeSymbol?]
             )
         ]()
+        for item in applicableWriteOnly {
+            applicable.Add(
+                (item.Indexer, item.OpenAccessor, nil, item.ClosedSetter, item.ParamTypes, item.SymbolicArgs)
+            )
+        }
         for candidate in candidates {
             if candidate.Getter is {} candidateGetter {
                 let singleList = List[MethodInfo]{candidateGetter}
@@ -1608,29 +1813,10 @@ internal partial class ExpressionBinder {
                     for var k = 0; k < 1 + boundIndices.Length && k < closedParams.Length; k++ {
                         pTypes.Add(UnwrapByRefClrType(closedParams[k].ParameterType))
                     }
-                    applicable.Add((candidate, visGetter, visSetter, pTypes.MoveToImmutable(), symArgs))
+                    applicable.Add(
+                        (candidate, candidateGetter, visGetter, visSetter, pTypes.MoveToImmutable(), symArgs)
+                    )
                 }
-            } else if candidate.Setter is {} candidateSetter &&
-                TryMatchWriteOnlyIndexerReceiverAndIndices(
-                receiverType,
-                receiverClrType,
-                boundIndices,
-                candidateSetter,
-                candidate.IndexParameterCount,
-                out var closedSetter,
-                out var symArgs
-            ) {
-                let visSetter = if this.memberLookup.GetVisibleExtensionIndexerSetter(candidate) != nil {
-                    closedSetter
-                } else {
-                    default(MethodInfo?)
-                }
-                let closedParams = closedSetter.GetParameters()
-                let pTypes = ImmutableArray.CreateBuilder[Type](1 + boundIndices.Length)
-                for var k = 0; k < 1 + boundIndices.Length && k < closedParams.Length; k++ {
-                    pTypes.Add(UnwrapByRefClrType(closedParams[k].ParameterType))
-                }
-                applicable.Add((candidate, nil, visSetter, pTypes.MoveToImmutable(), symArgs))
             }
         }
         if applicable.Count == 0 {
@@ -1654,8 +1840,10 @@ internal partial class ExpressionBinder {
                 if i == j {
                     continue
                 }
-                if !IsBetterExtensionIndexerParameterList(
+                if !IsBetterExtensionCandidate(
+                    applicable[i].OpenAccessor,
                     applicable[i].ParamTypes,
+                    applicable[j].OpenAccessor,
                     applicable[j].ParamTypes,
                     argTypes
                 ) {
@@ -2342,7 +2530,7 @@ internal partial class ExpressionBinder {
             return true
         }
         if refKind == RefKind.In {
-            if receiver is BoundAddressOfExpression {
+            if receiver is BoundAddressOfExpression || receiver.Type is ByRefTypeSymbol {
                 prepared = receiver
                 return true
             }
@@ -2353,8 +2541,16 @@ internal partial class ExpressionBinder {
                     targetParamType.ClrType
                 )
             )
-            if sameType && IsLvalue(receiver) && !captureForOrdering {
-                prepared = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: true)
+            // Keep addressable lvalues referencing their live storage (capturing address once for complex lvalues);
+            // spill a value temp only for rvalues or when a conversion is required (#6335).
+            if sameType && IsLvalue(receiver) {
+                let addr = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: true)
+                if captureForOrdering && !(receiver is BoundVariableExpression) {
+                    let addrLocal = DeclareExtensionTemp("extInAddr", addr.Type, addr, statements)
+                    prepared = BoundVariableExpression(nil, addrLocal)
+                } else {
+                    prepared = addr
+                }
                 return true
             }
             let converted = if sameType {
@@ -2559,21 +2755,6 @@ internal partial class ExpressionBinder {
             .IsImplicit
     }
 
-    private func IsMoreSpecificReceiverType(candidate Type, other Type, receiverClr Type) bool {
-        if ClrTypeUtilities.AreSame(candidate, other) {
-            return false
-        }
-        if ClrTypeUtilities.AreSame(candidate, receiverClr) {
-            return true
-        }
-        if ClrTypeUtilities.AreSame(other, receiverClr) {
-            return false
-        }
-        let candToOther = ClrTypeUtilities.IsAssignableByName(other, candidate)
-        let otherToCand = ClrTypeUtilities.IsAssignableByName(candidate, other)
-        return candToOther && !otherToCand
-    }
-
     private func UnwrapByRefClrType(type Type) Type -> if type.IsByRef && type.GetElementType() is {} element {
         element
     } else {
@@ -2740,44 +2921,76 @@ internal partial class ExpressionBinder {
         return true
     }
 
-    /// Compares two extension indexer `(receiver, indices...)` parameter lists for overload betterness (#6335).
-    private func IsBetterExtensionIndexerParameterList(
-        candidate ImmutableArray[Type],
-        other ImmutableArray[Type],
+    /// Compares two mixed getter/write-only extension candidates using shared ClrOverloadResolution conversion
+    /// and tie-break rules (#6335).
+    private func IsBetterExtensionCandidate(
+        candidateOpen MethodInfo,
+        candidateParams ImmutableArray[Type],
+        otherOpen MethodInfo,
+        otherParams ImmutableArray[Type],
         actualTypes[]Type?
     ) bool {
-        let count = Math.Min(candidate.Length, Math.Min(other.Length, actualTypes.Length))
+        let count = Math.Min(candidateParams.Length, Math.Min(otherParams.Length, actualTypes.Length))
         var betterInAtLeastOne = false
         for var i = 0; i < count; i++ {
-            let c = candidate[i]
-            let o = other[i]
+            let c = candidateParams[i]
+            let o = otherParams[i]
             if ClrTypeUtilities.AreSame(c, o) {
                 continue
             }
-            let actual = actualTypes[i]
-            let cBetter = IsBetterParameterTarget(c, o, actual)
-            let oBetter = IsBetterParameterTarget(o, c, actual)
-            if oBetter && !cBetter {
+            let cmp = CompareExtensionParameterTarget(c, o, actualTypes[i])
+            if cmp > 0 {
                 return false
             }
-            if cBetter && !oBetter {
+            if cmp < 0 {
                 betterInAtLeastOne = true
             }
         }
-        return betterInAtLeastOne
-    }
-
-    private func IsBetterParameterTarget(candidate Type, other Type, actual Type?) bool {
-        if actual != nil {
-            if ClrTypeUtilities.AreSame(candidate, actual) && !ClrTypeUtilities.AreSame(other, actual) {
-                return true
-            }
-            if ClrTypeUtilities.AreSame(other, actual) {
+        if betterInAtLeastOne {
+            return true
+        }
+        // Parameter targets tied: apply C# tie-breakers (non-generic over generic, concrete open param over generic param).
+        let candGeneric = candidateOpen.IsGenericMethodDefinition
+        let otherGeneric = otherOpen.IsGenericMethodDefinition
+        if !candGeneric && otherGeneric {
+            return true
+        }
+        if candGeneric && !otherGeneric {
+            return false
+        }
+        let candOpenParams = candidateOpen.GetParameters()
+        let otherOpenParams = otherOpen.GetParameters()
+        var moreSpecificOpen = false
+        for var i = 0; i < count && i < candOpenParams.Length && i < otherOpenParams.Length; i++ {
+            let cOpen = UnwrapByRefClrType(candOpenParams[i].ParameterType)
+            let oOpen = UnwrapByRefClrType(otherOpenParams[i].ParameterType)
+            let cIsParam = cOpen.IsGenericParameter
+            let oIsParam = oOpen.IsGenericParameter
+            if cIsParam && !oIsParam {
                 return false
             }
+            if !cIsParam && oIsParam {
+                moreSpecificOpen = true
+            }
         }
-        let candToOther = ClrTypeUtilities.IsAssignableByName(other, candidate)
-        let otherToCand = ClrTypeUtilities.IsAssignableByName(candidate, other)
-        return candToOther && !otherToCand
+        return moreSpecificOpen
+    }
+
+    private func CompareExtensionParameterTarget(candidate Type, other Type, actual Type?) int32 {
+        if actual != nil {
+            let cExact = ClrTypeUtilities.AreSame(candidate, actual)
+            let oExact = ClrTypeUtilities.AreSame(other, actual)
+            if cExact && !oExact {
+                return -1
+            }
+            if oExact && !cExact {
+                return 1
+            }
+            let numericCmp = ClrOverloadResolution.CompareNumericConversionTargets(candidate, other, actual)
+            if numericCmp != 0 {
+                return numericCmp
+            }
+        }
+        return ClrOverloadResolution.CompareReferenceTargets(candidate, other)
     }
 }
