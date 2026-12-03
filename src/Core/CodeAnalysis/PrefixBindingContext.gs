@@ -3455,11 +3455,18 @@ internal shared class PrefixBindingContext {
         if depth < 0 {
             return true
         }
-        // An instance method on `this` carrying an unproved annotation (such as `@MemberNotNull` /
-        // `@MemberNotNullWhen`) can narrow member nullability across an unqualified or qualified call (#6247).
+        // An instance method on `this` (declared or inherited) carrying an unproved annotation
+        // (such as `@MemberNotNull` / `@MemberNotNullWhen`) can narrow member nullability across an
+        // unqualified or qualified call (#6247).
         if name == "this" &&
             context.EnclosingThisType is {} thisType &&
-            TypeHasUnprovedMethodAnnotations(thisType, context, depth - 1) {
+            TypeHasUnprovedMethodAnnotations(
+            thisType,
+            nil,
+            context,
+            depth - 1,
+            HashSet[object](ReferenceEqualityComparer.Instance)
+        ) {
             return true
         }
         if CurrentHeaderNarrowsBeforePosition(statement, name, readPosition, context, depth - 1) {
@@ -4588,6 +4595,14 @@ internal shared class PrefixBindingContext {
                 LaterTypeShape.Dependent
             }
         }
+        if clause.IsNullable &&
+            simple.Kind == LaterTypeKind.SourceStruct &&
+            simple.StructDecl is {} nullableStruct &&
+            !nullableStruct.IsClass {
+            // A nullable value struct `S?` wraps `S` in `System.Nullable[S]` (exposing `.Value` -> `S`
+            // and `.HasValue` -> `bool`), not `S`'s own members (#6247).
+            return LaterTypeShape.Dependent
+        }
         return simple
     }
 
@@ -4814,36 +4829,82 @@ internal shared class PrefixBindingContext {
 
     private func TypeHasUnprovedMethodAnnotations(
         decl StructDeclarationSyntax,
+        typeArgMap Dictionary[string, LaterTypeShape]?,
         context LaterTypeContext,
-        depth int32
+        depth int32,
+        visited HashSet[object]
     ) bool {
         if depth < 0 {
             return true
         }
-        if context.Index.GetStructParts(decl) is not{} parts {
+        if !visited.Add(decl) {
             return false
+        }
+        if context.Index.GetStructParts(decl) is not{} parts {
+            return true
         }
         let declPkg = LaterTypeIndex.GetPackageName(decl.SyntaxTree.Root, context.ActiveCode)
         for part in parts {
-            if part.IsShared {
-                continue
-            }
             let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part)
-            for method in part.Methods {
-                if !context.ActiveCode.IsActive(method) || method.HasStaticModifier || method.IsExtension {
-                    continue
+            if !part.IsShared {
+                for method in part.Methods {
+                    if !context.ActiveCode.IsActive(method) || method.HasStaticModifier || method.IsExtension {
+                        continue
+                    }
+                    if !AnnotationsAreIndependent(
+                        method.Annotations,
+                        partTypeParams,
+                        typeArgMap,
+                        part,
+                        declPkg,
+                        context.Index,
+                        depth - 1
+                    ) {
+                        return true
+                    }
+                    for param in method.Parameters {
+                        if !AnnotationsAreIndependent(
+                            param.Annotations,
+                            partTypeParams,
+                            typeArgMap,
+                            part,
+                            declPkg,
+                            context.Index,
+                            depth - 1
+                        ) {
+                            return true
+                        }
+                    }
                 }
-                if !AnnotationsAreIndependent(
-                    method.Annotations,
+            }
+            let outerScope = part.SyntaxTree.GetParent(part)
+            for baseClause in part.BaseTypeClauses {
+                let baseShape = ResolveTypeClause(
+                    baseClause,
                     partTypeParams,
-                    nil,
-                    part,
+                    typeArgMap,
+                    outerScope,
                     declPkg,
                     context.Index,
                     depth - 1
-                ) {
-                    return true
+                )
+                if baseShape.Kind == LaterTypeKind.Keyword {
+                    continue
                 }
+                if baseShape.Kind == LaterTypeKind.SourceStruct && baseShape.StructDecl is {} baseDecl {
+                    if context.Index.GetStructParts(baseDecl) is {} baseParts {
+                        for basePart in baseParts {
+                            if IsIncompleteType(basePart, context.Cut) {
+                                return true
+                            }
+                        }
+                    }
+                    if TypeHasUnprovedMethodAnnotations(baseDecl, baseShape.TypeArgMap, context, depth - 1, visited) {
+                        return true
+                    }
+                    continue
+                }
+                return true
             }
         }
         return false

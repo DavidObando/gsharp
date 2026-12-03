@@ -1983,6 +1983,21 @@ class Math {
         "}\n",
         "}\n\nclass ObsoleteAttribute : Attribute {\n}\n"
     )
+    @InlineData(
+        "package P\n\nfunc Use(x int32?) {\n    let ok bool = x.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Box {\n    var Value string\n    var Sb StringBuilder\n}\n\nfunc Use(b Box) {\n    let ok bool = b.Value.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nopen class Base {\n    var Value string = \"\"\n\n    func Helper() {\n    }\n}\n\nclass Derived : Base {\n    func Use() {\n        Helper()\n        let bad bool = Value.Length\n    }\n}\nlet done = 0\n",
+        "",
+        "\nclass MemberNotNullAttribute(m string) : System.Attribute {\n}\n"
+    )
     func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
         prefix string,
         closer string,
@@ -2364,6 +2379,18 @@ class Math {
         "    }\n}\n\nclass NotNullWhenAttribute(v bool) : System.Attribute {\n}\n",
         "later-type"
     )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Box {\n    var Value string\n    var Sb StringBuilder\n}\n\nfunc Use(b Box?) {\n    let ok bool = b.Value.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Box[T] {\n    var Value string\n    var Sb T\n}\n\nfunc Use(b Box[StringBuilder]?) {\n    let ok bool = b.Value.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
     func AdversarialLaterTypeRegressions_StayFutureDependent(
         prefix string,
         closer string,
@@ -2495,12 +2522,36 @@ class Math {
         "GS0204",
         true
     )
+    @InlineData(
+        "package P\n\npartial struct Source {\n    var Name string\n}\n\nstruct Target {\n    var Name string\n    var Age int32\n}\n\nfunc Use(s Source) {\n    let t Target = s\n    let done = 0\n",
+        "}\n",
+        "}\n\npartial struct Source {\n    var Age int32\n}\n",
+        "GS0490",
+        false,
+        "later-declaration"
+    )
+    @InlineData(
+        "package P\n\npartial struct Source {\n    var Name string\n}\n\nstruct Target {\n    var Name string\n    var Age int32\n}\n\nfunc Use(s Source) Target {\n    return s\n",
+        "}\n",
+        "}\n\npartial struct Source {\n    var Age int32\n}\n",
+        "GS0490",
+        false,
+        "later-declaration"
+    )
+    @InlineData(
+        "package P\n\nimport System.Diagnostics.CodeAnalysis\n\nopen class Base {\n    var Value string? = nil\n\n    @MemberNotNull(\"Value\")\n    func Helper() {\n        Value = \"a\"\n    }\n}\n\nclass Derived : Base {\n    func Use() {\n        Helper()\n        let s = Value!!\n    }\n}\nlet done = 0\n",
+        "",
+        "\nclass MemberNotNullAttribute(m string) : System.Attribute {\n}\n",
+        "GS0536",
+        false
+    )
     func ImplicitDisposalAndVoidReturnFinality_MatchWitnessAndChainedCuts(
         prefix string,
         closer string,
         witness string,
         diagnosticId string,
-        expectFinal bool
+        expectFinal bool,
+        expectedReason string = "later-type"
     ) {
         let result = BindNothing(prefix, []string{closer, witness})
         if expectFinal {
@@ -2512,7 +2563,7 @@ class Math {
             }
         } else {
             AssertWitness(prefix + witness, diagnosticId)
-            AssertFutureDependent(result, diagnosticId, "later-type")
+            AssertFutureDependent(result, diagnosticId, expectedReason)
         }
         let complete = prefix + closer
         let tree = SyntaxTree.Parse(SourceText.From(complete, "prefix.gs"))
