@@ -2034,6 +2034,58 @@ Console.WriteLine(Run())
             let (boxedExit, boxedOutput) = RunDotnet(boxedArgPath)
             Assert.True(boxedExit == 0, "GoodRefReturnBoxedArg must run cleanly. Exit $boxedExit:\n$boxedOutput")
             Assert.Equal([]string{"91|123"}, SplitLines(boxedOutput))
+
+            // Mixed by-ref input + boxed ordinary input + ref return (`BorrowWithRefMarker`),
+            // and by-ref input + boxed value return (`Read<int>` -> `object BoxPick(ref int)`).
+            // Neither can bind via direct Delegate.CreateDelegate; both lower through the
+            // unified adapter preserving ref inputs, ref/boxed returns, and single receiver eval.
+            let mixedPath = Path.Combine(tempDir, "GoodRefParamMixedAdapter.dll")
+            let mixedLog = Compile(tempDir, "GoodRefParamMixedAdapter.gs", `package P
+import System
+import ForwardingControl
+
+var cellEvals = 0
+var strEvals = 0
+
+func GetCell(c Cell[int32]) Cell[int32] {
+    cellEvals = cellEvals + 1
+    return c
+}
+
+func GetStr() string {
+    strEvals = strEvals + 1
+    return "r"
+}
+
+func Run() string {
+    let cell = Cell[int32]()
+    cell.Value = 5
+    let getter RefMarkerGetter = GetCell(cell).BorrowWithRefMarker
+    var x = 7
+    let ref slot = getter(ref x, 456)
+    slot = 99
+
+    let boxPick BoxPick = GetStr().Read
+    var y = 33
+    let boxed = boxPick(ref y)
+    let unboxed = if boxed is int32 n { n } else { -1 }
+
+    let v = cell.Value
+    let m = ListExt.LastMarker
+    return "$cellEvals|$x|$v|$m|$strEvals|$unboxed"
+}
+
+Console.WriteLine(Run())
+`, mixedPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", mixedLog, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(mixedPath),
+                "Mixed by-ref input + boxed input/return method groups must compile. Log:\n$mixedLog"
+            )
+            IlVerifier.Verify(mixedPath, []string{libPath})
+            let (mixedExit, mixedOutput) = RunDotnet(mixedPath)
+            Assert.True(mixedExit == 0, "GoodRefParamMixedAdapter must run cleanly. Exit $mixedExit:\n$mixedOutput")
+            Assert.Equal([]string{"1|17|99|456|1|33"}, SplitLines(mixedOutput))
         } finally {
             Directory.Delete(tempDir, recursive: true)
         }
@@ -2095,6 +2147,10 @@ public delegate ref int IntGetter();
 
 public delegate ref int MarkerGetter(int marker);
 
+public delegate ref int RefMarkerGetter(ref int value, int marker);
+
+public delegate object BoxPick(ref int value);
+
 public static class ListExt
 {
     public static T Ext<T, U>(this U items, T value) where U : IList<T> => value;
@@ -2148,6 +2204,15 @@ public static class ListExt
         LastMarker = marker;
         return ref cell.Value;
     }
+
+    public static ref int BorrowWithRefMarker(this Cell<int> cell, ref int value, object marker)
+    {
+        value += 10;
+        LastMarker = marker;
+        return ref cell.Value;
+    }
+
+    public static T Read<T>(this string receiver, ref T value) => value;
 }
 
 public static class Api

@@ -2216,24 +2216,19 @@ internal class LambdaBinder {
         } else {
             true
         }
-        if !hasHiddenContext && directClosedStaticSupportsReceiver && methodParameters.Any(
-            (parameter ParameterInfo) -> parameter.ParameterType.IsByRef
-        ) {
-            return group
-        }
         var invokeParameters[]ParameterInfo
         var exactSignature = false
         if !hasHiddenContext && !hasSymbolicMethodTypeArgs && directClosedStaticSupportsReceiver {
             let invoke MethodInfo? = targetFunctionType.ClrType?.GetMethodSafe("Invoke")
-            if invoke == nil {
-                return group
-            }
-            invokeParameters = invoke.GetParameters()
-            exactSignature = invoke.ReturnType.IsSameAs(method.ReturnType)
-            for var i = 0; exactSignature && i < invokeParameters.Length; i++ {
-                exactSignature = invokeParameters[i].ParameterType.IsSameAs(
-                    methodParameters[i + parameterOffset].ParameterType
-                )
+            if invoke != nil {
+                invokeParameters = invoke.GetParameters()
+                exactSignature = invoke.ReturnType.IsSameAs(method.ReturnType) &&
+                    invokeParameters.Length == targetFunctionType.ParameterTypes.Length
+                for var i = 0; exactSignature && i < invokeParameters.Length; i++ {
+                    exactSignature = invokeParameters[i].ParameterType.IsSameAs(
+                        methodParameters[i + parameterOffset].ParameterType
+                    )
+                }
             }
         }
         if exactSignature {
@@ -2271,12 +2266,13 @@ internal class LambdaBinder {
             // reason, so this passes through rather than asserting.
             let methodParameter = methodParameters[i + parameterOffset]
             let refKind = methodRefKinds[i + parameterOffset]
-            let parameter = ParameterSymbol(
-                "arg$i",
-                targetFunctionType.ParameterTypes[i],
-                declaringSyntax: group.Syntax,
-                refKind: refKind
-            )
+            let adapterParamType = if refKind != RefKind.None &&
+                targetFunctionType.ParameterTypes[i] is ByRefTypeSymbol byRefParam {
+                byRefParam.PointeeType
+            } else {
+                targetFunctionType.ParameterTypes[i]
+            }
+            let parameter = ParameterSymbol("arg$i", adapterParamType, declaringSyntax: group.Syntax, refKind: refKind)
             adapterParameters.Add(parameter)
             var argument BoundExpression = BoundVariableExpression(nil, parameter)
             if refKind != RefKind.None {
