@@ -1212,6 +1212,106 @@ public async func Main() int32 {
         Assert.Equal("57" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
+    @Fact
+    func RefStructAsyncReceiver_CrossingAwaitReportsGS0219_AndBeforeAwaitOnlyExecutesOnNet11() {
+        using let work = Workspace()
+
+        // 1. Direct read of `this` after await reports GS0219.
+        let readAfterAwait = `package Probe.Slice2.RefStructCross
+
+import System.Threading.Tasks
+
+ref struct RefCounter {
+    public var Value int32
+
+    public async func CrossAwaitAsync() int32 {
+        await Task.Yield()
+        return this.Value
+    }
+}`
+        let (rc1, out1) = work.TryCompile(
+            "Probe.Slice2.RefStructCross.dll",
+            "RefStructCross.gs",
+            readAfterAwait,
+            "/target:library",
+            runtimeAsync: true
+        )
+        Assert.NotEqual(0, rc1)
+        Assert.Contains("GS0219", out1)
+
+        // 2. Post-await field mutation on `this` and RHS compound read of `this` after await also report GS0219.
+        let writeAndCompound = `package Probe.Slice2.RefStructCross2
+
+import System.Threading.Tasks
+
+ref struct RefCounter {
+    public var Value int32
+
+    public async func WriteAfterAwaitAsync() int32 {
+        await Task.Yield()
+        this.Value = 1
+        return 0
+    }
+
+    public async func CompoundAfterAwaitAsync() int32 {
+        return await Task.FromResult(1) + this.Value
+    }
+}`
+        let (rc2, out2) = work.TryCompile(
+            "Probe.Slice2.RefStructCross2.dll",
+            "RefStructCross2.gs",
+            writeAndCompound,
+            "/target:library",
+            runtimeAsync: true
+        )
+        Assert.NotEqual(0, rc2)
+        Assert.Equal(2, out2.Split("error GS0219:", StringSplitOptions.None).Length - 1)
+
+        // 3. Using `this` only before suspension is legal under Runtime Async: `thisCopy` is dead at await,
+        // does not mutate caller storage, verifies cleanly, and executes on live .NET 11.
+        let beforeAwaitOnly = `package Probe.Slice2.RefStructBeforeAwait
+
+import System
+import System.Threading.Tasks
+
+ref struct RefCounter {
+    public var Value int32
+
+    public async func ReadBeforeAwaitAsync() int32 {
+        this.Value = this.Value + 10
+        let captured = this.Value
+        await Task.Yield()
+        return captured + 5
+    }
+}
+
+public async func Main() int32 {
+    var rc = RefCounter{Value: 7}
+    let task = rc.ReadBeforeAwaitAsync()
+    let callerAfterStart = rc.Value
+    let result = await task
+    Console.WriteLine("$result,$callerAfterStart")
+    return 0
+}`
+        let appPath = work.CompileApp(
+            "Probe.Slice2.RefStructBeforeAwait.dll",
+            "RefStructBeforeAwait.gs",
+            beforeAwaitOnly,
+            runtimeAsync: true
+        )
+        AssertHasRuntimeAsyncFlag(appPath, "RefCounter", "ReadBeforeAwaitAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
+        Assert.Empty(StateMachineTypeNames(appPath))
+        IlVerifier.Verify(
+            appPath,
+            Array.Empty[string](),
+            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
+            ignoredErrorScope: "ReadBeforeAwaitAsync|\\.Main$"
+        )
+        // result = (7 + 10) + 5 = 22; caller rc.Value stays 7 (by-value snapshot preserved).
+        Assert.Equal("22,7" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
+    }
+
     private class Workspace : IDisposable {
         internal let Root string = Directory.CreateTempSubdirectory("gs_adr0232_s2_").FullName
 
