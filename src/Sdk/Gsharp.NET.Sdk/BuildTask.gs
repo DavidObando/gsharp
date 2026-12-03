@@ -81,6 +81,12 @@ open class BuildTask : Task, ICancelableTask {
     /// `Deterministic` property.
     prop Deterministic string?
 
+    /// Gets or sets whether .NET 11 Runtime Async emission is enabled (GSharpRuntimeAsync MSBuild property).
+    prop RuntimeAsync string?
+
+    /// Gets or sets compiler feature flags (Features MSBuild property, e.g. runtime-async=on).
+    prop Features string?
+
     /// Gets or sets the assembly version stamped on the output.
     prop Version string?
 
@@ -279,6 +285,9 @@ open class BuildTask : Task, ICancelableTask {
         }
         if ParseBool(this.Deterministic) {
             args.Add("/deterministic+")
+        }
+        if ResolveRuntimeAsync(this.RuntimeAsync, this.Features) {
+            args.Add("/runtime-async+")
         }
         if !string.IsNullOrEmpty(this.Version) {
             args.Add("/version:${this.Version}")
@@ -629,5 +638,45 @@ open class BuildTask : Task, ICancelableTask {
         /// empty / null / unrecognized values as `false`.
         private func ParseBool(value string?) bool -> !string.IsNullOrEmpty(value) && bool.TryParse(value, out var b) &&
             b
+
+        /// Resolves whether Runtime Async is enabled from GSharpRuntimeAsync and Features (ADR-0232, #6340).
+        /// Explicit GSharpRuntimeAsync always wins over Features.
+        internal func ResolveRuntimeAsync(runtimeAsync string?, features string?) bool {
+            if runtimeAsync != nil && !string.IsNullOrWhiteSpace(runtimeAsync) {
+                return ParseBool(runtimeAsync.Trim())
+            }
+            if features == nil || string.IsNullOrWhiteSpace(features) {
+                return false
+            }
+            var enabled = false
+            for rawEntry in features.Split([]char{';', ','}, StringSplitOptions.RemoveEmptyEntries) {
+                let entry = rawEntry.Trim()
+                let eq = entry.IndexOf('=')
+                if eq <= 0 {
+                    continue
+                }
+                let key = entry.Substring(0, eq).Trim()
+                if !string.Equals(key, "runtime-async", StringComparison.OrdinalIgnoreCase) {
+                    continue
+                }
+                let rawValue = entry.Substring(eq + 1).Trim()
+                if string.Equals(rawValue, "on", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                    rawValue,
+                    "true",
+                    StringComparison.OrdinalIgnoreCase
+                ) ||
+                    rawValue == "1" {
+                    enabled = true
+                } else if string.Equals(rawValue, "off", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                    rawValue,
+                    "false",
+                    StringComparison.OrdinalIgnoreCase
+                ) ||
+                    rawValue == "0" {
+                    enabled = false
+                }
+            }
+            return enabled
+        }
     }
 }

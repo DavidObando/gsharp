@@ -306,23 +306,50 @@ internal class FunctionEmitter {
             return this.EmitPInvokeFunction(function)
         }
         let bodySelection = this.SelectFunctionBody(function, body)
-        let bodyEmission = this.EmitFunctionBody(function, bodySelection.Body, bodySelection.AsyncPlan, isEntryPoint)
-        let signature = this.EncodeFunctionSignature(function, bodySelection.AsyncPlan, isEntryPoint)
-        let methodName = GetMethodMetadataName(function, isEntryPoint, isSynthesizedEntryPointStub)
+        let isRuntimeAsyncMethod = bodySelection.RuntimeAsyncPlan != nil && !isSynthesizedEntryPointStub
+        let bodyEmission = this.EmitFunctionBody(
+            function,
+            bodySelection.Body,
+            bodySelection.AsyncPlan,
+            bodySelection.RuntimeAsyncPlan,
+            isEntryPoint,
+            isSynthesizedEntryPointStub
+        )
+        let signature = this.EncodeFunctionSignature(
+            function,
+            bodySelection.AsyncPlan,
+            bodySelection.RuntimeAsyncPlan,
+            isEntryPoint,
+            isSynthesizedEntryPointStub
+        )
+        let methodName = GetMethodMetadataName(
+            function,
+            isEntryPoint,
+            isSynthesizedEntryPointStub,
+            isRuntimeAsyncMethod
+        )
         let methodAttributes = GetMethodAttributes(
             function,
             isEntryPoint,
             isSynthesizedEntryPointStub,
-            isInterfaceImplementation || this.emitCtx.InheritedInterfaceMethods.Contains(function)
+            isInterfaceImplementation || this.emitCtx.InheritedInterfaceMethods.Contains(function),
+            isRuntimeAsyncMethod
         )
-        let parameterMetadata = this.EmitParameterMetadata(function, bodySelection.AsyncPlan, isEntryPoint)
+        let parameterMetadata = this.EmitParameterMetadata(
+            function,
+            bodySelection.AsyncPlan,
+            bodySelection.RuntimeAsyncPlan,
+            isEntryPoint,
+            isSynthesizedEntryPointStub
+        )
         let handle = this.EmitMethodDefinition(
             function,
             methodAttributes,
             methodName,
             signature,
             bodyEmission.BodyOffset,
-            parameterMetadata.FirstParameterHandle
+            parameterMetadata.FirstParameterHandle,
+            isRuntimeAsync: isRuntimeAsyncMethod
         )
         this.EmitGenericParametersAndConstraints(function, handle)
         this.RecordMethodDebugInfo(function, handle, bodyEmission)
@@ -343,16 +370,23 @@ internal class FunctionEmitter {
 
     private func SelectFunctionBody(function FunctionSymbol, body BoundBlockStatement)(
         Body BoundBlockStatement,
-        AsyncPlan AsyncStateMachinePlan?
+        AsyncPlan AsyncStateMachinePlan?,
+        RuntimeAsyncPlan RuntimeAsyncMethodPlan?
     ) {
         var body = body
         if this.outer.stateMachines.IteratorKickoffBodies.TryGetValue(function, out var iteratorKickoffBody) {
             body = iteratorKickoffBody
         }
+        var runtimeAsyncPlan RuntimeAsyncMethodPlan? = nil
+        if function.IsRuntimeAsyncEmitted &&
+            this.outer.stateMachines.TryGetRuntimeAsyncPlan(function, out var matchedRuntimePlan) {
+            runtimeAsyncPlan = matchedRuntimePlan
+            body = matchedRuntimePlan.LoweredBody
+        }
         // Async kickoff body: replace the user body with the kickoff stub
         // that creates the state machine, initializes it, and calls Start.
         var asyncPlan AsyncStateMachinePlan? = nil
-        if function.IsAsyncOrSuspending && function.StateMachineType != nil {
+        if runtimeAsyncPlan == nil && function.IsAsyncOrSuspending && function.StateMachineType != nil {
             for plan in this.outer.stateMachines.AsyncStateMachinePlans {
                 if plan.KickoffMethod == function {
                     asyncPlan = plan
@@ -360,14 +394,16 @@ internal class FunctionEmitter {
                 }
             }
         }
-        return (body, asyncPlan)
+        return (body, asyncPlan, runtimeAsyncPlan)
     }
 
     private func EmitFunctionBody(
         function FunctionSymbol,
         body BoundBlockStatement,
         asyncPlan AsyncStateMachinePlan?,
-        isEntryPoint bool
+        runtimeAsyncPlan RuntimeAsyncMethodPlan?,
+        isEntryPoint bool,
+        isSynthesizedEntryPointStub bool
     ) FunctionBodyEmissionResult {
         if this.independentBodies.Remove(function, out var independent) {
             let signature = independent.Session.BuildLocalsSignature()
@@ -402,7 +438,9 @@ internal class FunctionEmitter {
         // abstract virtual slot. The MethodAttributes.Abstract bit is OR'd in
         // below alongside Virtual/NewSlot.
         if !this.emitCtx.MetadataOnly && !function.IsAbstract {
-            if asyncPlan != nil {
+            if runtimeAsyncPlan != nil && isSynthesizedEntryPointStub {
+                bodyOffset = this.EmitRuntimeAsyncEntryPointStubBody(function, runtimeAsyncPlan)
+            } else if asyncPlan != nil {
                 // Issue #1904: an async entry point (`async func Main()` /
                 // top-level `await`) must expose a CLR-valid void/int32
                 // signature — never Task/Task<T> (the runtime throws
@@ -412,9 +450,13 @@ internal class FunctionEmitter {
                 let driveSynchronously = isEntryPoint && asyncPlan.StateMachine.BuilderInfo.TaskProperty != nil
                 bodyOffset = this.outer.stateMachines.EmitAsyncKickoffBody(function, asyncPlan, driveSynchronously)
             } else {
+                let isRuntimeAsyncBody = runtimeAsyncPlan != nil
                 let il = InstructionEncoder(BlobBuilder(), ControlFlowBuilder())
                 using let session = ReflectionMetadataEmitter.MethodBodyEmitSession(this.outer, il, pooled: true)
                 session.Plan(body, function)
+                if isRuntimeAsyncBody {
+                    session.PlanRuntimeAsyncAwaits(body)
+                }
                 // For instance methods, IL slot 0 is the implicit `this`, so user
                 // parameters shift up by one. Both the synthesized `ThisParameter`
                 // (slot 0) and the user parameters are registered so emit sites
@@ -478,7 +520,8 @@ internal class FunctionEmitter {
                     enclosingClosure: enclosingClosureInfo,
                     suppressNativeProtocolValidation: function.StaticOwnerType is StructSymbol{
                         IsNativeProtocolSupport: true
-                    }
+                    },
+                    isRuntimeAsync: isRuntimeAsyncBody
                 )
                 // 6.2 SilentEmitFailure invariant: wrap the per-function
                 // EmitBlock in a try/catch so any exception that escapes the
@@ -518,10 +561,79 @@ internal class FunctionEmitter {
         )
     }
 
+    /// Emits the synchronous `<Main>$` PE entry stub calling a Runtime Async entry method
+    /// and driving its returned Task/ValueTask via AsyncHelpers.HandleAsyncEntryPoint or GetAwaiter().GetResult()
+    /// (ADR-0232 D2/D4, #6340).
+    private func EmitRuntimeAsyncEntryPointStubBody(function FunctionSymbol, plan RuntimeAsyncMethodPlan) int32 {
+        let targetHandle = if this.cache.MethodHandles.TryGetValue(function, out var methodHandle) {
+            methodHandle
+        } else {
+            this.cache.FunctionHandles[function]
+        }
+        let il = InstructionEncoder(BlobBuilder())
+        let paramCount = function.EmittedParameters.Length
+        for var i = 0; i < paramCount; i++ {
+            il.LoadArgument(i)
+        }
+        il.OpCode(ILOpCode.Call)
+        il.Token(targetHandle)
+        var localsSignature = default(StandaloneSignatureHandle)
+        if !plan.UsesValueTask &&
+            function.Type == TypeSymbol.Void &&
+            this.outer.wellKnown.TryGetAsyncHelpersHandleAsyncEntryPointTaskRef(out var handleTaskRef) {
+            il.OpCode(ILOpCode.Call)
+            il.Token(handleTaskRef)
+        } else if !plan.UsesValueTask &&
+            function.Type == TypeSymbol.Int32 &&
+            this.outer.wellKnown.TryGetAsyncHelpersHandleAsyncEntryPointTaskInt32Ref(out var handleTaskIntRef) {
+            il.OpCode(ILOpCode.Call)
+            il.Token(handleTaskIntRef)
+        } else {
+            let taskClrType = plan.TaskClrType
+            let getAwaiterMethod = BclMember.Method(taskClrType, "GetAwaiter", Type.EmptyTypes)
+            let awaiterClrType = getAwaiterMethod.ReturnType
+            let getResultMethod = BclMember.Method(awaiterClrType, "GetResult", Type.EmptyTypes)
+            let localsSigBlob = BlobBuilder()
+            if taskClrType.IsValueTypeSafe() {
+                let localsEncoder = BlobEncoder(localsSigBlob).LocalVariableSignature(2)
+                this.signatures.EncodeClrType(localsEncoder.AddVariable().Type(), taskClrType)
+                this.signatures.EncodeClrType(localsEncoder.AddVariable().Type(), awaiterClrType)
+                il.StoreLocal(0)
+                il.LoadLocalAddress(0)
+                il.OpCode(ILOpCode.Call)
+                il.Token(this.memberRefs.GetMethodEntityHandle(getAwaiterMethod))
+                il.StoreLocal(1)
+                il.LoadLocalAddress(1)
+                il.OpCode(ILOpCode.Call)
+                il.Token(this.memberRefs.GetMethodEntityHandle(getResultMethod))
+            } else {
+                let localsEncoder = BlobEncoder(localsSigBlob).LocalVariableSignature(1)
+                this.signatures.EncodeClrType(localsEncoder.AddVariable().Type(), awaiterClrType)
+                il.OpCode(ILOpCode.Callvirt)
+                il.Token(this.memberRefs.GetMethodEntityHandle(getAwaiterMethod))
+                il.StoreLocal(0)
+                il.LoadLocalAddress(0)
+                il.OpCode(ILOpCode.Call)
+                il.Token(this.memberRefs.GetMethodEntityHandle(getResultMethod))
+            }
+            localsSignature = this
+                .emitCtx
+                .Metadata
+                .AddStandaloneSignature(this.emitCtx.Metadata.GetOrAddBlob(localsSigBlob))
+        }
+        il.OpCode(ILOpCode.Ret)
+        return this
+            .emitCtx
+            .MethodBodyStream
+            .AddMethodBody(il, maxStack: MaxStackTracker.ComputeMaxStack(il), localVariablesSignature: localsSignature)
+    }
+
     private func EncodeFunctionSignature(
         function FunctionSymbol,
         asyncPlan AsyncStateMachinePlan?,
-        isEntryPoint bool
+        runtimeAsyncPlan RuntimeAsyncMethodPlan?,
+        isEntryPoint bool,
+        isSynthesizedEntryPointStub bool
     ) BlobBuilder {
         let sigBlob = BlobBuilder()
         let emitsExplicitReceiver = function.IsExtension && !function.IsInstanceMethod
@@ -555,7 +667,10 @@ internal class FunctionEmitter {
                 // void/int32/uint32 (function.Type), not the async
                 // builder's Task/Task<T> — the kickoff body above already
                 // blocks on the task and unwraps the result to match.
-                if asyncPlan != nil && !(isEntryPoint && asyncPlan.StateMachine.BuilderInfo.TaskProperty != nil) {
+                if runtimeAsyncPlan != nil && !isSynthesizedEntryPointStub {
+                    this.outer.EncodeAsyncReturnType(r, runtimeAsyncPlan)
+                } else if asyncPlan != nil &&
+                    !(isEntryPoint && asyncPlan.StateMachine.BuilderInfo.TaskProperty != nil) {
                     this.outer.EncodeAsyncReturnType(r, asyncPlan)
                 } else {
                     if function.IsInitOnlySetter {
@@ -603,7 +718,9 @@ internal class FunctionEmitter {
     private func EmitParameterMetadata(
         function FunctionSymbol,
         asyncPlan AsyncStateMachinePlan?,
-        isEntryPoint bool
+        runtimeAsyncPlan RuntimeAsyncMethodPlan?,
+        isEntryPoint bool,
+        isSynthesizedEntryPointStub bool
     ) FunctionParameterMetadata {
         // Issue #170 / ADR-0047 §3: emit a Parameter row per source parameter
         // so we can attach a CustomAttribute to each one. The first emitted
@@ -652,7 +769,13 @@ internal class FunctionEmitter {
         // Pick a method-level NullableContextAttribute the way Roslyn does
         // (see MethodNullabilityPlan): the most compact metadata shape C#
         // emits for the same source.
-        let nullability = if asyncPlan == nil || drivenSynchronously {
+        let nullability = if runtimeAsyncPlan != nil && !isSynthesizedEntryPointStub {
+            MethodNullabilityPlan.ForParameters(
+                this.outer.GetAsyncReturnNullableFlags(runtimeAsyncPlan),
+                rowParameters,
+                function.TypeParameters
+            )
+        } else if asyncPlan == nil || drivenSynchronously {
             MethodNullabilityPlan.ForParameters(function.Type, rowParameters, function.TypeParameters)
         } else {
             MethodNullabilityPlan.ForParameters(
@@ -716,7 +839,8 @@ internal class FunctionEmitter {
         methodName string,
         signature BlobBuilder,
         bodyOffset int32,
-        firstParameterHandle ParameterHandle
+        firstParameterHandle ParameterHandle,
+        isRuntimeAsync bool = false
     ) MethodDefinitionHandle {
         // ADR-0084 §L5 / issue #806: honour `@MethodImpl(MethodImplOptions.…)`
         // as a pseudo-custom attribute. The recognised
@@ -733,6 +857,9 @@ internal class FunctionEmitter {
             // bit positions exactly (ECMA-335 II.23.1.11), so a direct
             // OR onto the IL|Managed default lands on the correct slot.
             implAttributes |= MethodImplAttributes(int32(opts))
+        }
+        if isRuntimeAsync && !function.IsAbstract {
+            implAttributes |= MethodImplAttributes(RuntimeAsyncCapabilities.MethodImplAsyncFlag)
         }
         let handle = this
             .emitCtx
@@ -1416,28 +1543,13 @@ internal class FunctionEmitter {
         private func GetMethodMetadataName(
             function FunctionSymbol,
             isEntryPoint bool,
-            isSynthesizedEntryPointStub bool = false
+            isSynthesizedEntryPointStub bool = false,
+            isRuntimeAsyncMethod bool = false
         ) string {
-            // Synthesized entry point uses the C#-style mangled name; explicit Main / user funcs keep their source name.
-            // ADR-0149: a method declared with an explicit-interface qualifier
-            // clause keeps its plain source name on the FunctionSymbol (for
-            // diagnostics and any ordinary same-type call resolution), but the
-            // emitted CLR metadata name must be collision-free — see
-            // ExplicitInterfaceMetadataNaming's remarks. Checked via
-            // ExplicitInterfaceClauseTarget != null rather than
-            // HasExplicitInterfaceClause (which is Declaration-derived): a
-            // computed property's getter/setter accessor is its OWN
-            // FunctionSymbol whose Declaration is a PropertyAccessorSyntax with
-            // no clause of its own, so only the settable ExplicitInterfaceClauseTarget
-            // (propagated from the owning PropertySymbol by
-            // DeclarationBinder.ResolveExplicitInterfaceClauses) reflects it.
-            // Issue #3883: the synthesized stub that blocks on an authored async
-            // `Main` also takes the `<Main>$` metadata name — it must not collide
-            // with the authored `Main` (which is emitted alongside it, keeping its
-            // Task-returning signature), and csc names its equivalent stub the
-            // same way.
             let methodName = if isEntryPoint && (function.Declaration == nil || isSynthesizedEntryPointStub) {
                 "<Main>$$"
+            } else if isRuntimeAsyncMethod && !isSynthesizedEntryPointStub && function.Declaration == nil {
+                "<Main>$$Async"
             } else {
                 (
                     if function.ExplicitInterfaceClauseTarget != nil {
@@ -1457,19 +1569,9 @@ internal class FunctionEmitter {
             function FunctionSymbol,
             isEntryPoint bool,
             isSynthesizedEntryPointStub bool = false,
-            isInterfaceImplementation bool = false
+            isInterfaceImplementation bool = false,
+            isRuntimeAsyncMethod bool = false
         ) MethodAttributes {
-            // The synthesized entry point must remain Public so the runtime can find it.
-            // ADR-0149: an explicit-interface qualifier clause member is ALWAYS
-            // private in CLR metadata, exactly like C#'s explicit interface
-            // implementations (which don't even accept an accessibility
-            // modifier in source — CS0106) — it is reachable only through
-            // interface dispatch (via the MethodImpl row bound elsewhere), never
-            // by an ordinary same-type call or external caller. This overrides
-            // whatever accessibility the member's declaration happens to carry
-            // (defaulting to Public like any other member with no modifier)
-            // and applies uniformly to methods and to property/event accessor
-            // FunctionSymbols reached through this same shared emission path.
             let effectiveAccessibility = if function.ExplicitInterfaceClauseTarget != nil {
                 Accessibility.Private
             } else {
@@ -1477,6 +1579,8 @@ internal class FunctionEmitter {
             }
             let visibility = if isEntryPoint && (function.Declaration == nil || isSynthesizedEntryPointStub) {
                 MethodAttributes.Public
+            } else if isRuntimeAsyncMethod && !isSynthesizedEntryPointStub && function.Declaration == nil {
+                MethodAttributes.Private
             } else {
                 AccessibilityMap.ToMethodVisibility(
                     effectiveAccessibility,

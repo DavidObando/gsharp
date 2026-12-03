@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Emit
 
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
@@ -141,6 +142,20 @@ internal class WellKnownReferences {
     // ADR-0068 / issue #698: cached MemberRef for System.Object::Finalize().
     // Used to chain `base.Finalize()` from each user-declared deinit method.
     private var objectFinalizeRef MemberReferenceHandle?
+
+    // ADR-0232 / issue #6340: cached AsyncHelpers MemberRefs (resolved lazily only under Runtime Async).
+    private var asyncHelpersAwaitTaskRef MemberReferenceHandle?
+    private var asyncHelpersAwaitGenericTaskOpenRef MemberReferenceHandle?
+    private var asyncHelpersAwaitValueTaskRef MemberReferenceHandle?
+    private var asyncHelpersAwaitGenericValueTaskOpenRef MemberReferenceHandle?
+    private var asyncHelpersAwaitConfiguredTaskRef MemberReferenceHandle?
+    private var asyncHelpersAwaitGenericConfiguredTaskOpenRef MemberReferenceHandle?
+    private var asyncHelpersAwaitConfiguredValueTaskRef MemberReferenceHandle?
+    private var asyncHelpersAwaitGenericConfiguredValueTaskOpenRef MemberReferenceHandle?
+    private var asyncHelpersAwaitAwaiterOpenRef MemberReferenceHandle?
+    private var asyncHelpersUnsafeAwaitAwaiterOpenRef MemberReferenceHandle?
+    private var asyncHelpersHandleEntryPointTaskRef MemberReferenceHandle?
+    private var asyncHelpersHandleEntryPointTaskInt32Ref MemberReferenceHandle?
 
     /// Initializes a new instance of the (cref:WellKnownReferences)
     /// class and eagerly resolves the three references the emitter needs
@@ -1701,6 +1716,142 @@ internal class WellKnownReferences {
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
         )
         return this.objectFinalizeRef!!
+    }
+
+    private func RequireRuntimeAsyncCapabilities() RuntimeAsyncCapabilities -> Invariant.Required(
+        this.emitCtx.RuntimeAsyncCapabilities,
+        "Runtime Async capabilities must be probed before emitting AsyncHelpers calls",
+        expression: "this.emitCtx.RuntimeAsyncCapabilities"
+    )
+
+    /// Resolves `AsyncHelpers.Await(Task)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitTaskRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitTaskRef == nil {
+            this.asyncHelpersAwaitTaskRef = this.getMethodReference(this.RequireRuntimeAsyncCapabilities().AwaitTask)
+        }
+        return this.asyncHelpersAwaitTaskRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.Await<T>(Task<T>)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitGenericTaskOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitGenericTaskOpenRef == nil {
+            this.asyncHelpersAwaitGenericTaskOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitGenericTask
+            )
+        }
+        return this.asyncHelpersAwaitGenericTaskOpenRef!!
+    }
+
+    /// Resolves `AsyncHelpers.Await(ValueTask)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitValueTaskRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitValueTaskRef == nil {
+            this.asyncHelpersAwaitValueTaskRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitValueTask
+            )
+        }
+        return this.asyncHelpersAwaitValueTaskRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.Await<T>(ValueTask<T>)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitGenericValueTaskOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitGenericValueTaskOpenRef == nil {
+            this.asyncHelpersAwaitGenericValueTaskOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitGenericValueTask
+            )
+        }
+        return this.asyncHelpersAwaitGenericValueTaskOpenRef!!
+    }
+
+    /// Resolves `AsyncHelpers.Await(ConfiguredTaskAwaitable)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitConfiguredTaskAwaitableRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitConfiguredTaskRef == nil {
+            this.asyncHelpersAwaitConfiguredTaskRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitConfiguredTaskAwaitable
+            )
+        }
+        return this.asyncHelpersAwaitConfiguredTaskRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.Await<T>(ConfiguredTaskAwaitable<T>)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitGenericConfiguredTaskAwaitableOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitGenericConfiguredTaskOpenRef == nil {
+            this.asyncHelpersAwaitGenericConfiguredTaskOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitGenericConfiguredTaskAwaitable
+            )
+        }
+        return this.asyncHelpersAwaitGenericConfiguredTaskOpenRef!!
+    }
+
+    /// Resolves `AsyncHelpers.Await(ConfiguredValueTaskAwaitable)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitConfiguredValueTaskAwaitableRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitConfiguredValueTaskRef == nil {
+            this.asyncHelpersAwaitConfiguredValueTaskRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitConfiguredValueTaskAwaitable
+            )
+        }
+        return this.asyncHelpersAwaitConfiguredValueTaskRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.Await<T>(ConfiguredValueTaskAwaitable<T>)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitGenericConfiguredValueTaskAwaitableOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitGenericConfiguredValueTaskOpenRef == nil {
+            this.asyncHelpersAwaitGenericConfiguredValueTaskOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitGenericConfiguredValueTaskAwaitable
+            )
+        }
+        return this.asyncHelpersAwaitGenericConfiguredValueTaskOpenRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.AwaitAwaiter<TAwaiter>(TAwaiter)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersAwaitAwaiterOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersAwaitAwaiterOpenRef == nil {
+            this.asyncHelpersAwaitAwaiterOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().AwaitAwaiter
+            )
+        }
+        return this.asyncHelpersAwaitAwaiterOpenRef!!
+    }
+
+    /// Resolves open `AsyncHelpers.UnsafeAwaitAwaiter<TAwaiter>(TAwaiter)` (ADR-0232 D4, #6340).
+    internal func GetAsyncHelpersUnsafeAwaitAwaiterOpenRef() MemberReferenceHandle {
+        if this.asyncHelpersUnsafeAwaitAwaiterOpenRef == nil {
+            this.asyncHelpersUnsafeAwaitAwaiterOpenRef = this.getMethodReference(
+                this.RequireRuntimeAsyncCapabilities().UnsafeAwaitAwaiter
+            )
+        }
+        return this.asyncHelpersUnsafeAwaitAwaiterOpenRef!!
+    }
+
+    /// Resolves optional `AsyncHelpers.HandleAsyncEntryPoint(Task)` when present (ADR-0232 D1, #6340).
+    internal func TryGetAsyncHelpersHandleAsyncEntryPointTaskRef(out handle MemberReferenceHandle) bool {
+        if this.asyncHelpersHandleEntryPointTaskRef != nil {
+            handle = this.asyncHelpersHandleEntryPointTaskRef!!
+            return true
+        }
+        if this.emitCtx.RuntimeAsyncCapabilities?.HandleAsyncEntryPointTask is {} method {
+            let resolved = this.getMethodReference(method)
+            this.asyncHelpersHandleEntryPointTaskRef = resolved
+            handle = resolved
+            return true
+        }
+        handle = default(MemberReferenceHandle)
+        return false
+    }
+
+    /// Resolves optional `AsyncHelpers.HandleAsyncEntryPoint(Task<int>)` when present (ADR-0232 D1, #6340).
+    internal func TryGetAsyncHelpersHandleAsyncEntryPointTaskInt32Ref(out handle MemberReferenceHandle) bool {
+        if this.asyncHelpersHandleEntryPointTaskInt32Ref != nil {
+            handle = this.asyncHelpersHandleEntryPointTaskInt32Ref!!
+            return true
+        }
+        if this.emitCtx.RuntimeAsyncCapabilities?.HandleAsyncEntryPointTaskInt32 is {} method {
+            let resolved = this.getMethodReference(method)
+            this.asyncHelpersHandleEntryPointTaskInt32Ref = resolved
+            handle = resolved
+            return true
+        }
+        handle = default(MemberReferenceHandle)
+        return false
     }
 
     /// Issue #3811: resolves a <em>compiler-embeddable</em> attribute — one the

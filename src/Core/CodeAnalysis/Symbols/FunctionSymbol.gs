@@ -534,9 +534,31 @@ class FunctionSymbol : Symbol {
     /// types live under `Lowering.Async`); callers cast to
     /// `SynthesizedStateMachineType`.
     private var _stateMachineType object?
+    private var _isRuntimeAsyncEmitted bool
 
     private var forkViewOverlay SymbolMemberOverlay?
     private var forkViewOriginal FunctionSymbol?
+
+    /// Gets or sets whether this async function emits via .NET 11 Runtime Async (ADR-0232, #6340).
+    internal prop IsRuntimeAsyncEmitted bool {
+        get {
+            let overlay = SymbolMemberOverlayContext.Active ?? forkViewOverlay
+            if overlay != nil {
+                let overlaid = overlay.TryGetRuntimeAsyncEmitted(forkViewOriginal ?? this)
+                if overlaid.HasValue {
+                    return overlaid.Value
+                }
+            }
+            return _isRuntimeAsyncEmitted
+        }
+        set {
+            if SymbolMemberOverlayContext.Active is {} overlay {
+                overlay.SetRuntimeAsyncEmitted(forkViewOriginal ?? this, value)
+                return
+            }
+            _isRuntimeAsyncEmitted = value
+        }
+    }
 
     /// Gets or sets the synthesized async/iterator state-machine type for this function.
     prop StateMachineType object? {
@@ -612,6 +634,10 @@ class FunctionSymbol : Symbol {
         let sm = overlay.TryGetStateMachineType(this)
         if sm.HasValue {
             clone._stateMachineType = sm.Value
+        }
+        let runtimeAsync = overlay.TryGetRuntimeAsyncEmitted(this)
+        if runtimeAsync.HasValue {
+            clone._isRuntimeAsyncEmitted = runtimeAsync.Value
         }
         return clone
     }

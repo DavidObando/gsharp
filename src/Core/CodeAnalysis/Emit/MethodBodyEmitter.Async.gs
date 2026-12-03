@@ -77,4 +77,213 @@ internal partial class MethodBodyEmitter {
         this.il.OpCode(ILOpCode.Call)
         this.il.Token(methodSpec)
     }
+
+    internal enum SpecializedRuntimeAwaitKind {
+        Task,
+        GenericTask,
+        ValueTask,
+        GenericValueTask,
+        ConfiguredTaskAwaitable,
+        GenericConfiguredTaskAwaitable,
+        ConfiguredValueTaskAwaitable,
+        GenericConfiguredValueTaskAwaitable
+    }
+
+    /// Emits a `BoundAwaitExpression` inside a Runtime Async body using `AsyncHelpers` (ADR-0232 D4, #6340).
+    private func EmitRuntimeAsyncAwaitExpression(node BoundAwaitExpression) {
+        let operandType = node.Expression.Type
+        let bare = PlatformTypeSymbol.StripTopLevel(operandType)
+        let clrType = Invariant.Required(
+            bare.ClrType,
+            "an awaited operand has a resolved CLR type",
+            expression: "bare.ClrType"
+        )
+        if MethodBodyEmitter.TryClassifySpecializedRuntimeAwaitable(clrType, out var kind) {
+            // Keep the awaitable call immediately before AsyncHelpers.Await for JIT async-call optimization.
+            this.EmitExpression(node.Expression)
+            let token EntityHandle = switch kind {
+                case SpecializedRuntimeAwaitKind.Task: this.outer.wellKnown.GetAsyncHelpersAwaitTaskRef()
+                case SpecializedRuntimeAwaitKind.GenericTask: this.MakeSingleTypeArgMethodSpec(
+                    this.outer.wellKnown.GetAsyncHelpersAwaitGenericTaskOpenRef(),
+                    node.Type
+                )
+                case SpecializedRuntimeAwaitKind.ValueTask: this.outer.wellKnown.GetAsyncHelpersAwaitValueTaskRef()
+                case SpecializedRuntimeAwaitKind.GenericValueTask: this.MakeSingleTypeArgMethodSpec(
+                    this.outer.wellKnown.GetAsyncHelpersAwaitGenericValueTaskOpenRef(),
+                    node.Type
+                )
+                case SpecializedRuntimeAwaitKind.ConfiguredTaskAwaitable: this
+                    .outer
+                    .wellKnown
+                    .GetAsyncHelpersAwaitConfiguredTaskAwaitableRef()
+                case SpecializedRuntimeAwaitKind.GenericConfiguredTaskAwaitable: this.MakeSingleTypeArgMethodSpec(
+                    this.outer.wellKnown.GetAsyncHelpersAwaitGenericConfiguredTaskAwaitableOpenRef(),
+                    node.Type
+                )
+                case SpecializedRuntimeAwaitKind.ConfiguredValueTaskAwaitable: this
+                    .outer
+                    .wellKnown
+                    .GetAsyncHelpersAwaitConfiguredValueTaskAwaitableRef()
+                case SpecializedRuntimeAwaitKind.GenericConfiguredValueTaskAwaitable: this.MakeSingleTypeArgMethodSpec(
+                    this.outer.wellKnown.GetAsyncHelpersAwaitGenericConfiguredValueTaskAwaitableOpenRef(),
+                    node.Type
+                )
+            }
+            this.il.OpCode(ILOpCode.Call)
+            this.il.Token(token)
+            return
+        }
+        let shape = Invariant.Required(
+            AwaitableShape.Resolve(clrType),
+            "an eligible Runtime Async awaitable resolves an AwaitableShape",
+            expression: "AwaitableShape.Resolve(clrType)"
+        )
+        let slots = Invariant.Required(
+            this.runtimeAsyncAwaitSlots,
+            "duck-typed Runtime Async awaits have planned scratch locals",
+            expression: "this.runtimeAsyncAwaitSlots"
+        )
+        let (awaitableSlot, awaiterSlot) = slots[node]
+        let awaiterClrType = shape.AwaiterType
+        let awaiterTypeSymbol = node.AwaiterTypeSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
+            awaiterClrType,
+            NullabilityFreeReason.EmitShape
+        )
+        // 1. Evaluate awaitable and call GetAwaiter().
+        let awaitableIsValueType = clrType.IsValueTypeSafe()
+        let awaiterIsValueType = awaiterClrType.IsValueTypeSafe()
+        this.EmitExpression(node.Expression)
+        if awaitableIsValueType {
+            this.il.StoreLocal(awaitableSlot)
+            this.il.LoadLocalAddress(awaitableSlot)
+            this.il.OpCode(ILOpCode.Call)
+        } else {
+            this.il.OpCode(ILOpCode.Callvirt)
+        }
+        this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(shape.GetAwaiterMethod, bare))
+        this.il.StoreLocal(awaiterSlot)
+        // 2. Fast-path get_IsCompleted() check.
+        let completedLabel = this.il.DefineLabel()
+        let isCompletedGetter = Invariant.Required(
+            shape.IsCompletedProperty.GetMethod,
+            "an awaiter IsCompleted property has a getter",
+            expression: "shape.IsCompletedProperty.GetMethod"
+        )
+        this.EmitRuntimeAsyncAwaiterCall(awaiterSlot, awaiterIsValueType, awaiterTypeSymbol, isCompletedGetter)
+        this.il.Branch(ILOpCode.Brtrue, completedLabel)
+        // 3. Suspend by passing the awaiter by value to AsyncHelpers.[Unsafe]AwaitAwaiter<TAwaiter>.
+        this.il.LoadLocal(awaiterSlot)
+        let awaiterHelperOpenRef = if shape.ImplementsCriticalNotifyCompletion {
+            this.outer.wellKnown.GetAsyncHelpersUnsafeAwaitAwaiterOpenRef()
+        } else {
+            this.outer.wellKnown.GetAsyncHelpersAwaitAwaiterOpenRef()
+        }
+        let awaiterSpec = this.MakeSingleTypeArgMethodSpec(awaiterHelperOpenRef, awaiterTypeSymbol)
+        this.il.OpCode(ILOpCode.Call)
+        this.il.Token(awaiterSpec)
+        // 4. Resume and call GetResult().
+        this.il.MarkLabel(completedLabel)
+        this.EmitRuntimeAsyncAwaiterCall(awaiterSlot, awaiterIsValueType, awaiterTypeSymbol, shape.GetResultMethod)
+        // 5. Clear awaiter (and value-type awaitable) locals so loop iterations do not retain references.
+        if awaiterIsValueType || awaiterTypeSymbol is TypeParameterSymbol {
+            this.il.LoadLocalAddress(awaiterSlot)
+            this.il.OpCode(ILOpCode.Initobj)
+            this.il.Token(this.outer.memberRefs.GetElementTypeToken(awaiterTypeSymbol))
+        } else {
+            this.il.OpCode(ILOpCode.Ldnull)
+            this.il.StoreLocal(awaiterSlot)
+        }
+        if awaitableIsValueType && awaitableSlot >= 0 {
+            this.il.LoadLocalAddress(awaitableSlot)
+            this.il.OpCode(ILOpCode.Initobj)
+            this.il.Token(this.outer.memberRefs.GetElementTypeToken(bare))
+        }
+    }
+
+    private func EmitRuntimeAsyncAwaiterCall(
+        awaiterSlot int32,
+        awaiterIsValueType bool,
+        awaiterTypeSymbol TypeSymbol,
+        method MethodInfo
+    ) {
+        if awaiterTypeSymbol is TypeParameterSymbol {
+            this.il.LoadLocalAddress(awaiterSlot)
+            this.il.OpCode(ILOpCode.Constrained)
+            this.il.Token(this.outer.memberRefs.GetElementTypeToken(awaiterTypeSymbol))
+            this.il.OpCode(ILOpCode.Callvirt)
+        } else if awaiterIsValueType {
+            this.il.LoadLocalAddress(awaiterSlot)
+            this.il.OpCode(ILOpCode.Call)
+        } else {
+            this.il.LoadLocal(awaiterSlot)
+            this.il.OpCode(ILOpCode.Callvirt)
+        }
+        this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(method, awaiterTypeSymbol))
+    }
+
+    private func MakeSingleTypeArgMethodSpec(openMethodRef MemberReferenceHandle, typeArg TypeSymbol) EntityHandle {
+        let sigBlob = BlobBuilder()
+        let argsEncoder = BlobEncoder(sigBlob).MethodSpecificationSignature(1)
+        this.outer.signatures.EncodeTypeSymbol(argsEncoder.AddArgument(), typeArg)
+        return this
+            .outer
+            .emitCtx
+            .MetadataRows
+            .AddMethodSpecification(openMethodRef, this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob))
+    }
+
+    shared {
+        /// Classifies the eight BCL awaitable types with specialized `AsyncHelpers.Await` overloads (ADR-0232 D4).
+        internal func TryClassifySpecializedRuntimeAwaitable(clrType Type?, out kind SpecializedRuntimeAwaitKind) bool {
+            kind = default(SpecializedRuntimeAwaitKind)
+            if clrType == nil {
+                return false
+            }
+            if clrType.IsGenericType {
+                let defName = clrType.GetGenericTypeDefinition().FullName
+                switch defName {
+                    case "System.Threading.Tasks.Task`1" {
+                        kind = SpecializedRuntimeAwaitKind.GenericTask
+                        return true
+                    }
+                    case "System.Threading.Tasks.ValueTask`1" {
+                        kind = SpecializedRuntimeAwaitKind.GenericValueTask
+                        return true
+                    }
+                    case "System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1" {
+                        kind = SpecializedRuntimeAwaitKind.GenericConfiguredTaskAwaitable
+                        return true
+                    }
+                    case "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable`1" {
+                        kind = SpecializedRuntimeAwaitKind.GenericConfiguredValueTaskAwaitable
+                        return true
+                    }
+                    default {
+                        return false
+                    }
+                }
+            }
+            switch clrType.FullName {
+                case "System.Threading.Tasks.Task" {
+                    kind = SpecializedRuntimeAwaitKind.Task
+                    return true
+                }
+                case "System.Threading.Tasks.ValueTask" {
+                    kind = SpecializedRuntimeAwaitKind.ValueTask
+                    return true
+                }
+                case "System.Runtime.CompilerServices.ConfiguredTaskAwaitable" {
+                    kind = SpecializedRuntimeAwaitKind.ConfiguredTaskAwaitable
+                    return true
+                }
+                case "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable" {
+                    kind = SpecializedRuntimeAwaitKind.ConfiguredValueTaskAwaitable
+                    return true
+                }
+                default {
+                    return false
+                }
+            }
+        }
+    }
 }

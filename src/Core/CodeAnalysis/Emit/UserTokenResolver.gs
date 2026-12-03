@@ -1027,6 +1027,18 @@ internal class UserTokenResolver {
         fn FunctionSymbol,
         importedSlotOverride MethodInfo? = nil
     ) {
+        if fn.IsRuntimeAsyncEmitted && this.outer.stateMachines.TryGetRuntimeAsyncPlan(fn, out var runtimePlan) {
+            let asyncReturnType = this.outer.GetAsyncReturnTypeSymbol(runtimePlan)
+            let effectiveReturnType = if fn.StaticOwnerType is StructSymbol owner {
+                owner.SubstituteMemberType(asyncReturnType) ?? asyncReturnType
+            } else if fn.ReceiverType is StructSymbol receiverOwner {
+                receiverOwner.SubstituteMemberType(asyncReturnType) ?? asyncReturnType
+            } else {
+                asyncReturnType
+            }
+            this.signatures.EncodeTypeSymbol(encoder.Type(), effectiveReturnType)
+            return
+        }
         if fn.IsAsyncOrSuspending && fn.StateMachineType != nil {
             for plan in this.outer.stateMachines.AsyncStateMachinePlans {
                 if plan.KickoffMethod == fn ||
