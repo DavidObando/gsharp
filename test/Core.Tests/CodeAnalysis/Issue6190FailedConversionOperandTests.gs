@@ -127,8 +127,8 @@ func F(d Func[int32, int32], l (int32) -> int32, n int32) {
 import System
 import System.Collections.Generic
 
-delegate NamedDel(v int32) int32
-delegate RefDel(ref v int32) int32
+delegate NamedDel(v int32) int32;
+delegate RefDel(ref v int32) int32;
 
 struct Src {
     var X string = ""
@@ -178,11 +178,29 @@ func F(
 `
         let tree = SyntaxTree.Parse(SourceText.From(source, "issue6190_siblings.gs"))
         let compilation = Compilation(tree)
-        let errors = compilation
-            .GetDiagnostics()
-            .Where((diag Diagnostic) -> diag.Severity == DiagnosticSeverity.Error)
-            .ToArray()
-        Assert.NotEmpty(errors)
+        let diagnosticsBefore = RenderErrorsWithLines(tree, compilation)
+        Assert.Equal(
+            []string{
+                "L34 GS0155 d: Cannot convert type 'System.Func[int32, int32]' to 'int32'.",
+                "L35 GS0155 d: Cannot convert type 'System.Func[int32, int32]' to 'int32'.",
+                "L36 GS0131 d: 'd' is not a function.",
+                "L37 GS0155 xs: Cannot convert type '[]int32' to '[]string'.",
+                "L38 GS0219 sp: By-ref-like type 'System.Span[int32]' is a `ref struct` and cannot be boxed or converted to the reference type 'object'.",
+                "L39 GS0155 l: Cannot convert type '(int32) -> int32' to 'RefDel'.",
+                "L40 GS0490 src: Cannot project type 'Src' to 'Dst': Source member 'X' of type 'string' is not implicitly convertible to 'int32'.",
+                "L41 GS0154 &sVar: Parameter 'v' requires a value of type 'int32' but was given a value of type 'string'.",
+                "L42 GS0235 d: Argument 1 (parameter 'v') passes with ref-kind 'none' but the parameter is declared 'ref'.",
+                "L43 GS0155 Use: Cannot convert type '(int32) -> int32' to '(string) -> int32'.",
+                "L44 GS0582 Use: The user method group 'Use' cannot be used as a value without a target delegate type. Invoke it with '(...)' or convert it to a delegate.",
+                "L45 GS0155 nullableItems: Cannot convert type 'System.Collections.Generic.List[string?]' to 'System.Collections.Generic.List[string]'.",
+                "L46 GS0154 nullableItems: Parameter 'items' requires a value of type 'System.Collections.Generic.List[string]' but was given a value of type 'System.Collections.Generic.List[string?]'.",
+                "L48 GS0154 nullableItems: Parameter 'collection' requires a value of type 'System.Collections.Generic.IEnumerable[string]' but was given a value of type 'System.Collections.Generic.List[string?]'.",
+                "L49 GS0155 d: Cannot convert type 'System.Func[int32, int32]' to '(int32, int32)'.",
+                "L50 GS0155 d: Cannot convert type 'System.Func[int32, int32]' to 'int32'.",
+                "L52 GS0154 out outVar: Parameter 'result' requires a value of type 'int32' but was given a value of type 'string'."
+            },
+            diagnosticsBefore
+        )
 
         let model = compilation.GetSemanticModel(tree)
 
@@ -249,7 +267,8 @@ func F(
         Assert.Equal("outVar", Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(outVarRef).Symbol).Name)
         Assert.Same(TypeSymbol.String, model.GetTypeInfo(outVarRef).Type)
 
-        // Invalid program must not emit an image.
+        // Semantic model construction does not change diagnostics, and invalid source emits no image.
+        Assert.Equal(diagnosticsBefore, RenderErrorsWithLines(tree, compilation))
         let peStream = MemoryStream()
         Assert.False(compilation.Emit(peStream).Success)
         Assert.Equal(0, peStream.Length)
@@ -430,12 +449,12 @@ async func F(arr []int32, flag bool) Task[int32] {
 `
         let validTree = SyntaxTree.Parse(SourceText.From(validFilterSource, "issue6190_async_valid_filter.gs"))
         let validCompilation = Compilation(validTree)
-        let validIds = validCompilation
-            .GetDiagnostics()
-            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
-            .Select((d Diagnostic) -> d.Id)
-            .ToArray()
-        Assert.Equal([]string{"GS0219"}, validIds)
+        Assert.Equal(
+            []string{
+                "L7 GS0219 s: By-ref-like type 'System.ReadOnlySpan[int32]' is a `ref struct` and cannot be declared as a local in an async function and remain live across an 'await' suspension point (variable 's'); restructure the code so its value is no longer needed after the 'await'."
+            },
+            RenderErrorsWithLines(validTree, validCompilation)
+        )
     }
 
     @Fact
@@ -471,9 +490,24 @@ func F(d Func[int32, int32], l (int32) -> int32, n int64) {
         let compilation = Compilation(tree)
         let service = CodeFixService(CodeFixRegistry.CreateDefault())
 
+        Assert.Equal(
+            []string{
+                "L18 GS0155 d: Cannot convert type 'System.Func[int32, int32]' to 'int32'.",
+                "L19 GS0155 d: Cannot convert type 'System.Func[int32, int32]' to 'int32'.",
+                "L20 GS0155 \"s\": Cannot convert type 'string' to 'int32'.",
+                "L21 GS0156 n: Cannot convert type 'int64' to 'int32'. An explicit conversion exists (are you missing a cast?)",
+                "L22 GS0158 Xs: Cannot access member Xs because receiver 'GetBox()' may be nil. Use '?.' for null-safe access, '!!' to assert non-nil, or narrow it with 'if let' or a nil check.",
+                "L23 GS0125 new: Variable 'new' doesn't exist.",
+                "L24 GS0125 new: Variable 'new' doesn't exist.",
+                "L24 GS0155 1: Cannot convert type 'int32' to 'S'.",
+                "L25 GS0125 new: Variable 'new' doesn't exist."
+            },
+            RenderErrorsWithLines(tree, compilation)
+        )
+
         // Non-nullable GS0155 conversions must not receive fixes.
         let gs0155s = compilation.GetDiagnostics().Where((diag Diagnostic) -> diag.Id == "GS0155").ToArray()
-        Assert.NotEmpty(gs0155s)
+        Assert.Equal(4, gs0155s.Length)
         for diag in gs0155s {
             Assert.Empty(service.GetFixes(compilation, diag))
         }
@@ -504,6 +538,21 @@ func F(d Func[int32, int32], l (int32) -> int32, n int64) {
     }
 
     shared {
+        private func RenderErrorsWithLines(tree SyntaxTree, compilation Compilation)[]string {
+            let text = tree.Text
+            return compilation
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                .Select(
+                (d Diagnostic) -> "L" + (text.GetLineIndex(d.Location.Span.Start) + 1).ToString() +
+                    " " +
+                    d.Id +
+                    " " +
+                    text.ToString(d.Location.Span) + ": " + d.Message
+            )
+                .ToArray()
+        }
+
         private func RenderErrors(source string, compilation Compilation)[]string -> compilation
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
