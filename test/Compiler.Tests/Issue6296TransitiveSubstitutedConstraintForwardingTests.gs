@@ -2091,6 +2091,95 @@ Console.WriteLine(Run())
         }
     }
 
+    @Fact
+    func ExtensionMethodGroup_BoxedValueReceiverAdapter_PreservesSingleBoxedIdentityAcrossCalls() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_mg_boxid_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+
+            // Native Roslyn reference control: capturing a pre-boxed object receiver once
+            // preserves identical box reference identity across two invocations.
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
+                .Split(Path.PathSeparator)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+                .ToList()
+            references.Add(MetadataReference.CreateFromFile(libPath))
+            let nativeCs = CSharpCompilation.Create(
+                "NativeBoxedReceiverIdentity",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+using System;
+using ForwardingControl;
+public static class Program
+{
+    public static void Main()
+    {
+        ListExt.FirstProbeReceiver = null;
+        object boxed = 42;
+        RefProbe probe = (ref int v) => boxed.ProbeIdentity(ref v);
+        int x = 10;
+        object a = probe(ref x);
+        object b = probe(ref x);
+        Console.WriteLine($"1|{a}|{b}|{x}");
+    }
+}
+`)},
+                references,
+                CSharpCompilationOptions(OutputKind.ConsoleApplication).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let nativeExe = Path.Combine(tempDir, "NativeBoxedReceiverIdentity.dll")
+            Assert.True(nativeCs.Emit(nativeExe).Success)
+            File.WriteAllText(Path.Combine(tempDir, "NativeBoxedReceiverIdentity.runtimeconfig.json"), `{
+  "runtimeOptions": {
+    "tfm": "net10.0",
+    "framework": {
+      "name": "Microsoft.NETCore.App",
+      "version": "10.0.0"
+    }
+  }
+}`)
+            let (nativeExit, nativeOutput) = RunDotnet(nativeExe)
+            Assert.True(
+                nativeExit == 0,
+                "NativeBoxedReceiverIdentity must run cleanly. Exit $nativeExit:\n$nativeOutput"
+            )
+            Assert.Equal([]string{"1|First|Same|12"}, SplitLines(nativeOutput))
+
+            let goodPath = Path.Combine(tempDir, "GoodBoxedReceiverIdentity.dll")
+            let goodLog = Compile(tempDir, "GoodBoxedReceiverIdentity.gs", `package P
+import System
+import ForwardingControl
+
+var evals = 0
+
+func GetReceiver() int32 {
+    evals = evals + 1
+    return 42
+}
+
+func Run() string {
+    ListExt.FirstProbeReceiver = nil
+    let probe RefProbe = GetReceiver().ProbeIdentity
+    var x = 10
+    let a = probe(ref x)
+    let b = probe(ref x)
+    return "$evals|$a|$b|$x"
+}
+
+Console.WriteLine(Run())
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "Adapter-lowered boxed value receiver must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodBoxedReceiverIdentity must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"1|First|Same|12"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 60_000
 
@@ -2150,6 +2239,8 @@ public delegate ref int MarkerGetter(int marker);
 public delegate ref int RefMarkerGetter(ref int value, int marker);
 
 public delegate object BoxPick(ref int value);
+
+public delegate object RefProbe(ref int value);
 
 public static class ListExt
 {
@@ -2213,6 +2304,19 @@ public static class ListExt
     }
 
     public static T Read<T>(this string receiver, ref T value) => value;
+
+    public static object? FirstProbeReceiver;
+
+    public static string ProbeIdentity(this object receiver, ref int value)
+    {
+        value += 1;
+        if (FirstProbeReceiver is null)
+        {
+            FirstProbeReceiver = receiver;
+            return "First";
+        }
+        return object.ReferenceEquals(FirstProbeReceiver, receiver) ? "Same" : "Changed";
+    }
 }
 
 public static class Api

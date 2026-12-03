@@ -2238,12 +2238,21 @@ internal class LambdaBinder {
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](logicalParameterCount)
         let argumentRefKinds = ImmutableArray.CreateBuilder[RefKind](logicalParameterCount)
         var receiverTemp LocalVariableSymbol? = nil
+        var receiverInitializer BoundExpression? = group.Receiver
         var adapterReceiver BoundExpression? = group.Receiver
         if group.Receiver is {} groupReceiver {
+            let capturedReceiverType = if closesStaticReceiver {
+                GetAdaptedParameterType(0, methodParameters[0])
+            } else {
+                groupReceiver.Type
+            }
+            if closesStaticReceiver {
+                receiverInitializer = BoundConversionExpression(nil, capturedReceiverType, groupReceiver)
+            }
             let temp = LocalVariableSymbol(
                 "<method_group_receiver${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
                 isReadOnly: true,
-                groupReceiver.Type
+                capturedReceiverType
             )
             receiverTemp = temp
             adapterReceiver = BoundVariableExpression(nil, temp)
@@ -2255,8 +2264,7 @@ internal class LambdaBinder {
                 "a closed static method-group adapter has a receiver",
                 expression: "adapterReceiver"
             )
-            let receiverTargetType = GetAdaptedParameterType(0, methodParameters[0])
-            arguments.Add(BoundConversionExpression(nil, receiverTargetType, requiredReceiver))
+            arguments.Add(requiredReceiver)
             argumentRefKinds.Add(receiverRefKind)
         }
         for var i = 0; i < targetFunctionType.ParameterTypes.Length; i++ {
@@ -2382,7 +2390,7 @@ internal class LambdaBinder {
                 BoundBlockExpression(
                     group.Syntax,
                     ImmutableArray.Create[BoundStatement](
-                        BoundVariableDeclaration(group.Syntax, receiverTemp, group.Receiver)
+                        BoundVariableDeclaration(group.Syntax, receiverTemp, receiverInitializer)
                     ),
                     adapter
                 )
