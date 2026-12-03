@@ -233,7 +233,7 @@ internal shared class ProtectedRegionBranchRewriter {
                     BoundBlockStatement(nil, statements.ToImmutable()),
                     result.CatchClauses,
                     result.FinallyBlock
-                )
+                ){FailedCatchFilters = result.FailedCatchFilters}
             }
             if !plan.EntryLabels.TryGetValue(node, out var entryLabel) {
                 return result

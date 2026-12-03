@@ -678,7 +678,9 @@ partial class SemanticModel {
                 if clause.Variable is {} caught {
                     SemanticModel.RecordDeclarations(caught, tree, declaredBySyntax)
                 }
-                if clause.FailedFilter is {} failedFilter {
+            }
+            if !node.FailedCatchFilters.IsDefaultOrEmpty {
+                for failedFilter in node.FailedCatchFilters {
                     RecordFailedCall(failedFilter)
                 }
             }

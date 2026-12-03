@@ -611,7 +611,9 @@ internal shared class CaptureBoxingRewriter {
             ) {
                 return node
             }
-            return BoundTryStatement(nil, tryBlock, rewrittenClauses.ToImmutable(), finallyBlock)
+            return BoundTryStatement(nil, tryBlock, rewrittenClauses.ToImmutable(), finallyBlock){
+                FailedCatchFilters = node.FailedCatchFilters
+            }
         }
 
         /// ```xmldoc

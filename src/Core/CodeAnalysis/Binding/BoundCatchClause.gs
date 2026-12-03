@@ -64,19 +64,12 @@ data class BoundCatchClause : IEquatable[BoundCatchClause] {
     }
 
     /// Gets the optional `when` filter expression (ADR-0177), or `null`
-    /// when the clause has none or the filter failed to bind. A filter is emitted as a real CLR
-    /// filter region: it runs in the first pass, before any intervening `finally`, and a `false`
-    /// result declines the clause and continues the search with the next sibling handler.
+    /// when the clause has none. A filter is emitted as a real CLR filter region:
+    /// it runs in the first pass, before any intervening `finally`, and a
+    /// `false` result declines the clause and continues the search with the
+    /// next sibling handler.
     prop Filter BoundExpression? {
         get;
-    }
-
-    /// Gets the bound error holding a failed `when` filter's operand for the semantic model only
-    /// (#6190). (cref:Filter) stays `null` on error so catch reachability, liveness, lowering, and
-    /// emit see no valid filter. Walkers and rewriters do not visit this property.
-    internal prop FailedFilter BoundErrorExpression? {
-        get;
-        init;
     }
 
     /// Gets the handler block.
@@ -101,7 +94,7 @@ data class BoundCatchClause : IEquatable[BoundCatchClause] {
     func WithBody(body BoundStatement) BoundCatchClause -> if object.ReferenceEquals(body, Body) {
         this
     } else {
-        BoundCatchClause(ExceptionType, Variable, Filter, body, ExitsThroughFinally){FailedFilter = FailedFilter}
+        BoundCatchClause(ExceptionType, Variable, Filter, body, ExitsThroughFinally)
     }
 
     /// Returns a clause with a rewritten filter and body.
@@ -115,6 +108,6 @@ data class BoundCatchClause : IEquatable[BoundCatchClause] {
         object.ReferenceEquals(filter, Filter) {
         this
     } else {
-        BoundCatchClause(ExceptionType, Variable, filter, body, ExitsThroughFinally){FailedFilter = FailedFilter}
+        BoundCatchClause(ExceptionType, Variable, filter, body, ExitsThroughFinally)
     }
 }

@@ -421,6 +421,7 @@ internal partial class StatementBinder {
             return BindErrorStatement()
         }
         let catches = ImmutableArray.CreateBuilder[BoundCatchClause]()
+        var failedCatchFilters ImmutableArray[BoundErrorExpression].Builder? = nil
         // ADR-0177 D: exception types an earlier *unfiltered* clause already
         // catches unconditionally. A filtered clause never covers its type,
         // because the filter can decline at run time and hand the exception to
@@ -506,11 +507,11 @@ internal partial class StatementBinder {
             if filter == nil && catchTypeResolved {
                 unfilteredCoverage.Add(catchType)
             }
-            catches.Add(
-                BoundCatchClause(catchType, variable, filter, body, exitsThroughFinally: false){
-                    FailedFilter = failedFilter
-                }
-            )
+            if failedFilter != nil {
+                failedCatchFilters ??= ImmutableArray.CreateBuilder[BoundErrorExpression]()
+                failedCatchFilters.Add(failedFilter)
+            }
+            catches.Add(BoundCatchClause(catchType, variable, filter, body, exitsThroughFinally: false))
             let callableCatchExit = CaptureExternalCallableAliases()
             let nonNullByRefCatchExit = CaptureNonNullByRefVariables()
             callableFinallyEntries = JoinExternalCallableAliases(callableFinallyEntries, callableCatchExit)
@@ -586,7 +587,9 @@ internal partial class StatementBinder {
                 Diagnostics.ReportYieldInsideTryWithCatch(yieldLocation)
             }
         }
-        let result = BoundTryStatement(syntax, tryBlock, catches.ToImmutable(), finallyBlock)
+        let result = BoundTryStatement(syntax, tryBlock, catches.ToImmutable(), finallyBlock){
+            FailedCatchFilters = failedCatchFilters?.ToImmutable() ?? ImmutableArray[BoundErrorExpression].Empty
+        }
         var exit = NarrowingState.Join(joinExits)
         if finallyBlock != nil && finallyExit != nil {
             let normalAliases = finallyEntryExternalCallableAliases[syntax.FinallyClause!!]
