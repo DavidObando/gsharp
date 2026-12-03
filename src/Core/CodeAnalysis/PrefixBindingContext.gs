@@ -2596,8 +2596,9 @@ internal shared class PrefixBindingContext {
                 context.Index.AllOperatorNames.Contains(opName) {
                 return LaterTypeShape.Dependent
             }
-            if opKind == SyntaxKind.BangToken && unary.Operand.Span.Start < unary.OperatorToken.Span.Start {
-                // Postfix `!!` preserves the operand's shape.
+            if opKind == SyntaxKind.BangBangToken {
+                // Postfix `!!` unwraps `T?` or `T!` to `T` without dispatching to user operators;
+                // nullable value structs (`S?`) already resolve to `Dependent` via `ApplyNullableWrapper`.
                 return operandShape
             }
             return if operandShape.Kind == LaterTypeKind.Keyword {
@@ -4258,7 +4259,9 @@ internal shared class PrefixBindingContext {
         }
         if node is UnaryExpressionSyntax unary &&
             (
-            unary.OperatorToken.Kind == SyntaxKind.BangToken || unary.OperatorToken.Kind == SyntaxKind.AmpersandToken
+            unary.OperatorToken.Kind == SyntaxKind.BangToken ||
+                unary.OperatorToken.Kind == SyntaxKind.BangBangToken ||
+                unary.OperatorToken.Kind == SyntaxKind.AmpersandToken
         ) &&
             MentionsName(unary, name, activeCode) {
             return true
