@@ -1913,6 +1913,16 @@ class Math {
         "}\n",
         "}\n\nclass Int32 {\n}\n"
     )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Outer {\n    class Box {\n        var Sb string = \"\"\n\n        func Use() {\n            let a = 1\n            let b bool = this.Sb.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Box[Stream] {\n    func Use[T Stream](x T) {\n        let a = 1\n        let b bool = x\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nopen class Stream {\n    func operator implicit (v Stream) bool {\n        return false\n    }\n}\n"
+    )
     func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
         prefix string,
         closer string,
@@ -2048,6 +2058,60 @@ class Math {
         "}\n\nclass SB {\n    prop Length bool -> false\n}\n",
         "later-type"
     )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb string = \"\"\n}\n\nclass Outer {\n    class Box {\n        var Sb StringBuilder = StringBuilder()\n\n        func Use() {\n            let b bool = this.Sb.Length\n        }\n    }\n}\n\nlet done = 0\n",
+        "\n",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Sibling {\n    var Sb string = \"\"\n}\n\nclass Outer {\n    class Sibling {\n        var Sb StringBuilder = StringBuilder()\n    }\n\n    class Inner {\n        func Use(x Sibling) {\n            let b bool = x.Sb.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.IO\n\nclass Outer[string Stream] {\n    class Box {\n        var V string\n\n        func Use() {\n            let b bool = this.V.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nopen class Stream {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nclass System {\n}\n\npartial class Outer {\n    partial class System {\n    }\n\n    func Use(sb System.Text.StringBuilder) {\n        let b bool = sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\npartial class Outer {\n    partial class System {\n        class Text {\n            class StringBuilder {\n                prop Length bool -> false\n            }\n        }\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Maker {\n    func Get(x int32) int32 {\n        return x\n    }\n\n    func Get[T](x T) StringBuilder {\n        return StringBuilder()\n    }\n}\n\nfunc Use(m Maker) {\n    let b bool = m.Get[int32](1).Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box[T] {\n    var Value T\n}\n\nclass Maker {\n    func Get(s string) Box[string] {\n        return Box[string]{ Value: s }\n    }\n\n    func Get(i int32) Box[StringBuilder] {\n        return Box[StringBuilder]{ Value: StringBuilder() }\n    }\n}\n\nfunc Use(m Maker) {\n    let b bool = m.Get(1).Value.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Maker {\n    func TryGet(out x Box) bool {\n        x = Box()\n        return true\n    }\n}\n\nfunc Use(m Maker) {\n    if m.TryGet(out var x) {\n        let b bool = x.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Outer {\n    @If(@defined(\"OFF\"))\n    enum StringBuilder {\n        A\n    }\n\n    func Use(sb StringBuilder) {\n        let b bool = sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.IO\n\nclass Box[T Stream] {\n    func Use[Stream](x T) {\n        let b bool = x.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nopen class Stream {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
     func AdversarialLaterTypeRegressions_StayFutureDependent(
         prefix string,
         closer string,
@@ -2061,6 +2125,27 @@ class Math {
             (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155"
         ) {
             Assert.NotEqual("later-type", d.Reason)
+        }
+        // Chained cuts forward and back on `prefix + closer` must match binds from scratch.
+        let complete = prefix + closer
+        let tree = SyntaxTree.Parse(SourceText.From(complete, "prefix.gs"))
+        let compilation = Compilation(tree)
+        let body = tree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .Last((f FunctionDeclarationSyntax) -> f.Body != nil)
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+        let cuts = body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        cuts.Add(prefix.Length)
+        cuts.Add(cuts[0])
+        var previous PrefixBindResult? = nil
+        for cut in cuts {
+            let scratch = compilation.BindPrefix(tree, cut, options)
+            let chained = compilation.BindPrefix(tree, cut, options, previous)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            previous = chained
         }
     }
 

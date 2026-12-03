@@ -2260,7 +2260,7 @@ internal shared class PrefixBindingContext {
                 }
                 if leftShape.Kind == LaterTypeKind.SourceStruct &&
                     rightShape.Kind == LaterTypeKind.SourceStruct &&
-                    object.ReferenceEquals(leftShape.StructDecl, rightShape.StructDecl) {
+                    context.Index.SameShape(leftShape, rightShape) {
                     return leftShape
                 }
                 return LaterTypeShape.Dependent
@@ -2419,7 +2419,7 @@ internal shared class PrefixBindingContext {
             }
             if trueShape.Kind == LaterTypeKind.SourceStruct &&
                 falseShape.Kind == LaterTypeKind.SourceStruct &&
-                object.ReferenceEquals(trueShape.StructDecl, falseShape.StructDecl) {
+                context.Index.SameShape(trueShape, falseShape) {
                 return trueShape
             }
             return LaterTypeShape.Dependent
@@ -2690,6 +2690,24 @@ internal shared class PrefixBindingContext {
             )
         }
         if rightPart is CallExpressionSyntax call {
+            if call.TypeArgumentList is {} callTypeArgs {
+                if receiverShape.Kind != LaterTypeKind.Keyword {
+                    return LaterTypeShape.Dependent
+                }
+                for typeArg in callTypeArgs.Arguments {
+                    if ResolveTypeClause(
+                        typeArg,
+                        context.TypeParameters,
+                        nil,
+                        context.EnclosingType,
+                        context.PackageName,
+                        context.Index,
+                        depth
+                    ).Kind != LaterTypeKind.Keyword {
+                        return LaterTypeShape.Dependent
+                    }
+                }
+            }
             for arg in call.Arguments {
                 if ResolveExpressionShape(arg, statement, context, depth, visited).Kind == LaterTypeKind.Dependent {
                     return LaterTypeShape.Dependent
@@ -2737,7 +2755,7 @@ internal shared class PrefixBindingContext {
     }
 
     // Resolves an instance field, primary-constructor parameter, property or method on a same-package
-    // source struct/class [`decl`](paramref) (#6247).
+    // source struct/class [`decl`](paramref) using its full nominal container identity (#6247).
     private func ResolveMemberOnSourceStruct(
         decl StructDeclarationSyntax,
         typeArgMap Dictionary[string, LaterTypeShape]?,
@@ -2749,16 +2767,20 @@ internal shared class PrefixBindingContext {
         if depth < 0 {
             return LaterTypeShape.Dependent
         }
+        if context.Index.GetStructParts(decl) is not{} parts {
+            return LaterTypeShape.Dependent
+        }
         let declPkg = LaterTypeIndex.GetPackageName(decl.SyntaxTree.Root, context.ActiveCode)
-        let arity = decl.TypeParameterList?.Parameters.Count ?? 0
-        let parts = context.Index.GetStructParts(declPkg, decl.Identifier.ValueText, arity, decl)
-        let structTypeParams = CollectStructTypeParameters(decl)
         var anyPartial = false
+        var anyOpen = false
         var anyBase = false
-        let methods = List[FunctionDeclarationSyntax]()
+        let methods = List[(Method FunctionDeclarationSyntax, Owner StructDeclarationSyntax)]()
         for part in parts {
             if part.IsPartial {
                 anyPartial = true
+            }
+            if IsOpen(part) {
+                anyOpen = true
             }
             if part.HasBaseType {
                 anyBase = true
@@ -2766,6 +2788,7 @@ internal shared class PrefixBindingContext {
             if part.IsShared {
                 continue
             }
+            let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part)
             if !isCall {
                 for field in part.Fields {
                     if context.ActiveCode.IsActive(field) &&
@@ -2774,7 +2797,7 @@ internal shared class PrefixBindingContext {
                         if field.Type is {} fieldType {
                             return ResolveTypeClause(
                                 fieldType,
-                                structTypeParams,
+                                partTypeParams,
                                 typeArgMap,
                                 part,
                                 declPkg,
@@ -2794,7 +2817,7 @@ internal shared class PrefixBindingContext {
                             return if param.Type is {} paramType {
                                 ResolveTypeClause(
                                     paramType,
-                                    structTypeParams,
+                                    partTypeParams,
                                     typeArgMap,
                                     part,
                                     declPkg,
@@ -2814,7 +2837,7 @@ internal shared class PrefixBindingContext {
                         return if propDecl.Type is {} propType {
                             ResolveTypeClause(
                                 propType,
-                                structTypeParams,
+                                partTypeParams,
                                 typeArgMap,
                                 part,
                                 declPkg,
@@ -2831,25 +2854,31 @@ internal shared class PrefixBindingContext {
                 if context.ActiveCode.IsActive(method) &&
                     !method.HasStaticModifier &&
                     !method.IsExtension &&
-                    !method.IsGeneric &&
                     method.Identifier.ValueText == memberName {
-                    methods.Add(method)
+                    // Do not skip matching generic candidates in the overload set (#6247).
+                    if method.IsGeneric {
+                        return LaterTypeShape.Dependent
+                    }
+                    methods.Add((method, part))
                 }
             }
         }
         if methods.Count > 0 {
             // If the type has an unverified base or can still receive members, overloads can merge.
-            if anyBase || anyPartial || IsOpen(decl) {
+            if anyBase || anyPartial || anyOpen {
                 return LaterTypeShape.Dependent
             }
             var agreedShape LaterTypeShape? = nil
-            for method in methods {
+            for entry in methods {
+                let method = entry.Method
+                let owner = entry.Owner
+                let ownerTypeParams = CollectInScopeTypeParameters(owner.SyntaxTree, owner)
                 for param in method.Parameters {
                     if param.Type is not{} paramType || ResolveTypeClause(
                         paramType,
-                        structTypeParams,
+                        ownerTypeParams,
                         typeArgMap,
-                        decl,
+                        owner,
                         declPkg,
                         context.Index,
                         depth - 1
@@ -2858,7 +2887,7 @@ internal shared class PrefixBindingContext {
                     }
                 }
                 let retShape = if method.Type is {} retType {
-                    ResolveTypeClause(retType, structTypeParams, typeArgMap, decl, declPkg, context.Index, depth - 1)
+                    ResolveTypeClause(retType, ownerTypeParams, typeArgMap, owner, declPkg, context.Index, depth - 1)
                 } else {
                     LaterTypeShape.Keyword
                 }
@@ -2867,10 +2896,7 @@ internal shared class PrefixBindingContext {
                 }
                 if agreedShape == nil {
                     agreedShape = retShape
-                } else if agreedShape.Kind != retShape.Kind || !object.ReferenceEquals(
-                    agreedShape.StructDecl,
-                    retShape.StructDecl
-                ) {
+                } else if !context.Index.SameShape(agreedShape, retShape) {
                     return LaterTypeShape.Dependent
                 }
             }
@@ -2878,13 +2904,15 @@ internal shared class PrefixBindingContext {
         }
         // Only walk a base class when this type is closed and non-partial (an open or partial type can
         // declare a member that hides an inherited one).
-        if !anyPartial && !IsOpen(decl) && decl.HasBaseType {
+        if !anyPartial && !anyOpen && decl.HasBaseType {
+            let declTypeParams = CollectInScopeTypeParameters(decl.SyntaxTree, decl)
+            let outerScope = decl.SyntaxTree.GetParent(decl)
             for baseClause in decl.BaseTypeClauses {
                 let baseShape = ResolveTypeClause(
                     baseClause,
-                    structTypeParams,
+                    declTypeParams,
                     typeArgMap,
-                    decl,
+                    outerScope,
                     declPkg,
                     context.Index,
                     depth - 1
@@ -2905,19 +2933,6 @@ internal shared class PrefixBindingContext {
             }
         }
         return LaterTypeShape.Dependent
-    }
-
-    private func CollectStructTypeParameters(decl StructDeclarationSyntax) Dictionary[string, TypeParameterSyntax] {
-        let result = Dictionary[string, TypeParameterSyntax](StringComparer.Ordinal)
-        if decl.TypeParameterList is {} list {
-            for tp in list.Parameters {
-                let name = tp.Identifier.ValueText
-                if !string.IsNullOrEmpty(name) && !result.ContainsKey(name) {
-                    result[name] = tp
-                }
-            }
-        }
-        return result
     }
 
     private func CollectEarlierStatements(statement StatementSyntax, context LaterTypeContext) List[StatementSyntax] {
@@ -3154,12 +3169,58 @@ internal shared class PrefixBindingContext {
                 LaterTypeShape.Dependent
             }
         }
-        // Any other header declaration (pattern variable, out var, deconstruction): safe as Keyword only
-        // when its header had no SourceStruct expression or type clause.
-        if HeaderContainsNonKeywordType(target, target, false, context, depth) {
-            return LaterTypeShape.Dependent
+        // Never default unproved header declarations (inferred `out var`, deconstructions, pattern
+        // bindings) to `Keyword`; only an explicit type clause on a matching pattern or `out var` proves
+        // its shape (#6247).
+        if FindExplicitHeaderDeclarationType(target, target, false, name, context.ActiveCode) is {} explicitType {
+            return ResolveTypeClause(
+                explicitType,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth
+            )
         }
-        return LaterTypeShape.Keyword
+        return LaterTypeShape.Dependent
+    }
+
+    private func FindExplicitHeaderDeclarationType(
+        statement StatementSyntax,
+        node SyntaxNode,
+        inExpression bool,
+        name string,
+        activeCode ConditionalCompilationMap
+    ) TypeClauseSyntax? {
+        if node is TypePatternSyntax typePat && typePat.Identifier?.ValueText == name {
+            return typePat.Type
+        }
+        if node is RefArgumentExpressionSyntax refArg && refArg.DeclarationIdentifier?.ValueText == name {
+            return refArg.DeclaredType
+        }
+        for child in node.GetChildren() {
+            if child is SyntaxToken || !activeCode.IsActive(child) {
+                continue
+            }
+            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+                !IsHeaderSubStatement(node, child) {
+                continue
+            }
+            if child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
+                continue
+            }
+            if FindExplicitHeaderDeclarationType(
+                statement,
+                child,
+                inExpression || child is ExpressionSyntax,
+                name,
+                activeCode
+            ) is {} found {
+                return found
+            }
+        }
+        return nil
     }
 
     private func InferIfLetBindingShape(
@@ -3751,13 +3812,12 @@ internal shared class PrefixBindingContext {
         }
         // Head blocked by an independent in-scope type parameter: a later `class Head` cannot win
         // `LookupType(head)`.
-        if typeParams.TryGetValue(headName, out var headTp) &&
-            IsTypeParameterIndependent(headTp, typeParams, packageName, index, depth - 1) {
+        if typeParams.TryGetValue(headName, out var headTp) && IsTypeParameterIndependent(headTp, index, depth - 1) {
             return LaterTypeShape.Keyword
         }
-        // If an enclosing type can still gain a nested `class Head`, that nested type would win before
-        // top-level `packageName.Head`.
-        if EnclosingTypeCanAddNestedType(enclosingType) {
+        // If any enclosing type can declare, inherit, or already declares a nested `headName`, top-level
+        // `packageName.Head` does not block it.
+        if EnclosingTypeMayDeclareOrShadowHead(enclosingType, headName, index) {
             return LaterTypeShape.Dependent
         }
         // Head blocked by a single, closed, non-partial same-package type declaration without a matching
@@ -3791,7 +3851,7 @@ internal shared class PrefixBindingContext {
             if arity > 0 {
                 return LaterTypeShape.Dependent
             }
-            return if IsTypeParameterIndependent(tp, typeParams, packageName, index, depth - 1) {
+            return if IsTypeParameterIndependent(tp, index, depth - 1) {
                 LaterTypeShape.Keyword
             } else {
                 LaterTypeShape.Dependent
@@ -3842,59 +3902,140 @@ internal shared class PrefixBindingContext {
         arity int32,
         index LaterTypeIndex
     ) MemberSyntax? {
-        if enclosingType is StructDeclarationSyntax enclosingStruct {
-            if enclosingStruct.Identifier.ValueText == name &&
-                (enclosingStruct.TypeParameterList?.Parameters.Count ?? 0) == arity {
-                return enclosingStruct
-            }
-            for nested in enclosingStruct.NestedTypes {
-                if nested is StructDeclarationSyntax nestedStruct &&
-                    nestedStruct.Identifier.ValueText == name &&
-                    (nestedStruct.TypeParameterList?.Parameters.Count ?? 0) == arity {
-                    return nestedStruct
+        if enclosingType != nil {
+            let tree = enclosingType.SyntaxTree
+            for var ancestor SyntaxNode? = enclosingType; ancestor != nil; ancestor = tree.GetParent(ancestor!!) {
+                if ancestor is InterfaceDeclarationSyntax ifaceAncestor {
+                    if ifaceAncestor.IsPartial || IsOpen(ifaceAncestor) {
+                        return nil
+                    }
+                    continue
                 }
-                if arity == 0 && nested is EnumDeclarationSyntax nestedEnum && nestedEnum.Identifier.ValueText == name {
-                    return nestedEnum
+                if ancestor is not StructDeclarationSyntax enclosingStruct {
+                    continue
+                }
+                if enclosingStruct.Identifier.ValueText == name &&
+                    (enclosingStruct.TypeParameterList?.Parameters.Count ?? 0) == arity {
+                    return enclosingStruct
+                }
+                if index.GetStructParts(enclosingStruct) is not{} parts {
+                    return nil
+                }
+                var canShadow = false
+                for part in parts {
+                    if part.IsPartial || IsOpen(part) || part.HasBaseType {
+                        canShadow = true
+                    }
+                    for nested in part.NestedTypes {
+                        if !index.ActiveCode.IsActive(nested) {
+                            continue
+                        }
+                        if LaterTypeIndex.TryGetTypeNameAndArity(nested, out var nestedName, out var nestedArity) &&
+                            nestedName == name &&
+                            nestedArity == arity {
+                            return if nested is StructDeclarationSyntax || nested is EnumDeclarationSyntax {
+                                nested
+                            } else {
+                                // A nested interface, delegate, or type alias hides outer/package homonyms.
+                                default(MemberSyntax?)
+                            }
+                        }
+                    }
+                }
+                // Do not fall through past an enclosing type that can add or inherit a nested homonym.
+                if canShadow {
+                    return nil
                 }
             }
-        }
-        // Inside an open or partial enclosing type, a later nested type of the same name can shadow a
-        // package-level type.
-        if EnclosingTypeCanAddNestedType(enclosingType) {
-            return nil
         }
         return index.TryLookupSamePackageType(packageName, name, arity)
     }
 
-    private func EnclosingTypeCanAddNestedType(enclosingType SyntaxNode?) bool {
+    private func EnclosingTypeMayDeclareOrShadowHead(
+        enclosingType SyntaxNode?,
+        headName string,
+        index LaterTypeIndex
+    ) bool {
         if enclosingType == nil {
             return false
         }
         let tree = enclosingType.SyntaxTree
         for var ancestor SyntaxNode? = enclosingType; ancestor != nil; ancestor = tree.GetParent(ancestor!!) {
-            if ancestor is StructDeclarationSyntax s && (s.IsPartial || IsOpen(s)) {
+            if ancestor is InterfaceDeclarationSyntax i {
+                if i.IsPartial || IsOpen(i) {
+                    return true
+                }
+                continue
+            }
+            if ancestor is not StructDeclarationSyntax s {
+                continue
+            }
+            if s.Identifier.ValueText == headName {
                 return true
             }
-            if ancestor is InterfaceDeclarationSyntax i && (i.IsPartial || IsOpen(i)) {
+            if index.GetStructParts(s) is not{} parts {
                 return true
+            }
+            for part in parts {
+                if part.IsPartial || IsOpen(part) || part.HasBaseType {
+                    return true
+                }
+                for nested in part.NestedTypes {
+                    if index.ActiveCode.IsActive(nested) && LaterTypeIndex.TryGetTypeNameAndArity(
+                        nested,
+                        out var nestedName,
+                        out _
+                    ) &&
+                        nestedName == headName {
+                        return true
+                    }
+                }
             }
         }
         return false
     }
 
+    // Resolves [`tp`](paramref)'s constraint in [`tp`](paramref)'s own declaration scope, never the
+    // report's innermost scope (#6247).
     internal func IsTypeParameterIndependent(
         tp TypeParameterSyntax,
-        typeParams Dictionary[string, TypeParameterSyntax],
-        packageName string,
         index LaterTypeIndex,
-        depth int32
+        depth int32,
+        visited HashSet[object]? = nil
     ) bool {
         if depth < 0 {
             return false
         }
+        let seen = visited ?? HashSet[object](ReferenceEqualityComparer.Instance)
+        if !seen.Add(tp) {
+            return false
+        }
+        let tree = tp.SyntaxTree
+        let owner = if tree.GetParent(tp) is {} tpList {
+            tree.GetParent(tpList)
+        } else {
+            default(SyntaxNode?)
+        }
+        if owner == nil {
+            return false
+        }
+        let declTypeParams = CollectInScopeTypeParameters(tree, owner)
+        let declPkg = LaterTypeIndex.GetPackageName(tree.Root, index.ActiveCode)
+        let declEnclosing = if owner is StructDeclarationSyntax || owner is InterfaceDeclarationSyntax {
+            owner
+        } else {
+            tree.GetParent(owner)
+        }
         if tp.ConstraintType is {} constraintClause {
-            return ResolveTypeClause(constraintClause, typeParams, nil, nil, packageName, index, depth - 1).Kind ==
-            LaterTypeKind.Keyword
+            return ResolveTypeClause(
+                constraintClause,
+                declTypeParams,
+                nil,
+                declEnclosing,
+                declPkg,
+                index,
+                depth - 1
+            ).Kind == LaterTypeKind.Keyword
         }
         if tp.Constraint == nil {
             return true
@@ -3903,8 +4044,8 @@ internal shared class PrefixBindingContext {
         if (constraintText == "any" || constraintText == "comparable") && tp.ConstraintTypeArguments == nil {
             return true
         }
-        if tp.ConstraintTypeArguments == nil && typeParams.TryGetValue(constraintText, out var otherTp) {
-            return IsTypeParameterIndependent(otherTp, typeParams, packageName, index, depth - 1)
+        if tp.ConstraintTypeArguments == nil && declTypeParams.TryGetValue(constraintText, out var otherTp) {
+            return IsTypeParameterIndependent(otherTp, index, depth - 1, seen)
         }
         return false
     }
@@ -4449,13 +4590,7 @@ internal sealed class LaterTypeContext {
             for tp in tpList.Parameters {
                 let tpName = tp.Identifier.ValueText
                 if !string.IsNullOrEmpty(tpName) {
-                    argMap[tpName] = if PrefixBindingContext.IsTypeParameterIndependent(
-                        tp,
-                        TypeParameters,
-                        PackageName,
-                        Index,
-                        depth
-                    ) {
+                    argMap[tpName] = if PrefixBindingContext.IsTypeParameterIndependent(tp, Index, depth) {
                         LaterTypeShape.Keyword
                     } else {
                         LaterTypeShape.Dependent
@@ -4471,15 +4606,14 @@ internal sealed class LaterTypeContext {
 
 /// Compilation-level syntax index built solely from the active trees of a prefix bind (#6247).
 internal sealed class LaterTypeIndex {
-    private let topLevelTypes Dictionary[(Package string, Name string, Arity int32), List[MemberSyntax]]
+    private let typesByNominalKey Dictionary[(Package string, NominalPath string), List[MemberSyntax]]
     private let globalsByTree Dictionary[SyntaxTree, HashSet[string]]
-    private let activeCode ConditionalCompilationMap
 
     private init(
         receiverFunctionNames HashSet[string],
         unsafeOperatorNames HashSet[string],
         allOperatorNames HashSet[string],
-        topLevelTypes Dictionary[(Package string, Name string, Arity int32), List[MemberSyntax]],
+        typesByNominalKey Dictionary[(Package string, NominalPath string), List[MemberSyntax]],
         qualifiedSourceTypeNames HashSet[string],
         globalsByTree Dictionary[SyntaxTree, HashSet[string]],
         activeCode ConditionalCompilationMap
@@ -4487,10 +4621,14 @@ internal sealed class LaterTypeIndex {
         ReceiverFunctionNames = receiverFunctionNames
         UnsafeOperatorNames = unsafeOperatorNames
         AllOperatorNames = allOperatorNames
-        this.topLevelTypes = topLevelTypes
+        this.typesByNominalKey = typesByNominalKey
         QualifiedSourceTypeNames = qualifiedSourceTypeNames
         this.globalsByTree = globalsByTree
-        this.activeCode = activeCode
+        ActiveCode = activeCode
+    }
+
+    internal prop ActiveCode ConditionalCompilationMap {
+        get;
     }
 
     internal prop ReceiverFunctionNames HashSet[string] {
@@ -4509,28 +4647,110 @@ internal sealed class LaterTypeIndex {
         get;
     }
 
-    internal func TryLookupSamePackageType(packageName string, name string, arity int32) MemberSyntax? {
-        if topLevelTypes.TryGetValue((packageName, name, arity), out var decls) && decls.Count > 0 {
-            return decls[0]
-        }
-        return nil
+    internal func GetNominalKey(decl MemberSyntax)(Package string, NominalPath string) {
+        let pkg = GetPackageName(decl.SyntaxTree.Root, ActiveCode)
+        return (pkg, BuildNominalPath(decl))
     }
 
-    internal func GetStructParts(packageName string, name string, arity int32, fallback StructDeclarationSyntax) List[
-        StructDeclarationSyntax
-    ] {
+    internal func SameNominalStruct(left StructDeclarationSyntax?, right StructDeclarationSyntax?) bool {
+        if left == nil || right == nil {
+            return false
+        }
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        let leftKey = GetNominalKey(left)
+        let rightKey = GetNominalKey(right)
+        return string.Equals(leftKey.Package, rightKey.Package, StringComparison.Ordinal) && string.Equals(
+            leftKey.NominalPath,
+            rightKey.NominalPath,
+            StringComparison.Ordinal
+        )
+    }
+
+    /// Canonical shape equality including nominal container identity and every generic type-argument
+    /// shape (#6247). Never treats `Dependent` or differing type-argument maps as equivalent.
+    internal func SameShape(left LaterTypeShape, right LaterTypeShape, depth int32 = 4) bool {
+        if depth < 0 || left.Kind == LaterTypeKind.Dependent || left.Kind != right.Kind {
+            return false
+        }
+        if left.Kind == LaterTypeKind.Keyword {
+            return true
+        }
+        if !SameNominalStruct(left.StructDecl, right.StructDecl) {
+            return false
+        }
+        let leftCount = left.TypeArgMap?.Count ?? 0
+        let rightCount = right.TypeArgMap?.Count ?? 0
+        if leftCount != rightCount {
+            return false
+        }
+        if leftCount == 0 {
+            return true
+        }
+        if left.TypeArgMap is not{} leftMap || right.TypeArgMap is not{} rightMap {
+            return false
+        }
+        for entry in leftMap {
+            if !rightMap.TryGetValue(entry.Key, out var rightArg) || !SameShape(entry.Value, rightArg, depth - 1) {
+                return false
+            }
+        }
+        return true
+    }
+
+    internal func TryLookupSamePackageType(packageName string, name string, arity int32) MemberSyntax? {
+        let key = (packageName, FormatSegment(name, arity))
+        if !typesByNominalKey.TryGetValue(key, out var decls) || decls.Count == 0 {
+            return nil
+        }
+        if decls.Count > 1 && !AllPartsArePartial(decls) {
+            return nil
+        }
+        return decls[0]
+    }
+
+    /// Returns all active parts matching the full nominal container identity of [`decl`](paramref), or
+    /// `null` when non-partial duplicates exist for that exact nominal identity (#6247).
+    internal func GetStructParts(decl StructDeclarationSyntax) List[StructDeclarationSyntax]? {
+        let key = GetNominalKey(decl)
         let result = List[StructDeclarationSyntax]()
-        if topLevelTypes.TryGetValue((packageName, name, arity), out var decls) {
-            for decl in decls {
-                if decl is StructDeclarationSyntax part {
+        if typesByNominalKey.TryGetValue(key, out var decls) {
+            for entry in decls {
+                if entry is StructDeclarationSyntax part {
                     result.Add(part)
+                } else {
+                    // Nominal collision with a non-struct declaration at the same container and arity.
+                    return nil
                 }
             }
         }
         if result.Count == 0 {
-            result.Add(fallback)
+            result.Add(decl)
+            return result
+        }
+        if result.Count > 1 {
+            for part in result {
+                if !part.IsPartial {
+                    return nil
+                }
+            }
         }
         return result
+    }
+
+    private func AllPartsArePartial(decls List[MemberSyntax]) bool {
+        for decl in decls {
+            let isPartial = switch decl {
+                case s is StructDeclarationSyntax: s.IsPartial
+                case i is InterfaceDeclarationSyntax: i.IsPartial
+                default: false
+            }
+            if !isPartial {
+                return false
+            }
+        }
+        return true
     }
 
     internal func OtherTreeDeclaresGlobal(tree SyntaxTree, name string) bool {
@@ -4543,14 +4763,15 @@ internal sealed class LaterTypeIndex {
     }
 
     // Whether [`headName`](paramref) in [`packageName`](paramref) is already declared as a single,
-    // closed, non-partial class, struct, interface, or enum whose nested types do not match
+    // closed, non-partial top-level class, struct, interface, or enum whose nested types do not match
     // [`tailSegments`](paramref), so a later `class Head { ... }` is rejected as duplicate GS0102 (#6247).
     internal func IsQualifiedHeadBlockedInPackage(
         packageName string,
         headName string,
         tailSegments ImmutableArray[SyntaxToken]
     ) bool {
-        if !topLevelTypes.TryGetValue((packageName, headName, 0), out var decls) || decls.Count != 1 {
+        if !typesByNominalKey.TryGetValue((packageName, FormatSegment(headName, 0)), out var decls) ||
+            decls.Count != 1 {
             return false
         }
         let decl = decls[0]
@@ -4579,7 +4800,7 @@ internal sealed class LaterTypeIndex {
         }
         let segment = tailSegments[index].ValueText
         for nested in container.NestedTypes {
-            if !activeCode.IsActive(nested) {
+            if !ActiveCode.IsActive(nested) {
                 continue
             }
             if nested is StructDeclarationSyntax nestedStruct && nestedStruct.Identifier.ValueText == segment {
@@ -4605,6 +4826,49 @@ internal sealed class LaterTypeIndex {
     }
 
     shared {
+        internal func FormatSegment(name string, arity int32) string -> name + "`" + arity.ToString()
+
+        internal func TryGetTypeNameAndArity(member MemberSyntax, out name string, out arity int32) bool {
+            name = string.Empty
+            arity = 0
+            switch member {
+                case s is StructDeclarationSyntax {
+                    name = s.Identifier.ValueText
+                    arity = s.TypeParameterList?.Parameters.Count ?? 0
+                }
+                case i is InterfaceDeclarationSyntax {
+                    name = i.Identifier.ValueText
+                    arity = i.TypeParameterList?.Parameters.Count ?? 0
+                }
+                case e is EnumDeclarationSyntax {
+                    name = e.Identifier.ValueText
+                }
+                case d is DelegateDeclarationSyntax {
+                    name = d.Identifier.ValueText
+                    arity = d.TypeParameterList?.Parameters.Count ?? 0
+                }
+                case a is TypeAliasDeclarationSyntax {
+                    name = a.Identifier.ValueText
+                }
+                default {
+                    return false
+                }
+            }
+            return !string.IsNullOrEmpty(name)
+        }
+
+        internal func BuildNominalPath(decl MemberSyntax) string {
+            let segments = List[string]()
+            let tree = decl.SyntaxTree
+            for var cursor SyntaxNode? = decl; cursor != nil; cursor = tree.GetParent(cursor!!) {
+                if cursor is MemberSyntax member && TryGetTypeNameAndArity(member, out var name, out var arity) {
+                    segments.Add(FormatSegment(name, arity))
+                }
+            }
+            segments.Reverse()
+            return string.Join("+", segments)
+        }
+
         internal func GetPackageName(root CompilationUnitSyntax, activeCode ConditionalCompilationMap) string {
             for member in root.Members {
                 if member is PackageSyntax pkg && activeCode.IsActive(pkg) {
@@ -4625,7 +4889,7 @@ internal sealed class LaterTypeIndex {
             let receiverNames = HashSet[string](StringComparer.Ordinal)
             let unsafeOperators = HashSet[string](StringComparer.Ordinal)
             let allOperators = HashSet[string](StringComparer.Ordinal)
-            let topLevelTypes = Dictionary[(Package string, Name string, Arity int32), List[MemberSyntax]]()
+            let typesByNominalKey = Dictionary[(Package string, NominalPath string), List[MemberSyntax]]()
             let qualifiedNames = HashSet[string](StringComparer.Ordinal)
             let globalsByTree = Dictionary[SyntaxTree, HashSet[string]](ReferenceEqualityComparer.Instance)
 
@@ -4640,7 +4904,15 @@ internal sealed class LaterTypeIndex {
                     if member is GlobalStatementSyntax globalStmt {
                         CollectTopLevelGlobalNames(globalStmt.Statement, treeGlobals, activeCode)
                     }
-                    RecordTopLevelType(member, pkg, topLevelTypes, qualifiedNames, activeCode)
+                    RecordTypeHierarchy(
+                        member,
+                        pkg,
+                        nominalPrefix: string.Empty,
+                        qualifiedPrefix: pkg,
+                        typesByNominalKey,
+                        qualifiedNames,
+                        activeCode
+                    )
                 }
                 CollectFunctionsAndOperators(tree.Root, receiverNames, unsafeOperators, allOperators, activeCode)
             }
@@ -4648,7 +4920,7 @@ internal sealed class LaterTypeIndex {
                 receiverNames,
                 unsafeOperators,
                 allOperators,
-                topLevelTypes,
+                typesByNominalKey,
                 qualifiedNames,
                 globalsByTree,
                 activeCode
@@ -4676,83 +4948,50 @@ internal sealed class LaterTypeIndex {
             }
         }
 
-        private func RecordTopLevelType(
+        private func RecordTypeHierarchy(
             member MemberSyntax,
             packageName string,
-            topLevelTypes Dictionary[(Package string, Name string, Arity int32), List[MemberSyntax]],
+            nominalPrefix string,
+            qualifiedPrefix string,
+            typesByNominalKey Dictionary[(Package string, NominalPath string), List[MemberSyntax]],
             qualifiedNames HashSet[string],
             activeCode ConditionalCompilationMap
         ) {
-            var name string? = nil
-            var arity = 0
-            switch member {
-                case s is StructDeclarationSyntax {
-                    name = s.Identifier.ValueText
-                    arity = s.TypeParameterList?.Parameters.Count ?? 0
-                }
-                case i is InterfaceDeclarationSyntax {
-                    name = i.Identifier.ValueText
-                    arity = i.TypeParameterList?.Parameters.Count ?? 0
-                }
-                case e is EnumDeclarationSyntax {
-                    name = e.Identifier.ValueText
-                }
-                case d is DelegateDeclarationSyntax {
-                    name = d.Identifier.ValueText
-                    arity = d.TypeParameterList?.Parameters.Count ?? 0
-                }
-                case a is TypeAliasDeclarationSyntax {
-                    name = a.Identifier.ValueText
-                }
-                default {
-                    return
-                }
-            }
-            if string.IsNullOrEmpty(name) {
+            if !TryGetTypeNameAndArity(member, out var name, out var arity) {
                 return
             }
-            let key = (packageName, name, arity)
-            if !topLevelTypes.TryGetValue(key, out var list) {
+            let segment = FormatSegment(name, arity)
+            let nominalPath = if string.IsNullOrEmpty(nominalPrefix) {
+                segment
+            } else {
+                nominalPrefix + "+" + segment
+            }
+            let key = (packageName, nominalPath)
+            if !typesByNominalKey.TryGetValue(key, out var list) {
                 list = List[MemberSyntax]()
-                topLevelTypes[key] = list
+                typesByNominalKey[key] = list
             }
             list.Add(member)
-            let fullName = if string.IsNullOrEmpty(packageName) {
+            let fullName = if string.IsNullOrEmpty(qualifiedPrefix) {
                 name
             } else {
-                packageName + "." + name
+                qualifiedPrefix + "." + name
             }
             qualifiedNames.Add(fullName)
             if member is StructDeclarationSyntax structDecl {
-                RecordNestedQualifiedNames(structDecl, fullName, qualifiedNames, activeCode)
-            }
-        }
-
-        private func RecordNestedQualifiedNames(
-            container StructDeclarationSyntax,
-            prefix string,
-            qualifiedNames HashSet[string],
-            activeCode ConditionalCompilationMap
-        ) {
-            for nested in container.NestedTypes {
-                if !activeCode.IsActive(nested) {
-                    continue
-                }
-                let nestedName string? = switch nested {
-                    case s is StructDeclarationSyntax: s.Identifier.ValueText
-                    case i is InterfaceDeclarationSyntax: i.Identifier.ValueText
-                    case e is EnumDeclarationSyntax: e.Identifier.ValueText
-                    case d is DelegateDeclarationSyntax: d.Identifier.ValueText
-                    case a is TypeAliasDeclarationSyntax: a.Identifier.ValueText
-                    default: default(string?)
-                }
-                if string.IsNullOrEmpty(nestedName) {
-                    continue
-                }
-                let fullName = prefix + "." + nestedName
-                qualifiedNames.Add(fullName)
-                if nested is StructDeclarationSyntax nestedStruct {
-                    RecordNestedQualifiedNames(nestedStruct, fullName, qualifiedNames, activeCode)
+                for nested in structDecl.NestedTypes {
+                    if !activeCode.IsActive(nested) {
+                        continue
+                    }
+                    RecordTypeHierarchy(
+                        nested,
+                        packageName,
+                        nominalPath,
+                        fullName,
+                        typesByNominalKey,
+                        qualifiedNames,
+                        activeCode
+                    )
                 }
             }
         }
