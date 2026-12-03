@@ -1978,6 +1978,11 @@ class Math {
         "        }\n    }\n}\n",
         "        }\n    }\n}\n\nclass String {\n    prop Length bool -> false\n}\n"
     )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box {\n    var Value int32\n}\n\nfunc Use(b Box) {\n    let bad bool = b.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass ObsoleteAttribute : Attribute {\n}\n"
+    )
     func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
         prefix string,
         closer string,
@@ -2353,6 +2358,12 @@ class Math {
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
     )
+    @InlineData(
+        "package P\n\nimport System.Diagnostics.CodeAnalysis\n\nclass Box {\n    func TryGet(@NotNullWhen(true) out s string?) bool {\n        s = \"a\"\n        return true\n    }\n}\n\nfunc Use(b Box) {\n    var s string? = nil\n    if b.TryGet(out s) {\n        let ok bool = s.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass NotNullWhenAttribute(v bool) : System.Attribute {\n}\n",
+        "later-type"
+    )
     func AdversarialLaterTypeRegressions_StayFutureDependent(
         prefix string,
         closer string,
@@ -2455,6 +2466,34 @@ class Math {
         "}\n\nopen class Exception : Base {\n}\n",
         "GS0637",
         false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box {\n    @Obsolete\n    var Value int32\n}\n\nfunc Use(b Box) {\n    let x = b.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass ObsoleteAttribute : Attribute {\n}\n",
+        "GS0204",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box {\n    @Obsolete\n    var Value int32\n\n    func Use() {\n        let x = Value\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass ObsoleteAttribute : Attribute {\n}\n",
+        "GS0204",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box {\n    @Obsolete\n    var Value int32\n}\n\nfunc Use(b Box) {\n    b.Value = 1\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass ObsoleteAttribute : Attribute {\n}\n",
+        "GS0204",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass System {\n}\n\nclass Box {\n    @System.Obsolete\n    var Value int32\n}\n\nfunc Use(b Box) {\n    let x = b.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass ObsoleteAttribute : Attribute {\n}\n",
+        "GS0204",
+        true
     )
     func ImplicitDisposalAndVoidReturnFinality_MatchWitnessAndChainedCuts(
         prefix string,

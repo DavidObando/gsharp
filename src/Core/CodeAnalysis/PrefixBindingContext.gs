@@ -2013,13 +2013,49 @@ internal shared class PrefixBindingContext {
         if statement is YieldStatementSyntax {
             return false
         }
+        // Annotations on a variable declaration (e.g. `@Obsolete let v = 1`) resolve via type lookup
+        // and can drive use-site diagnostics (`GS0204`) (#6247).
+        if statement is VariableDeclarationSyntax varDeclStmt &&
+            !AnnotationsAreIndependent(
+            varDeclStmt.Annotations,
+            context.TypeParameters,
+            nil,
+            context.EnclosingType,
+            context.PackageName,
+            context.Index,
+            depth - 1
+        ) {
+            return false
+        }
         // Implicit disposal lookup (`Dispose` / `DisposeAsync`) walks the resource type's declared
         // methods and inherited base hierarchy, which a later hiding base type can alter (#6247).
         if statement is UsingStatementSyntax usingStmt {
+            if !AnnotationsAreIndependent(
+                usingStmt.Declaration.Annotations,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth - 1
+            ) {
+                return false
+            }
             if !IsDisposalTargetIndependent(usingStmt, usingStmt.Declaration, "Dispose", context, depth - 1, visited) {
                 return false
             }
         } else if statement is AwaitUsingStatementSyntax awaitUsingStmt {
+            if !AnnotationsAreIndependent(
+                awaitUsingStmt.Declaration.Annotations,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth - 1
+            ) {
+                return false
+            }
             if !IsDisposalTargetIndependent(
                 awaitUsingStmt,
                 awaitUsingStmt.Declaration,
@@ -2134,6 +2170,17 @@ internal shared class PrefixBindingContext {
             }
             let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part)
             let outerScope = part.SyntaxTree.GetParent(part)
+            if !AnnotationsAreIndependent(
+                part.Annotations,
+                partTypeParams,
+                typeArgMap,
+                outerScope,
+                declPkg,
+                context.Index,
+                depth - 1
+            ) {
+                return false
+            }
             for baseClause in part.BaseTypeClauses {
                 let baseShape = ResolveTypeClause(
                     baseClause,
@@ -2170,6 +2217,17 @@ internal shared class PrefixBindingContext {
                         method.Identifier.ValueText != disposeMethodName ||
                         method.Parameters.Count != 0 {
                         continue
+                    }
+                    if !AnnotationsAreIndependent(
+                        method.Annotations,
+                        partTypeParams,
+                        typeArgMap,
+                        part,
+                        declPkg,
+                        context.Index,
+                        depth - 1
+                    ) {
+                        return false
                     }
                     if method.Type is {} retType {
                         if ResolveTypeClause(
@@ -3067,15 +3125,38 @@ internal shared class PrefixBindingContext {
             if part.HasBaseType {
                 anyBase = true
             }
+            let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part)
+            let partOuterScope = part.SyntaxTree.GetParent(part)
+            if !AnnotationsAreIndependent(
+                part.Annotations,
+                partTypeParams,
+                typeArgMap,
+                partOuterScope,
+                declPkg,
+                context.Index,
+                depth - 1
+            ) {
+                return LaterTypeShape.Dependent
+            }
             if part.IsShared {
                 continue
             }
-            let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part)
             if !isCall {
                 for field in part.Fields {
                     if context.ActiveCode.IsActive(field) &&
                         !field.IsConst &&
                         field.Identifier.ValueText == memberName {
+                        if !AnnotationsAreIndependent(
+                            field.Annotations,
+                            partTypeParams,
+                            typeArgMap,
+                            part,
+                            declPkg,
+                            context.Index,
+                            depth - 1
+                        ) {
+                            return LaterTypeShape.Dependent
+                        }
                         if field.Type is {} fieldType {
                             return ResolveTypeClause(
                                 fieldType,
@@ -3096,6 +3177,17 @@ internal shared class PrefixBindingContext {
                 if part.PrimaryConstructorParameters is {} ctorParams {
                     for param in ctorParams {
                         if context.ActiveCode.IsActive(param) && param.Identifier?.ValueText == memberName {
+                            if !AnnotationsAreIndependent(
+                                param.Annotations,
+                                partTypeParams,
+                                typeArgMap,
+                                part,
+                                declPkg,
+                                context.Index,
+                                depth - 1
+                            ) {
+                                return LaterTypeShape.Dependent
+                            }
                             return if param.Type is {} paramType {
                                 ResolveTypeClause(
                                     paramType,
@@ -3117,6 +3209,31 @@ internal shared class PrefixBindingContext {
                         !propDecl.IsIndexer &&
                         !propDecl.HasExplicitInterfaceClause &&
                         propDecl.Identifier.ValueText == memberName {
+                        if !AnnotationsAreIndependent(
+                            propDecl.Annotations,
+                            partTypeParams,
+                            typeArgMap,
+                            part,
+                            declPkg,
+                            context.Index,
+                            depth - 1
+                        ) {
+                            return LaterTypeShape.Dependent
+                        }
+                        for accessor in propDecl.Accessors {
+                            if context.ActiveCode.IsActive(accessor) &&
+                                !AnnotationsAreIndependent(
+                                accessor.Annotations,
+                                partTypeParams,
+                                typeArgMap,
+                                part,
+                                declPkg,
+                                context.Index,
+                                depth - 1
+                            ) {
+                                return LaterTypeShape.Dependent
+                            }
+                        }
                         return if propDecl.Type is {} propType {
                             ResolveTypeClause(
                                 propType,
@@ -3157,7 +3274,29 @@ internal shared class PrefixBindingContext {
                 let method = entry.Method
                 let owner = entry.Owner
                 let ownerTypeParams = CollectInScopeTypeParameters(owner.SyntaxTree, owner)
+                if !AnnotationsAreIndependent(
+                    method.Annotations,
+                    ownerTypeParams,
+                    typeArgMap,
+                    owner,
+                    declPkg,
+                    context.Index,
+                    depth - 1
+                ) {
+                    return LaterTypeShape.Dependent
+                }
                 for param in method.Parameters {
+                    if !AnnotationsAreIndependent(
+                        param.Annotations,
+                        ownerTypeParams,
+                        typeArgMap,
+                        owner,
+                        declPkg,
+                        context.Index,
+                        depth - 1
+                    ) {
+                        return LaterTypeShape.Dependent
+                    }
                     if param.Type is not{} paramType {
                         return LaterTypeShape.Dependent
                     }
@@ -3314,6 +3453,13 @@ internal shared class PrefixBindingContext {
         visited HashSet[object]
     ) bool {
         if depth < 0 {
+            return true
+        }
+        // An instance method on `this` carrying an unproved annotation (such as `@MemberNotNull` /
+        // `@MemberNotNullWhen`) can narrow member nullability across an unqualified or qualified call (#6247).
+        if name == "this" &&
+            context.EnclosingThisType is {} thisType &&
+            TypeHasUnprovedMethodAnnotations(thisType, context, depth - 1) {
             return true
         }
         if CurrentHeaderNarrowsBeforePosition(statement, name, readPosition, context, depth - 1) {
@@ -3684,6 +3830,17 @@ internal shared class PrefixBindingContext {
         if context.Function is {} function {
             for parameter in function.Parameters {
                 if parameter.Identifier?.ValueText == name {
+                    if !AnnotationsAreIndependent(
+                        parameter.Annotations,
+                        context.TypeParameters,
+                        nil,
+                        context.EnclosingType,
+                        context.PackageName,
+                        context.Index,
+                        depth - 1
+                    ) {
+                        return LaterTypeShape.Dependent
+                    }
                     if parameter.Type is not{} paramType {
                         return LaterTypeShape.Dependent
                     }
@@ -3699,6 +3856,17 @@ internal shared class PrefixBindingContext {
                 }
             }
             if function.Receiver is {} receiver && receiver.Identifier?.ValueText == name {
+                if !AnnotationsAreIndependent(
+                    receiver.Annotations,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth - 1
+                ) {
+                    return LaterTypeShape.Dependent
+                }
                 if receiver.Type is not{} recvType {
                     return LaterTypeShape.Dependent
                 }
@@ -3750,6 +3918,17 @@ internal shared class PrefixBindingContext {
             target = awaitUsingStmt.Declaration
         }
         if target is VariableDeclarationSyntax varDecl && varDecl.Identifier.ValueText == name {
+            if !AnnotationsAreIndependent(
+                varDecl.Annotations,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth - 1
+            ) {
+                return LaterTypeShape.Dependent
+            }
             isUninitialized = varDecl.Initializer == nil
             if varDecl.TypeClause is {} typeClause {
                 return ResolveTypeClause(
@@ -4440,41 +4619,234 @@ internal shared class PrefixBindingContext {
         }
         let headName = headToken.ValueText
         let fullName = clause.DottedName
-        // Leading import aliases (`import S = System.Text`) expand the dotted name before CLR lookup,
-        // so a closed `class S {}` does not prove the expanded type unhideable (#6247).
-        if index.HasImportAlias(clause.SyntaxTree, headName) {
-            return LaterTypeShape.Dependent
+        let tailBuilder = ImmutableArray.CreateBuilder[string](clause.QualifierIdentifierTokens.Length)
+        for seg in clause.QualifierIdentifierTokens {
+            tailBuilder.Add(seg.ValueText)
         }
-        if index.QualifiedSourceTypeNames.Contains(fullName) {
-            return LaterTypeShape.Dependent
-        }
-        // Check both the written dotted name and every import-prefixed expansion (`Binder.TryResolveOuterPrefix`)
-        // against active source types and the prefix tree's package prefix (#6247).
-        if index.DottedNameCanResolveInPackageOrSource(
+        if IsQualifiedDottedNameUnhideable(
             clause.SyntaxTree,
-            packageName,
             headName,
-            clause.QualifierIdentifierTokens,
-            fullName
+            tailBuilder.MoveToImmutable(),
+            fullName,
+            typeParams,
+            enclosingType,
+            packageName,
+            index,
+            depth
         ) {
-            return LaterTypeShape.Dependent
-        }
-        // Head blocked by an independent in-scope type parameter: a later `class Head` cannot win
-        // `LookupType(head)`.
-        if typeParams.TryGetValue(headName, out var headTp) && IsTypeParameterIndependent(headTp, index, depth - 1) {
-            return LaterTypeShape.Keyword
-        }
-        // If any enclosing type can declare, inherit, or already declares a nested `headName`, top-level
-        // `packageName.Head` does not block it.
-        if EnclosingTypeMayDeclareOrShadowHead(enclosingType, headName, index) {
-            return LaterTypeShape.Dependent
-        }
-        // Head blocked by a single, closed, non-partial same-package type declaration without a matching
-        // nested chain: a later `class Head { class Next ... }` is rejected as GS0102.
-        if index.IsQualifiedHeadBlockedInPackage(packageName, headName, clause.QualifierIdentifierTokens) {
             return LaterTypeShape.Keyword
         }
         return LaterTypeShape.Dependent
+    }
+
+    // Shared proof that a dotted name (`Head.Seg1...SegN`) cannot be hidden or redirected by a later
+    // source type in the compilation: no import alias on `headName`, no matching active source type or
+    // package-namespace prefix (including import-prefixed expansions), and `headName` is blocked by an
+    // independent in-scope type parameter or a single closed, non-partial, non-base same-package type
+    // without a matching nested chain (#6247).
+    private func IsQualifiedDottedNameUnhideable(
+        tree SyntaxTree,
+        headName string,
+        tailSegments ImmutableArray[string],
+        fullName string,
+        typeParams Dictionary[string, TypeParameterSyntax],
+        enclosingType SyntaxNode?,
+        packageName string,
+        index LaterTypeIndex,
+        depth int32
+    ) bool {
+        if depth < 0 || string.IsNullOrEmpty(headName) {
+            return false
+        }
+        if index.HasImportAlias(tree, headName) {
+            return false
+        }
+        if index.QualifiedSourceTypeNames.Contains(fullName) {
+            return false
+        }
+        if index.DottedNameCanResolveInPackageOrSource(tree, packageName, headName, tailSegments, fullName) {
+            return false
+        }
+        if typeParams.TryGetValue(headName, out var headTp) && IsTypeParameterIndependent(headTp, index, depth - 1) {
+            return true
+        }
+        if EnclosingTypeMayDeclareOrShadowHead(enclosingType, headName, index) {
+            return false
+        }
+        return index.IsQualifiedHeadBlockedInPackage(packageName, headName, tailSegments)
+    }
+
+    // Verifies that every active annotation on a declaration has a fixed resolved attribute identity
+    // (honoring `DeclarationBinder.ResolveAttributeType`'s exact + `Attribute`-suffix lookup) and pure
+    // constant arguments, so a later source attribute class cannot change use-site diagnostics such as
+    // `GS0204`, `@NotNullWhen`, `@MemberNotNull`, `@AllowNull`, or `@UnscopedRef` (#6247).
+    private func AnnotationsAreIndependent(
+        annotations ImmutableArray[AnnotationSyntax],
+        typeParams Dictionary[string, TypeParameterSyntax],
+        typeArgMap Dictionary[string, LaterTypeShape]?,
+        enclosingScope SyntaxNode?,
+        packageName string,
+        index LaterTypeIndex,
+        depth int32
+    ) bool {
+        if annotations.IsDefaultOrEmpty {
+            return true
+        }
+        if depth < 0 {
+            return false
+        }
+        for ann in annotations {
+            if !index.ActiveCode.IsActive(ann) {
+                continue
+            }
+            if !AnnotationIsIndependent(ann, typeParams, typeArgMap, enclosingScope, packageName, index, depth) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func AnnotationIsIndependent(
+        annotation AnnotationSyntax,
+        typeParams Dictionary[string, TypeParameterSyntax],
+        typeArgMap Dictionary[string, LaterTypeShape]?,
+        enclosingScope SyntaxNode?,
+        packageName string,
+        index LaterTypeIndex,
+        depth int32
+    ) bool {
+        if depth < 0 || annotation.NameSegments.IsDefaultOrEmpty || annotation.NameSegments.Length < 2 {
+            // Single-segment attribute names (`@Obsolete`, `@NotNullWhen`) resolve through ordinary
+            // type lookup (`Name` then `NameAttribute`), where a later same-package source attribute
+            // class hides the imported attribute (#6247).
+            return false
+        }
+        if annotation.TypeArguments is {} typeArgs {
+            for arg in typeArgs {
+                if ResolveTypeClause(
+                    arg,
+                    typeParams,
+                    typeArgMap,
+                    enclosingScope,
+                    packageName,
+                    index,
+                    depth - 1
+                ).Kind != LaterTypeKind.Keyword {
+                    return false
+                }
+            }
+        }
+        for arg in annotation.Arguments {
+            if !IsPureConstantAnnotationArgument(arg, index.ActiveCode) {
+                return false
+            }
+        }
+        let headName = annotation.NameSegments[0].ValueText
+        let tailCount = annotation.NameSegments.Length - 1
+        let directTail = ImmutableArray.CreateBuilder[string](tailCount)
+        var directFull = headName
+        for var i = 1; i < annotation.NameSegments.Length; i++ {
+            let seg = annotation.NameSegments[i].ValueText
+            directTail.Add(seg)
+            directFull = directFull + "." + seg
+        }
+        if !IsQualifiedDottedNameUnhideable(
+            annotation.SyntaxTree,
+            headName,
+            directTail.MoveToImmutable(),
+            directFull,
+            typeParams,
+            enclosingScope,
+            packageName,
+            index,
+            depth - 1
+        ) {
+            return false
+        }
+        let lastSeg = annotation.NameSegments[annotation.NameSegments.Length - 1].ValueText
+        if !lastSeg.EndsWith("Attribute", StringComparison.Ordinal) {
+            let suffixedTail = ImmutableArray.CreateBuilder[string](tailCount)
+            for var i = 1; i < annotation.NameSegments.Length - 1; i++ {
+                suffixedTail.Add(annotation.NameSegments[i].ValueText)
+            }
+            suffixedTail.Add(lastSeg + "Attribute")
+            if !IsQualifiedDottedNameUnhideable(
+                annotation.SyntaxTree,
+                headName,
+                suffixedTail.MoveToImmutable(),
+                directFull + "Attribute",
+                typeParams,
+                enclosingScope,
+                packageName,
+                index,
+                depth - 1
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func IsPureConstantAnnotationArgument(expr ExpressionSyntax, activeCode ConditionalCompilationMap) bool {
+        if !activeCode.IsActive(expr) {
+            return true
+        }
+        if expr is LiteralExpressionSyntax {
+            return true
+        }
+        if expr is ParenthesizedExpressionSyntax paren {
+            return IsPureConstantAnnotationArgument(paren.Expression, activeCode)
+        }
+        if expr is NamedArgumentExpressionSyntax named {
+            return IsPureConstantAnnotationArgument(named.Expression, activeCode)
+        }
+        if expr is UnaryExpressionSyntax unary {
+            let kind = unary.OperatorToken.Kind
+            if kind == SyntaxKind.PlusToken ||
+                kind == SyntaxKind.MinusToken ||
+                kind == SyntaxKind.BangToken ||
+                kind == SyntaxKind.TildeToken {
+                return IsPureConstantAnnotationArgument(unary.Operand, activeCode)
+            }
+        }
+        return false
+    }
+
+    private func TypeHasUnprovedMethodAnnotations(
+        decl StructDeclarationSyntax,
+        context LaterTypeContext,
+        depth int32
+    ) bool {
+        if depth < 0 {
+            return true
+        }
+        if context.Index.GetStructParts(decl) is not{} parts {
+            return false
+        }
+        let declPkg = LaterTypeIndex.GetPackageName(decl.SyntaxTree.Root, context.ActiveCode)
+        for part in parts {
+            if part.IsShared {
+                continue
+            }
+            let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part)
+            for method in part.Methods {
+                if !context.ActiveCode.IsActive(method) || method.HasStaticModifier || method.IsExtension {
+                    continue
+                }
+                if !AnnotationsAreIndependent(
+                    method.Annotations,
+                    partTypeParams,
+                    nil,
+                    part,
+                    declPkg,
+                    context.Index,
+                    depth - 1
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private func ResolveSimpleTypeName(
@@ -5420,7 +5792,7 @@ internal sealed class LaterTypeIndex {
         tree SyntaxTree,
         packageName string,
         headName string,
-        tailSegments ImmutableArray[SyntaxToken],
+        tailSegments ImmutableArray[string],
         fullName string
     ) bool {
         if PackageMatchesDottedNamespace(packageName, headName, tailSegments) {
@@ -5443,7 +5815,7 @@ internal sealed class LaterTypeIndex {
     private func PackageMatchesDottedNamespace(
         packageName string,
         firstPrefix string,
-        tailSegments ImmutableArray[SyntaxToken]
+        tailSegments ImmutableArray[string]
     ) bool {
         if string.IsNullOrEmpty(packageName) {
             return false
@@ -5453,7 +5825,7 @@ internal sealed class LaterTypeIndex {
             return true
         }
         for var i = 0; i < tailSegments.Length - 1; i++ {
-            prefix = prefix + "." + tailSegments[i].ValueText
+            prefix = prefix + "." + tailSegments[i]
             if string.Equals(packageName, prefix, StringComparison.Ordinal) {
                 return true
             }
@@ -5602,7 +5974,7 @@ internal sealed class LaterTypeIndex {
     internal func IsQualifiedHeadBlockedInPackage(
         packageName string,
         headName string,
-        tailSegments ImmutableArray[SyntaxToken]
+        tailSegments ImmutableArray[string]
     ) bool {
         if !typesByNominalKey.TryGetValue((packageName, FormatSegment(headName, 0)), out var decls) ||
             decls.Count != 1 {
@@ -5627,7 +5999,7 @@ internal sealed class LaterTypeIndex {
 
     private func MatchesNestedTypeChain(
         container StructDeclarationSyntax,
-        tailSegments ImmutableArray[SyntaxToken],
+        tailSegments ImmutableArray[string],
         index int32
     ) bool {
         if index >= tailSegments.Length {
@@ -5637,7 +6009,7 @@ internal sealed class LaterTypeIndex {
         if container.HasBaseType {
             return true
         }
-        let segment = tailSegments[index].ValueText
+        let segment = tailSegments[index]
         for nested in container.NestedTypes {
             if !ActiveCode.IsActive(nested) {
                 continue
@@ -5889,7 +6261,7 @@ internal sealed class LaterTypeIndex {
                 }
                 if id.StartsWith("op_", StringComparison.Ordinal) {
                     allOperators.Add(id)
-                    if !OperatorSignatureIsPlainKeywords(function) {
+                    if !OperatorSignatureIsPlainKeywords(function, activeCode) {
                         unsafeOperators.Add(id)
                     }
                 }
@@ -5901,13 +6273,22 @@ internal sealed class LaterTypeIndex {
             }
         }
 
-        private func OperatorSignatureIsPlainKeywords(function FunctionDeclarationSyntax) bool {
+        private func OperatorSignatureIsPlainKeywords(
+            function FunctionDeclarationSyntax,
+            activeCode ConditionalCompilationMap
+        ) bool {
             if function.IsGeneric {
                 return false
             }
-            if function.Receiver is {} recv &&
-                (recv.Type is not{} recvType || !PrefixBindingContext.IsPlainKeywordTypeClause(recvType)) {
+            if HasActiveAnnotation(function.Annotations, activeCode) {
                 return false
+            }
+            if function.Receiver is {} recv {
+                if HasActiveAnnotation(recv.Annotations, activeCode) ||
+                    recv.Type is not{} recvType ||
+                    !PrefixBindingContext.IsPlainKeywordTypeClause(recvType) {
+                    return false
+                }
             }
             if function.Type is {} retType {
                 if !PrefixBindingContext.IsPlainKeywordTypeClause(retType) {
@@ -5917,11 +6298,28 @@ internal sealed class LaterTypeIndex {
                 return false
             }
             for param in function.Parameters {
-                if param.Type is not{} paramType || !PrefixBindingContext.IsPlainKeywordTypeClause(paramType) {
+                if HasActiveAnnotation(param.Annotations, activeCode) ||
+                    param.Type is not{} paramType ||
+                    !PrefixBindingContext.IsPlainKeywordTypeClause(paramType) {
                     return false
                 }
             }
             return true
+        }
+
+        private func HasActiveAnnotation(
+            annotations ImmutableArray[AnnotationSyntax],
+            activeCode ConditionalCompilationMap
+        ) bool {
+            if annotations.IsDefaultOrEmpty {
+                return false
+            }
+            for ann in annotations {
+                if activeCode.IsActive(ann) {
+                    return true
+                }
+            }
+            return false
         }
     }
 }
