@@ -1694,6 +1694,100 @@ func Probe() {
         }
     }
 
+    @Fact
+    func ExtensionMethodGroup_ByRefOverloadSpecificity_FiltersErasedObjectCandidateBeforeRanking() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_mg_refpick_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+
+            // Native Roslyn control: RefPick<Item> selects generic Pick<R, A>,
+            // while RefPick<object> selects more-specific Pick<R>(ref object).
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
+                .Split(Path.PathSeparator)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+                .ToList()
+            references.Add(MetadataReference.CreateFromFile(libPath))
+            let nativeCs = CSharpCompilation.Create("NativeRefPick", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+using System;
+using ForwardingControl;
+public sealed class Item { }
+public static class Program
+{
+    public static void Main()
+    {
+        RefPick<Item> pickItem = "r".Pick;
+        RefPick<object> pickObj = "r".Pick;
+        var item = new Item();
+        object obj = new object();
+        Console.WriteLine($"{pickItem(ref item)}|{pickObj(ref obj)}");
+    }
+}
+`)}, references, CSharpCompilationOptions(
+                    OutputKind.ConsoleApplication
+                ).WithNullableContextOptions(NullableContextOptions.Enable))
+            let nativeExe = Path.Combine(tempDir, "NativeRefPick.dll")
+            Assert.True(nativeCs.Emit(nativeExe).Success)
+            File.WriteAllText(Path.Combine(tempDir, "NativeRefPick.runtimeconfig.json"), `{
+  "runtimeOptions": {
+    "tfm": "net10.0",
+    "framework": {
+      "name": "Microsoft.NETCore.App",
+      "version": "10.0.0"
+    }
+  }
+}`)
+            let (nativeExit, nativeOutput) = RunDotnet(nativeExe)
+            Assert.True(nativeExit == 0, "NativeRefPick must run cleanly. Exit $nativeExit:\n$nativeOutput")
+            Assert.Equal([]string{"generic|object"}, SplitLines(nativeOutput))
+
+            let goodPath = Path.Combine(tempDir, "GoodRefPick.dll")
+            let goodLog = Compile(tempDir, "GoodRefPick.gs", `package P
+import System
+import ForwardingControl
+
+class Item {}
+
+let pickItem RefPick[Item] = "r".Pick
+let pickObj RefPick[object] = "r".Pick
+var item = Item()
+var obj object = "x"
+let a = pickItem(ref item)
+let b = pickObj(ref obj)
+Console.WriteLine("$a|$b")
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "RefPick[Item] and RefPick[object] must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodRefPick must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"generic|object"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "BadRefPick.dll")
+            let badLog = Compile(tempDir, "BadRefPick.gs", `package P
+import System
+import ForwardingControl
+
+class Item {}
+
+func Probe() {
+    let bad RefPick[Item] = "r".PickOnlyObject
+    let _ = bad
+}
+`, badPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badPath),
+                "RefPick[Item] against ref-object-only method must not emit. Log:\n$badLog"
+            )
+            Assert.Contains("(8,29,8,47): error GS0218:", badLog, StringComparison.Ordinal)
+            let errorCount = SplitLines(badLog).Count(
+                (line string) -> line.Contains(": error GS", StringComparison.Ordinal)
+            )
+            Assert.True(errorCount == 1, "Expected 1 error, got $errorCount. Log:\n$badLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 60_000
 
@@ -1737,6 +1831,8 @@ public class ObjectHost : Host<object> { }
 
 public delegate string RefExt(ref string value);
 
+public delegate string RefPick<A>(ref A value);
+
 public static class ListExt
 {
     public static T Ext<T, U>(this U items, T value) where U : IList<T> => value;
@@ -1762,6 +1858,12 @@ public static class ListExt
     }
 
     public static T ExtNullableText<T, U>(this U items, T value, string? text) where U : IList<T> => value;
+
+    public static string Pick<R>(this R receiver, ref object value) => "object";
+
+    public static string Pick<R, A>(this R receiver, ref A value) => "generic";
+
+    public static string PickOnlyObject<R>(this R receiver, ref object value) => "object";
 }
 
 public static class Api

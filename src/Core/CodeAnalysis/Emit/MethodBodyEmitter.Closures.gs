@@ -1064,13 +1064,14 @@ internal partial class MethodBodyEmitter {
         )
         let delegateType = this.outer.signatures.ResolveTargetDelegateClrType(hostDelegate)
         let methodRef = this.outer.memberRefs.GetMethodEntityHandle(method, methodGroup.SymbolicMethodTypeArguments)
-        if method.IsStatic && methodGroup.Receiver != nil {
-            this.EmitClosedStaticMethodGroup(
-                methodGroup.Receiver,
-                methodRef,
-                this.outer.memberRefs.GetTypeHandleForMember(delegateType),
-                method
-            )
+        if method.IsStatic && methodGroup.Receiver is {} staticReceiver {
+            let delegateTypeHandle = if methodGroup.DelegateType is {} delegateTypeSymbol &&
+                TypeSymbol.RequiresSymbolicProjection(delegateTypeSymbol) {
+                this.outer.memberRefs.GetTypeOfToken(delegateTypeSymbol)
+            } else {
+                this.outer.memberRefs.GetTypeHandleForMember(delegateType)
+            }
+            this.EmitClosedStaticMethodGroup(staticReceiver, methodRef, delegateTypeHandle, method)
             return
         }
         if method.IsStatic {
