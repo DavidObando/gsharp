@@ -2742,14 +2742,21 @@ internal partial class ExpressionBinder {
         // lowers a `BoundIndexExpression` whose target is `string` to `get_Chars`
         // (#537).
         if target.Type == TypeSymbol.String {
-            if boundIndex != nil &&
-                !IsDeferredBranchyArgumentPlaceholder(boundIndex, out _) &&
-                !IsWideIntegerIndexType(boundIndex.Type) &&
-                !Conversion.Classify(boundIndex.Type, TypeSymbol.Int32).IsImplicit &&
+            let stringCandidateIndex = if boundIndex != nil {
+                boundIndex
+            } else if indexSyntax is InterpolatedStringExpressionSyntax {
+                BoundIndexArg()
+            } else {
+                default(BoundExpression?)
+            }
+            if stringCandidateIndex != nil &&
+                !IsDeferredBranchyArgumentPlaceholder(stringCandidateIndex, out _) &&
+                !IsWideIntegerIndexType(stringCandidateIndex.Type) &&
+                !Conversion.Classify(stringCandidateIndex.Type, TypeSymbol.Int32).IsImplicit &&
                 TryBindImportedExtensionIndexerRead(
                 target,
                 ImmutableArray.Create(indexSyntax.Location),
-                ImmutableArray.Create(boundIndex),
+                ImmutableArray.Create(stringCandidateIndex),
                 targetLocation,
                 out var stringExtIndexer,
                 out _

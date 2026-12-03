@@ -5,6 +5,7 @@
 package GSharp.Core.Tests.CodeAnalysis.Symbols
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -146,13 +147,19 @@ class Issue6335ExtensionBlockMetadataTests {
 import System
 import ExtMeta6335
 
+func MakeBox() Box -> Box()
+
 func Inspect(b Box) {
     let v = b.Doubled
     b.MutableValue = v
     Box.StaticWriteOnly = v
     b.PrivateGetProp = v
     b["a", "b"] = v
-    Console.WriteLine(v)
+    let refVal = b[cast[byte](0)]
+    b[cast[byte](0)] = 42
+    let blockRefVal = MakeBox()[cast[byte](0)]
+    MakeBox()[cast[byte](0)] = 43
+    Console.WriteLine(v + refVal + blockRefVal)
 }`
             let tree = SyntaxTree.Parse(SourceText.From(source, "SemTest6335.gs"))
             let compilation = Compilation(resolver, tree)
@@ -213,6 +220,48 @@ func Inspect(b Box) {
             Assert.Equal(Accessibility.Public, privGetIdxSym.Accessibility)
             Assert.Equal(Accessibility.Private, privGetIdxSym.GetterAccessibility)
             Assert.Equal(Accessibility.Public, privGetIdxSym.SetterAccessibility)
+
+            // Round-12 Findings 5 & 6: GetSymbolInfo on ref-returning extension indexer read and write returns PropertySymbol.
+            let refIdxReadOffset = source.IndexOf("b[cast[byte](0)]", StringComparison.Ordinal)
+            var refIdxReadNode SyntaxNode? = tree.Root.FindToken(refIdxReadOffset)?.Parent
+            while refIdxReadNode != nil && !(refIdxReadNode is IndexExpressionSyntax) {
+                refIdxReadNode = refIdxReadNode.Parent
+            }
+            Assert.NotNull(refIdxReadNode)
+            let refIdxReadSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refIdxReadNode!!).Symbol)
+            Assert.Equal(TypeSymbol.Int32, refIdxReadSym.Type)
+            Assert.Equal(RefKind.Ref, refIdxReadSym.ReturnRefKind)
+
+            let refIdxWriteOffset = source.IndexOf("b[cast[byte](0)] = 42", StringComparison.Ordinal)
+            var refIdxWriteNode SyntaxNode? = tree.Root.FindToken(refIdxWriteOffset)?.Parent
+            while refIdxWriteNode != nil && !(refIdxWriteNode is IndexAssignmentExpressionSyntax) {
+                refIdxWriteNode = refIdxWriteNode.Parent
+            }
+            Assert.NotNull(refIdxWriteNode)
+            let refIdxWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refIdxWriteNode!!).Symbol)
+            Assert.Equal(TypeSymbol.Int32, refIdxWriteSym.Type)
+            Assert.Equal(RefKind.Ref, refIdxWriteSym.ReturnRefKind)
+
+            let blockRefReadOffset = source.IndexOf("MakeBox()[cast[byte](0)]", StringComparison.Ordinal)
+            var blockRefReadNode SyntaxNode? = tree.Root.FindToken(blockRefReadOffset)?.Parent
+            while blockRefReadNode != nil && !(blockRefReadNode is IndexExpressionSyntax) {
+                blockRefReadNode = blockRefReadNode.Parent
+            }
+            Assert.NotNull(blockRefReadNode)
+            let blockRefReadSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(blockRefReadNode!!).Symbol)
+            Assert.Equal(TypeSymbol.Int32, blockRefReadSym.Type)
+            Assert.Equal(RefKind.Ref, blockRefReadSym.ReturnRefKind)
+
+            let blockRefWriteOffset = source.IndexOf("MakeBox()[cast[byte](0)] = 43", StringComparison.Ordinal)
+            var blockRefWriteNode SyntaxNode? = tree.Root.FindToken(blockRefWriteOffset)?.Parent
+            while blockRefWriteNode != nil &&
+                !(blockRefWriteNode is IndexAssignmentExpressionSyntax or MemberIndexAssignmentExpressionSyntax) {
+                blockRefWriteNode = blockRefWriteNode.Parent
+            }
+            Assert.NotNull(blockRefWriteNode)
+            let blockRefWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(blockRefWriteNode!!).Symbol)
+            Assert.Equal(TypeSymbol.Int32, blockRefWriteSym.Type)
+            Assert.Equal(RefKind.Ref, blockRefWriteSym.ReturnRefKind)
 
             let nullableLabel = Assert.Single(
                 members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "NullableLabel")
@@ -364,6 +413,7 @@ public static class BasicExtensions
             private get => a.Length + c.Length;
             set => b.Value = value;
         }
+        public ref int this[byte slot] => ref b.Items[slot];
         public string? NullableLabel => b.Value > 0 ? b.Value.ToString() : null;
         public int this[int index]
         {

@@ -4626,6 +4626,7 @@ internal partial class ExpressionBinder {
         let rectangular RectangularArrayTypeSymbol? = GetRectangularArrayTypeForBinding(target.Type)
         // ADR-0187 / issue #4350: a multi-parameter user indexer write.
         var deferredClrOutcome = ClrIndexerResolutionOutcome.NoneFound
+        var deferredBoundArgs = default(ImmutableArray[BoundExpression])
         if rectangular == nil &&
             TryBindMultiIndexUserAssignment(
             target,
@@ -4637,21 +4638,26 @@ internal partial class ExpressionBinder {
             diagnosticLocation,
             requiresRead: false,
             &deferredClrOutcome,
+            &deferredBoundArgs,
             deferNoneApplicable: true
         ) is {} userIndexAssignment {
             return userIndexAssignment
         }
         if rectangular == nil {
-            let extMultiArgs = ImmutableArray.CreateBuilder[BoundExpression](indexSyntaxes.Count)
-            for indexSyntax in indexSyntaxes {
-                let boundIdx = BindIndexArgumentExpression(indexSyntax)
-                ApplySubExpressionNarrowingEffects(indexSyntax, boundIdx)
-                extMultiArgs.Add(boundIdx)
+            let extMultiBoundArgs = if !deferredBoundArgs.IsDefault {
+                deferredBoundArgs
+            } else {
+                let extMultiArgs = ImmutableArray.CreateBuilder[BoundExpression](indexSyntaxes.Count)
+                for indexSyntax in indexSyntaxes {
+                    let boundIdx = BindIndexArgumentExpression(indexSyntax)
+                    extMultiArgs.Add(boundIdx)
+                }
+                extMultiArgs.MoveToImmutable()
             }
             if TryBindImportedExtensionIndexerWrite(
                 target,
                 ExtractIndexLocations(indexSyntaxes),
-                extMultiArgs.MoveToImmutable(),
+                extMultiBoundArgs,
                 valueSyntax,
                 boundValueOverride: nil,
                 diagnosticLocation,
@@ -4715,6 +4721,7 @@ internal partial class ExpressionBinder {
             let rectangular RectangularArrayTypeSymbol? = GetRectangularArrayTypeForBinding(target.Type)
             // ADR-0187 / issue #4350: a multi-parameter user indexer write.
             var deferredMemberClrOutcome = ClrIndexerResolutionOutcome.NoneFound
+            var deferredMemberBoundArgs = default(ImmutableArray[BoundExpression])
             if rectangular == nil &&
                 TryBindMultiIndexUserAssignment(
                 target,
@@ -4729,21 +4736,26 @@ internal partial class ExpressionBinder {
                 syntax.Target.Target.Location,
                 requiresRead: false,
                 &deferredMemberClrOutcome,
+                &deferredMemberBoundArgs,
                 deferNoneApplicable: true
             ) is {} userIndexAssignment {
                 return userIndexAssignment
             }
             if rectangular == nil {
-                let extMemberMultiArgs = ImmutableArray.CreateBuilder[BoundExpression](syntax.Target.Indices.Count)
-                for indexSyntax in syntax.Target.Indices {
-                    let boundIdx = BindIndexArgumentExpression(indexSyntax)
-                    ApplySubExpressionNarrowingEffects(indexSyntax, boundIdx)
-                    extMemberMultiArgs.Add(boundIdx)
+                let extMemberMultiBoundArgs = if !deferredMemberBoundArgs.IsDefault {
+                    deferredMemberBoundArgs
+                } else {
+                    let extMemberMultiArgs = ImmutableArray.CreateBuilder[BoundExpression](syntax.Target.Indices.Count)
+                    for indexSyntax in syntax.Target.Indices {
+                        let boundIdx = BindIndexArgumentExpression(indexSyntax)
+                        extMemberMultiArgs.Add(boundIdx)
+                    }
+                    extMemberMultiArgs.MoveToImmutable()
                 }
                 if TryBindImportedExtensionIndexerWrite(
                     target,
                     ExtractIndexLocations(syntax.Target.Indices),
-                    extMemberMultiArgs.MoveToImmutable(),
+                    extMemberMultiBoundArgs,
                     syntax.Value,
                     boundValueOverride: nil,
                     syntax.Target.Target.Location,
@@ -5918,6 +5930,7 @@ internal partial class ExpressionBinder {
         // receiver and each index argument once; a postfix `t[a, b]++`
         // yields the element's previous value.
         var deferredCompoundClrOutcome = ClrIndexerResolutionOutcome.NoneFound
+        var deferredCompoundBoundArgs = default(ImmutableArray[BoundExpression])
         if rectangular == nil && SyntaxFacts.TryGetCompoundAssignmentBaseOperator(
             syntax.OperatorToken.Kind,
             out var userBaseOperator
@@ -5959,6 +5972,7 @@ internal partial class ExpressionBinder {
                 syntax.Target.Target.Location,
                 requiresRead: true,
                 &deferredCompoundClrOutcome,
+                &deferredCompoundBoundArgs,
                 syntax.ReturnsPreviousValue,
                 deferNoneApplicable: true
             )
@@ -5969,7 +5983,8 @@ internal partial class ExpressionBinder {
                 target,
                 syntax.Target.Indices,
                 syntax,
-                userBaseOperator
+                userBaseOperator,
+                deferredCompoundBoundArgs
             )
             if extMultiCompound != nil {
                 return extMultiCompound

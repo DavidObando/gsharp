@@ -340,6 +340,26 @@ partial class SemanticModel {
                 ReferencedImportedSymbol(importedPropertyCall) is {} importedPropertySymbol {
                 return SymbolInfo(importedPropertySymbol)
             }
+            if current is BoundDereferenceExpression{Operand: {} derefOperand} {
+                let extRefCall = derefOperand as BoundImportedCallExpression ??
+                    (derefOperand as BoundBlockExpression)?.Expression as BoundImportedCallExpression
+                if extRefCall != nil &&
+                    (
+                    extRefCall.Function.AssociatedExtensionProperty != nil ||
+                        extRefCall.Function.AssociatedExtensionIndexer != nil
+                ) &&
+                    ReferencedImportedSymbol(extRefCall) is {} extRefSymbol {
+                    return SymbolInfo(extRefSymbol)
+                }
+            }
+            if current is BoundBlockExpression{Expression: BoundImportedCallExpression extBlockCall} &&
+                (
+                extBlockCall.Function.AssociatedExtensionProperty != nil ||
+                    extBlockCall.Function.AssociatedExtensionIndexer != nil
+            ) &&
+                ReferencedImportedSymbol(extBlockCall) is {} extBlockSymbol {
+                return SymbolInfo(extBlockSymbol)
+            }
             if current is BoundImportedCallExpression importedExtCall &&
                 (
                 importedExtCall.Function.AssociatedExtensionProperty != nil ||

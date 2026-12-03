@@ -1194,12 +1194,18 @@ partial class SemanticModel {
             extSetter.Function.AssociatedExtensionProperty != nil ||
                 extSetter.Function.AssociatedExtensionIndexer != nil
         ): ReferencedImportedSymbol(extSetter)
-        case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression{
-            Function: {AssociatedExtensionProperty: not nil}
-        } extRefGetter: ReferencedImportedSymbol(extRefGetter)
+        case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression extRefGetter &&
+            (
+            extRefGetter.Function.AssociatedExtensionProperty != nil ||
+                extRefGetter.Function.AssociatedExtensionIndexer != nil
+        ): ReferencedImportedSymbol(extRefGetter)
         case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundBlockExpression{
-            Expression: BoundImportedCallExpression{Function: {AssociatedExtensionProperty: not nil}} extRefGetterBlock
-        }: ReferencedImportedSymbol(extRefGetterBlock)
+            Expression: BoundImportedCallExpression extRefGetterBlock
+        } &&
+            (
+            extRefGetterBlock.Function.AssociatedExtensionProperty != nil ||
+                extRefGetterBlock.Function.AssociatedExtensionIndexer != nil
+        ): ReferencedImportedSymbol(extRefGetterBlock)
         default: default(Symbol?)
     }
 

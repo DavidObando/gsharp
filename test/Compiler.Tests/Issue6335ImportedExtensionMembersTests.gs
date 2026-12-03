@@ -1216,6 +1216,102 @@ func Main() {
     }
 
     @Fact
+    func ReviewRound12Regressions_InterpolatedStringIdxModifierCheckExpandedGenericParamsAndSingleBindArgs_ExecuteAndVerify() {
+        let dir = CreateWorkDir("review-round12-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+
+            // Positive suite: Findings 1, 3, and 4.
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6335R12
+import System
+import System.Collections.Generic
+import ExtDemo6335
+
+class ListWrap {
+    var Xs List[int32] = List[int32]()
+}
+
+func Main() {
+    // Finding 1: interpolated string index on string selects extension indexer; bare default keeps char indexer.
+    let greeting = "hello"
+    let needle = "ll"
+    Console.WriteLine(greeting["${needle}"])
+    Console.WriteLine(greeting[default])
+
+    // Finding 3: generic-block static method retains expanded params candidate when normal form is inapplicable.
+    Console.WriteLine(List[int32].PickParams("a", cast[object]("b")))
+
+    // Finding 4: deferred multi-index write & compound assignment reuse bound index args without re-binding after narrowing.
+    let xs = List[int32]()
+    xs.Add(10)
+    xs.Add(20)
+    xs.Add(30)
+    xs.Add(40)
+    var text string? = "ab"
+    let reset = () -> {
+        text = nil
+        return 1
+    }
+    if text != nil {
+        xs[text.Length, reset()] = 77
+    }
+    Console.WriteLine(xs[3])
+
+    let wrap = ListWrap()
+    wrap.Xs.Add(1)
+    wrap.Xs.Add(2)
+    wrap.Xs.Add(3)
+    wrap.Xs.Add(4)
+    text = "ab"
+    if text != nil {
+        wrap.Xs[text.Length, reset()] = 88
+    }
+    Console.WriteLine(wrap.Xs[3])
+
+    text = "ab"
+    if text != nil {
+        xs[text.Length, reset()] += 3
+    }
+    Console.WriteLine(xs[3])
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Round-12 positive suite must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"2", "h", "Int32:Object:1", "77", "88", "80"}, NonEmptyLines(output))
+
+            // Finding 2 negative: explicit ref/out modifiers on `in` extension indexer parameter must be rejected.
+            for (tag, expr) in[](string, string){
+                ("ref-on-in", "Console.WriteLine(box[ref k])"),
+                ("out-on-in", "Console.WriteLine(box[out k])")
+            } {
+                let negPath = Path.Combine(dir, tag + ".dll")
+                let negSrc = `package NegR12
+import System
+import ExtDemo6335
+
+func Main() {
+    let box = InKeyBox()
+    var k = InKey{ Id: 1 }
+    ` + expr + `
+}
+`
+                let negLog = Compile(dir, tag + ".gs", negSrc, negPath, "/target:exe", "/reference:" + libPath)
+                Assert.False(
+                    File.Exists(negPath),
+                    "Modifier mismatch on `in` extension indexer must fail for " + tag + ":\n" + negLog
+                )
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -1922,6 +2018,7 @@ public static class BasicExtensions
         public static int ApplyUser(T item, Func<T, int> f) => f(item);
         public static U MapBlock<U>(T item, Func<T, U> f) => f(item);
         public static bool TryMake(T src, out T dst) { dst = src; return true; }
+        public static string PickParams<U>(U first, params U[] rest) => typeof(T).Name + ":" + typeof(U).Name + ":" + rest.Length;
     }
 
     extension(WriteOnlyMultiIdxBox b)

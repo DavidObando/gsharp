@@ -921,16 +921,21 @@ internal partial class ExpressionBinder {
         target BoundExpression,
         indexSyntaxes SeparatedSyntaxList[ExpressionSyntax],
         syntax CompoundIndexAssignmentExpressionSyntax,
-        baseOperator SyntaxKind
+        baseOperator SyntaxKind,
+        preBoundIndices ImmutableArray[BoundExpression] = default(ImmutableArray[BoundExpression])
     ) BoundExpression? {
         let checkedTarget = PlatformCoercion.InsertCheck(target, syntax.Target.Target.Location, "an indexer receiver")
-        let rawIndices = ImmutableArray.CreateBuilder[BoundExpression](indexSyntaxes.Count)
-        for indexSyntax in indexSyntaxes {
-            let boundIdx = BindIndexArgumentExpression(indexSyntax)
-            ApplySubExpressionNarrowingEffects(indexSyntax, boundIdx)
-            rawIndices.Add(boundIdx)
+        let boundIndices = if !preBoundIndices.IsDefault {
+            preBoundIndices
+        } else {
+            let rawIndices = ImmutableArray.CreateBuilder[BoundExpression](indexSyntaxes.Count)
+            for indexSyntax in indexSyntaxes {
+                let boundIdx = BindIndexArgumentExpression(indexSyntax)
+                ApplySubExpressionNarrowingEffects(indexSyntax, boundIdx)
+                rawIndices.Add(boundIdx)
+            }
+            rawIndices.MoveToImmutable()
         }
-        let boundIndices = rawIndices.MoveToImmutable()
         let outcome = TryResolveImportedExtensionIndexer(
             checkedTarget,
             boundIndices,
@@ -1694,20 +1699,28 @@ internal partial class ExpressionBinder {
                         (closedImpl, candidate.GroupingType, openReceiverPattern, closedReceiverClr, blockSymbolicArgs)
                     )
                 }
-            } else if ownMethodArity > 0 &&
-                TryInferStaticExtensionMethodTypeArgs(
-                impl,
-                blockClrArgs,
-                blockSymbolicArgs,
-                arguments,
-                argumentNames,
-                out var inferredClr,
-                out var inferredSym
-            ) &&
-                TryCloseGenericMethodChecked(impl, inferredClr, inferredSym, out var closedInferred) {
-                matchedCandidates.Add(
-                    (closedInferred, candidate.GroupingType, openReceiverPattern, closedReceiverClr, inferredSym)
-                )
+            } else if ownMethodArity > 0 {
+                // Retain separately inferred normal and expanded `params` candidates so ClrOverloadResolution
+                // validates applicability for both forms instead of dropping expanded form when normal fails (#6335).
+                for (inferredClr, inferredSym) in InferStaticExtensionMethodTypeArgCandidates(
+                    impl,
+                    blockClrArgs,
+                    blockSymbolicArgs,
+                    arguments,
+                    argumentNames
+                ) {
+                    if TryCloseGenericMethodChecked(impl, inferredClr, inferredSym, out var closedInferred) {
+                        matchedCandidates.Add(
+                            (
+                                closedInferred,
+                                candidate.GroupingType,
+                                openReceiverPattern,
+                                closedReceiverClr,
+                                inferredSym
+                            )
+                        )
+                    }
+                }
             }
         }
         if matchedCandidates.Count == 0 {
@@ -3408,6 +3421,20 @@ internal partial class ExpressionBinder {
                     location
                 }
                 let rawArg = boundIndices[k]
+                if rawArg.Syntax is RefArgumentExpressionSyntax refArgument {
+                    let argumentRefKind = Binder.GetRefKindFromModifier(refArgument.RefKindModifier)
+                    if argumentRefKind != rk {
+                        Diagnostics.ReportRefKindMismatch(
+                            argLoc,
+                            k + 1,
+                            paramInfo.Name ?? "index",
+                            Binder.RefKindToString(rk),
+                            Binder.RefKindToString(argumentRefKind)
+                        )
+                        argsBuilder.Add(BoundErrorExpression(refArgument))
+                        continue
+                    }
+                }
                 if rk != RefKind.None {
                     // Use BindCallArgumentWithRefKind so implicit `in` spills stay inside their argument
                     // expressions (preserving receiver-before-index evaluation order) and explicit `in`
@@ -3473,7 +3500,22 @@ internal partial class ExpressionBinder {
                 } else {
                     location
                 }
-                packed.Add(conversions.BindConversion(argLoc, boundIndices[m], elemType))
+                let rawArg = boundIndices[m]
+                if rawArg.Syntax is RefArgumentExpressionSyntax refArgument {
+                    let argumentRefKind = Binder.GetRefKindFromModifier(refArgument.RefKindModifier)
+                    if argumentRefKind != RefKind.None {
+                        Diagnostics.ReportRefKindMismatch(
+                            argLoc,
+                            m + 1,
+                            paramsInfo.Name ?? "index",
+                            Binder.RefKindToString(RefKind.None),
+                            Binder.RefKindToString(argumentRefKind)
+                        )
+                        packed.Add(BoundErrorExpression(refArgument))
+                        continue
+                    }
+                }
+                packed.Add(conversions.BindConversion(argLoc, rawArg, elemType))
             }
             argsBuilder.Add(BoundArrayCreationExpression(nil, SliceTypeSymbol.Get(elemType), packed.MoveToImmutable()))
         }
@@ -3905,22 +3947,20 @@ internal partial class ExpressionBinder {
     }
 
     /// Infers own method type arguments of a static extension method inside a generic extension block,
-    /// honoring named-argument reordering and expanded `params` forms via ClrOverloadResolution (#6335).
-    private func TryInferStaticExtensionMethodTypeArgs(
+    /// retaining separately inferred normal and expanded `params` candidates when distinct (#6335).
+    private func InferStaticExtensionMethodTypeArgCandidates(
         impl MethodInfo,
         blockClrArgs[]Type,
         blockSymbolicArgs ImmutableArray[TypeSymbol?],
         arguments ImmutableArray[BoundExpression],
-        argumentNames ImmutableArray[string],
-        out combinedClr[]Type,
-        out combinedSym ImmutableArray[TypeSymbol?]
-    ) bool {
-        combinedClr = Array.Empty[Type]()
-        combinedSym = default(ImmutableArray[TypeSymbol?])
+        argumentNames ImmutableArray[string]
+    ) List[(ClrArgs[]Type, SymArgs ImmutableArray[TypeSymbol?])] {
+        let inferred = List[(ClrArgs[]Type, SymArgs ImmutableArray[TypeSymbol?])]()
         let methodParams = impl.GetParameters()
         let hasNamedArgs = !argumentNames.IsDefault && argumentNames.Any((n string?) -> !string.IsNullOrEmpty(n))
         let hasParams = methodParams.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(methodParams[^1])
-        // Try normal form first when argument count fits declared parameters.
+        var normalClr[]?Type = nil
+        var normalSym = default(ImmutableArray[TypeSymbol?])
         if arguments.Length <= methodParams.Length &&
             TryInferStaticExtensionForm(
             impl,
@@ -3930,12 +3970,13 @@ internal partial class ExpressionBinder {
             argumentNames,
             hasNamedArgs,
             isExpanded: false,
-            out combinedClr,
-            out combinedSym
+            out var nClr,
+            out var nSym
         ) {
-            return true
+            normalClr = nClr
+            normalSym = nSym
+            inferred.Add((nClr, nSym))
         }
-        // Fall back to expanded `params` form when the trailing parameter is a params array.
         if hasParams &&
             TryInferStaticExtensionForm(
             impl,
@@ -3945,12 +3986,24 @@ internal partial class ExpressionBinder {
             argumentNames,
             hasNamedArgs,
             isExpanded: true,
-            out combinedClr,
-            out combinedSym
+            out var eClr,
+            out var eSym
         ) {
-            return true
+            var sameAsNormal = normalClr != nil && normalClr.Length == eClr.Length && normalSym.Length == eSym.Length
+            if sameAsNormal {
+                for var i = 0; i < eClr.Length; i++ {
+                    if !ClrTypeUtilities.AreSame(normalClr!![i], eClr[i]) ||
+                        !(normalSym[i]?.Equals(eSym[i]) ?? (eSym[i] == nil)) {
+                        sameAsNormal = false
+                        break
+                    }
+                }
+            }
+            if !sameAsNormal {
+                inferred.Add((eClr, eSym))
+            }
         }
-        return false
+        return inferred
     }
 
     private func TryInferStaticExtensionForm(

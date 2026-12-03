@@ -626,10 +626,12 @@ internal partial class ExpressionBinder {
         location TextLocation,
         requiresRead bool,
         ref deferredClrOutcome ClrIndexerResolutionOutcome,
+        ref deferredBoundArguments ImmutableArray[BoundExpression],
         returnsPreviousValue bool = false,
         deferNoneApplicable bool = false
     ) BoundExpression? {
         deferredClrOutcome = ClrIndexerResolutionOutcome.NoneFound
+        deferredBoundArguments = default(ImmutableArray[BoundExpression])
         // ADR-0186 §4/§5: unwrap oblivious platform receiver (`Box!`) before instance-indexer dispatch
         // so instance indexers keep precedence over imported extension indexers (#6335).
         var target = PlatformCoercion.InsertCheck(target, location, "an indexer receiver")
@@ -650,6 +652,7 @@ internal partial class ExpressionBinder {
                 returnsPreviousValue,
                 default(ImmutableArray[BoundExpression]),
                 &deferredClrOutcome,
+                &deferredBoundArguments,
                 deferNoneApplicable
             )
         }
@@ -674,11 +677,12 @@ internal partial class ExpressionBinder {
             out var reported,
             out var view
         ) {
-            return if reported {
-                BoundErrorExpression(nil)
-            } else if target.Type is StructSymbol structTarget &&
+            if reported {
+                return BoundErrorExpression(nil)
+            }
+            if target.Type is StructSymbol structTarget &&
                 GetInheritedClrBaseType(structTarget) is {} inheritedClrTarget {
-                TryBindMultiIndexClrAssignment(
+                return TryBindMultiIndexClrAssignment(
                     target,
                     inheritedClrTarget,
                     indexSyntaxes,
@@ -689,11 +693,14 @@ internal partial class ExpressionBinder {
                     returnsPreviousValue,
                     preBound,
                     &deferredClrOutcome,
+                    &deferredBoundArguments,
                     deferNoneApplicable
                 )
-            } else {
-                default(BoundErrorExpression?)
             }
+            if !preBound.IsDefault {
+                deferredBoundArguments = preBound
+            }
+            return default(BoundErrorExpression?)
         }
         let originalTarget = target
         var finalView = view
@@ -1087,6 +1094,7 @@ internal partial class ExpressionBinder {
         returnsPreviousValue bool,
         preBoundArguments ImmutableArray[BoundExpression],
         ref deferredOutcome ClrIndexerResolutionOutcome,
+        ref deferredBoundArguments ImmutableArray[BoundExpression],
         deferNoneApplicable bool = false
     ) BoundExpression? {
         deferredOutcome = ClrIndexerResolutionOutcome.NoneFound
@@ -1145,13 +1153,14 @@ internal partial class ExpressionBinder {
             }
             if deferNoneApplicable && outcome == ClrIndexerResolutionOutcome.NoneApplicable {
                 deferredOutcome = outcome
+                deferredBoundArguments = boundArgs
                 return default(BoundErrorExpression?)
             }
-            return if ReportClrIndexerResolutionFailure(outcome, location) {
-                BoundErrorExpression(nil)
-            } else {
-                default(BoundErrorExpression?)
+            if !ReportClrIndexerResolutionFailure(outcome, location) {
+                deferredBoundArguments = boundArgs
+                return default(BoundErrorExpression?)
             }
+            return BoundErrorExpression(nil)
         }
         var elementType = if target.Type is ImportedTypeSymbol importedTarget {
             MapErasedIndexerElementType(importedTarget, indexer)
