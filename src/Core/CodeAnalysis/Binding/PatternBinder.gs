@@ -417,6 +417,14 @@ internal class PatternBinder {
             }
             op = BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, discriminantType, comparisonType) ??
                 BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, nullable.UnderlyingType, nullable.UnderlyingType)
+        } else if op == nil && discriminantType is PlatformTypeSymbol platform {
+            let comparisonType = if isNilLiteral(expression) {
+                TypeSymbol.Null
+            } else {
+                platform.UnderlyingType
+            }
+            op = BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, discriminantType, comparisonType) ??
+                BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, platform.UnderlyingType, platform.UnderlyingType)
         }
         if op == nil && expression.Type != TypeSymbol.Error {
             Diagnostics.ReportSwitchCaseTypeMismatch(syntax.Expression.Location, expression.Type, discriminantType)

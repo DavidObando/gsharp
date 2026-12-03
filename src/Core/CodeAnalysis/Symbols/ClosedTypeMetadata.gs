@@ -18,13 +18,19 @@ internal shared class ClosedTypeMetadata {
     internal const DerivedTypesPropertyName string = "DerivedTypes"
     internal const ClosedClassesFeatureName string = "ClosedClasses"
 
-    private class CachedClosedInfo(isClosed bool, derivedTypes ImmutableArray[Type]) {
+    private class CachedClosedInfo(isClosed bool, isComplete bool, derivedTypes ImmutableArray[Type]) {
         internal prop IsClosed bool -> isClosed
+        internal prop IsComplete bool -> isComplete
         internal prop DerivedTypes ImmutableArray[Type] -> derivedTypes
     }
 
-    private class CachedMetadataClosedInfo(isClosed bool, derivedTypes ImmutableArray[MetadataTypeSymbol]) {
+    private class CachedMetadataClosedInfo(
+        isClosed bool,
+        isComplete bool,
+        derivedTypes ImmutableArray[MetadataTypeSymbol]
+    ) {
         internal prop IsClosed bool -> isClosed
+        internal prop IsComplete bool -> isComplete
         internal prop DerivedTypes ImmutableArray[MetadataTypeSymbol] -> derivedTypes
     }
 
@@ -47,8 +53,17 @@ internal shared class ClosedTypeMetadata {
     }
 
     /// Reads direct same-assembly derived type definitions for a closed reflection type in deterministic order.
-    internal func TryGetDirectDerivedTypes(type Type?, out derivedTypes ImmutableArray[Type]) bool {
+    internal func TryGetDirectDerivedTypes(type Type?, out derivedTypes ImmutableArray[Type]) bool ->
+    TryGetDirectDerivedTypes(type, out derivedTypes, out _)
+
+    /// Reads direct same-assembly derived type definitions and whether subtype discovery was complete (#6361).
+    internal func TryGetDirectDerivedTypes(
+        type Type?,
+        out derivedTypes ImmutableArray[Type],
+        out isComplete bool
+    ) bool {
         derivedTypes = ImmutableArray[Type].Empty
+        isComplete = false
         if TryResolveClosedDefinition(type) is not{} definition {
             return false
         }
@@ -57,6 +72,7 @@ internal shared class ClosedTypeMetadata {
             return false
         }
         derivedTypes = info.DerivedTypes
+        isComplete = info.IsComplete
         return true
     }
 
@@ -72,8 +88,16 @@ internal shared class ClosedTypeMetadata {
     internal func TryGetDirectDerivedTypes(
         type MetadataTypeSymbol?,
         out derivedTypes ImmutableArray[MetadataTypeSymbol]
+    ) bool -> TryGetDirectDerivedTypes(type, out derivedTypes, out _)
+
+    /// Reads direct same-module derived type definitions and whether subtype discovery was complete (ADR-0209, #6361).
+    internal func TryGetDirectDerivedTypes(
+        type MetadataTypeSymbol?,
+        out derivedTypes ImmutableArray[MetadataTypeSymbol],
+        out isComplete bool
     ) bool {
         derivedTypes = ImmutableArray[MetadataTypeSymbol].Empty
+        isComplete = false
         if type == nil || type.IsInterface || type.Kinds.IsValueType {
             return false
         }
@@ -82,6 +106,7 @@ internal shared class ClosedTypeMetadata {
             return false
         }
         derivedTypes = info.DerivedTypes
+        isComplete = info.IsComplete
         return true
     }
 
@@ -184,12 +209,13 @@ internal shared class ClosedTypeMetadata {
                 }
             }
         } catch (exception Exception) when IsMetadataException(exception) {
-            return CachedClosedInfo(false, ImmutableArray[Type].Empty)
+            return CachedClosedInfo(false, false, ImmutableArray[Type].Empty)
         }
         if foundAttribute == nil {
-            return CachedClosedInfo(false, ImmutableArray[Type].Empty)
+            return CachedClosedInfo(false, true, ImmutableArray[Type].Empty)
         }
         var hasDerivedTypesArg = false
+        var isComplete = true
         let collected = List[Type]()
         let seen = HashSet[string](StringComparer.Ordinal)
         try {
@@ -201,22 +227,36 @@ internal shared class ClosedTypeMetadata {
                 if named.TypedValue.Value is IReadOnlyCollection[CustomAttributeTypedArgument]elements {
                     for element in elements {
                         if element.Value is Type candidate {
-                            TryAddDirectDerivedReflectionType(definition, candidate, seen, collected)
+                            if !TryAddDirectDerivedReflectionType(definition, candidate, seen, collected) {
+                                isComplete = false
+                            }
+                        } else {
+                            isComplete = false
                         }
                     }
+                } else {
+                    isComplete = false
                 }
                 break
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+        } catch (exception Exception) when IsMetadataException(exception) {
+            isComplete = false
+        }
         if !hasDerivedTypesArg {
-            for candidate in GetAssemblyTypesSafe(definition.Assembly) {
-                TryAddDirectDerivedReflectionType(definition, candidate, seen, collected)
+            let candidates = GetAssemblyTypesSafe(definition.Assembly, out var scanComplete)
+            if !scanComplete {
+                isComplete = false
+            }
+            for candidate in candidates {
+                if !TryAddDirectDerivedReflectionType(definition, candidate, seen, collected) {
+                    isComplete = false
+                }
             }
         }
         collected.Sort(
             (left Type, right Type) -> string.CompareOrdinal(left.FullName ?? left.Name, right.FullName ?? right.Name)
         )
-        return CachedClosedInfo(true, collected.ToImmutableArray())
+        return CachedClosedInfo(true, isComplete, collected.ToImmutableArray())
     }
 
     private func TryAddDirectDerivedReflectionType(
@@ -224,10 +264,10 @@ internal shared class ClosedTypeMetadata {
         candidate Type,
         seen HashSet[string],
         collected List[Type]
-    ) {
+    ) bool {
         try {
             if candidate.IsInterface || candidate.IsGenericParameter || candidate.HasElementType {
-                return
+                return true
             }
             let derivedDef = if candidate.IsGenericType && !candidate.IsGenericTypeDefinition {
                 candidate.GetGenericTypeDefinition()
@@ -238,10 +278,10 @@ internal shared class ClosedTypeMetadata {
                 derivedDef.Module,
                 baseDefinition.Module
             ) {
-                return
+                return true
             }
             if derivedDef.BaseType is not{} directBase {
-                return
+                return true
             }
             let directBaseDef = if directBase.IsGenericType && !directBase.IsGenericTypeDefinition {
                 directBase.GetGenericTypeDefinition()
@@ -249,19 +289,24 @@ internal shared class ClosedTypeMetadata {
                 directBase
             }
             if !ClrTypeUtilities.AreSame(directBaseDef, baseDefinition) {
-                return
+                return true
             }
             let key = derivedDef.FullName ?? derivedDef.Name
             if seen.Add(key) {
                 collected.Add(derivedDef)
             }
-        } catch (exception Exception) when IsMetadataException(exception) { }
+            return true
+        } catch (exception Exception) when IsMetadataException(exception) {
+            return false
+        }
     }
 
-    private func GetAssemblyTypesSafe(assembly Assembly)[]Type {
+    private func GetAssemblyTypesSafe(assembly Assembly, out isComplete bool)[]Type {
+        isComplete = true
         try {
             return assembly.GetTypes()
         } catch (ex ReflectionTypeLoadException) {
+            isComplete = false
             let valid = List[Type]()
             for t in ex.Types {
                 if t != nil {
@@ -270,6 +315,7 @@ internal shared class ClosedTypeMetadata {
             }
             return valid.ToArray()
         } catch (exception Exception) when IsMetadataException(exception) {
+            isComplete = false
             return Type.EmptyTypes
         }
     }
@@ -285,7 +331,7 @@ internal shared class ClosedTypeMetadata {
             }
         }
         if foundAttribute is not{} closedAttr {
-            return CachedMetadataClosedInfo(false, ImmutableArray[MetadataTypeSymbol].Empty)
+            return CachedMetadataClosedInfo(false, true, ImmutableArray[MetadataTypeSymbol].Empty)
         }
         let collected = List[MetadataTypeSymbol]()
         let seen = HashSet[string](StringComparer.Ordinal)
@@ -296,26 +342,33 @@ internal shared class ClosedTypeMetadata {
             out hasDerivedTypesProperty,
             out derivedNames
         )
+        var isComplete = decoded
         if decoded && hasDerivedTypesProperty {
             for rawName in derivedNames {
                 let normalized = StripAssemblyQualification(rawName)
                 if type.Module.TryGetDefinition(normalized, out var candidateHandle) {
                     let candidate = type.Module.GetTypeSymbol(candidateHandle)
-                    TryAddDirectDerivedMetadataType(type, candidate, seen, collected)
+                    if !TryAddDirectDerivedMetadataType(type, candidate, seen, collected) {
+                        isComplete = false
+                    }
+                } else {
+                    isComplete = false
                 }
             }
         } else {
             for fullName in type.Module.DefinedNames {
                 if type.Module.TryGetDefinition(fullName, out var candidateHandle) {
                     let candidate = type.Module.GetTypeSymbol(candidateHandle)
-                    TryAddDirectDerivedMetadataType(type, candidate, seen, collected)
+                    if !TryAddDirectDerivedMetadataType(type, candidate, seen, collected) {
+                        isComplete = false
+                    }
                 }
             }
         }
         collected.Sort(
             (left MetadataTypeSymbol, right MetadataTypeSymbol) -> string.CompareOrdinal(left.FullName, right.FullName)
         )
-        return CachedMetadataClosedInfo(true, collected.ToImmutableArray())
+        return CachedMetadataClosedInfo(true, isComplete, collected.ToImmutableArray())
     }
 
     private func TryAddDirectDerivedMetadataType(
@@ -323,19 +376,26 @@ internal shared class ClosedTypeMetadata {
         candidate MetadataTypeSymbol,
         seen HashSet[string],
         collected List[MetadataTypeSymbol]
-    ) {
+    ) bool {
         if candidate.IsInterface {
-            return
+            return true
         }
-        if candidate.BaseDefinition is not{} resolvedBase || !resolvedBase.IsResolved {
-            return
+        if candidate.BaseDefinition is not{} resolvedBase {
+            return true
+        }
+        if !resolvedBase.IsResolved {
+            return false
         }
         if !object.ReferenceEquals(resolvedBase.Module, baseSymbol.Module) || resolvedBase.Handle != baseSymbol.Handle {
-            return
+            return true
+        }
+        if MetadataTypeKeys.ContainsMissing(candidate.BaseType) {
+            return false
         }
         if seen.Add(candidate.FullName) {
             collected.Add(candidate)
         }
+        return true
     }
 
     private func IsClosedTypeAttribute(reader MetadataReader, attribute CustomAttribute) bool {

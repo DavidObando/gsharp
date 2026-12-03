@@ -143,6 +143,47 @@ namespace ClosedMeta6361 {
     }
 
     @Fact
+    func IncompleteSubtypeDiscovery_MissingDependency_MarksClosedTypeIncompleteInBothModels() {
+        using let workspace = TempWorkspace("closed-meta-incomplete")
+        let depPath = workspace.CompileCSharp15(`namespace Dep6361 {
+    public sealed class DepType { }
+}
+`, "Dep6361")
+        let closedPath = workspace.CompileCSharp15(`using Dep6361;
+namespace Incomplete6361 {
+    public closed class Root<T> { }
+    public sealed class Any<T> : Root<T> { }
+    public sealed class Special : Root<DepType> { }
+}
+`, "Incomplete6361", []string{depPath})
+
+        // Load ONLY Incomplete6361.dll WITHOUT Dep6361.dll so Special's base type cannot be loaded.
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences(
+            []string{closedPath}.Concat(workspace.Net11RefPaths).ToArray()
+        )
+        let imageSet = resolver.ImageSet!!
+
+        let disagreements = MetadataModelComparison.CompareFixture(resolver, imageSet)
+        Assert.True(disagreements.Count == 0, MetadataModelComparison.FormatReport(disagreements))
+
+        let clrRoot = ResolveClrType(resolver, "Incomplete6361.Root`1")
+        Assert.True(ClosedTypeMetadata.IsClosedType(clrRoot))
+        Assert.True(ClosedTypeMetadata.TryGetDirectDerivedTypes(clrRoot, out var clrDerived, out var clrComplete))
+        Assert.False(clrComplete)
+        Assert.Equal([]string{"Incomplete6361.Any`1"}, clrDerived.Select((t Type) -> t.FullName ?? t.Name).ToArray())
+
+        let metaRoot = ResolveMetadataType(imageSet, "Incomplete6361.Root`1")
+        Assert.True(ClosedTypeMetadata.IsClosedType(metaRoot))
+        Assert.True(ClosedTypeMetadata.TryGetDirectDerivedTypes(metaRoot, out var metaDerived, out var metaComplete))
+        Assert.False(metaComplete)
+        Assert.Equal(
+            []string{"Incomplete6361.Any`1"},
+            metaDerived.Select((t MetadataTypeSymbol) -> t.FullName).ToArray()
+        )
+    }
+
+    @Fact
     func TryDecodeDerivedTypesBlob_HandlesEmptyAndPopulatedBlobs() {
         // Empty blob: prolog 0x0001, numNamed 0.
         let emptyBlob = []uint8{0x01, 0x00, 0x00, 0x00}
@@ -219,7 +260,7 @@ namespace ClosedMeta6361 {
         internal prop Net11RefPaths[]string
         internal prop CscPath string
 
-        internal func CompileCSharp15(source string, assemblyName string) string {
+        internal func CompileCSharp15(source string, assemblyName string, extraRefs[]?string = nil) string {
             let sourcePath = Path.Combine(DirectoryPath, assemblyName + ".cs")
             let outputPath = Path.Combine(DirectoryPath, assemblyName + ".dll")
             File.WriteAllText(sourcePath, source)
@@ -237,6 +278,11 @@ namespace ClosedMeta6361 {
             }
             for refPath in Net11RefPaths {
                 lines.Add("-r:\"" + refPath + "\"")
+            }
+            if extraRefs is {} refs {
+                for r in refs {
+                    lines.Add("-r:\"" + r + "\"")
+                }
             }
             lines.Add("\"" + sourcePath + "\"")
             File.WriteAllLines(rspPath, lines)

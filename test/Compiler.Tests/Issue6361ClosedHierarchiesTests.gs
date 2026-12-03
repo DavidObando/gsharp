@@ -831,6 +831,233 @@ Console.WriteLine(CoverNestedMatching[string](WrapLeaf[Host[string].Tag]()))
         Assert.Equal("10\n20\n22\n30\n40\n", env.RunExecutable(okProg))
     }
 
+    @Fact
+    func PreviouslyMissedFindings_All8EdgeCases_Verified() {
+        using let env = ClosedInteropEnv("cs15-round3-prev-missed")
+        let depLib = env.CompileCSharp15(`namespace MissingDep6361 {
+    public sealed class HiddenDep { }
+}
+`, "MissingDep6361")
+        let incompleteLib = env.CompileCSharp15(`using MissingDep6361;
+namespace IncompleteClosed6361 {
+    public closed class DepRoot<T> { }
+    public sealed class DepAny<T> : DepRoot<T> { }
+    public sealed class DepSpecial : DepRoot<HiddenDep> { }
+}
+`, "IncompleteClosed6361", executable: false, warnAsError: false, []string{depLib})
+
+        // Build a 22-class deep chain C21 : C20 : ... : C0 plus IOut, FuncRoot, ArrIfaceRoot, IImported, GateBase.
+        let deepChain = System.Text.StringBuilder()
+        deepChain.AppendLine("using System;")
+        deepChain.AppendLine("using System.Collections.Generic;")
+        deepChain.AppendLine("namespace Round3Closed6361 {")
+        deepChain.AppendLine("    public interface IOut<out T> { }")
+        deepChain.AppendLine("    public interface IImported { }")
+        deepChain.AppendLine("    public closed class FuncRoot<T> { }")
+        deepChain.AppendLine("    public sealed class FuncAny<T> : FuncRoot<T> { }")
+        deepChain.AppendLine("    public sealed class IntFuncLeaf : FuncRoot<Func<List<int>>> { }")
+        deepChain.AppendLine("    public closed class GateBase { }")
+        deepChain.AppendLine("    public sealed class GateA : GateBase { }")
+        deepChain.AppendLine("    public sealed class GateB : GateBase { }")
+        deepChain.AppendLine("    public closed class ArrIfaceRoot { }")
+        deepChain.AppendLine("    public sealed class ArrIfaceLeaf : ArrIfaceRoot, IOut<string[]> { }")
+        deepChain.AppendLine("    public closed class TransIfaceRoot<T> { }")
+        deepChain.AppendLine("    public sealed class TransIfaceLeaf<T> : TransIfaceRoot<T>, IOut<T> { }")
+        deepChain.AppendLine("    public class C0 { }")
+        for var i = 1; i <= 21; i++ {
+            deepChain.AppendLine("    public class C" + i.ToString() + " : C" + (i - 1).ToString() + " { }")
+        }
+        deepChain.AppendLine("    public closed class DeepRoot { }")
+        deepChain.AppendLine("    public sealed class DeepLeaf : DeepRoot, IOut<C21> { }")
+        deepChain.AppendLine("}")
+        let r3Lib = env.CompileCSharp15(deepChain.ToString(), "Round3Closed6361")
+
+        // #1: Platform-wrapped source sealed class and sealed interface require nil coverage.
+        let (srcPlatClassCode, srcPlatClassOut) = env.TryCompileGSharpNet11(`abstract sealed class SrcRoot { }
+class SrcA : SrcRoot { }
+class SrcB : SrcRoot { }
+func Check(@Oblivious x SrcRoot) int32 {
+    return switch x {
+        case _ is SrcA: 1
+        case _ is SrcB: 2
+    }
+}
+`, "r3-src-plat-class", executable: false, Array.Empty[string]())
+        Assert.NotEqual(0, srcPlatClassCode)
+        Assert.Contains("GS0177", srcPlatClassOut, StringComparison.Ordinal)
+        Assert.Contains("nil", srcPlatClassOut, StringComparison.Ordinal)
+
+        let (srcPlatIfaceCode, srcPlatIfaceOut) = env.TryCompileGSharpNet11(`sealed interface SrcIface { }
+class SrcImpl : SrcIface { }
+func Check(@Oblivious x SrcIface) int32 {
+    return switch x {
+        case _ is SrcImpl: 1
+    }
+}
+`, "r3-src-plat-iface", executable: false, Array.Empty[string]())
+        Assert.NotEqual(0, srcPlatIfaceCode)
+        Assert.Contains("GS0177", srcPlatIfaceOut, StringComparison.Ordinal)
+        Assert.Contains("nil", srcPlatIfaceOut, StringComparison.Ordinal)
+
+        // #2: Concrete source sealed class under a type-parameter bound must require covering the root class.
+        let (concreteTpCode, concreteTpOut) = env.TryCompileGSharpNet11(`sealed class ConcreteRoot { }
+class ConcreteLeaf : ConcreteRoot { }
+func Check[X ConcreteRoot](x X) int32 {
+    return switch x {
+        case _ is ConcreteLeaf: 1
+    }
+}
+`, "r3-concrete-tp", executable: false, Array.Empty[string]())
+        Assert.NotEqual(0, concreteTpCode)
+        Assert.Contains("GS0177", concreteTpOut, StringComparison.Ordinal)
+        Assert.Contains("ConcreteRoot", concreteTpOut, StringComparison.Ordinal)
+
+        // #3: Inexact CLR projection for symbolic function type `() -> List[X]` must NOT discard IntFuncLeaf.
+        let (funcProjCode, funcProjOut) = env.TryCompileGSharpNet11(`import System.Collections.Generic
+import Round3Closed6361
+func Check[X any](r FuncRoot[() -> List[X]]) int32 {
+    return switch r {
+        case _ is FuncAny[() -> List[X]]: 1
+    }
+}
+`, "r3-func-proj", executable: false, []string{r3Lib})
+        Assert.NotEqual(0, funcProjCode)
+        Assert.Contains("GS0177", funcProjOut, StringComparison.Ordinal)
+        Assert.Contains("IntFuncLeaf", funcProjOut, StringComparison.Ordinal)
+
+        // #4: Incomplete metadata discovery (MissingDep6361 omitted) requires base/default, while still rejecting derivation.
+        let (incompSwitchCode, incompSwitchOut) = env.TryCompileGSharpNet11(`import IncompleteClosed6361
+func Check[X any](r DepRoot[X]) int32 {
+    return switch r {
+        case _ is DepAny[X]: 1
+    }
+}
+`, "r3-incomp-switch", executable: false, []string{incompleteLib})
+        Assert.NotEqual(0, incompSwitchCode)
+        Assert.Contains("GS0177", incompSwitchOut, StringComparison.Ordinal)
+
+        let (incompDeriveCode, incompDeriveOut) = env.TryCompileGSharpNet11(`import IncompleteClosed6361
+class BadSub : DepRoot[int32] { }
+`, "r3-incomp-derive", executable: false, []string{incompleteLib})
+        Assert.NotEqual(0, incompDeriveCode)
+        Assert.Contains("GS0181", incompDeriveOut, StringComparison.Ordinal)
+
+        // #7: Failed comparison on a 22-class deep chain must finish quickly (linear, not exponential).
+        let sw = Stopwatch.StartNew()
+        let (deepFailCode, deepFailOut) = env.TryCompileGSharpNet11(`import Round3Closed6361
+func Check(x DeepRoot) int32 {
+    return switch x {
+        case _ is IOut[string]: 1
+    }
+}
+`, "r3-deep-fail", executable: false, []string{r3Lib})
+        sw.Stop()
+        Assert.NotEqual(0, deepFailCode)
+        Assert.Contains("GS0177", deepFailOut, StringComparison.Ordinal)
+        Assert.True(
+            sw.ElapsedMilliseconds < 15000,
+            "Deep ancestry check took too long: " + sw.ElapsedMilliseconds.ToString() + " ms"
+        )
+
+        // Positive controls covering #1 (with nil arm), #2 (covering ConcreteRoot), #4 (covering DepRoot),
+        // #5 (dependent bounds F[X GateBase, Y X]), #6 (IOut[System.Array] and IOut[IReadOnlyList[object]]),
+        // #7 (IOut[C0] covering IOut<C21>), and #8 (transitive source interface IChild : ILocal : IImported).
+        let okProg = env.CompileGSharpNet11(`import System
+import System.Collections.Generic
+import Round3Closed6361
+import IncompleteClosed6361
+
+abstract sealed class SrcRoot { }
+class SrcA : SrcRoot { }
+class SrcB : SrcRoot { }
+
+sealed class ConcreteRoot { }
+class ConcreteLeaf : ConcreteRoot { }
+
+interface ILocal : IImported { }
+interface IChild : ILocal { }
+class SourceImpl : IChild { }
+
+func CheckSrcPlatform(@Oblivious x SrcRoot) int32 {
+    return switch x {
+        case _ is SrcA: 1
+        case _ is SrcB: 2
+        case nil: 3
+    }
+}
+
+func CheckConcreteTp[X ConcreteRoot](x X) int32 {
+    return switch x {
+        case _ is ConcreteLeaf: 4
+        case _ is ConcreteRoot: 5
+    }
+}
+
+func CheckIncompleteWithBase[X any](r DepRoot[X]) int32 {
+    return switch r {
+        case _ is DepAny[X]: 6
+        case _ is DepRoot[X]: 7
+    }
+}
+
+func CheckDependent[X GateBase, Y X](x Y) int32 {
+    return switch x {
+        case _ is GateA: 8
+        case _ is GateB: 9
+    }
+}
+
+func CheckDependentSame[X GateBase, Y X](x Y) int32 {
+    return switch x {
+        case _ is X: 10
+    }
+}
+
+func CheckArrayBase(x ArrIfaceRoot) int32 {
+    return switch x {
+        case _ is IOut[Array]: 11
+    }
+}
+
+func CheckArrayIface(x ArrIfaceRoot) int32 {
+    return switch x {
+        case _ is IOut[IReadOnlyList[object]]: 12
+    }
+}
+
+func CheckDeepOk(x DeepRoot) int32 {
+    return switch x {
+        case _ is IOut[C0]: 13
+    }
+}
+
+func CheckTransIface(x TransIfaceRoot[IChild]) int32 {
+    return switch x {
+        case _ is IOut[IImported]: 14
+    }
+}
+
+func CheckTransClass(x TransIfaceRoot[SourceImpl]) int32 {
+    return switch x {
+        case _ is IOut[IImported]: 15
+    }
+}
+
+Console.WriteLine(CheckSrcPlatform(nil))
+Console.WriteLine(CheckConcreteTp[ConcreteRoot](ConcreteRoot()))
+Console.WriteLine(CheckIncompleteWithBase[string](DepAny[string]()))
+Console.WriteLine(CheckDependent[GateBase, GateA](GateA()))
+Console.WriteLine(CheckDependentSame[GateBase, GateB](GateB()))
+Console.WriteLine(CheckArrayBase(ArrIfaceLeaf()))
+Console.WriteLine(CheckArrayIface(ArrIfaceLeaf()))
+Console.WriteLine(CheckDeepOk(DeepLeaf()))
+Console.WriteLine(CheckTransIface(TransIfaceLeaf[IChild]()))
+Console.WriteLine(CheckTransClass(TransIfaceLeaf[SourceImpl]()))
+`, "r3-all-ok", executable: true, []string{r3Lib, incompleteLib})
+        IlVerifier.Verify(okProg, []string{r3Lib, incompleteLib})
+        Assert.Equal("3\n5\n6\n8\n10\n11\n12\n13\n14\n15\n", env.RunExecutable(okProg))
+    }
+
     shared {
         private const ClosedFixtureSource string = `using System;
 using System.Runtime.CompilerServices;
