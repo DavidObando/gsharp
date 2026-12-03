@@ -2948,22 +2948,30 @@ internal shared class PrefixBindingContext {
         return LaterTypeShape.Dependent
     }
 
+    // Collects enclosing and earlier statements strictly from closest/innermost to farthest/outermost.
+    // Header sub-statements (`if init; cond`, `for init; cond; post`) are covered by their owning
+    // enclosing statement so declaration and narrowing checks stay composed on that statement (#6247).
     private func CollectEarlierStatements(statement StatementSyntax, context LaterTypeContext) List[StatementSyntax] {
         let tree = context.Tree
         let earlier = List[StatementSyntax]()
         var current SyntaxNode = statement
         while !object.ReferenceEquals(current, context.BodyRoot) && tree.GetParent(current) is {} parent {
-            if parent is StatementSyntax enclosing && parent is not BlockStatementSyntax {
-                earlier.Add(enclosing)
-            }
+            let siblings = List[StatementSyntax]()
             for sibling in parent.GetChildren() {
-                if sibling.Span.End <= statement.Span.Start && context.ActiveCode.IsActive(sibling) {
+                if sibling.Span.End <= statement.Span.Start && context.ActiveCode.IsActive(sibling) &&
+                    !IsHeaderSubStatement(parent, sibling) {
                     if sibling is StatementSyntax before {
-                        earlier.Add(before)
+                        siblings.Add(before)
                     } else if context.Function == nil && sibling is GlobalStatementSyntax globalBefore {
-                        earlier.Add(globalBefore.Statement)
+                        siblings.Add(globalBefore.Statement)
                     }
                 }
+            }
+            for var i = siblings.Count - 1; i >= 0; i-- {
+                earlier.Add(siblings[i])
+            }
+            if parent is StatementSyntax enclosing && parent is not BlockStatementSyntax {
+                earlier.Add(enclosing)
             }
             current = parent
         }
@@ -3027,25 +3035,129 @@ internal shared class PrefixBindingContext {
         return true
     }
 
-    private func StatementCanNarrowName(statement StatementSyntax) bool {
+    // Whether [`statement`](paramref)'s condition, guard, or switch patterns narrow [`name`](paramref)
+    // using a non-keyword type (#6247). Inspects only narrowing clauses (not initializer type clauses).
+    private func StatementNarrowsToNonKeyword(
+        statement StatementSyntax,
+        name string,
+        context LaterTypeContext,
+        depth int32
+    ) bool {
         var target StatementSyntax = statement
         while target is LabeledStatementSyntax labeled {
             target = labeled.Statement
         }
-        return target is IfStatementSyntax ||
-            target is WhileStatementSyntax ||
-            target is ForConditionStatementSyntax ||
-            target is ForClauseStatementSyntax ||
-            target is SwitchStatementSyntax ||
-            target is GuardLetStatementSyntax ||
-            target is IfLetStatementSyntax ||
-            target is WhileLetStatementSyntax
+        if target is IfStatementSyntax ifStmt {
+            return NodeNarrowsToNonKeyword(target, ifStmt.Condition, name, context, depth)
+        }
+        if target is WhileStatementSyntax whileStmt {
+            return NodeNarrowsToNonKeyword(target, whileStmt.Condition, name, context, depth)
+        }
+        if target is ForConditionStatementSyntax forCond {
+            return NodeNarrowsToNonKeyword(target, forCond.Condition, name, context, depth)
+        }
+        if target is ForClauseStatementSyntax forClause && forClause.Condition is {} cond {
+            return NodeNarrowsToNonKeyword(target, cond, name, context, depth)
+        }
+        if target is IfLetStatementSyntax ifLet && ifLet.Guard is {} guardExpr {
+            return NodeNarrowsToNonKeyword(target, guardExpr, name, context, depth)
+        }
+        if target is GuardLetStatementSyntax guardLet && guardLet.Guard is {} guardExpr {
+            return NodeNarrowsToNonKeyword(target, guardExpr, name, context, depth)
+        }
+        if target is WhileLetStatementSyntax whileLet && whileLet.Guard is {} guardExpr {
+            return NodeNarrowsToNonKeyword(target, guardExpr, name, context, depth)
+        }
+        if target is SwitchStatementSyntax swStmt && MentionsName(swStmt.Expression, name, context.ActiveCode) {
+            for arm in swStmt.Cases {
+                if context.ActiveCode.IsActive(arm) &&
+                    HeaderContainsNonKeywordType(target, arm, false, context, depth) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func NodeNarrowsToNonKeyword(
+        owner StatementSyntax,
+        narrowingNode SyntaxNode,
+        name string,
+        context LaterTypeContext,
+        depth int32
+    ) bool -> MentionsName(narrowingNode, name, context.ActiveCode) &&
+        HeaderContainsNonKeywordType(owner, narrowingNode, true, context, depth)
+
+    // Whether [`statement`](paramref)'s own header contains a non-keyword `is` test mentioning
+    // [`name`](paramref) strictly before [`readPosition`](paramref) (such as
+    // `if let b = v && (b is Derived ? b.Sb.Length : false)`, #6247).
+    private func CurrentHeaderNarrowsBeforePosition(
+        statement StatementSyntax,
+        name string,
+        readPosition int32,
+        context LaterTypeContext,
+        depth int32
+    ) bool {
+        var target StatementSyntax = statement
+        while target is LabeledStatementSyntax labeled {
+            target = labeled.Statement
+        }
+        let narrowingRoot SyntaxNode? = switch target {
+            case ifStmt is IfStatementSyntax: ifStmt.Condition
+            case whileStmt is WhileStatementSyntax: whileStmt.Condition
+            case forCond is ForConditionStatementSyntax: forCond.Condition
+            case forClause is ForClauseStatementSyntax: forClause.Condition
+            case ifLet is IfLetStatementSyntax: ifLet.Guard
+            case guardLet is GuardLetStatementSyntax: guardLet.Guard
+            case whileLet is WhileLetStatementSyntax: whileLet.Guard
+            default: default(SyntaxNode?)
+        }
+        return narrowingRoot != nil &&
+            HasNonKeywordIsTestBeforePosition(target, narrowingRoot, name, readPosition, context, depth)
+    }
+
+    private func HasNonKeywordIsTestBeforePosition(
+        owner StatementSyntax,
+        node SyntaxNode,
+        name string,
+        readPosition int32,
+        context LaterTypeContext,
+        depth int32
+    ) bool {
+        if !context.ActiveCode.IsActive(node) || node.Span.Start >= readPosition {
+            return false
+        }
+        if node is IsExpressionSyntax isExpr &&
+            isExpr.Span.End <= readPosition &&
+            MentionsName(isExpr.Expression, name, context.ActiveCode) &&
+            HeaderContainsNonKeywordType(owner, isExpr.Pattern, true, context, depth) {
+            return true
+        }
+        for child in node.GetChildren() {
+            if child is SyntaxToken || child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
+                continue
+            }
+            if HasNonKeywordIsTestBeforePosition(owner, child, name, readPosition, context, depth) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func IsPlainAssignmentStatement(statement StatementSyntax, name string) bool {
+        var target StatementSyntax = statement
+        while target is LabeledStatementSyntax labeled {
+            target = labeled.Statement
+        }
+        return target is ExpressionStatementSyntax exprStmt &&
+            exprStmt.Expression is AssignmentExpressionSyntax assign &&
+            assign.IdentifierToken.ValueText == name
     }
 
     // Resolves the independence shape of a bare name [`name`](paramref) read at
-    // [`readPosition`](paramref) inside [`statement`](paramref). Checks visible declarations in
-    // [`statement`](paramref)'s own header before outer statements, parameters, receiver parameters,
-    // and direct fields/properties of `this` (#6247).
+    // [`readPosition`](paramref) inside [`statement`](paramref). Declaration selection and
+    // narrowing checks compose independently across the current header, preceding guards, and
+    // enclosing statements, stopping at the innermost declaration of [`name`](paramref) (#6247).
     private func ResolveNameShape(
         name string,
         statement StatementSyntax,
@@ -3055,6 +3167,11 @@ internal shared class PrefixBindingContext {
         visited HashSet[object]
     ) LaterTypeShape {
         if depth < 0 {
+            return LaterTypeShape.Dependent
+        }
+        // Any non-keyword narrowing earlier in the current statement's own header applies regardless of
+        // whether `name` was declared in this header or an outer scope (#6247).
+        if CurrentHeaderNarrowsBeforePosition(statement, name, readPosition, context, depth - 1) {
             return LaterTypeShape.Dependent
         }
         // A declaration in the current statement's own header (such as `if var x = m.Get(); x.Sb.Length`)
@@ -3070,13 +3187,14 @@ internal shared class PrefixBindingContext {
             declaredSpans: selfDeclaredSpans,
             activeCode: context.ActiveCode
         )
-        if selfDeclaredSpans.TryGetValue(name, out var selfDeclSpan) && selfDeclSpan.End <= readPosition {
+        if selfDeclaredSpans.TryGetValue(name, out var selfDeclSpan) &&
+            selfDeclSpan.End <= readPosition &&
+            !IsPlainAssignmentStatement(statement, name) {
             return InferDeclaredNameShape(statement, name, context, depth - 1, visited, out _)
         }
         let earlier = CollectEarlierStatements(statement, context)
         var found = false
         var resolvedShape = LaterTypeShape.Keyword
-        var narrowedToNonKeyword = false
         var uninitializedDeclaration = false
         for candidate in earlier {
             let encloses = candidate.Span.Start <= statement.Span.Start && statement.Span.End <= candidate.Span.End
@@ -3095,30 +3213,28 @@ internal shared class PrefixBindingContext {
             if !IsIndependentOfLaterTypes(candidate, context, depth - 1, visited) {
                 return LaterTypeShape.Dependent
             }
-            if declared.Contains(name) {
-                if !found {
-                    found = true
-                    resolvedShape = InferDeclaredNameShape(
-                        candidate,
-                        name,
-                        context,
-                        depth - 1,
-                        visited,
-                        out uninitializedDeclaration
-                    )
-                    if resolvedShape.Kind == LaterTypeKind.Dependent {
-                        return LaterTypeShape.Dependent
-                    }
-                }
-            } else if StatementCanNarrowName(candidate) &&
-                HeaderContainsNonKeywordType(candidate, candidate, false, context, depth - 1) {
-                // Both preceding guards (`if x is not Box { return }`) and enclosing conditions
-                // (`if b is Derived { ... }`) can narrow any receiver shape to a non-keyword type (#6247).
-                narrowedToNonKeyword = true
+            // Check narrowing independently of declaration handling so a statement that both declares
+            // and narrows `name` (such as `if let b = v && b is Derived` or `if var b = v; b is Derived`)
+            // never bypasses the non-keyword narrowing guard (#6247).
+            if StatementNarrowsToNonKeyword(candidate, name, context, depth - 1) {
+                return LaterTypeShape.Dependent
             }
-        }
-        if narrowedToNonKeyword {
-            return LaterTypeShape.Dependent
+            if declared.Contains(name) && !IsPlainAssignmentStatement(candidate, name) {
+                found = true
+                resolvedShape = InferDeclaredNameShape(
+                    candidate,
+                    name,
+                    context,
+                    depth - 1,
+                    visited,
+                    out uninitializedDeclaration
+                )
+                if resolvedShape.Kind == LaterTypeKind.Dependent {
+                    return LaterTypeShape.Dependent
+                }
+                // Stop at the innermost declaration so outer shadowed homonyms cannot pollute this symbol.
+                break
+            }
         }
         if found {
             if uninitializedDeclaration && !EarlierAndEnclosingAreIndependent(statement, context, depth - 1, visited) {
