@@ -2161,22 +2161,94 @@ internal class LambdaBinder {
         if logicalParameterCount != targetFunctionType.ParameterTypes.Length + parameterOffset {
             return group
         }
-        if !hasHiddenContext && methodParameters.Any((parameter ParameterInfo) -> parameter.ParameterType.IsByRef) {
-            return group
-        }
-        var invokeParameters[]ParameterInfo
-        var exactSignature = false
-        if !hasHiddenContext {
-            let invoke MethodInfo? = targetFunctionType.ClrType?.GetMethodSafe("Invoke")
-            if invoke == nil {
-                return group
+        let hasSymbolicMethodTypeArgs = !group.SymbolicMethodTypeArguments.IsDefaultOrEmpty
+        let openMethodForSymbolic MethodInfo? = if hasSymbolicMethodTypeArgs && method.IsGenericMethod {
+            if method.IsGenericMethodDefinition {
+                method
+            } else {
+                method.GetGenericMethodDefinition()
             }
-            invokeParameters = invoke.GetParameters()
-            exactSignature = invoke.ReturnType.IsSameAs(method.ReturnType)
-            for var i = 0; exactSignature && i < invokeParameters.Length; i++ {
-                exactSignature = invokeParameters[i].ParameterType.IsSameAs(
-                    methodParameters[i + parameterOffset].ParameterType
+        } else {
+            default(MethodInfo?)
+        }
+        let openParametersForSymbolic = if openMethodForSymbolic != nil {
+            ImportedFunctionSymbol.GetLogicalParameters(openMethodForSymbolic, out _)
+        } else {
+            Array.Empty[ParameterInfo]()
+        }
+        let effectiveMethodArgsForSymbolic = if openMethodForSymbolic != nil {
+            let closedArgs = method.GetGenericArguments()
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol?](closedArgs.Length)
+            for var j = 0; j < closedArgs.Length; j++ {
+                let symArg TypeSymbol? = if j < group.SymbolicMethodTypeArguments.Length &&
+                    group.SymbolicMethodTypeArguments[j] != nil {
+                    group.SymbolicMethodTypeArguments[j]
+                } else {
+                    TypeSymbol.FromClrTypeWithoutNullability(closedArgs[j], NullabilityFreeReason.TypeStructure)
+                }
+                builder.Add(symArg)
+            }
+            builder.MoveToImmutable()
+        } else {
+            default(ImmutableArray[TypeSymbol?])
+        }
+        let GetAdaptedParameterType = func (paramIndex int32, closedParameter ParameterInfo) TypeSymbol {
+            if openMethodForSymbolic != nil && paramIndex < openParametersForSymbolic.Length {
+                return MemberLookup.GetClrOpenParameterTypeSymbol(
+                    openParametersForSymbolic[paramIndex],
+                    openMethodForSymbolic.DeclaringType,
+                    ImmutableArray[TypeSymbol].Empty,
+                    openMethodForSymbolic,
+                    effectiveMethodArgsForSymbolic
                 )
+            }
+            return ClrNullability.GetParameterTypeSymbol(closedParameter)
+        }
+        let returnRefKind = RefCapabilities.GetReturnRefKind(method)
+        // CLR `Delegate.CreateDelegate(Type, object firstArgument, MethodInfo)` only supports
+        // closing a static method's first parameter when that formal parameter is a reference type
+        // (comdelegate.cpp). A value-type first formal (e.g. `Borrow<T>(this T)` with `T = int32`)
+        // or unconstrained type parameter must lower through an adapter instead of direct binding.
+        let directClosedStaticSupportsReceiver = if closesStaticReceiver && methodParameters.Length > 0 {
+            let firstParamType = GetAdaptedParameterType(0, methodParameters[0])
+            !ReflectionMetadataEmitter.IsValueTypeSymbol(firstParamType) &&
+                !(firstParamType is TypeParameterSymbol firstTp && !Binder.IsReferenceTypeForConstraint(firstTp))
+        } else {
+            true
+        }
+        var exactSignature = false
+        if !hasHiddenContext && !hasSymbolicMethodTypeArgs && directClosedStaticSupportsReceiver {
+            let invoke MethodInfo? = targetFunctionType.ClrType?.GetMethodSafe("Invoke")
+            if invoke != nil {
+                let invokeParameters = invoke.GetParameters()
+                exactSignature = invoke.ReturnType.IsSameAs(method.ReturnType) &&
+                    invokeParameters.Length == targetFunctionType.ParameterTypes.Length
+                for var i = 0; exactSignature && i < invokeParameters.Length; i++ {
+                    exactSignature = invokeParameters[i].ParameterType.IsSameAs(
+                        methodParameters[i + parameterOffset].ParameterType
+                    )
+                }
+            } else if targetFunctionType.ClrType is {} delegateClr && ClrLoadContext.TryGetDelegateSignature(
+                delegateClr,
+                out var crossContextParams,
+                out var crossContextReturn
+            ) {
+                let crossContextRefKinds = DelegateRefKindUtilities.GetDelegateParameterRefKinds(
+                    delegateClr,
+                    crossContextParams.Length,
+                    out _
+                )
+                exactSignature = !method.ReturnType.IsByRef && crossContextReturn.IsSameAs(method.ReturnType) &&
+                    crossContextParams.Length == targetFunctionType.ParameterTypes.Length
+                for var i = 0; exactSignature && i < crossContextParams.Length; i++ {
+                    let expectedParamType = if i < crossContextRefKinds.Length &&
+                        crossContextRefKinds[i] != RefKind.None {
+                        crossContextParams[i].MakeByRefType()
+                    } else {
+                        crossContextParams[i]
+                    }
+                    exactSignature = expectedParamType.IsSameAs(methodParameters[i + parameterOffset].ParameterType)
+                }
             }
         }
         if exactSignature {
@@ -2186,29 +2258,33 @@ internal class LambdaBinder {
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](logicalParameterCount)
         let argumentRefKinds = ImmutableArray.CreateBuilder[RefKind](logicalParameterCount)
         var receiverTemp LocalVariableSymbol? = nil
+        var receiverInitializer BoundExpression? = group.Receiver
         var adapterReceiver BoundExpression? = group.Receiver
         if group.Receiver is {} groupReceiver {
+            let capturedReceiverType = if closesStaticReceiver {
+                GetAdaptedParameterType(0, methodParameters[0])
+            } else {
+                groupReceiver.Type
+            }
+            if closesStaticReceiver {
+                receiverInitializer = BoundConversionExpression(nil, capturedReceiverType, groupReceiver)
+            }
             let temp = LocalVariableSymbol(
                 "<method_group_receiver${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
                 isReadOnly: true,
-                groupReceiver.Type
+                capturedReceiverType
             )
             receiverTemp = temp
             adapterReceiver = BoundVariableExpression(nil, temp)
         }
         if closesStaticReceiver {
             let receiverRefKind = methodRefKinds[0]
-            arguments.Add(
-                BoundConversionExpression(
-                    nil,
-                    ClrNullability.GetParameterTypeSymbol(methodParameters[0]),
-                    Invariant.Required(
-                        adapterReceiver,
-                        "a closed static method-group adapter has a receiver",
-                        expression: "adapterReceiver"
-                    )
-                )
+            let requiredReceiver = Invariant.Required(
+                adapterReceiver,
+                "a closed static method-group adapter has a receiver",
+                expression: "adapterReceiver"
             )
+            arguments.Add(requiredReceiver)
             argumentRefKinds.Add(receiverRefKind)
         }
         for var i = 0; i < targetFunctionType.ParameterTypes.Length; i++ {
@@ -2218,12 +2294,13 @@ internal class LambdaBinder {
             // reason, so this passes through rather than asserting.
             let methodParameter = methodParameters[i + parameterOffset]
             let refKind = methodRefKinds[i + parameterOffset]
-            let parameter = ParameterSymbol(
-                "arg$i",
-                targetFunctionType.ParameterTypes[i],
-                declaringSyntax: group.Syntax,
-                refKind: refKind
-            )
+            let adapterParamType = if refKind != RefKind.None &&
+                targetFunctionType.ParameterTypes[i] is ByRefTypeSymbol byRefParam {
+                byRefParam.PointeeType
+            } else {
+                targetFunctionType.ParameterTypes[i]
+            }
+            let parameter = ParameterSymbol("arg$i", adapterParamType, declaringSyntax: group.Syntax, refKind: refKind)
             adapterParameters.Add(parameter)
             var argument BoundExpression = BoundVariableExpression(nil, parameter)
             if refKind != RefKind.None {
@@ -2232,7 +2309,11 @@ internal class LambdaBinder {
             arguments.Add(
                 if refKind == RefKind.None {
                     cast[BoundExpression](
-                        BoundConversionExpression(nil, ClrNullability.GetParameterTypeSymbol(methodParameter), argument)
+                        BoundConversionExpression(
+                            nil,
+                            GetAdaptedParameterType(i + parameterOffset, methodParameter),
+                            argument
+                        )
                     )
                 } else {
                     argument
@@ -2242,12 +2323,35 @@ internal class LambdaBinder {
         }
         let methodReturnType = if method.ReturnType.IsSameAs(typeof(Void)) {
             TypeSymbol.Void
+        } else if openMethodForSymbolic != nil {
+            MemberLookup.GetClrOpenMethodReturnTypeSymbol(
+                openMethodForSymbolic,
+                openMethodForSymbolic.DeclaringType,
+                ImmutableArray[TypeSymbol].Empty,
+                effectiveMethodArgsForSymbolic
+            )
         } else {
             ClrNullability.GetReturnTypeSymbol(method)
         }
         let callArguments = arguments.MoveToImmutable()
         let callRefKinds = argumentRefKinds.MoveToImmutable()
-        let call BoundExpression = if method.IsStatic {
+        let call BoundExpression = if method.IsStatic && hasSymbolicMethodTypeArgs {
+            cast[BoundExpression](
+                BoundImportedCallExpression(
+                    nil,
+                    ImportedFunctionSymbol(
+                        method.Name,
+                        ImportedClassSymbol(method.DeclaringType!!, declaration: nil),
+                        method,
+                        declaration: nil,
+                        returnTypeOverride: methodReturnType
+                    ),
+                    callArguments,
+                    callRefKinds,
+                    typeArgumentSymbols: group.SymbolicMethodTypeArguments
+                )
+            )
+        } else if method.IsStatic {
             cast[BoundExpression](
                 BoundClrStaticCallExpression(nil, method, methodReturnType, callArguments, callRefKinds)
             )
@@ -2277,6 +2381,8 @@ internal class LambdaBinder {
                     )
                 )
             )
+        } else if returnRefKind != RefKind.None {
+            cast[BoundStatement](BoundReturnStatement(nil, call, isRef: true))
         } else {
             cast[BoundStatement](
                 BoundReturnStatement(nil, BoundConversionExpression(nil, targetFunctionType.ReturnType, call))
@@ -2288,7 +2394,7 @@ internal class LambdaBinder {
             adapterParameters.MoveToImmutable(),
             targetFunctionType.ReturnType,
             $package: getCurrentFunction()?.Package
-        ){LexicalEnclosingType = getCurrentFunction()?.LexicalEnclosingType}
+        ){LexicalEnclosingType = getCurrentFunction()?.LexicalEnclosingType, ReturnRefKind = returnRefKind}
         let captured = CollectCapturedVariables(body, function)
         let adapter BoundExpression = BoundFunctionLiteralExpression(
             group.Syntax,
@@ -2304,7 +2410,7 @@ internal class LambdaBinder {
                 BoundBlockExpression(
                     group.Syntax,
                     ImmutableArray.Create[BoundStatement](
-                        BoundVariableDeclaration(group.Syntax, receiverTemp, group.Receiver)
+                        BoundVariableDeclaration(group.Syntax, receiverTemp, receiverInitializer)
                     ),
                     adapter
                 )

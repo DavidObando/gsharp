@@ -2540,6 +2540,24 @@ internal partial class ExpressionBinder {
                 } else {
                     AsNullableElements(typeArgSymbols)
                 }
+                // Issue #6296: enforce receiver-aware method generic constraints
+                // through the same canonical helper used in overload applicability,
+                // covering both explicit generic receivers and inherited closed
+                // declaring owners (e.g. `ObjectHost : Host<object>`).
+                let staticDeclaringReceiver = classSymbol.ConstructedReceiver ??
+                    classSymbol.SymbolicReceiver ??
+                    TypeSymbol.FromClrTypeWithoutNullability(classSymbol.ClassType, NullabilityFreeReason.TypeStructure)
+                let validatedStaticTypeArgs = MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
+                    staticDeclaringReceiver,
+                    staticFn.Method,
+                    staticTypeArgSymbolsForCall
+                )
+                if !validatedStaticTypeArgs.IsDefaultOrEmpty && validatedStaticTypeArgs.Any(
+                    (symbol TypeSymbol?) -> symbol != nil && MemberLookup.IsSymbolicInferenceConflict(symbol)
+                ) {
+                    Diagnostics.ReportUnableToFindFunction(ce.Location, methodName)
+                    return BoundErrorExpression(ce)
+                }
                 // Issue #1330 / #4627: when the receiver is a generic type constructed
                 // over an in-scope generic type parameter or source type (`Comparer[TResult]`,
                 // `ImmutableArray[TypeSymbol]`), bind the static call symbolically —

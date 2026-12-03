@@ -4682,6 +4682,38 @@ internal shared class ClrOverloadResolution {
             if dependent {
                 continue
             }
+            if constraint.IsGenericType {
+                let metadataFailureMark = ClrNullability.MarkMetadataReadFailures()
+                if TryEvaluateGenericConstraintSymbolically(
+                    declaredParameter,
+                    c,
+                    constraint,
+                    siblings,
+                    Array.Empty[Type](),
+                    default(ImmutableArray[TypeSymbol?]),
+                    argument,
+                    out var symbolicSatisfied
+                ) {
+                    if symbolicSatisfied &&
+                        SatisfiesAnnotatedClrTypeConstraint(
+                        declaredParameter,
+                        c,
+                        constraint,
+                        siblings,
+                        Array.Empty[Type](),
+                        default(ImmutableArray[TypeSymbol?]),
+                        argument
+                    ) {
+                        continue
+                    }
+                    failedConstraint = constraint
+                    return false
+                }
+                if ClrNullability.MetadataReadFailedSince(metadataFailureMark) {
+                    failedConstraint = constraint
+                    return false
+                }
+            }
             if TypeParameterSatisfiesClrBound(argument, constraint) &&
                 SatisfiesAnnotatedClrTypeConstraint(
                 declaredParameter,
@@ -4822,7 +4854,11 @@ internal shared class ClrOverloadResolution {
                 parameter.ClassConstraint
             }
             if unwrappedClass is StructSymbol userClass &&
-                UserReferenceTypeErasedSymbolSatisfiesBaseConstraint(userClass, constraint) {
+                UserReferenceTypeErasedSymbolSatisfiesBaseConstraint(
+                userClass,
+                constraint,
+                requireExactGenericCandidate: true
+            ) {
                 return true
             }
         }
@@ -4837,7 +4873,10 @@ internal shared class ClrOverloadResolution {
     /// @param constraint The CLR bound the definition declares.
     /// @returns `true` when the bound reaches the constraint.
     private func ClassBoundReachesImportedType(bound TypeSymbol?, constraint Type) bool {
-        if bound == nil || bound is TypeParameterSymbol || bound.ClrType is not Type boundClr {
+        if bound == nil ||
+            bound is TypeParameterSymbol ||
+            !CanCompareCandidateSymbolOnClrType(bound, constraint) ||
+            bound.ClrType is not Type boundClr {
             return false
         }
         try {
@@ -4899,7 +4938,7 @@ internal shared class ClrOverloadResolution {
         // `TDerived : TBase : DisposableBase : IDisposable` holds in every
         // instantiation.
         for parameter in GSharp.Core.CodeAnalysis.Binding.Binder.EnumerateForwardedParameterChain(argument) {
-            if ErasedSymbolSatisfiesInterfaceConstraint(parameter, constraint) {
+            if ErasedSymbolSatisfiesInterfaceConstraint(parameter, constraint, requireExactGenericCandidate: true) {
                 return true
             }
             // Issue #4037 (review): a CLASS bound implies every interface that
@@ -4921,7 +4960,11 @@ internal shared class ClrOverloadResolution {
                 parameter.ClassConstraint
             }
             if unwrappedClass is StructSymbol userClassBound &&
-                ErasedSymbolSatisfiesInterfaceConstraint(userClassBound, constraint) {
+                ErasedSymbolSatisfiesInterfaceConstraint(
+                userClassBound,
+                constraint,
+                requireExactGenericCandidate: true
+            ) {
                 return true
             }
         }
@@ -8306,6 +8349,23 @@ internal shared class ClrOverloadResolution {
                 // first and only fall through to the CLR comparison when it has
                 // no closed answer.
                 let rawConstraint = constraint
+                // Issue #6296: defer a single type-bound obligation when it
+                // mentions a generic parameter whose binding is absent from
+                // `typeParams` — either a sibling method parameter during a
+                // partial single-parameter probe (`SatisfiesSingleGenericParameterConstraints`)
+                // or an erased/open declaring-type parameter before receiver-aware
+                // validation. Keep already-closed non-erased declaring owners
+                // (e.g. `StringHost : Host<string>`) enforced immediately.
+                if (
+                    rawConstraint.ContainsGenericParameters &&
+                        !HasAllMentionedGenericParameters(rawConstraint, typeParams)
+                ) ||
+                    (
+                    !typeParams.Any((tp Type) -> tp.DeclaringMethod == nil) &&
+                        OpenMethodConstraintMentionsErasedDeclaringTypeParameter(param, c)
+                ) {
+                    continue
+                }
                 try {
                     for var p = 0; p < typeParams.Length; p++ {
                         constraint = SubstituteClrType(constraint!!, typeParams[p], typeArgs[p])
@@ -8318,13 +8378,6 @@ internal shared class ClrOverloadResolution {
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                     continue
                 }
-                if constraint!!.IsGenericParameter || constraint!!.ContainsGenericParameters {
-                    continue
-                }
-                // Issue #4032: from here on, every `return false` in this loop
-                // is a type-BOUND constraint failure, so name the bound that
-                // failed. Callers that only want a yes/no discard it.
-                failedConstraint = constraint
                 let annotatedCandidate = argSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
                     arg,
                     NullabilityFreeReason.TypeStructure
@@ -8343,21 +8396,60 @@ internal shared class ClrOverloadResolution {
                     typeArgSymbols,
                     annotatedCandidate
                 ) {
+                    failedConstraint = constraint
                     return false
                 }
-                // Issue #4041: a DEPENDENT bound over an ERASED vector is
-                // answered on the SYMBOLS, never on the projected `Type[]`.
-                // Three-state on purpose: a definitive no rejects, a definitive
-                // yes accepts, and anything the symbols cannot settle falls
-                // through to the CLR comparison below — never to a rejection,
-                // because a wrong `no` here is a GS0152 on a legal program.
-                if rawConstraint.ContainsGenericParameters &&
+                // Issue #4041 / #6296: evaluate constructed generic constraints
+                // through canonical annotated CLR relationship projection
+                // whenever either side carries an erased type argument or type
+                // parameter, checking every argument of each projection
+                // atomically (variance at top level only, identity inside
+                // invariant positions, inner nullability preserved).
+                // Defer when the constraint mentions a declaring-type parameter
+                // whose actual receiver bindings are not yet in `typeParams`.
+                if rawConstraint.IsGenericType &&
+                    (
+                    AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols) ||
+                        IsErasedForDependentCheck(argSymbol)
+                ) {
+                    let metadataFailureMark = ClrNullability.MarkMetadataReadFailures()
+                    if TryEvaluateGenericConstraintSymbolically(
+                        param,
+                        c,
+                        rawConstraint,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols,
+                        unwrappedArgSymbol ?? argSymbol,
+                        out var genericSatisfied
+                    ) {
+                        if genericSatisfied {
+                            continue
+                        }
+                        failedConstraint = constraint
+                        return false
+                    }
+                    if ClrNullability.MetadataReadFailedSince(metadataFailureMark) {
+                        failedConstraint = constraint
+                        return false
+                    }
+                }
+                if constraint!!.IsGenericParameter || constraint!!.ContainsGenericParameters {
+                    continue
+                }
+                // Issue #4032: from here on, every `return false` in this loop
+                // is a type-BOUND constraint failure, so name the bound that
+                // failed. Callers that only want a yes/no discard it.
+                failedConstraint = constraint
+                // Issue #4041 / #4063: bare dependent bound (`where TDerived : TBase`)
+                // over an erased vector is answered via `Binder.SatisfiesDependentBound`.
+                if rawConstraint.IsGenericParameter &&
                     AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols) &&
                     TrySatisfiesDependentBoundSymbolically(
                     rawConstraint,
                     typeParams,
                     typeArgSymbols,
-                    if rawConstraint.IsGenericParameter && IsNullableDependentConstraintRow(param, c) {
+                    if IsNullableDependentConstraintRow(param, c) {
                         unwrappedArgSymbol ?? argSymbol
                     } else {
                         argSymbol
@@ -8373,9 +8465,7 @@ internal shared class ClrOverloadResolution {
                     // constraint" names the erasure rather than the bound the
                     // author wrote. The UNSUBSTITUTED bound is the generic
                     // parameter itself, whose `Name` is `TBase`.
-                    if rawConstraint.IsGenericParameter {
-                        failedConstraint = rawConstraint
-                    }
+                    failedConstraint = rawConstraint
                     return false
                 }
                 // Issue #2617: a same-compilation type argument is represented by
@@ -8386,44 +8476,23 @@ internal shared class ClrOverloadResolution {
                 if constraint!!.IsInterface &&
                     unwrappedArgSymbol is {} interfaceSymbol &&
                     interfaceSymbol.ClrType == nil {
-                    if ErasedSymbolSatisfiesInterfaceConstraint(interfaceSymbol, constraint!!) {
+                    let targetExactOnClr = CanCheckSubstitutedConstraintOnClrType(
+                        rawConstraint,
+                        typeParams,
+                        typeArgSymbols
+                    )
+                    if ErasedSymbolSatisfiesInterfaceConstraint(
+                        interfaceSymbol,
+                        constraint!!,
+                        requireExactGenericCandidate: targetExactOnClr
+                    ) {
                         continue
                     }
-                    // Issue #4070: when the type argument is a TYPE PARAMETER,
-                    // its CLASS bound proves every interface that class
-                    // implements — `Probes.NeedsDisposable[T]()` inside
-                    // `func callIt[T DisposableBase]()` forwards
-                    // `where T : IDisposable`, and `csc` accepts it. This is
-                    // the SAME question the generic-TYPE construction path
-                    // answers in `TypeParameterSatisfiesClrBound` (#4037), and
-                    // it is answered by the SAME walk — the two paths differed
-                    // only in that this one never looked past the parameter's
-                    // interface bounds, so the candidate was silently FILTERED
-                    // out of overload resolution and the author saw
-                    // `GS0159 Cannot find function` rather than a constraint
-                    // message. Monotone in the satisfaction direction: it only
-                    // turns a `false` into a `true`, never the reverse.
-                    //
-                    // Guarded on the UNSUBSTITUTED constraint mentioning no
-                    // type parameter, which is the same skip the generic-TYPE
-                    // path applies (#4031/#4041: a bound such as
-                    // `where T : IEquatable<T>` cannot be answered on the
-                    // erased vector, because `IEquatable<T>` and the
-                    // same-compilation `IEquatable<GsEq>` both project to
-                    // `IEquatable<object>` and the walk would "prove" an
-                    // implication that does not hold). Without it, measured:
-                    // `func callIt[T GsEq]()` over a same-compilation
-                    // `class GsEq : IEquatable[GsEq]` compiled and then threw
-                    // `VerificationException: Method
-                    // HelperLib2.Probes.NeedsEquatable: type argument 'T'
-                    // violates the constraint of type parameter 'T'` — and
-                    // `csc` reports `CS0311` on the C# equivalent, so the
-                    // acceptance was wrong on both counts. A constraint whose
-                    // arguments are all CONCRETE (`where T : IEnumerable<string>`)
-                    // still goes through: the erasure cannot lose anything
-                    // there.
+                    // Issue #4070 / #6296: walk the forwarded type-parameter
+                    // chain when the target constraint is exact on CLR;
+                    // candidate-side erasure is guarded inside the walk.
                     if interfaceSymbol is TypeParameterSymbol erasedTypeParameter &&
-                        !rawConstraint.ContainsGenericParameters &&
+                        targetExactOnClr &&
                         TypeParameterSatisfiesClrInterfaceBound(erasedTypeParameter, constraint!!) {
                         continue
                     }
@@ -8460,7 +8529,15 @@ internal shared class ClrOverloadResolution {
                 // its symbolic base chain for concrete class constraints.
                 if argIsUserReferenceType && !constraint!!.IsInterface {
                     if unwrappedArgSymbol is StructSymbol userReferenceType &&
-                        UserReferenceTypeErasedSymbolSatisfiesBaseConstraint(userReferenceType, constraint) {
+                        UserReferenceTypeErasedSymbolSatisfiesBaseConstraint(
+                        userReferenceType,
+                        constraint,
+                        requireExactGenericCandidate: CanCheckSubstitutedConstraintOnClrType(
+                            rawConstraint,
+                            typeParams,
+                            typeArgSymbols
+                        )
+                    ) {
                         continue
                     }
                     return false
@@ -8489,9 +8566,12 @@ internal shared class ClrOverloadResolution {
                 // for on the interface half: `where T : Base<T>` and a
                 // same-compilation `Base<Gs>` both project to `Base<object>`,
                 // so the walk would "prove" an implication that does not hold.
-                if argSymbol is TypeParameterSymbol{ClrType: nil} erasedBoundedParameter &&
+                // Issue #6296: use the same substituted-constraint soundness
+                // check as the interface arm above, and unwrap reference-nullable
+                // wrappers (top-level nullability was already checked above).
+                if unwrappedArgSymbol is TypeParameterSymbol{ClrType: nil} erasedBoundedParameter &&
                     !constraint!!.IsInterface &&
-                    !rawConstraint.ContainsGenericParameters &&
+                    CanCheckSubstitutedConstraintOnClrType(rawConstraint, typeParams, typeArgSymbols) &&
                     TypeParameterSatisfiesClrClassBound(erasedBoundedParameter, constraint!!) {
                     continue
                 }
@@ -8558,6 +8638,59 @@ internal shared class ClrOverloadResolution {
                 !metadataRows[constraintIndex].Flags.IsDefaultOrEmpty &&
                 metadataRows[constraintIndex].Flags[0] == NullableFlagsBuilder.Annotated
         } catch (Exception) {
+            return false
+        }
+    }
+
+    /// Issue #6296: returns `true` only when the open method constraint
+    /// mentions a declaring-type parameter AND the reflected declaring type
+    /// still carries an open or erased (`object`) argument that requires
+    /// receiver-aware validation. Already-closed concrete declaring owners
+    /// (such as `StringHost : Host<string>`) return `false` so their closed
+    /// constraints are never deferred.
+    private func OpenMethodConstraintMentionsErasedDeclaringTypeParameter(param Type, constraintIndex int32) bool {
+        if !OpenMethodConstraintMentionsDeclaringTypeParameter(param, constraintIndex) {
+            return false
+        }
+        try {
+            if param.DeclaringMethod is not MethodInfo declaringMethod ||
+                declaringMethod.DeclaringType is not{IsGenericType: true} declaringType {
+                return false
+            }
+            if declaringType.ContainsGenericParameters {
+                return true
+            }
+            for argument in declaringType.GetGenericArguments() {
+                if argument.IsSameAs(typeof(object)) {
+                    return true
+                }
+            }
+            return false
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
+    private func HasAllMentionedGenericParameters(type Type?, typeParams[]Type) bool {
+        if type == nil {
+            return true
+        }
+        try {
+            if type.IsGenericParameter {
+                return IndexOfGenericParameter(typeParams, type) >= 0
+            }
+            if type.HasElementType {
+                return HasAllMentionedGenericParameters(type.GetElementType(), typeParams)
+            }
+            if type.IsGenericType {
+                for argument in type.GetGenericArguments() {
+                    if !HasAllMentionedGenericParameters(argument, typeParams) {
+                        return false
+                    }
+                }
+            }
+            return true
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return false
         }
     }
@@ -8661,44 +8794,17 @@ internal shared class ClrOverloadResolution {
             if !hasRowFlags || rawConstraint.IsGenericParameter {
                 return true
             }
-            var project Func[Type, TypeSymbol]? = nil
-            if rawConstraint.ContainsGenericParameters &&
-                typeParams.Length == typeArgs.Length &&
-                typeParams.Length > 0 {
-                let openDef = param.DeclaringType ?? (param.DeclaringMethod as MethodInfo)?.DeclaringType
-                let openMethod = param.DeclaringMethod as MethodInfo
-                let typeArgBuilder = ImmutableArray.CreateBuilder[TypeSymbol]()
-                let methodArgBuilder = ImmutableArray.CreateBuilder[TypeSymbol?]()
-                for var p = 0; p < typeParams.Length; p++ {
-                    let sym TypeSymbol = if !typeArgSymbols.IsDefaultOrEmpty &&
-                        p < typeArgSymbols.Length &&
-                        typeArgSymbols[p] is {} s {
-                        s
-                    } else {
-                        TypeSymbol.FromClrTypeWithoutNullability(typeArgs[p], NullabilityFreeReason.TypeStructure)
-                    }
-                    if typeParams[p].DeclaringMethod != nil {
-                        methodArgBuilder.Add(sym)
-                    } else {
-                        typeArgBuilder.Add(sym)
-                    }
-                }
-                let declaringTypeArgs = typeArgBuilder.ToImmutable()
-                let methodTypeArgs = methodArgBuilder.ToImmutable()
-                project = (layout Type) -> MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
-                    layout,
-                    openDef,
-                    declaringTypeArgs,
-                    openMethod,
-                    methodTypeArgs,
-                    NullabilityFreeReason.TypeStructure
-                )
-            }
-            let constraints = ClrNullability.GetGenericParameterConstraintTypeSymbols(param, project)
-            if uint32(constraintIndex) >= uint32(constraints.Length) {
+            let annotatedConstraint = TryGetSubstitutedConstraintSymbol(
+                param,
+                constraintIndex,
+                rawConstraint,
+                typeParams,
+                typeArgs,
+                typeArgSymbols
+            )
+            if annotatedConstraint == nil {
                 return true
             }
-            let annotatedConstraint = constraints[constraintIndex]
             if candidate is NullableTypeSymbol &&
                 annotatedConstraint.ReferenceNullability == ReferenceNullabilityKind.NotNull {
                 return false
@@ -8721,9 +8827,6 @@ internal shared class ClrOverloadResolution {
                 }
                 return true
             }
-            if rawConstraint.ContainsGenericParameters && project == nil {
-                return true
-            }
             return if rawConstraint.IsInterface {
                 GSharp
                     .Core
@@ -8736,6 +8839,96 @@ internal shared class ClrOverloadResolution {
             }
         } catch (Exception) {
             return true
+        }
+    }
+
+    /// Issue #6296: projects a declared CLR generic parameter constraint
+    /// through `ClrNullability.GetGenericParameterConstraintTypeSymbols` so both
+    /// annotated and oblivious constraints keep their canonical nullability and
+    /// symbolic substitutions.
+    private func TryGetSubstitutedConstraintSymbol(
+        param Type,
+        constraintIndex int32,
+        rawConstraint Type,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?]
+    ) TypeSymbol? {
+        try {
+            var project Func[Type, TypeSymbol]? = nil
+            if rawConstraint.ContainsGenericParameters {
+                if typeParams.Length != typeArgs.Length || typeParams.Length == 0 {
+                    return nil
+                }
+                let openDef = param.DeclaringType ?? (param.DeclaringMethod as MethodInfo)?.DeclaringType
+                let openMethod = param.DeclaringMethod as MethodInfo
+                let declaringArity = if openDef is {IsGenericType: true} genericDef {
+                    genericDef.GetGenericArguments().Length
+                } else {
+                    0
+                }
+                let methodArity = if openMethod is {IsGenericMethod: true} genericMethod {
+                    genericMethod.GetGenericArguments().Length
+                } else {
+                    0
+                }
+                let declaringArgs = [declaringArity]TypeSymbol?
+                let methodArgs = [methodArity]TypeSymbol?
+                var anyDeclaringBound = false
+                for var p = 0; p < typeParams.Length; p++ {
+                    let tp = typeParams[p]
+                    let sym TypeSymbol = if !typeArgSymbols.IsDefaultOrEmpty &&
+                        p < typeArgSymbols.Length &&
+                        typeArgSymbols[p] is {} s {
+                        s
+                    } else {
+                        TypeSymbol.FromClrTypeWithoutNullability(typeArgs[p], NullabilityFreeReason.TypeStructure)
+                    }
+                    let pos = tp.GenericParameterPosition
+                    if tp.DeclaringMethod != nil {
+                        if uint32(pos) < uint32(methodArgs.Length) {
+                            methodArgs[pos] = sym
+                        }
+                    } else if uint32(pos) < uint32(declaringArgs.Length) {
+                        declaringArgs[pos] = sym
+                        anyDeclaringBound = true
+                    }
+                }
+                let declaringTypeArgs = if anyDeclaringBound {
+                    let builder = ImmutableArray.CreateBuilder[TypeSymbol](declaringArity)
+                    for var i = 0; i < declaringArity; i++ {
+                        if declaringArgs[i] is not{} bound {
+                            return nil
+                        }
+                        builder.Add(bound)
+                    }
+                    builder.MoveToImmutable()
+                } else {
+                    ImmutableArray[TypeSymbol].Empty
+                }
+                let methodTypeArgs = ImmutableArray.Create(methodArgs)
+                project = (layout Type) -> MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
+                    layout,
+                    openDef,
+                    declaringTypeArgs,
+                    openMethod,
+                    methodTypeArgs,
+                    NullabilityFreeReason.TypeStructure
+                )
+            }
+            let constraints = ClrNullability.GetGenericParameterConstraintTypeSymbols(param, project)
+            if uint32(constraintIndex) >= uint32(constraints.Length) {
+                return nil
+            }
+            return constraints[constraintIndex]
+        } catch (ex Exception) when ex is System.IO.InvalidDataException ||
+            ex is System.IO.IOException ||
+            ex is BadImageFormatException ||
+            ex is NotSupportedException {
+            ClrNullability.RecordMetadataReadFailure()
+            return nil
+        } catch (Exception) {
+            return nil
         }
     }
 
@@ -8862,48 +9055,72 @@ internal shared class ClrOverloadResolution {
         }
     }
 
-    private func ErasedSymbolSatisfiesInterfaceConstraint(symbol TypeSymbol, constraint Type) bool {
+    private func ErasedSymbolSatisfiesInterfaceConstraint(
+        symbol TypeSymbol,
+        constraint Type,
+        requireExactGenericCandidate bool = false
+    ) bool {
         if symbol is StructSymbol aggregate {
             for current in aggregate.GetHierarchy() {
                 for implemented in current.ImplementedClrInterfaces {
-                    if ClrInterfaceSatisfies(implemented?.ClrType, constraint) {
+                    if ClrInterfaceSatisfiesSymbol(implemented, constraint, requireExactGenericCandidate) {
                         return true
                     }
                 }
                 for implemented in current.Interfaces {
-                    if UserInterfaceSatisfies(implemented, constraint) {
+                    if UserInterfaceSatisfies(implemented, constraint, requireExactGenericCandidate) {
                         return true
                     }
                 }
             }
-            return aggregate.ImportedBaseType?.ClrType is Type importedBase && ClrTypeUtilities.IsAssignableByName(
-                constraint,
-                importedBase
-            )
+            return (
+                !requireExactGenericCandidate ||
+                    CanCompareCandidateSymbolOnClrType(aggregate.ImportedBaseType, constraint)
+            ) &&
+                aggregate.ImportedBaseType?.ClrType is Type importedBase &&
+                ClrTypeUtilities.IsAssignableByName(constraint, importedBase)
         }
         if symbol is InterfaceSymbol userInterface {
-            return UserInterfaceSatisfies(userInterface, constraint)
+            return UserInterfaceSatisfies(userInterface, constraint, requireExactGenericCandidate)
         }
         return symbol is TypeParameterSymbol typeParameter &&
             (
-            ClrInterfaceSatisfies(typeParameter.ClrInterfaceConstraint?.ClrType, constraint) ||
-                UserInterfaceSatisfies(typeParameter.InterfaceConstraint, constraint)
+            ClrInterfaceSatisfiesSymbol(
+                typeParameter.ClrInterfaceConstraint,
+                constraint,
+                requireExactGenericCandidate
+            ) ||
+                UserInterfaceSatisfies(typeParameter.InterfaceConstraint, constraint, requireExactGenericCandidate)
         )
     }
 
-    private func UserInterfaceSatisfies(userInterface InterfaceSymbol?, constraint Type) bool {
+    private func UserInterfaceSatisfies(
+        userInterface InterfaceSymbol?,
+        constraint Type,
+        requireExactGenericCandidate bool = false
+    ) bool {
         if userInterface == nil {
             return false
         }
         for candidate in userInterface.SelfAndAllBaseInterfaces() {
             for importedBase in candidate.BaseClrInterfaces {
-                if ClrInterfaceSatisfies(importedBase?.ClrType, constraint) {
+                if ClrInterfaceSatisfiesSymbol(importedBase, constraint, requireExactGenericCandidate) {
                     return true
                 }
             }
         }
         return false
     }
+
+    private func ClrInterfaceSatisfiesSymbol(
+        candidate TypeSymbol?,
+        constraint Type,
+        requireExactGenericCandidate bool
+    ) bool -> (!requireExactGenericCandidate || CanCompareCandidateSymbolOnClrType(candidate, constraint)) &&
+        ClrInterfaceSatisfies(candidate?.ClrType, constraint)
+
+    private func CanCompareCandidateSymbolOnClrType(candidate TypeSymbol?, constraint Type) bool -> candidate != nil &&
+        (!constraint.IsGenericType || !IsErasedForDependentCheck(candidate))
 
     private func ClrInterfaceSatisfies(candidate Type?, constraint Type) bool -> candidate != nil &&
         (
@@ -9094,28 +9311,47 @@ internal shared class ClrOverloadResolution {
         return false
     }
 
-    /// Issue #4041: whether [`symbol`](paramref) reaches the constraint
-    /// check as a placeholder rather than as itself — a same-compilation type
-    /// (no CLR type of its own) or an imported construction one of whose
-    /// symbolic arguments is such a type.
-    /// @param symbol The recovered symbolic type argument.
-    /// @returns `true` when the CLR projection lost information.
-    private func IsErasedForDependentCheck(symbol TypeSymbol?) bool {
-        if symbol == nil {
-            return false
-        }
-        if symbol.ClrType == nil {
+    /// Issue #6296: whether [`rawConstraint`](paramref) can be checked on its
+    /// substituted CLR `Type` without erasure hiding a mismatch.
+    /// @param rawConstraint The unsubstituted declared bound.
+    /// @param typeParams The definition's own generic parameters.
+    /// @param typeArgSymbols The recovered symbolic type arguments.
+    /// @returns `true` when every generic parameter mentioned by [`rawConstraint`](paramref)
+    /// resolved to a known non-erased symbol.
+    private func CanCheckSubstitutedConstraintOnClrType(
+        rawConstraint Type,
+        typeParams[]?Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?]
+    ) bool {
+        if !rawConstraint.ContainsGenericParameters {
             return true
         }
-        if symbol is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} imported {
-            for argument in imported.TypeArguments {
-                if IsErasedForDependentCheck(argument) {
-                    return true
-                }
+        if typeArgSymbols.IsDefaultOrEmpty || typeParams == nil {
+            return false
+        }
+        for var p = 0; p < typeParams.Length; p++ {
+            if !MentionsGenericParameter(rawConstraint, typeParams[p]) {
+                continue
+            }
+            if p >= typeArgSymbols.Length || typeArgSymbols[p] == nil || IsErasedForDependentCheck(typeArgSymbols[p]) {
+                return false
             }
         }
-        return false
+        return true
     }
+
+    /// Issue #4041: whether [`symbol`](paramref) reaches the constraint
+    /// check as a placeholder rather than as itself — a same-compilation type
+    /// (no CLR type of its own) or any wrapper/construction containing one or
+    /// an open type parameter.
+    /// @param symbol The recovered symbolic type argument.
+    /// @returns `true` when the CLR projection lost information.
+    private func IsErasedForDependentCheck(symbol TypeSymbol?) bool -> symbol != nil &&
+        (
+        symbol.ClrType == nil || TypeSymbol.ContainsTypeParameter(symbol) || TypeSymbol.ContainsSameCompilationUserType(
+            symbol
+        )
+    )
 
     /// Issue #4041: whether [`type`](paramref) mentions
     /// [`parameter`](paramref) anywhere in its shape.
@@ -9178,6 +9414,204 @@ internal shared class ClrOverloadResolution {
     /// @param argSymbol The symbol supplied for the BOUNDED parameter.
     /// @param satisfied Set only when the method returns `true`.
     /// @returns `true` when a symbolic verdict was reached.
+    /// Issue #4041 / #6296: evaluates a constructed imported generic constraint
+    /// through canonical annotated CLR relationship projection
+    /// (`ClrNullability.GetGenericParameterConstraintTypeSymbols` +
+    /// `MemberLookup.GetClrRelationshipTypeSymbols`), checking every argument
+    /// of each projection atomically (top-level variance via
+    /// `Conversion.IsVarianceArgumentCompatible`, invariant positions via
+    /// `AreRuntimeEquivalentIgnoringReferenceNullability` +
+    /// `Conversion.HaveIdenticalTypeArgumentContracts`).
+    /// @returns `true` when a definitive symbolic verdict (`satisfied`) was reached.
+    internal func TryEvaluateGenericConstraintSymbolically(
+        param Type,
+        constraintIndex int32,
+        rawConstraint Type,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        argSymbol TypeSymbol?,
+        out satisfied bool
+    ) bool {
+        satisfied = false
+        if argSymbol == nil || !rawConstraint.IsGenericType {
+            return false
+        }
+        let targetConstraintSymbol = TryGetSubstitutedConstraintSymbol(
+            param,
+            constraintIndex,
+            rawConstraint,
+            typeParams,
+            typeArgs,
+            typeArgSymbols
+        )
+        if targetConstraintSymbol == nil {
+            return false
+        }
+        var openTargetDef Type
+        var openTargetParams[]Type
+        try {
+            openTargetDef = rawConstraint.GetGenericTypeDefinition()
+            openTargetParams = openTargetDef.GetGenericArguments()
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+        let expectedArgs = GSharp
+            .Core
+            .CodeAnalysis
+            .Binding
+            .Binder
+            .GetClrSlotAlignedArguments(PlatformTypeSymbol.StripTopLevel(targetConstraintSymbol))
+        if expectedArgs.IsDefaultOrEmpty || expectedArgs.Length != openTargetParams.Length {
+            return false
+        }
+        let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
+        let completed = List[TypeSymbol]()
+        let stack = Stack[
+            (Current TypeSymbol, Ancestors ImmutableHashSet[Type], Children[]TypeSymbol, NextIndex int32)
+        ]()
+        var sawAny = false
+        var hasIncomplete = false
+        let PushIfNeeded = func (candidate TypeSymbol?, ancestors ImmutableHashSet[Type]) {
+            if candidate == nil {
+                return
+            }
+            let candidateDef = TryGetGenericOpenDefinition(candidate) ?? UnwrapNullableAndPlatformForProjection(
+                candidate
+            )?.ClrType
+            if candidateDef != nil && ancestors.Contains(candidateDef) {
+                ClrNullability.RecordMetadataReadFailure()
+                hasIncomplete = true
+                return
+            }
+            for done in completed {
+                if GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(done, candidate) {
+                    return
+                }
+            }
+            stack.Push((candidate, ancestors, Array.Empty[TypeSymbol](), -1))
+        }
+        let roots = EnumerateProjectedRoots(argSymbol).ToArray()
+        for var r = roots.Length - 1; r >= 0; r-- {
+            PushIfNeeded(roots[r], noAncestors)
+        }
+        while stack.Count > 0 {
+            let frame = stack.Pop()
+            let current = frame.Current
+            let ancestors = frame.Ancestors
+            let currentOpen = TryGetGenericOpenDefinition(current)
+            let currentDef = currentOpen ?? UnwrapNullableAndPlatformForProjection(current)?.ClrType
+            if frame.NextIndex < 0 {
+                if currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef) {
+                    let actualArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(current)
+                    if actualArgs.IsDefaultOrEmpty || actualArgs.Length != expectedArgs.Length {
+                        hasIncomplete = true
+                    } else {
+                        sawAny = true
+                        var allMatch = true
+                        for var k = 0; k < expectedArgs.Length; k++ {
+                            let variance = openTargetParams[k].GenericParameterAttributes &
+                            GenericParameterAttributes.VarianceMask
+                            if !IsProjectedConstraintArgumentCompatible(actualArgs[k], expectedArgs[k], variance) {
+                                allMatch = false
+                                break
+                            }
+                        }
+                        if allMatch {
+                            satisfied = true
+                            return true
+                        }
+                    }
+                }
+                var children = Array.Empty[TypeSymbol]()
+                try {
+                    children = MemberLookup.GetClrRelationshipTypeSymbols(current).ToArray()
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
+                    ex is System.IO.InvalidDataException ||
+                    ex is System.IO.IOException ||
+                    ex is BadImageFormatException ||
+                    ex is NotSupportedException {
+                    ClrNullability.RecordMetadataReadFailure()
+                    hasIncomplete = true
+                }
+                stack.Push((current, ancestors, children, 0))
+            } else if frame.NextIndex < frame.Children.Length {
+                let child = frame.Children[frame.NextIndex]
+                stack.Push((current, ancestors, frame.Children, frame.NextIndex + 1))
+                let childAncestors = if currentDef != nil {
+                    ancestors.Add(currentDef)
+                } else {
+                    ancestors
+                }
+                PushIfNeeded(child, childAncestors)
+            } else if !hasIncomplete {
+                completed.Add(current)
+            }
+        }
+        if sawAny && !hasIncomplete {
+            satisfied = false
+            return true
+        }
+        return false
+    }
+
+    private func TryGetGenericOpenDefinition(symbol TypeSymbol?) Type? {
+        let stripped = UnwrapNullableAndPlatformForProjection(symbol)
+        if stripped is ImportedTypeSymbol{OpenDefinition: {} openDef} {
+            return openDef
+        }
+        if stripped?.ClrType is {IsGenericType: true} clr {
+            try {
+                return if clr.IsGenericTypeDefinition {
+                    clr
+                } else {
+                    clr.GetGenericTypeDefinition()
+                }
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private func IsProjectedConstraintArgumentCompatible(
+        actualArg TypeSymbol,
+        expectedArg TypeSymbol,
+        variance GenericParameterAttributes
+    ) bool {
+        if SameProjectedConstraintArgument(actualArg, expectedArg) {
+            return true
+        }
+        let l = PlatformTypeSymbol.StripTopLevel(actualArg)
+        let r = PlatformTypeSymbol.StripTopLevel(expectedArg)
+        if (l is SliceTypeSymbol || l is ArrayTypeSymbol) && (r is SliceTypeSymbol || r is ArrayTypeSymbol) {
+            return false
+        }
+        return switch variance & GenericParameterAttributes.VarianceMask {
+            case GenericParameterAttributes.Covariant: Conversion.IsVarianceArgumentCompatible(
+                actualArg,
+                expectedArg,
+                allowPlatformNilCheck: false
+            )
+            case GenericParameterAttributes.Contravariant: Conversion.IsVarianceArgumentCompatible(
+                expectedArg,
+                actualArg,
+                allowPlatformNilCheck: false
+            )
+            default: false
+        }
+    }
+
+    private func SameProjectedConstraintArgument(actualArg TypeSymbol, expectedArg TypeSymbol) bool {
+        if actualArg is FunctionPointerTypeSymbol || expectedArg is FunctionPointerTypeSymbol {
+            return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(actualArg, expectedArg) &&
+                Conversion.HaveIdenticalTypeArgumentContracts(actualArg, expectedArg)
+        }
+        return GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(actualArg, expectedArg)
+    }
+
+    /// Issue #4041 / #4063: answers a BARE dependent bound (`where TDerived : TBase`)
+    /// from the symbolic vector via `Binder.SatisfiesDependentBound`.
     private func TrySatisfiesDependentBoundSymbolically(
         rawConstraint Type?,
         typeParams[]Type,
@@ -9186,166 +9620,22 @@ internal shared class ClrOverloadResolution {
         out satisfied bool
     ) bool {
         satisfied = false
-        if rawConstraint == nil || argSymbol == nil || typeArgSymbols.IsDefaultOrEmpty {
+        if rawConstraint == nil ||
+            !rawConstraint.IsGenericParameter ||
+            argSymbol == nil ||
+            typeArgSymbols.IsDefaultOrEmpty {
             return false
         }
-        let verdict = MatchDependentShape(
-            rawConstraint,
-            argSymbol,
-            typeParams,
-            typeArgSymbols,
-            atTopOfBound: true,
-            shapePath: List[string]()
-        )
+        let position = IndexOfGenericParameter(typeParams, rawConstraint)
+        if position < 0 || position >= typeArgSymbols.Length || typeArgSymbols[position] is not{} expected {
+            return false
+        }
+        let verdict = MatchDependentTopOfBound(argSymbol, expected)
         if verdict == DependentShapeIndeterminate {
             return false
         }
         satisfied = verdict == DependentShapeMatches
         return true
-    }
-
-    /// Issue #4041: walks a declared bound's SHAPE — a CLR type that may still
-    /// mention the definition's own generic parameters — against a symbolic
-    /// type in parallel, recursing through generic arguments so a NESTED bound
-    /// such as `IList<List<T>>` is answered at its leaf rather
-    /// than at its outermost construction.
-    /// @param shape The bound, or a fragment of it.
-    /// @param actual The symbol that fragment must match.
-    /// @param typeParams The definition's own generic parameters.
-    /// @param typeArgSymbols The recovered symbolic type arguments.
-    /// @param atTopOfBound Whether this is the bound's outermost position. The relation there is
-    /// ASSIGNABILITY, not the invariant identity that is correct at an argument
-    /// position, and that distinction is load-bearing rather than defensive: it
-    /// was measured, and comparing the two arguments for identity here fails
-    /// the legal `Chain[ChBase, ChDerived]` with a false `GS0152`.
-    /// Issue #4063: a bare type parameter at the top is therefore routed to
-    /// (cref:MatchDependentTopOfBound), which asks assignability of the
-    /// symbols, instead of declining to answer at all — declining is what left
-    /// `Chain[ChA, ChB]` over two unrelated erased classes accepted.
-    /// @param shapePath The printed forms of the shape fragments on the path from the bound's root to this
-    /// node.
-    /// Review finding (#4068): the previous form of this method stopped at a
-    /// fixed depth of eight, which silently turned a legal deeply nested bound
-    /// into an indeterminate answer and handed it to the erased comparison —
-    /// the very hole this check exists to close, measured at nine levels.
-    /// Recursion is bounded by CYCLE detection on this path instead, which
-    /// terminates on malformed metadata without capping legal signatures: a
-    /// well-formed shape tree is finite and strictly shrinks at every step.
-    /// @returns One of the three `DependentShape*` verdicts.
-    private func MatchDependentShape(
-        shape Type?,
-        actual TypeSymbol?,
-        typeParams[]Type,
-        typeArgSymbols ImmutableArray[TypeSymbol?],
-        atTopOfBound bool,
-        shapePath List[string]
-    ) int32 {
-        if shape == nil || actual == nil {
-            return DependentShapeIndeterminate
-        }
-        try {
-            // A leaf naming one of the definition's own parameters: compare the
-            // symbol supplied for it against the symbol found here. This is the
-            // whole point — `A` and `Bee` are distinguishable as symbols and
-            // indistinguishable as the `object` both project to.
-            if shape.IsGenericParameter {
-                let position = IndexOfGenericParameter(typeParams, shape)
-                if position < 0 || position >= typeArgSymbols.Length || typeArgSymbols[position] is not{} expected {
-                    return DependentShapeIndeterminate
-                }
-                // Identity is the right relation only at an INVARIANT ARGUMENT
-                // position inside a constructed bound. At the TOP of a bound it
-                // is ASSIGNABILITY: an imported `where TDerived : TBase` admits
-                // any TDerived that derives from TBase, so comparing the two
-                // arguments for identity would reject `Chain[ChBase, ChDerived]`
-                // outright.
-                //
-                // Issue #4063: #4041 declined to answer here at all, which left
-                // `Chain[ChA, ChB]` over two UNRELATED erased classes accepted —
-                // the substituted bound is `object`, and every erased class
-                // trivially satisfies it. The relation is now asked of the
-                // SYMBOLS, through the very predicate the G#-declared spelling
-                // of this bound already uses (#4043's
-                // `Binder.SatisfiesDependentBound`), so the imported and
-                // G#-declared spellings cannot drift apart.
-                if atTopOfBound {
-                    return MatchDependentTopOfBound(actual, expected)
-                }
-                return if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(actual, expected) {
-                    DependentShapeMatches
-                } else {
-                    DependentShapeDiffers
-                }
-            }
-            if !shape.IsGenericType || !shape.ContainsGenericParameters {
-                // A closed fragment carries no erased information of its own; the
-                // CLR comparison already answers it correctly.
-                return DependentShapeIndeterminate
-            }
-            let openDefinition = shape.GetGenericTypeDefinition()
-            let shapeArguments = shape.GetGenericArguments()
-            let ownParameters = openDefinition.GetGenericArguments()
-            if shapeArguments.Length == 0 || shapeArguments.Length != ownParameters.Length {
-                return DependentShapeIndeterminate
-            }
-            for var k = 0; k < ownParameters.Length; k++ {
-                // Variance makes identity the wrong relation: `List[Derived]`
-                // DOES satisfy `IEnumerable[Base]`. Leave those to the CLR.
-                if (
-                    ownParameters[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
-                ) != GenericParameterAttributes.None {
-                    return DependentShapeIndeterminate
-                }
-            }
-            if !TryGetSymbolicInstantiation(actual, openDefinition, out var actualArguments) ||
-                actualArguments.Length != shapeArguments.Length {
-                return DependentShapeIndeterminate
-            }
-            // Review finding (#4068): terminate on an actual cycle rather than
-            // at an arbitrary depth. A repeat along THIS path is the only way
-            // the descent can fail to shrink; a fragment legitimately recurring
-            // at sibling positions (`IDictionary<IList<T>, IList<T>>`) is not a
-            // cycle and must still be compared.
-            // NOT `IsSameAs`: `Type.FullName` is NULL for an OPEN constructed
-            // generic, so that comparison reports every nested `List<...>` as
-            // the same type and fires a false cycle at the first argument —
-            // measured, it collapsed the catchable nesting from seven levels
-            // to one. The shape's printed form is well defined for open types
-            // and distinct per level, so it identifies a genuine repeat.
-            let shapeKey = shape.ToString()
-            for visited in shapePath {
-                if string.Equals(visited, shapeKey, StringComparison.Ordinal) {
-                    return DependentShapeIndeterminate
-                }
-            }
-            shapePath.Add(shapeKey)
-            try {
-                var verdict = DependentShapeMatches
-                for var k = 0; k < shapeArguments.Length; k++ {
-                    let inner = MatchDependentShape(
-                        shapeArguments[k],
-                        actualArguments[k],
-                        typeParams,
-                        typeArgSymbols,
-                        atTopOfBound: false,
-                        shapePath
-                    )
-                    if inner == DependentShapeDiffers {
-                        return DependentShapeDiffers
-                    }
-                    if inner == DependentShapeIndeterminate {
-                        // Keep looking: another position may still disprove the
-                        // bound outright, which is a stronger answer than "unsure".
-                        verdict = DependentShapeIndeterminate
-                    }
-                }
-                return verdict
-            } finally {
-                shapePath.RemoveAt(shapePath.Count - 1)
-            }
-        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-            return DependentShapeIndeterminate
-        }
     }
 
     /// Issue #4063: answers a BARE dependent bound (`where TDerived : TBase`)
@@ -9409,150 +9699,84 @@ internal shared class ClrOverloadResolution {
         return -1
     }
 
-    /// Issue #4041: the SYMBOLIC type arguments with which
-    /// [`symbol`](paramref) instantiates [`openDefinition`](paramref)
-    /// — `[Bee]` for `List[Bee]` against `IList<>`.
-    /// @remarks Walks the OPEN definition's own self / base / interface set so each
-    /// position can be traced back to one of the open definition's parameters
-    /// and then to the symbol's `TypeArguments`. Reading the CLOSED
-    /// `ClrType` instead would only re-derive the erased vector this whole
-    /// check exists to avoid. A same-compilation class is followed to its
-    /// imported base first, which is the
-    /// `MyHandler : AuthenticationHandler[MyOptions]` shape.
-    /// @param symbol The type argument's symbol.
-    /// @param openDefinition The open generic definition sought.
-    /// @param arguments The recovered symbolic arguments, on success.
-    /// @returns `true` when the instantiation was recovered.
-    private func TryGetSymbolicInstantiation(symbol TypeSymbol, openDefinition Type, out arguments[]TypeSymbol?) bool {
-        arguments = Array.Empty[TypeSymbol?]()
-        // Review finding (#4068): a source type reaches an imported open
-        // definition through EVERY imported projection it carries, not only
-        // through its imported BASE. `class Impl : IDep[Bee]` implements the
-        // imported generic interface DIRECTLY, and reading only
-        // `ImportedBaseType` returned "no symbolic answer" for it — after
-        // which the erased comparison saw `IDep<object>` on both sides and
-        // ACCEPTED `Coupled2[A, Impl]`, which the CLR then refused. That is
-        // this PR's own defect reached by a different route, so every
-        // projection is enumerated here.
-        for projection in EnumerateImportedProjections(symbol) {
-            if TryGetSymbolicInstantiationFromImported(projection, openDefinition, out arguments) {
-                return true
-            }
+    /// Issue #4068 / #6296: enumerates the immediate CLR relationship roots
+    /// carried by [`symbol`](paramref) (including forwarded type-parameter
+    /// chains, user class hierarchies, and user interface bases) for expansion
+    /// through `MemberLookup.GetClrRelationshipTypeSymbols`.
+    private func EnumerateProjectedRoots(symbol TypeSymbol?) sequence[TypeSymbol] {
+        let unwrapped = UnwrapNullableAndPlatformForProjection(symbol)
+        if unwrapped == nil {
+            yield break
         }
-        arguments = Array.Empty[TypeSymbol?]()
-        return false
-    }
-
-    /// Review finding (#4068): every imported construction a symbol carries —
-    /// itself when it is imported, the CLR interfaces a source aggregate
-    /// implements directly, the imported bases of the user interfaces it
-    /// implements, and its own imported base chain. Each is a CLOSED symbolic
-    /// instantiation, so its `TypeArguments` still distinguish two
-    /// same-compilation classes that the CLR projection collapses.
-    /// @param symbol The symbol whose imported projections are wanted.
-    /// @returns The imported constructions, nearest first.
-    private func EnumerateImportedProjections(symbol TypeSymbol?) sequence[ImportedTypeSymbol] {
-        if symbol is ImportedTypeSymbol self {
-            yield self
-        }
-        if symbol is StructSymbol aggregate {
+        if unwrapped is StructSymbol aggregate {
             for current in aggregate.GetHierarchy() {
                 for implemented in current.ImplementedClrInterfaces {
-                    if implemented is ImportedTypeSymbol importedInterface {
-                        yield importedInterface
+                    if implemented != nil {
+                        yield implemented
                     }
                 }
                 for userInterface in current.Interfaces {
-                    for projection in EnumerateInterfaceProjections(userInterface) {
+                    for projection in EnumerateInterfaceClrRoots(userInterface) {
                         yield projection
                     }
                 }
-                if current.ImportedBaseType is ImportedTypeSymbol importedBase {
+                if current.ImportedBaseType is {} importedBase {
                     yield importedBase
                 }
             }
+            yield break
         }
-        if symbol is InterfaceSymbol declaredInterface {
-            for projection in EnumerateInterfaceProjections(declaredInterface) {
+        if unwrapped is InterfaceSymbol declaredInterface {
+            for projection in EnumerateInterfaceClrRoots(declaredInterface) {
                 yield projection
             }
+            yield break
         }
+        if unwrapped is TypeParameterSymbol typeParameter {
+            for parameter in GSharp.Core.CodeAnalysis.Binding.Binder.EnumerateForwardedParameterChain(typeParameter) {
+                if parameter.ClrInterfaceConstraint is {} clrInterface {
+                    yield clrInterface
+                }
+                if parameter.InterfaceConstraint is {} userInterface {
+                    for projection in EnumerateInterfaceClrRoots(userInterface) {
+                        yield projection
+                    }
+                }
+                let classBound = UnwrapNullableAndPlatformForProjection(parameter.ClassConstraint)
+                if classBound is StructSymbol userClass {
+                    for projection in EnumerateProjectedRoots(userClass) {
+                        yield projection
+                    }
+                } else if classBound != nil && !(classBound is TypeParameterSymbol) {
+                    yield classBound
+                }
+            }
+            yield break
+        }
+        yield unwrapped
     }
 
-    /// Review finding (#4068): the imported interfaces a G#-declared interface
-    /// and its base interfaces extend.
-    /// @param userInterface The declared interface, or `null`.
-    /// @returns The imported constructions it carries.
-    private func EnumerateInterfaceProjections(userInterface InterfaceSymbol?) sequence[ImportedTypeSymbol] {
+    private func UnwrapNullableAndPlatformForProjection(symbol TypeSymbol?) TypeSymbol? {
+        if symbol == nil {
+            return nil
+        }
+        let stripped = PlatformTypeSymbol.StripTopLevel(symbol)
+        if stripped is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
+            return PlatformTypeSymbol.StripTopLevel(nullable.UnderlyingType)
+        }
+        return stripped
+    }
+
+    private func EnumerateInterfaceClrRoots(userInterface InterfaceSymbol?) sequence[TypeSymbol] {
         if userInterface == nil {
             yield break
         }
         for candidate in userInterface.SelfAndAllBaseInterfaces() {
             for importedBase in candidate.BaseClrInterfaces {
-                if importedBase is ImportedTypeSymbol projection {
-                    yield projection
+                if importedBase != nil {
+                    yield importedBase
                 }
             }
-        }
-    }
-
-    /// Review finding (#4068): the original single-projection walk, now applied
-    /// to each projection (cref:EnumerateImportedProjections) yields.
-    /// @param imported One imported construction.
-    /// @param openDefinition The open generic definition sought.
-    /// @param arguments The recovered symbolic arguments, on success.
-    /// @returns `true` when the instantiation was recovered.
-    private func TryGetSymbolicInstantiationFromImported(
-        imported ImportedTypeSymbol,
-        openDefinition Type,
-        out arguments[]TypeSymbol?
-    ) bool {
-        arguments = Array.Empty[TypeSymbol?]()
-        if imported.OpenDefinition is not{} symbolOpenDefinition || imported.TypeArguments.IsDefaultOrEmpty {
-            return false
-        }
-        try {
-            for candidate in EnumerateSelfBasesAndInterfaces(symbolOpenDefinition) {
-                if !candidate.IsGenericType || !SameOpenDefinitionName(candidate, openDefinition) {
-                    continue
-                }
-                let candidateArguments = candidate.GetGenericArguments()
-                let recovered = [candidateArguments.Length]TypeSymbol?
-                var complete = true
-                for var k = 0; k < candidateArguments.Length; k++ {
-                    let candidateArgument = candidateArguments[k]
-                    if !candidateArgument.IsGenericParameter ||
-                        candidateArgument.DeclaringType is not{} owner ||
-                        !SameOpenDefinitionName(owner, symbolOpenDefinition) ||
-                        candidateArgument.GenericParameterPosition >= imported.TypeArguments.Length {
-                        complete = false
-                        break
-                    }
-                    recovered[k] = imported.TypeArguments[candidateArgument.GenericParameterPosition]
-                }
-                if complete {
-                    arguments = recovered
-                    return true
-                }
-            }
-        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-            return false
-        }
-        return false
-    }
-
-    /// Issue #4041: the open definition itself, its base chain, and its
-    /// interface set — every place an instantiation of a sought open definition
-    /// can be found.
-    /// @param openDefinition The open generic definition to walk.
-    /// @returns The candidate types.
-    private func EnumerateSelfBasesAndInterfaces(openDefinition Type) sequence[Type] {
-        yield openDefinition
-        for var current Type? = openDefinition.BaseType; current != nil; current = current!!.BaseType {
-            yield current
-        }
-        for interfaceType in openDefinition.GetInterfaces() {
-            yield interfaceType
         }
     }
 
@@ -9587,13 +9811,21 @@ internal shared class ClrOverloadResolution {
         }
     }
 
-    private func UserReferenceTypeErasedSymbolSatisfiesBaseConstraint(symbol StructSymbol, constraint Type?) bool {
+    private func UserReferenceTypeErasedSymbolSatisfiesBaseConstraint(
+        symbol StructSymbol,
+        constraint Type?,
+        requireExactGenericCandidate bool = false
+    ) bool {
         if constraint == nil || constraint.IsSameAs(typeof(object)) {
             return true
         }
         for current in symbol.GetHierarchy() {
             let importedBase Type? = current.ImportedBaseType?.ClrType
             if importedBase != nil {
+                if requireExactGenericCandidate &&
+                    !CanCompareCandidateSymbolOnClrType(current.ImportedBaseType, constraint) {
+                    return false
+                }
                 try {
                     return ClrTypeUtilities.IsAssignableByName(constraint, importedBase)
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {

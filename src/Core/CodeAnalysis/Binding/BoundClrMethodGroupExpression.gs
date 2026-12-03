@@ -52,15 +52,29 @@ class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
     /// @param receiver The instance receiver, or `null` for a static group.
     /// @param resolvedMethod The selected overload.
     /// @param delegateType The target delegate type symbol.
-    init(syntax SyntaxNode?, receiver BoundExpression?, resolvedMethod MethodInfo, delegateType TypeSymbol) : base(
-        syntax
+    convenience init(
+        syntax SyntaxNode?,
+        receiver BoundExpression?,
+        resolvedMethod MethodInfo,
+        delegateType TypeSymbol
     ) {
+        init(syntax, receiver, resolvedMethod, delegateType, default(ImmutableArray[TypeSymbol?]))
+    }
+
+    internal init(
+        syntax SyntaxNode?,
+        receiver BoundExpression?,
+        resolvedMethod MethodInfo,
+        delegateType TypeSymbol,
+        symbolicMethodTypeArguments ImmutableArray[TypeSymbol?]
+    ) : base(syntax) {
         Receiver = receiver
         DeclaringType = resolvedMethod.DeclaringType
         MethodName = resolvedMethod.Name
         Candidates = ImmutableArray.Create(resolvedMethod)
         ResolvedMethod = resolvedMethod
         DelegateType = delegateType
+        SymbolicMethodTypeArguments = symbolicMethodTypeArguments
     }
 
     /// Gets the instance receiver captured as the delegate's target, or
@@ -88,6 +102,10 @@ class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
 
     /// Gets the target delegate type symbol once resolved, or `null` while unresolved.
     prop DelegateType TypeSymbol? {
+        get;
+    }
+
+    internal prop SymbolicMethodTypeArguments ImmutableArray[TypeSymbol?] {
         get;
     }
 

@@ -563,7 +563,10 @@ class ImportedClassSymbol : Symbol {
                     refined?.Item2 ?? default(ImmutableArray[bool])
                 )
                 return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
-                    ConstructedReceiver ?? SymbolicReceiver,
+                    ConstructedReceiver ?? SymbolicReceiver ?? TypeSymbol.FromClrTypeWithoutNullability(
+                        ClassType,
+                        NullabilityFreeReason.TypeStructure
+                    ),
                     closed,
                     recovered
                 )
