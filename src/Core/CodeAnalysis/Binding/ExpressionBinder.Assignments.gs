@@ -1121,6 +1121,15 @@ internal partial class ExpressionBinder {
             // through the declaring type's name, as in C#.
             importedClass = WithFamilyAccess(importedClass)
             if !importedClass.TryLookupMember(syntax.FieldIdentifier.ValueText, ne: nil, out var staticMember) {
+                if TryBindImportedStaticExtensionPropertyAssignment(
+                    importedClass,
+                    syntax.FieldIdentifier,
+                    syntax.EqualsToken.Location,
+                    syntax.Value,
+                    out var staticExtWrite
+                ) {
+                    return staticExtWrite
+                }
                 let importedReceiverType = importedClass.ConstructedReceiver ?? importedClass.SymbolicReceiver
                 Diagnostics.ReportUnableToFindMember(
                     syntax.FieldIdentifier.Location,
@@ -1312,6 +1321,16 @@ internal partial class ExpressionBinder {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)
                 }
+                if TryBindImportedExtensionPropertyAssignment(
+                    assignmentReceiver,
+                    syntax.FieldIdentifier,
+                    syntax.EqualsToken.Location,
+                    syntax.Value,
+                    boundValueOverride: nil,
+                    out var clrExtWrite
+                ) {
+                    return clrExtWrite
+                }
                 Diagnostics.ReportUnableToFindMember(
                     syntax.FieldIdentifier.Location,
                     fieldName,
@@ -1428,6 +1447,16 @@ internal partial class ExpressionBinder {
             )
             if importedWrite != nil {
                 return importedWrite
+            }
+            if TryBindImportedExtensionPropertyAssignment(
+                assignmentReceiver,
+                syntax.FieldIdentifier,
+                syntax.EqualsToken.Location,
+                syntax.Value,
+                boundValueOverride: nil,
+                out var ifaceExtWrite
+            ) {
+                return ifaceExtWrite
             }
             Diagnostics.ReportUnableToFindMember(
                 syntax.FieldIdentifier.Location,
@@ -1663,6 +1692,16 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
+            if TryBindImportedExtensionPropertyAssignment(
+                assignmentReceiver,
+                syntax.FieldIdentifier,
+                syntax.EqualsToken.Location,
+                syntax.Value,
+                boundValueOverride: nil,
+                out var tpExtWrite
+            ) {
+                return tpExtWrite
+            }
             Diagnostics.ReportUnableToFindMember(
                 syntax.FieldIdentifier.Location,
                 syntax.FieldIdentifier.ValueText,
@@ -1671,6 +1710,16 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         if !(assignmentReceiverType is StructSymbol structSymbol) {
+            if TryBindImportedExtensionPropertyAssignment(
+                assignmentReceiver,
+                syntax.FieldIdentifier,
+                syntax.EqualsToken.Location,
+                syntax.Value,
+                boundValueOverride: nil,
+                out var otherExtWrite
+            ) {
+                return otherExtWrite
+            }
             ReportUnableToFindMemberOrNilableReceiver(
                 assignmentReceiver,
                 NameExpressionSyntax(syntax.SyntaxTree, syntax.FieldIdentifier),
@@ -1837,6 +1886,16 @@ internal partial class ExpressionBinder {
                         staticContainerType: nil
                     )
                 }
+            }
+            if TryBindImportedExtensionPropertyAssignment(
+                assignmentReceiver,
+                syntax.FieldIdentifier,
+                syntax.EqualsToken.Location,
+                syntax.Value,
+                boundValueOverride: nil,
+                out var structExtWrite
+            ) {
+                return structExtWrite
             }
             Diagnostics.ReportUnableToFindMember(
                 syntax.FieldIdentifier.Location,
@@ -4575,6 +4634,26 @@ internal partial class ExpressionBinder {
             return userIndexAssignment
         }
         if rectangular == nil {
+            let extMultiArgs = ImmutableArray.CreateBuilder[BoundExpression](indexSyntaxes.Count)
+            for indexSyntax in indexSyntaxes {
+                let boundIdx = BindIndexArgumentExpression(indexSyntax)
+                ApplySubExpressionNarrowingEffects(indexSyntax, boundIdx)
+                extMultiArgs.Add(boundIdx)
+            }
+            if TryBindImportedExtensionIndexerWrite(
+                target,
+                ExtractIndexLocations(indexSyntaxes),
+                extMultiArgs.MoveToImmutable(),
+                valueSyntax,
+                boundValueOverride: nil,
+                diagnosticLocation,
+                RefCapabilities.IsReadOnlyValueReference(target),
+                receiverCapabilitySource: target,
+                out var extMultiWrite,
+                out _
+            ) {
+                return extMultiWrite
+            }
             Diagnostics.ReportTypeNotIndexable(diagnosticLocation, target.Type)
             return BoundErrorExpression(nil)
         }
@@ -4642,6 +4721,26 @@ internal partial class ExpressionBinder {
                 return userIndexAssignment
             }
             if rectangular == nil {
+                let extMemberMultiArgs = ImmutableArray.CreateBuilder[BoundExpression](syntax.Target.Indices.Count)
+                for indexSyntax in syntax.Target.Indices {
+                    let boundIdx = BindIndexArgumentExpression(indexSyntax)
+                    ApplySubExpressionNarrowingEffects(indexSyntax, boundIdx)
+                    extMemberMultiArgs.Add(boundIdx)
+                }
+                if TryBindImportedExtensionIndexerWrite(
+                    target,
+                    ExtractIndexLocations(syntax.Target.Indices),
+                    extMemberMultiArgs.MoveToImmutable(),
+                    syntax.Value,
+                    boundValueOverride: nil,
+                    syntax.Target.Target.Location,
+                    RefCapabilities.IsReadOnlyValueReference(target),
+                    receiverCapabilitySource: target,
+                    out var extMemberMultiWrite,
+                    out _
+                ) {
+                    return extMemberMultiWrite
+                }
                 Diagnostics.ReportTypeNotIndexable(syntax.Target.Target.Location, target.Type)
                 return BoundErrorExpression(syntax)
             }
@@ -4961,6 +5060,16 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
+            if TryBindImportedExtensionPropertyAssignment(
+                receiver,
+                syntax.FieldIdentifier,
+                syntax.EqualsToken.Location,
+                syntax.Value,
+                boundValueOverride: nil,
+                out var memberStructExtWrite
+            ) {
+                return memberStructExtWrite
+            }
             Diagnostics.ReportUnableToFindMember(
                 syntax.FieldIdentifier.Location,
                 fieldName,
@@ -5032,6 +5141,16 @@ internal partial class ExpressionBinder {
             )
             if importedWrite != nil {
                 return importedWrite
+            }
+            if TryBindImportedExtensionPropertyAssignment(
+                receiver,
+                syntax.FieldIdentifier,
+                syntax.EqualsToken.Location,
+                syntax.Value,
+                boundValueOverride: nil,
+                out var memberIfaceExtWrite
+            ) {
+                return memberIfaceExtWrite
             }
             Diagnostics.ReportUnableToFindMember(
                 syntax.FieldIdentifier.Location,
@@ -5250,6 +5369,16 @@ internal partial class ExpressionBinder {
                     )
                 }
             }
+            if TryBindImportedExtensionPropertyAssignment(
+                receiver,
+                syntax.FieldIdentifier,
+                syntax.EqualsToken.Location,
+                syntax.Value,
+                boundValueOverride: nil,
+                out var memberTpExtWrite
+            ) {
+                return memberTpExtWrite
+            }
             Diagnostics.ReportUnableToFindMember(
                 syntax.FieldIdentifier.Location,
                 fieldName,
@@ -5278,6 +5407,16 @@ internal partial class ExpressionBinder {
                 ) {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)
+                }
+                if TryBindImportedExtensionPropertyAssignment(
+                    receiver,
+                    syntax.FieldIdentifier,
+                    syntax.EqualsToken.Location,
+                    syntax.Value,
+                    boundValueOverride: nil,
+                    out var memberClrExtWrite
+                ) {
+                    return memberClrExtWrite
                 }
                 Diagnostics.ReportUnableToFindMember(
                     syntax.FieldIdentifier.Location,
@@ -5339,6 +5478,16 @@ internal partial class ExpressionBinder {
                 instTargetSymbol,
                 staticContainerType: nil
             )
+        }
+        if TryBindImportedExtensionPropertyAssignment(
+            receiver,
+            syntax.FieldIdentifier,
+            syntax.EqualsToken.Location,
+            syntax.Value,
+            boundValueOverride: nil,
+            out var memberFallbackExtWrite
+        ) {
+            return memberFallbackExtWrite
         }
         ReportUnableToFindMemberOrNilableReceiver(
             receiver,
@@ -5781,6 +5930,15 @@ internal partial class ExpressionBinder {
             )
             if userAssignment != nil {
                 return userAssignment
+            }
+            let extMultiCompound BoundExpression? = TryBindImportedExtensionMultiIndexCompoundAssignment(
+                target,
+                syntax.Target.Indices,
+                syntax,
+                userBaseOperator
+            )
+            if extMultiCompound != nil {
+                return extMultiCompound
             }
         }
         if rectangular == nil {

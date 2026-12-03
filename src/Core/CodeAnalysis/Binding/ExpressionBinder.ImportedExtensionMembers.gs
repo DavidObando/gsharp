@@ -1,0 +1,2325 @@
+// <copyright file="ExpressionBinder.ImportedExtensionMembers.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.CodeAnalysis.Binding
+
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
+import System.Linq
+import System.Reflection
+import System.Threading
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
+import GSharp.Core.CodeAnalysis.Lowering.Async
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+
+/// Binds imported C# 14/15 extension properties, extension indexers, and static extension members (#6335).
+internal partial class ExpressionBinder {
+    private enum ExtensionMemberResolutionKind {
+        NoneFound,
+        NoneApplicable,
+        Resolved,
+        Ambiguous
+    }
+
+    private data struct ResolvedExtensionProperty(
+        Property ImportedExtensionProperty,
+        ClosedGetter MethodInfo?,
+        ClosedSetter MethodInfo?,
+        SymbolicTypeArgs ImmutableArray[TypeSymbol?]
+    ) { }
+
+    private data struct ResolvedExtensionIndexer(
+        Indexer ImportedExtensionIndexer,
+        ClosedGetter MethodInfo?,
+        ClosedSetter MethodInfo?,
+        SymbolicTypeArgs ImmutableArray[TypeSymbol?]
+    ) { }
+
+    /// Attempts to bind an instance read of an imported C# 14/15 extension property (#6335).
+    /// Runs after receiver own-member lookup fails so instance members always keep precedence.
+    private func TryBindImportedExtensionPropertyRead(
+        receiver BoundExpression,
+        name NameExpressionSyntax,
+        @NotNullWhen(true) out result BoundExpression?
+    ) bool {
+        result = nil
+        let propertyName = name.IdentifierToken.ValueText
+        let outcome = TryResolveImportedExtensionProperty(receiver, propertyName, out var resolved, out var ambiguous)
+        if outcome == ExtensionMemberResolutionKind.Ambiguous {
+            Diagnostics.ReportAmbiguousOverload(
+                name.IdentifierToken.Location,
+                propertyName,
+                ambiguous.Length,
+                ambiguous.Select(FormatExtensionPropertySignature)
+            )
+            result = BoundErrorExpression(name)
+            return true
+        }
+        if outcome != ExtensionMemberResolutionKind.Resolved {
+            return false
+        }
+        let closedGetter = resolved.ClosedGetter
+        if closedGetter == nil {
+            // Write-only extension property: match normal CLR write-only property read (GS0158).
+            return false
+        }
+        result = BuildExtensionPropertyGetterCall(
+            receiver,
+            resolved.Property,
+            closedGetter,
+            resolved.SymbolicTypeArgs,
+            name.IdentifierToken.Location,
+            name
+        )
+        return true
+    }
+
+    /// Returns true when [`receiverType`](paramref) has an applicable imported extension property for [`propertyName`](paramref).
+    /// Used for nilable-receiver diagnostic hints (ADR-0186, #6335).
+    private func HasApplicableImportedExtensionProperty(
+        receiver BoundExpression,
+        propertyName string,
+        requireWrite bool = false,
+        requireRead bool = false
+    ) bool {
+        let outcome = TryResolveImportedExtensionProperty(receiver, propertyName, out var resolved, out _)
+        if outcome != ExtensionMemberResolutionKind.Resolved {
+            return false
+        }
+        if requireWrite && resolved.ClosedSetter == nil {
+            return false
+        }
+        if requireRead && resolved.ClosedGetter == nil {
+            return false
+        }
+        return true
+    }
+
+    /// Attempts to bind a simple assignment (`recv.Prop = val`) to an imported C# 14/15 extension property (#6335).
+    private func TryBindImportedExtensionPropertyAssignment(
+        receiver BoundExpression,
+        memberToken SyntaxToken,
+        equalsLocation TextLocation,
+        valueSyntax ExpressionSyntax?,
+        boundValueOverride BoundExpression?,
+        @NotNullWhen(true) out result BoundExpression?
+    ) bool {
+        result = nil
+        let checkedReceiver = PlatformCoercion.InsertCheck(
+            receiver,
+            receiver.Syntax?.Location ?? memberToken.Location,
+            "a member-access receiver"
+        )
+        let propertyName = memberToken.ValueText
+        let outcome = TryResolveImportedExtensionProperty(
+            checkedReceiver,
+            propertyName,
+            out var resolved,
+            out var ambiguous
+        )
+        if outcome == ExtensionMemberResolutionKind.Ambiguous {
+            Diagnostics.ReportAmbiguousOverload(
+                memberToken.Location,
+                propertyName,
+                ambiguous.Length,
+                ambiguous.Select(FormatExtensionPropertySignature)
+            )
+            result = BoundErrorExpression(nil)
+            return true
+        }
+        if outcome != ExtensionMemberResolutionKind.Resolved {
+            return false
+        }
+        let closedSetter = resolved.ClosedSetter
+        if closedSetter == nil {
+            // Check if the getter returns a writable ref; otherwise report GS0127 like normal read-only properties.
+            if resolved.ClosedGetter is {} refGetter &&
+                refGetter.ReturnType.IsByRef &&
+                RefCapabilities.GetReturnRefKind(refGetter) == RefKind.Ref {
+                let getterExpr = BuildExtensionPropertyGetterCall(
+                    checkedReceiver,
+                    resolved.Property,
+                    refGetter,
+                    resolved.SymbolicTypeArgs,
+                    equalsLocation,
+                    syntax: nil,
+                    autoDereference: false
+                )
+                if getterExpr is BoundErrorExpression {
+                    result = getterExpr
+                    return true
+                }
+                let pointeeType = if getterExpr.Type is ByRefTypeSymbol byRef {
+                    byRef.PointeeType
+                } else {
+                    TypeSymbol.Error
+                }
+                let boundVal = BindExtensionAssignedValue(valueSyntax, boundValueOverride, pointeeType, equalsLocation)
+                result = BoundIndirectAssignmentExpression(nil, getterExpr, boundVal)
+                return true
+            }
+            Diagnostics.ReportCannotAssign(equalsLocation, propertyName)
+            result = BoundErrorExpression(nil)
+            return true
+        }
+        let valueType = GetExtensionSetterValueTypeSymbol(checkedReceiver.Type, closedSetter, resolved.SymbolicTypeArgs)
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        if !TryPrepareExtensionReceiverForCall(
+            checkedReceiver,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            propertyName,
+            equalsLocation,
+            statements,
+            captureForOrdering: true,
+            out var preparedReceiver,
+            out var receiverRefKind
+        ) {
+            result = BoundErrorExpression(nil)
+            return true
+        }
+        let boundValue = BindExtensionAssignedValue(valueSyntax, boundValueOverride, valueType, equalsLocation)
+        if receiverRefKind == RefKind.Ref &&
+            (preparedReceiver is BoundAddressOfExpression || preparedReceiver.Type is ByRefTypeSymbol) &&
+            AsyncBoundTreeQueries.HasAwait(boundValue) {
+            Diagnostics.ReportManagedReference(
+                equalsLocation,
+                "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
+            )
+            result = BoundErrorExpression(nil)
+            return true
+        }
+        result = BuildExtensionPropertySetterBlock(
+            resolved.Property,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            preparedReceiver,
+            receiverRefKind,
+            boundValue,
+            valueType,
+            statements
+        )
+        return true
+    }
+
+    /// Attempts to bind a compound assignment (`recv.Prop op= rhs`, `recv.Prop++`) on an imported extension property (#6335).
+    private func TryBindImportedExtensionPropertyCompoundAssignment(
+        receiver BoundExpression,
+        memberNameSyntax NameExpressionSyntax,
+        syntax EventSubscriptionExpressionSyntax,
+        baseOpSyntaxKind SyntaxKind
+    ) BoundExpression? {
+        let checkedReceiver = PlatformCoercion.InsertCheck(
+            receiver,
+            receiver.Syntax?.Location ?? memberNameSyntax.Location,
+            "a member-access receiver"
+        )
+        let propertyName = memberNameSyntax.IdentifierToken.ValueText
+        let outcome = TryResolveImportedExtensionProperty(
+            checkedReceiver,
+            propertyName,
+            out var resolved,
+            out var ambiguous
+        )
+        if outcome == ExtensionMemberResolutionKind.Ambiguous {
+            Diagnostics.ReportAmbiguousOverload(
+                memberNameSyntax.IdentifierToken.Location,
+                propertyName,
+                ambiguous.Length,
+                ambiguous.Select(FormatExtensionPropertySignature)
+            )
+            return BoundErrorExpression(syntax)
+        }
+        if outcome != ExtensionMemberResolutionKind.Resolved {
+            return nil
+        }
+        let closedGetter = resolved.ClosedGetter
+        let closedSetter = resolved.ClosedSetter
+        if closedGetter == nil || closedSetter == nil {
+            Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, propertyName)
+            return BoundErrorExpression(syntax)
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        if !TryPrepareExtensionReceiverForCall(
+            checkedReceiver,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            propertyName,
+            syntax.OperatorToken.Location,
+            statements,
+            captureForOrdering: true,
+            out var sharedReceiver,
+            out var setterReceiverRefKind
+        ) {
+            return BoundErrorExpression(syntax)
+        }
+        let getterReceiver = AdaptPreparedReceiverForAccessor(
+            sharedReceiver,
+            setterReceiverRefKind,
+            closedGetter,
+            out var getterReceiverRefKind
+        )
+        var leftRead = BuildDirectExtensionCall(
+            resolved.Property.HolderType,
+            closedGetter,
+            resolved.SymbolicTypeArgs,
+            ImmutableArray.Create(getterReceiver),
+            ImmutableArray.Create(getterReceiverRefKind),
+            checkedReceiver.Type,
+            syntax: nil,
+            autoDereference: true
+        )
+        ApplySubExpressionNarrowingEffects(memberNameSyntax, leftRead)
+        let boundRhs = BindExpression(syntax.Value)
+        let previousValue = CapturePostfixCompoundValue(
+            syntax.ReturnsPreviousValue,
+            syntax,
+            &leftRead,
+            out var previousDeclaration
+        )
+        if previousDeclaration != nil {
+            statements.Add(previousDeclaration)
+        }
+        let binary BoundExpression? = TryBindCompoundBinaryOperation(
+            baseOpSyntaxKind,
+            leftRead,
+            boundRhs,
+            syntax.Value.Location
+        )
+        if binary == nil {
+            Diagnostics.ReportUndefinedBinaryOperator(
+                syntax.OperatorToken.Location,
+                syntax.OperatorToken.Text,
+                leftRead.Type,
+                boundRhs.Type
+            )
+            let failed = BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? leftRead, boundRhs)
+            KeepCapturedOperands(failed, statements)
+            return failed
+        }
+        let valueType = GetExtensionSetterValueTypeSymbol(checkedReceiver.Type, closedSetter, resolved.SymbolicTypeArgs)
+        let converted = conversions.BindConversion(syntax.Value.Location, binary, valueType)
+        let resultLocal = DeclareExtensionTemp("extPropVal", valueType, converted, statements)
+        let resultRead = BoundVariableExpression(nil, resultLocal)
+        let setterCall = BuildDirectExtensionCall(
+            resolved.Property.HolderType,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            ImmutableArray.Create[BoundExpression](sharedReceiver, resultRead),
+            ImmutableArray.Create(setterReceiverRefKind, RefKind.None),
+            checkedReceiver.Type,
+            syntax: nil,
+            autoDereference: false
+        )
+        statements.Add(BoundExpressionStatement(syntax, setterCall))
+        let tail BoundExpression = previousValue ?? resultRead
+        return BoundBlockExpression(syntax, statements.ToImmutable(), tail)
+    }
+
+    /// Attempts to bind a single- or multi-index read (`recv[i]`, `recv[i, j]`) via C# 15 extension indexers (#6335).
+    private func TryBindImportedExtensionIndexerRead(
+        target BoundExpression,
+        indexLocations ImmutableArray[TextLocation],
+        boundIndices ImmutableArray[BoundExpression],
+        targetLocation TextLocation,
+        @NotNullWhen(true) out result BoundExpression?,
+        out reported bool
+    ) bool {
+        result = nil
+        reported = false
+        let checkedTarget = PlatformCoercion.InsertCheck(target, targetLocation, "an indexer receiver")
+        let outcome = TryResolveImportedExtensionIndexer(
+            checkedTarget,
+            boundIndices,
+            out var resolved,
+            out var resolvedArgs
+        )
+        if outcome == ExtensionMemberResolutionKind.Ambiguous {
+            Diagnostics.ReportAmbiguousOverloadResolution(targetLocation, "this[]")
+            result = FailedMultiIndexError(checkedTarget, boundIndices)
+            reported = true
+            return true
+        }
+        if outcome != ExtensionMemberResolutionKind.Resolved {
+            return false
+        }
+        let closedGetter = resolved.ClosedGetter
+        if closedGetter == nil {
+            Diagnostics.ReportTypeNotIndexable(targetLocation, checkedTarget.Type)
+            result = FailedMultiIndexError(checkedTarget, boundIndices)
+            reported = true
+            return true
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        if !TryPrepareExtensionReceiverForCall(
+            checkedTarget,
+            closedGetter,
+            resolved.SymbolicTypeArgs,
+            "this[]",
+            targetLocation,
+            statements,
+            captureForOrdering: false,
+            out var preparedReceiver,
+            out var receiverRefKind
+        ) {
+            result = FailedMultiIndexError(checkedTarget, boundIndices)
+            reported = true
+            return true
+        }
+        let convertedIndices = BindExtensionIndexerArguments(
+            checkedTarget.Type,
+            closedGetter,
+            resolved.SymbolicTypeArgs,
+            resolvedArgs,
+            indexLocations,
+            targetLocation,
+            indexCount: resolved.Indexer.IndexParameterCount,
+            statements,
+            out var indexRefKinds
+        )
+        let callArgs = ImmutableArray.CreateBuilder[BoundExpression](1 + convertedIndices.Length)
+        callArgs.Add(preparedReceiver)
+        callArgs.AddRange(convertedIndices)
+        let callRefKinds = ImmutableArray.CreateBuilder[RefKind](1 + indexRefKinds.Length)
+        callRefKinds.Add(receiverRefKind)
+        callRefKinds.AddRange(indexRefKinds)
+        let getterCall = BuildDirectExtensionCall(
+            resolved.Indexer.HolderType,
+            closedGetter,
+            resolved.SymbolicTypeArgs,
+            callArgs.MoveToImmutable(),
+            callRefKinds.MoveToImmutable(),
+            checkedTarget.Type,
+            syntax: nil,
+            autoDereference: true
+        )
+        result = if statements.Count == 0 {
+            getterCall
+        } else {
+            BoundBlockExpression(nil, statements.ToImmutable(), getterCall)
+        }
+        return true
+    }
+
+    /// Attempts to bind a single- or multi-index write (`recv[i] = v`, `recv[i, j] = v`) via C# 15 extension indexers (#6335).
+    private func TryBindImportedExtensionIndexerWrite(
+        target BoundExpression,
+        indexLocations ImmutableArray[TextLocation],
+        boundIndices ImmutableArray[BoundExpression],
+        valueSyntax ExpressionSyntax?,
+        boundValueOverride BoundExpression?,
+        diagnosticLocation TextLocation,
+        isReadOnlyReceiver bool,
+        receiverCapabilitySource BoundExpression?,
+        @NotNullWhen(true) out result BoundExpression?,
+        out reported bool
+    ) bool {
+        result = nil
+        reported = false
+        let checkedTarget = PlatformCoercion.InsertCheck(target, diagnosticLocation, "an indexer receiver")
+        let outcome = TryResolveImportedExtensionIndexer(
+            checkedTarget,
+            boundIndices,
+            out var resolved,
+            out var resolvedArgs
+        )
+        if outcome == ExtensionMemberResolutionKind.Ambiguous {
+            Diagnostics.ReportAmbiguousOverloadResolution(diagnosticLocation, "this[]")
+            result = FailedMultiIndexError(checkedTarget, boundIndices)
+            reported = true
+            return true
+        }
+        if outcome != ExtensionMemberResolutionKind.Resolved {
+            return false
+        }
+        let closedSetter = resolved.ClosedSetter
+        if closedSetter == nil {
+            // Support writable ref-returning extension indexer getters like Span<T>.this[].
+            if resolved.ClosedGetter is {} refGetter && refGetter.ReturnType.IsByRef {
+                if RefCapabilities.GetReturnRefKind(refGetter) != RefKind.Ref {
+                    Diagnostics.ReportCannotAssignReadOnlySpanElement(diagnosticLocation, checkedTarget.Type)
+                    result = BoundErrorExpression(nil)
+                    reported = true
+                    return true
+                }
+                let refStatements = ImmutableArray.CreateBuilder[BoundStatement]()
+                if !TryPrepareExtensionReceiverForCall(
+                    checkedTarget,
+                    refGetter,
+                    resolved.SymbolicTypeArgs,
+                    "this[]",
+                    diagnosticLocation,
+                    refStatements,
+                    captureForOrdering: false,
+                    out var refRecv,
+                    out var refRecvKind
+                ) {
+                    result = BoundErrorExpression(nil)
+                    reported = true
+                    return true
+                }
+                let refIdxArgs = BindExtensionIndexerArguments(
+                    checkedTarget.Type,
+                    refGetter,
+                    resolved.SymbolicTypeArgs,
+                    resolvedArgs,
+                    indexLocations,
+                    diagnosticLocation,
+                    indexCount: resolved.Indexer.IndexParameterCount,
+                    refStatements,
+                    out var refIdxKinds
+                )
+                let refCallArgs = ImmutableArray.CreateBuilder[BoundExpression](1 + refIdxArgs.Length)
+                refCallArgs.Add(refRecv)
+                refCallArgs.AddRange(refIdxArgs)
+                let refCallKinds = ImmutableArray.CreateBuilder[RefKind](1 + refIdxKinds.Length)
+                refCallKinds.Add(refRecvKind)
+                refCallKinds.AddRange(refIdxKinds)
+                let getterExpr = BuildDirectExtensionCall(
+                    resolved.Indexer.HolderType,
+                    refGetter,
+                    resolved.SymbolicTypeArgs,
+                    refCallArgs.MoveToImmutable(),
+                    refCallKinds.MoveToImmutable(),
+                    checkedTarget.Type,
+                    syntax: nil,
+                    autoDereference: false
+                )
+                let pointeeType = if getterExpr.Type is ByRefTypeSymbol byRef {
+                    byRef.PointeeType
+                } else {
+                    TypeSymbol.Error
+                }
+                let refVal = BindExtensionAssignedValue(
+                    valueSyntax,
+                    boundValueOverride,
+                    pointeeType,
+                    diagnosticLocation
+                )
+                let indirect = BoundIndirectAssignmentExpression(nil, getterExpr, refVal)
+                result = if refStatements.Count == 0 {
+                    cast[BoundExpression](indirect)
+                } else {
+                    BoundBlockExpression(nil, refStatements.ToImmutable(), indirect)
+                }
+                return true
+            }
+            Diagnostics.ReportTypeNotIndexable(diagnosticLocation, checkedTarget.Type)
+            result = BoundErrorExpression(nil)
+            reported = true
+            return true
+        }
+        let setterParams = closedSetter.GetParameters()
+        let receiverParamKind = if setterParams.Length > 0 {
+            RefCapabilities.GetParameterRefKind(setterParams[0])
+        } else {
+            RefKind.None
+        }
+        if receiverParamKind == RefKind.Ref && isReadOnlyReceiver {
+            Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
+            result = BoundErrorExpression(nil)
+            reported = true
+            return true
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        let effectiveReceiver = if receiverParamKind == RefKind.Ref &&
+            receiverCapabilitySource != nil &&
+            IsLvalue(receiverCapabilitySource) {
+            receiverCapabilitySource
+        } else {
+            checkedTarget
+        }
+        if !TryPrepareExtensionReceiverForCall(
+            effectiveReceiver,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            "this[]",
+            diagnosticLocation,
+            statements,
+            captureForOrdering: true,
+            out var preparedReceiver,
+            out var receiverRefKind
+        ) {
+            result = BoundErrorExpression(nil)
+            reported = true
+            return true
+        }
+        let convertedIndices = BindExtensionIndexerArguments(
+            checkedTarget.Type,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            resolvedArgs,
+            indexLocations,
+            diagnosticLocation,
+            indexCount: resolved.Indexer.IndexParameterCount,
+            statements,
+            out var indexRefKinds
+        )
+        let capturedIndices = ImmutableArray.CreateBuilder[BoundExpression](convertedIndices.Length)
+        for var i = 0; i < convertedIndices.Length; i++ {
+            if i < indexRefKinds.Length && indexRefKinds[i] != RefKind.None {
+                capturedIndices.Add(convertedIndices[i])
+            } else {
+                capturedIndices.Add(CaptureUserIndexerArgument(convertedIndices[i], statements))
+            }
+        }
+        let valueType = GetExtensionSetterValueTypeSymbol(checkedTarget.Type, closedSetter, resolved.SymbolicTypeArgs)
+        let boundValue = BindExtensionAssignedValue(valueSyntax, boundValueOverride, valueType, diagnosticLocation)
+        let resultLocal = DeclareExtensionTemp("extIdxVal", valueType, boundValue, statements)
+        let resultRead = BoundVariableExpression(nil, resultLocal)
+        let callArgs = ImmutableArray.CreateBuilder[BoundExpression](2 + capturedIndices.Count)
+        callArgs.Add(preparedReceiver)
+        callArgs.AddRange(capturedIndices.MoveToImmutable())
+        callArgs.Add(resultRead)
+        let callRefKinds = ImmutableArray.CreateBuilder[RefKind](2 + indexRefKinds.Length)
+        callRefKinds.Add(receiverRefKind)
+        callRefKinds.AddRange(indexRefKinds)
+        callRefKinds.Add(RefKind.None)
+        let setterCall = BuildDirectExtensionCall(
+            resolved.Indexer.HolderType,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            callArgs.MoveToImmutable(),
+            callRefKinds.MoveToImmutable(),
+            checkedTarget.Type,
+            syntax: nil,
+            autoDereference: false
+        )
+        statements.Add(BoundExpressionStatement(nil, setterCall))
+        result = BoundBlockExpression(nil, statements.ToImmutable(), resultRead)
+        return true
+    }
+
+    /// Attempts to bind a multi-index compound assignment (`recv[i, j] op= rhs`, `recv[i, j]++`) via C# 15 extension indexers (#6335).
+    private func TryBindImportedExtensionMultiIndexCompoundAssignment(
+        target BoundExpression,
+        indexSyntaxes SeparatedSyntaxList[ExpressionSyntax],
+        syntax CompoundIndexAssignmentExpressionSyntax,
+        baseOperator SyntaxKind
+    ) BoundExpression? {
+        let checkedTarget = PlatformCoercion.InsertCheck(target, syntax.Target.Target.Location, "an indexer receiver")
+        let rawIndices = ImmutableArray.CreateBuilder[BoundExpression](indexSyntaxes.Count)
+        for indexSyntax in indexSyntaxes {
+            let boundIdx = BindIndexArgumentExpression(indexSyntax)
+            ApplySubExpressionNarrowingEffects(indexSyntax, boundIdx)
+            rawIndices.Add(boundIdx)
+        }
+        let boundIndices = rawIndices.MoveToImmutable()
+        let outcome = TryResolveImportedExtensionIndexer(
+            checkedTarget,
+            boundIndices,
+            out var resolved,
+            out var resolvedArgs
+        )
+        if outcome == ExtensionMemberResolutionKind.Ambiguous {
+            Diagnostics.ReportAmbiguousOverloadResolution(syntax.Target.Target.Location, "this[]")
+            return FailedMultiIndexError(checkedTarget, boundIndices)
+        }
+        if outcome != ExtensionMemberResolutionKind.Resolved {
+            return nil
+        }
+        let closedGetter = resolved.ClosedGetter
+        let closedSetter = resolved.ClosedSetter
+        if closedGetter == nil || closedSetter == nil {
+            Diagnostics.ReportTypeNotIndexable(syntax.Target.Target.Location, checkedTarget.Type)
+            return FailedMultiIndexError(checkedTarget, boundIndices)
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        if !TryPrepareExtensionReceiverForCall(
+            checkedTarget,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            "this[]",
+            syntax.OperatorToken.Location,
+            statements,
+            captureForOrdering: true,
+            out var sharedReceiver,
+            out var setterReceiverRefKind
+        ) {
+            return FailedMultiIndexError(checkedTarget, boundIndices)
+        }
+        let getterReceiver = AdaptPreparedReceiverForAccessor(
+            sharedReceiver,
+            setterReceiverRefKind,
+            closedGetter,
+            out var getterReceiverRefKind
+        )
+        let convertedIndices = BindExtensionIndexerArguments(
+            checkedTarget.Type,
+            closedGetter,
+            resolved.SymbolicTypeArgs,
+            resolvedArgs,
+            ExtractIndexLocations(indexSyntaxes),
+            syntax.Target.Target.Location,
+            indexCount: resolved.Indexer.IndexParameterCount,
+            statements,
+            out var indexRefKinds
+        )
+        let capturedIndices = ImmutableArray.CreateBuilder[BoundExpression](convertedIndices.Length)
+        for var i = 0; i < convertedIndices.Length; i++ {
+            if i < indexRefKinds.Length && indexRefKinds[i] != RefKind.None {
+                capturedIndices.Add(convertedIndices[i])
+            } else {
+                capturedIndices.Add(CaptureUserIndexerArgument(convertedIndices[i], statements))
+            }
+        }
+        let sharedIndices = capturedIndices.MoveToImmutable()
+        let getterArgs = ImmutableArray.CreateBuilder[BoundExpression](1 + sharedIndices.Length)
+        getterArgs.Add(getterReceiver)
+        getterArgs.AddRange(sharedIndices)
+        let getterKinds = ImmutableArray.CreateBuilder[RefKind](1 + indexRefKinds.Length)
+        getterKinds.Add(getterReceiverRefKind)
+        getterKinds.AddRange(indexRefKinds)
+        var read = BuildDirectExtensionCall(
+            resolved.Indexer.HolderType,
+            closedGetter,
+            resolved.SymbolicTypeArgs,
+            getterArgs.MoveToImmutable(),
+            getterKinds.MoveToImmutable(),
+            checkedTarget.Type,
+            syntax: nil,
+            autoDereference: true
+        )
+        let previousValue = CapturePostfixCompoundValue(
+            syntax.ReturnsPreviousValue,
+            syntax,
+            &read,
+            out var previousDeclaration
+        )
+        if previousDeclaration != nil {
+            statements.Add(previousDeclaration)
+        }
+        let rhs = BindExpression(syntax.Value)
+        if rhs is BoundErrorExpression || rhs.Type == TypeSymbol.Error {
+            let _ = ReportUnresolvedTargetlessValues(rhs)
+            return BoundErrorExpression(syntax)
+        }
+        let combined BoundExpression? = TryBindCompoundBinaryOperation(baseOperator, read, rhs, syntax.Value.Location)
+        if combined == nil {
+            Diagnostics.ReportUndefinedBinaryOperator(
+                syntax.OperatorToken.Location,
+                syntax.OperatorToken.Text,
+                read.Type,
+                rhs.Type
+            )
+            let failed = BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? read, rhs)
+            KeepCapturedOperands(failed, statements)
+            return failed
+        }
+        let valueType = GetExtensionSetterValueTypeSymbol(checkedTarget.Type, closedSetter, resolved.SymbolicTypeArgs)
+        let converted = conversions.BindConversion(syntax.Value.Location, combined, valueType)
+        let resultLocal = DeclareExtensionTemp("extIdxVal", valueType, converted, statements)
+        let resultRead = BoundVariableExpression(nil, resultLocal)
+        let setterArgs = ImmutableArray.CreateBuilder[BoundExpression](2 + sharedIndices.Length)
+        setterArgs.Add(sharedReceiver)
+        setterArgs.AddRange(sharedIndices)
+        setterArgs.Add(resultRead)
+        let setterKinds = ImmutableArray.CreateBuilder[RefKind](2 + indexRefKinds.Length)
+        setterKinds.Add(setterReceiverRefKind)
+        setterKinds.AddRange(indexRefKinds)
+        setterKinds.Add(RefKind.None)
+        let setterCall = BuildDirectExtensionCall(
+            resolved.Indexer.HolderType,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            setterArgs.MoveToImmutable(),
+            setterKinds.MoveToImmutable(),
+            checkedTarget.Type,
+            syntax: nil,
+            autoDereference: false
+        )
+        statements.Add(BoundExpressionStatement(syntax, setterCall))
+        let tail BoundExpression = previousValue ?? resultRead
+        return BoundBlockExpression(syntax, statements.ToImmutable(), tail)
+    }
+
+    /// Attempts to bind a static read (`Type.Prop`) on an imported C# 14 static extension property (#6335).
+    private func TryBindImportedStaticExtensionPropertyRead(
+        classSymbol ImportedClassSymbol,
+        name NameExpressionSyntax,
+        @NotNullWhen(true) out result BoundExpression?
+    ) bool {
+        result = nil
+        let propertyName = name.IdentifierToken.ValueText
+        let outcome = TryResolveImportedStaticExtensionProperty(
+            classSymbol,
+            propertyName,
+            out var resolved,
+            out var ambiguous
+        )
+        if outcome == ExtensionMemberResolutionKind.Ambiguous {
+            Diagnostics.ReportAmbiguousOverload(
+                name.IdentifierToken.Location,
+                propertyName,
+                ambiguous.Length,
+                ambiguous.Select(FormatExtensionPropertySignature)
+            )
+            result = BoundErrorExpression(name)
+            return true
+        }
+        if outcome != ExtensionMemberResolutionKind.Resolved {
+            return false
+        }
+        let closedGetter = resolved.ClosedGetter
+        if closedGetter == nil {
+            return false
+        }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
+        result = BuildDirectExtensionCall(
+            resolved.Property.HolderType,
+            closedGetter,
+            resolved.SymbolicTypeArgs,
+            ImmutableArray[BoundExpression].Empty,
+            default(ImmutableArray[RefKind]),
+            targetType,
+            name,
+            autoDereference: true
+        )
+        return true
+    }
+
+    /// Attempts to bind a static write (`Type.Prop = val`) on an imported C# 14 static extension property (#6335).
+    private func TryBindImportedStaticExtensionPropertyAssignment(
+        classSymbol ImportedClassSymbol,
+        memberToken SyntaxToken,
+        equalsLocation TextLocation,
+        valueSyntax ExpressionSyntax,
+        @NotNullWhen(true) out result BoundExpression?
+    ) bool {
+        result = nil
+        let propertyName = memberToken.ValueText
+        let outcome = TryResolveImportedStaticExtensionProperty(
+            classSymbol,
+            propertyName,
+            out var resolved,
+            out var ambiguous
+        )
+        if outcome == ExtensionMemberResolutionKind.Ambiguous {
+            Diagnostics.ReportAmbiguousOverload(
+                memberToken.Location,
+                propertyName,
+                ambiguous.Length,
+                ambiguous.Select(FormatExtensionPropertySignature)
+            )
+            result = BoundErrorExpression(nil)
+            return true
+        }
+        if outcome != ExtensionMemberResolutionKind.Resolved {
+            return false
+        }
+        let closedSetter = resolved.ClosedSetter
+        if closedSetter == nil {
+            Diagnostics.ReportCannotAssign(equalsLocation, propertyName)
+            result = BoundErrorExpression(nil)
+            return true
+        }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
+        let valueType = GetExtensionSetterValueTypeSymbol(targetType, closedSetter, resolved.SymbolicTypeArgs)
+        let boundValue = BindAssignmentRhs(valueSyntax, valueType)
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        let resultLocal = DeclareExtensionTemp("extStaticVal", valueType, boundValue, statements)
+        let resultRead = BoundVariableExpression(nil, resultLocal)
+        let setterCall = BuildDirectExtensionCall(
+            resolved.Property.HolderType,
+            closedSetter,
+            resolved.SymbolicTypeArgs,
+            ImmutableArray.Create[BoundExpression](resultRead),
+            ImmutableArray.Create(RefKind.None),
+            targetType,
+            syntax: nil,
+            autoDereference: false
+        )
+        statements.Add(BoundExpressionStatement(nil, setterCall))
+        result = BoundBlockExpression(nil, statements.ToImmutable(), resultRead)
+        return true
+    }
+
+    /// Attempts to bind a static call (`Type.Method(...)`) on an imported C# 14 static extension method (#6335).
+    private func TryBindImportedStaticExtensionCall(
+        classSymbol ImportedClassSymbol,
+        methodName string,
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        explicitTypeArgs[]?Type,
+        typeArgSymbols ImmutableArray[TypeSymbol],
+        argumentNames ImmutableArray[string],
+        @NotNullWhen(true) out result BoundExpression?
+    ) bool {
+        result = nil
+        let rawCandidates = this.memberLookup.CollectImportedStaticExtensionMethods(methodName)
+        if rawCandidates.Count == 0 {
+            return false
+        }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
+        let matchedMethods = List[MethodInfo]()
+        let symbolicBlockArgsByImpl = Dictionary[MethodInfo, ImmutableArray[TypeSymbol?]](
+            ReferenceEqualityComparer.Instance
+        )
+        for candidate in rawCandidates {
+            if !TryMatchStaticExtensionReceiver(
+                candidate.GroupingType,
+                candidate.MarkerMethod,
+                classSymbol.ClassType,
+                targetType,
+                out var blockClrArgs,
+                out var blockSymbolicArgs
+            ) {
+                continue
+            }
+            let impl = candidate.Implementation
+            let groupingArity = blockClrArgs.Length
+            if groupingArity == 0 {
+                matchedMethods.Add(impl)
+                continue
+            }
+            let implArity = if impl.IsGenericMethodDefinition {
+                impl.GetGenericArguments().Length
+            } else {
+                0
+            }
+            if implArity == groupingArity {
+                if explicitTypeArgs != nil && explicitTypeArgs.Length > 0 {
+                    continue
+                }
+                if TryCloseGenericMethodChecked(impl, blockClrArgs, out var closedImpl) {
+                    matchedMethods.Add(closedImpl)
+                    symbolicBlockArgsByImpl[closedImpl] = blockSymbolicArgs
+                }
+            } else if implArity > groupingArity &&
+                explicitTypeArgs != nil &&
+                explicitTypeArgs.Length == implArity - groupingArity {
+                let combinedClr = [implArity]Type
+                for var i = 0; i < groupingArity; i++ {
+                    combinedClr[i] = blockClrArgs[i]
+                }
+                for var i = 0; i < explicitTypeArgs.Length; i++ {
+                    combinedClr[groupingArity + i] = explicitTypeArgs[i]
+                }
+                if TryCloseGenericMethodChecked(impl, combinedClr, out var closedCombined) {
+                    let combinedSymbolic = ImmutableArray.CreateBuilder[TypeSymbol?](implArity)
+                    combinedSymbolic.AddRange(blockSymbolicArgs)
+                    for typeArg in typeArgSymbols {
+                        combinedSymbolic.Add(typeArg)
+                    }
+                    matchedMethods.Add(closedCombined)
+                    symbolicBlockArgsByImpl[closedCombined] = combinedSymbolic.MoveToImmutable()
+                }
+            }
+        }
+        if matchedMethods.Count == 0 {
+            return false
+        }
+        let argTypes = [arguments.Length]Type?
+        for var i = 0; i < arguments.Length; i++ {
+            var t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
+            if t == nil && arguments[i].Type != TypeSymbol.Null {
+                if !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(arguments[i]) {
+                    if !MemberLookup.TryProjectErasedClrType(arguments[i].Type, out t) {
+                        return false
+                    }
+                }
+            }
+            argTypes[i] = t
+        }
+        let resolution = ClrOverloadResolution.Resolve(
+            matchedMethods,
+            argTypes,
+            explicitTypeArgs: nil,
+            $scope.References!!.MapClrTypeToReferences,
+            argumentNames: if argumentNames.IsDefault {
+                default(IReadOnlyList[string]?)
+            } else {
+                argumentNames
+            },
+            constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(arguments, argumentOffset: 0)
+        )
+        if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
+            Diagnostics.ReportAmbiguousOverload(
+                ce.Location,
+                methodName,
+                resolution.Ambiguous.Length,
+                resolution.Ambiguous.Select(ClrOverloadResolution.FormatMethodSignature)
+            )
+            result = BoundErrorExpression(ce)
+            return true
+        }
+        if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved || resolution.Best is not{} best {
+            return false
+        }
+        let declaringType = best.DeclaringType
+        if declaringType == nil {
+            return false
+        }
+        var symbolicArgs = default(ImmutableArray[TypeSymbol?])
+        if symbolicBlockArgsByImpl.TryGetValue(best, out var savedBlockArgs) {
+            symbolicArgs = savedBlockArgs
+        } else if best.IsGenericMethod {
+            let argSymbols = ImmutableArray.CreateRange(arguments.Select((a BoundExpression) -> a.Type))
+            symbolicArgs = MemberLookup.BuildSymbolicMethodTypeArgs(
+                best,
+                typeArgSymbols,
+                argSymbols,
+                resolution.IsExpanded,
+                if argumentNames.IsDefault {
+                    default(IReadOnlyList[string]?)
+                } else {
+                    argumentNames
+                }
+            )
+        }
+        let parameters = best.GetParameters()
+        let boundArgs = BuildResolvedClrCallArguments(
+            arguments,
+            ce.Arguments,
+            parameters,
+            resolution.ParameterMapping,
+            receiver: nil,
+            ce.Location,
+            ce,
+            ClrCallDelegateRebindMode.Full,
+            out var prelude,
+            out _,
+            method: best,
+            symbolicMethodTypeArgs: symbolicArgs,
+            receiverType: targetType,
+            receiverArgCount: 0,
+            isExpanded: resolution.IsExpanded
+        )
+        let orderedArgs = OverloadResolver.BuildOrderedCallArguments(
+            boundArgs,
+            if resolution.IsExpanded {
+                default(ImmutableArray[int32])
+            } else {
+                resolution.ParameterMapping
+            },
+            parameters,
+            method: best,
+            receiverType: targetType,
+            symbolicMethodTypeArgs: symbolicArgs
+        )
+        let refKinds = ComputeArgumentRefKinds(parameters)
+        overloads.ValidateRefArguments(orderedArgs, refKinds, methodName, ce.Location, parameters)
+        let call = BuildDirectExtensionCall(
+            declaringType,
+            best,
+            symbolicArgs,
+            orderedArgs,
+            refKinds,
+            targetType,
+            ce,
+            autoDereference: true
+        )
+        result = WrapWithHandlerPrelude(call, prelude, ce)
+        return true
+    }
+
+    // Core resolution and lowering helpers.
+
+    private func TryResolveImportedExtensionProperty(
+        receiver BoundExpression,
+        propertyName string,
+        out resolved ResolvedExtensionProperty,
+        out ambiguous ImmutableArray[ImportedExtensionProperty]
+    ) ExtensionMemberResolutionKind {
+        resolved = default(ResolvedExtensionProperty)
+        ambiguous = ImmutableArray[ImportedExtensionProperty].Empty
+        let rawCandidates = this.memberLookup.CollectImportedExtensionProperties(propertyName)
+        if rawCandidates.Count == 0 {
+            return ExtensionMemberResolutionKind.NoneFound
+        }
+        let receiverType = receiver.Type
+        if receiverType == TypeSymbol.Error || receiverType == TypeSymbol.Void {
+            return ExtensionMemberResolutionKind.NoneApplicable
+        }
+        let candidates = List[ImportedExtensionProperty]()
+        for candidate in rawCandidates {
+            let primaryAccessor = candidate.Getter ?? candidate.Setter
+            if primaryAccessor == nil {
+                continue
+            }
+            if receiverType is NullableTypeSymbol nullableReceiver &&
+                !ExtensionReceiverAcceptsNullable(primaryAccessor, nullableReceiver) {
+                continue
+            }
+            candidates.Add(candidate)
+        }
+        if candidates.Count == 0 {
+            return ExtensionMemberResolutionKind.NoneApplicable
+        }
+        if !TryProjectExtensionReceiverClrType(receiverType, out var receiverClrType) {
+            return ExtensionMemberResolutionKind.NoneApplicable
+        }
+        let getterMethods = List[MethodInfo]()
+        let getterToProp = Dictionary[MethodInfo, ImportedExtensionProperty](ReferenceEqualityComparer.Instance)
+        let writeOnlyCandidates = List[ImportedExtensionProperty]()
+        for candidate in candidates {
+            if candidate.Getter is {} candidateGetter {
+                getterMethods.Add(candidateGetter)
+                getterToProp[candidateGetter] = candidate
+            } else if candidate.Setter != nil {
+                writeOnlyCandidates.Add(candidate)
+            }
+        }
+        // When all candidates have a getter, use ClrOverloadResolution directly over the 1-arg getter methods.
+        if writeOnlyCandidates.Count == 0 {
+            let outcome = ResolveSingleReceiverExtensionMethods(
+                receiver,
+                receiverType,
+                receiverClrType,
+                getterMethods,
+                out var bestGetter,
+                out var symbolicTypeArgs,
+                out var ambiguousMethods
+            )
+            if outcome == ExtensionMemberResolutionKind.Ambiguous {
+                let ambBuilder = ImmutableArray.CreateBuilder[ImportedExtensionProperty](ambiguousMethods.Length)
+                for m in ambiguousMethods {
+                    let openMethod = if m.IsGenericMethod && !m.IsGenericMethodDefinition {
+                        m.GetGenericMethodDefinition()
+                    } else {
+                        m
+                    }
+                    if getterToProp.TryGetValue(openMethod, out var prop) || getterToProp.TryGetValue(m, out prop) {
+                        ambBuilder.Add(prop)
+                    }
+                }
+                ambiguous = ambBuilder.MoveToImmutable()
+                return ExtensionMemberResolutionKind.Ambiguous
+            }
+            if outcome != ExtensionMemberResolutionKind.Resolved || bestGetter == nil {
+                return ExtensionMemberResolutionKind.NoneApplicable
+            }
+            let openBest = if bestGetter.IsGenericMethod && !bestGetter.IsGenericMethodDefinition {
+                bestGetter.GetGenericMethodDefinition()
+            } else {
+                bestGetter
+            }
+            if !getterToProp.TryGetValue(openBest, out var matchedProp) && !getterToProp.TryGetValue(
+                bestGetter,
+                out matchedProp
+            ) {
+                return ExtensionMemberResolutionKind.NoneApplicable
+            }
+            let visibleGetter = if this.memberLookup.GetVisibleExtensionGetter(matchedProp) != nil {
+                bestGetter
+            } else {
+                default(MethodInfo?)
+            }
+            let visibleSetter = CloseSiblingAccessor(
+                this.memberLookup.GetVisibleExtensionSetter(matchedProp),
+                bestGetter
+            )
+            resolved = ResolvedExtensionProperty(matchedProp, visibleGetter, visibleSetter, symbolicTypeArgs)
+            return ExtensionMemberResolutionKind.Resolved
+        }
+        // Mixed or write-only candidate set: evaluate receiver applicability for every candidate uniformly.
+        let applicable = List[
+            (
+                Prop ImportedExtensionProperty,
+                ClosedGetter MethodInfo?,
+                ClosedSetter MethodInfo?,
+                ReceiverParam Type,
+                SymbolicArgs ImmutableArray[TypeSymbol?]
+            )
+        ]()
+        for candidate in candidates {
+            if candidate.Getter is {} candidateGetter {
+                let singleOutcome = ResolveSingleReceiverExtensionMethods(
+                    receiver,
+                    receiverType,
+                    receiverClrType,
+                    List[MethodInfo]{candidateGetter},
+                    out var closedGetter,
+                    out var symArgs,
+                    out _
+                )
+                if singleOutcome == ExtensionMemberResolutionKind.Resolved && closedGetter != nil {
+                    let visGetter = if this.memberLookup.GetVisibleExtensionGetter(candidate) != nil {
+                        closedGetter
+                    } else {
+                        default(MethodInfo?)
+                    }
+                    let visSetter = CloseSiblingAccessor(
+                        this.memberLookup.GetVisibleExtensionSetter(candidate),
+                        closedGetter
+                    )
+                    let recvParamType = UnwrapByRefClrType(closedGetter.GetParameters()[0].ParameterType)
+                    applicable.Add((candidate, visGetter, visSetter, recvParamType, symArgs))
+                }
+            } else if candidate.Setter is {} candidateSetter {
+                if TryMatchWriteOnlyPropertyReceiver(
+                    receiverType,
+                    receiverClrType,
+                    candidateSetter,
+                    out var closedSetter,
+                    out var symArgs
+                ) {
+                    let visSetter = if this.memberLookup.GetVisibleExtensionSetter(candidate) != nil {
+                        closedSetter
+                    } else {
+                        default(MethodInfo?)
+                    }
+                    let recvParamType = UnwrapByRefClrType(closedSetter.GetParameters()[0].ParameterType)
+                    applicable.Add((candidate, nil, visSetter, recvParamType, symArgs))
+                }
+            }
+        }
+        if applicable.Count == 0 {
+            return ExtensionMemberResolutionKind.NoneApplicable
+        }
+        if applicable.Count == 1 {
+            let winner = applicable[0]
+            resolved = ResolvedExtensionProperty(
+                winner.Prop,
+                winner.ClosedGetter,
+                winner.ClosedSetter,
+                winner.SymbolicArgs
+            )
+            return ExtensionMemberResolutionKind.Resolved
+        }
+        // Rank by receiver parameter specificity (more specific type wins).
+        var bestIndex = -1
+        for var i = 0; i < applicable.Count; i++ {
+            var betterThanAll = true
+            for var j = 0; j < applicable.Count; j++ {
+                if i == j {
+                    continue
+                }
+                if !IsMoreSpecificReceiverType(
+                    applicable[i].ReceiverParam,
+                    applicable[j].ReceiverParam,
+                    receiverClrType
+                ) {
+                    betterThanAll = false
+                    break
+                }
+            }
+            if betterThanAll {
+                bestIndex = i
+                break
+            }
+        }
+        if bestIndex >= 0 {
+            let winner = applicable[bestIndex]
+            resolved = ResolvedExtensionProperty(
+                winner.Prop,
+                winner.ClosedGetter,
+                winner.ClosedSetter,
+                winner.SymbolicArgs
+            )
+            return ExtensionMemberResolutionKind.Resolved
+        }
+        let ambBuilder = ImmutableArray.CreateBuilder[ImportedExtensionProperty](applicable.Count)
+        for item in applicable {
+            ambBuilder.Add(item.Prop)
+        }
+        ambiguous = ambBuilder.MoveToImmutable()
+        return ExtensionMemberResolutionKind.Ambiguous
+    }
+
+    private func TryResolveImportedExtensionIndexer(
+        target BoundExpression,
+        boundIndices ImmutableArray[BoundExpression],
+        out resolved ResolvedExtensionIndexer,
+        out resolvedArguments ImmutableArray[BoundExpression]
+    ) ExtensionMemberResolutionKind {
+        resolved = default(ResolvedExtensionIndexer)
+        resolvedArguments = boundIndices
+        let rawCandidates = this.memberLookup.CollectImportedExtensionIndexers()
+        if rawCandidates.Count == 0 {
+            return ExtensionMemberResolutionKind.NoneFound
+        }
+        let receiverType = target.Type
+        if receiverType == TypeSymbol.Error || receiverType == TypeSymbol.Void {
+            return ExtensionMemberResolutionKind.NoneApplicable
+        }
+        let candidates = List[ImportedExtensionIndexer]()
+        for candidate in rawCandidates {
+            let primaryAccessor = candidate.Getter ?? candidate.Setter
+            if primaryAccessor == nil {
+                continue
+            }
+            if receiverType is NullableTypeSymbol nullableReceiver &&
+                !ExtensionReceiverAcceptsNullable(primaryAccessor, nullableReceiver) {
+                continue
+            }
+            if boundIndices.Length > candidate.IndexParameterCount {
+                continue
+            }
+            let primaryParams = primaryAccessor.GetParameters()
+            var hasRequiredOmitted = false
+            for var k = boundIndices.Length; k < candidate.IndexParameterCount; k++ {
+                let paramPos = 1 + k
+                if paramPos >= primaryParams.Length || !primaryParams[paramPos].IsOptional {
+                    hasRequiredOmitted = true
+                    break
+                }
+            }
+            if hasRequiredOmitted {
+                continue
+            }
+            candidates.Add(candidate)
+        }
+        if candidates.Count == 0 {
+            return ExtensionMemberResolutionKind.NoneApplicable
+        }
+        if !TryProjectExtensionReceiverClrType(receiverType, out var projectedReceiverClr) {
+            return ExtensionMemberResolutionKind.NoneApplicable
+        }
+        var receiverClrType Type = projectedReceiverClr
+        let getterMethods = List[MethodInfo]()
+        let getterToIndexer = Dictionary[MethodInfo, ImportedExtensionIndexer](ReferenceEqualityComparer.Instance)
+        let writeOnlyCandidates = List[ImportedExtensionIndexer]()
+        for candidate in candidates {
+            if candidate.Getter is {} candidateGetter {
+                getterMethods.Add(candidateGetter)
+                getterToIndexer[candidateGetter] = candidate
+            } else if candidate.Setter != nil {
+                writeOnlyCandidates.Add(candidate)
+            }
+        }
+        if getterMethods.Count > 0 {
+            let argTypes = [boundIndices.Length + 1]Type?
+            argTypes[0] = receiverClrType
+            for var i = 0; i < boundIndices.Length; i++ {
+                var t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(boundIndices[i].Type)
+                if t == nil && boundIndices[i].Type != TypeSymbol.Null {
+                    if !MemberLookup.TryProjectErasedClrType(boundIndices[i].Type, out t) {
+                        t = $scope.References!!.GetCoreType("System.Object")
+                    }
+                }
+                argTypes[i + 1] = t
+            }
+            if receiverType is ImportedTypeSymbol symbolicReceiver {
+                for method in getterMethods {
+                    let ps = method.GetParameters()
+                    if ps.Length == 0 {
+                        continue
+                    }
+                    let p0 = UnwrapByRefClrType(ps[0].ParameterType)
+                    if !p0.IsGenericType {
+                        continue
+                    }
+                    let openP0 = if p0.IsGenericTypeDefinition {
+                        p0
+                    } else {
+                        p0.GetGenericTypeDefinition()
+                    }
+                    if MemberLookup.TryProjectConstructedHierarchyClrType(
+                        symbolicReceiver,
+                        openP0,
+                        out var projectedReceiver
+                    ) &&
+                        projectedReceiver != nil {
+                        receiverClrType = projectedReceiver
+                        argTypes[0] = projectedReceiver
+                        break
+                    }
+                }
+            }
+            let symbolicArgs = MemberLookup.BuildSymbolicArgTypeVector(
+                receiverType,
+                ImmutableArray.CreateRange(boundIndices.Select((arg BoundExpression) -> arg.Type))
+            )
+            let ResolveGetters = func () ClrOverloadResolution.Result[MethodInfo] {
+                return ClrOverloadResolution.Resolve(
+                    getterMethods,
+                    argTypes,
+                    explicitTypeArgs: nil,
+                    $scope.References!!.MapClrTypeToReferences,
+                    constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(boundIndices, argumentOffset: 1),
+                    erasedArgumentMismatchCheck: (index int32, targetClr Type) -> if index == 0 {
+                        IsErasedArgumentApplicabilityMismatch(receiverType, targetClr)
+                    } else {
+                        IsErasedArgumentApplicabilityMismatch(boundIndices[index - 1].Type, targetClr)
+                    },
+                    symbolicArgTypes: symbolicArgs,
+                    symbolicArgumentConversionClassifier: MakeSymbolicArgumentConversionClassifier(
+                        boundIndices,
+                        argumentOffset: 1,
+                        nativeConversions: conversions,
+                        receiverType: receiverType
+                    )
+                )
+            }
+            var resolution = ResolveGetters()
+            if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.NoneApplicable &&
+                receiverType is NullableTypeSymbol &&
+                NullableLifting.GetEffectiveClrType(receiverType) is {} liftedReceiverClr && !ClrTypeUtilities.AreSame(
+                liftedReceiverClr,
+                receiverClrType
+            ) {
+                argTypes[0] = liftedReceiverClr
+                let liftedRes = ResolveGetters()
+                if liftedRes.Outcome != ClrOverloadResolution.ResolutionOutcome.NoneApplicable {
+                    resolution = liftedRes
+                } else {
+                    argTypes[0] = receiverClrType
+                }
+            }
+            if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
+                return ExtensionMemberResolutionKind.Ambiguous
+            }
+            if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved &&
+                resolution.Best is {} bestGetter {
+                let openBest = if bestGetter.IsGenericMethod && !bestGetter.IsGenericMethodDefinition {
+                    bestGetter.GetGenericMethodDefinition()
+                } else {
+                    bestGetter
+                }
+                if getterToIndexer.TryGetValue(openBest, out var matchedIndexer) || getterToIndexer.TryGetValue(
+                    bestGetter,
+                    out matchedIndexer
+                ) {
+                    let methodTypeArgs = MemberLookup.BuildSymbolicMethodTypeArgs(
+                        bestGetter,
+                        default(ImmutableArray[TypeSymbol]),
+                        symbolicArgs,
+                        resolution.IsExpanded
+                    )
+                    let visGetter = if this.memberLookup.GetVisibleExtensionIndexerGetter(matchedIndexer) != nil {
+                        bestGetter
+                    } else {
+                        default(MethodInfo?)
+                    }
+                    let visSetter = CloseSiblingAccessor(
+                        this.memberLookup.GetVisibleExtensionIndexerSetter(matchedIndexer),
+                        bestGetter
+                    )
+                    resolved = ResolvedExtensionIndexer(matchedIndexer, visGetter, visSetter, methodTypeArgs)
+                    resolvedArguments = boundIndices
+                    return ExtensionMemberResolutionKind.Resolved
+                }
+            }
+        }
+        // Fallback for write-only extension indexers (no getter method).
+        if writeOnlyCandidates.Count > 0 {
+            let matchedWriteOnly = List[
+                (Indexer ImportedExtensionIndexer, ClosedSetter MethodInfo, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ]()
+            for candidate in writeOnlyCandidates {
+                if candidate.Setter is {} candidateSetter &&
+                    TryMatchWriteOnlyIndexerReceiverAndIndices(
+                    receiverType,
+                    receiverClrType,
+                    boundIndices,
+                    candidateSetter,
+                    candidate.IndexParameterCount,
+                    out var closedSetter,
+                    out var symArgs
+                ) {
+                    matchedWriteOnly.Add((candidate, closedSetter, symArgs))
+                }
+            }
+            if matchedWriteOnly.Count == 1 {
+                let winner = matchedWriteOnly[0]
+                let visSetter = if this.memberLookup.GetVisibleExtensionIndexerSetter(winner.Indexer) != nil {
+                    winner.ClosedSetter
+                } else {
+                    default(MethodInfo?)
+                }
+                resolved = ResolvedExtensionIndexer(winner.Indexer, nil, visSetter, winner.SymbolicArgs)
+                resolvedArguments = boundIndices
+                return ExtensionMemberResolutionKind.Resolved
+            }
+            if matchedWriteOnly.Count > 1 {
+                return ExtensionMemberResolutionKind.Ambiguous
+            }
+        }
+        return ExtensionMemberResolutionKind.NoneApplicable
+    }
+
+    private func ResolveSingleReceiverExtensionMethods(
+        receiver BoundExpression,
+        receiverType TypeSymbol,
+        receiverClrType Type,
+        candidates List[MethodInfo],
+        out best MethodInfo?,
+        out symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        out ambiguous ImmutableArray[MethodInfo]
+    ) ExtensionMemberResolutionKind {
+        best = nil
+        symbolicTypeArgs = default(ImmutableArray[TypeSymbol?])
+        ambiguous = ImmutableArray[MethodInfo].Empty
+        var effectiveReceiverClr = receiverClrType
+        if receiverType is ImportedTypeSymbol symbolicReceiver {
+            for candidate in candidates {
+                let ps = candidate.GetParameters()
+                if ps.Length == 0 {
+                    continue
+                }
+                let p0 = UnwrapByRefClrType(ps[0].ParameterType)
+                if !p0.IsGenericType {
+                    continue
+                }
+                let openP0 = if p0.IsGenericTypeDefinition {
+                    p0
+                } else {
+                    p0.GetGenericTypeDefinition()
+                }
+                if MemberLookup.TryProjectConstructedHierarchyClrType(
+                    symbolicReceiver,
+                    openP0,
+                    out var projectedReceiver
+                ) &&
+                    projectedReceiver != nil {
+                    effectiveReceiverClr = projectedReceiver
+                    break
+                }
+            }
+        }
+        let argTypes = []Type? {effectiveReceiverClr}
+        let symbolicArgs = ImmutableArray.Create(receiverType)
+        let ResolveOnce = func () ClrOverloadResolution.Result[MethodInfo] {
+            return ClrOverloadResolution.Resolve(
+                candidates,
+                argTypes,
+                explicitTypeArgs: nil,
+                $scope.References!!.MapClrTypeToReferences,
+                structuralProjectionArgumentCheck: (index int32, target Type) -> index == 0 &&
+                    (
+                    ClrTypeUtilities.IsAssignableByName(target, argTypes[0]) || Conversion.ClassifyNonStructural(
+                        receiverType,
+                        TypeSymbol.FromClrTypeWithoutNullability(target, NullabilityFreeReason.IdentityComparison)
+                    )
+                        .IsImplicit
+                ),
+                erasedArgumentMismatchCheck: (index int32, target Type) -> index == 0 &&
+                    IsErasedArgumentApplicabilityMismatch(receiverType, target),
+                symbolicArgTypes: symbolicArgs
+            )
+        }
+        var resolution = ResolveOnce()
+        if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.NoneApplicable &&
+            receiverType is NullableTypeSymbol &&
+            NullableLifting.GetEffectiveClrType(receiverType) is {} liftedReceiverClr && !ClrTypeUtilities.AreSame(
+            liftedReceiverClr,
+            effectiveReceiverClr
+        ) {
+            argTypes[0] = liftedReceiverClr
+            let liftedResolution = ResolveOnce()
+            if liftedResolution.Outcome != ClrOverloadResolution.ResolutionOutcome.NoneApplicable {
+                resolution = liftedResolution
+            } else {
+                argTypes[0] = effectiveReceiverClr
+            }
+        }
+        if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
+            ambiguous = resolution.Ambiguous
+            return ExtensionMemberResolutionKind.Ambiguous
+        }
+        if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved || resolution.Best is not{} winner {
+            return ExtensionMemberResolutionKind.NoneApplicable
+        }
+        best = winner
+        symbolicTypeArgs = MemberLookup.BuildSymbolicMethodTypeArgs(
+            winner,
+            default(ImmutableArray[TypeSymbol]),
+            symbolicArgs,
+            resolution.IsExpanded
+        )
+        return ExtensionMemberResolutionKind.Resolved
+    }
+
+    private func TryResolveImportedStaticExtensionProperty(
+        classSymbol ImportedClassSymbol,
+        propertyName string,
+        out resolved ResolvedExtensionProperty,
+        out ambiguous ImmutableArray[ImportedExtensionProperty]
+    ) ExtensionMemberResolutionKind {
+        resolved = default(ResolvedExtensionProperty)
+        ambiguous = ImmutableArray[ImportedExtensionProperty].Empty
+        let rawCandidates = this.memberLookup.CollectImportedStaticExtensionProperties(propertyName)
+        if rawCandidates.Count == 0 {
+            return ExtensionMemberResolutionKind.NoneFound
+        }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
+        let matches = List[ResolvedExtensionProperty]()
+        for candidate in rawCandidates {
+            if !TryMatchStaticExtensionReceiver(
+                candidate.GroupingType,
+                candidate.MarkerMethod,
+                classSymbol.ClassType,
+                targetType,
+                out var clrTypeArgs,
+                out var symbolicTypeArgs
+            ) {
+                continue
+            }
+            var closedGetter MethodInfo? = nil
+            var closedSetter MethodInfo? = nil
+            let visGetter = this.memberLookup.GetVisibleExtensionGetter(candidate)
+            let visSetter = this.memberLookup.GetVisibleExtensionSetter(candidate)
+            if visGetter != nil {
+                if !TryCloseGenericMethodChecked(visGetter, clrTypeArgs, out closedGetter) {
+                    continue
+                }
+            }
+            if visSetter != nil {
+                if !TryCloseGenericMethodChecked(visSetter, clrTypeArgs, out closedSetter) {
+                    continue
+                }
+            }
+            if closedGetter == nil && closedSetter == nil {
+                continue
+            }
+            matches.Add(ResolvedExtensionProperty(candidate, closedGetter, closedSetter, symbolicTypeArgs))
+        }
+        if matches.Count == 0 {
+            return ExtensionMemberResolutionKind.NoneApplicable
+        }
+        if matches.Count > 1 {
+            let ambBuilder = ImmutableArray.CreateBuilder[ImportedExtensionProperty](matches.Count)
+            for match_ in matches {
+                ambBuilder.Add(match_.Property)
+            }
+            ambiguous = ambBuilder.MoveToImmutable()
+            return ExtensionMemberResolutionKind.Ambiguous
+        }
+        resolved = matches[0]
+        return ExtensionMemberResolutionKind.Resolved
+    }
+
+    private func TryProjectExtensionReceiverClrType(
+        receiverType TypeSymbol,
+        @NotNullWhen(true) out receiverClrType Type?
+    ) bool {
+        receiverClrType = receiverType.ClrType
+        if receiverClrType == nil {
+            if !MemberLookup.TryProjectErasedClrType(receiverType, out receiverClrType) {
+                return false
+            }
+        }
+        if receiverType is ImportedTypeSymbol symbolicImported &&
+            symbolicImported.OpenDefinition != nil &&
+            !symbolicImported.TypeArguments.IsDefaultOrEmpty {
+            let reified Type? = symbolicImported.ReifyClosedClrType()
+            if reified != nil && !reified.ContainsGenericParameters {
+                receiverClrType = reified
+            }
+        }
+        if receiverType is StructSymbol{IsClass: true} userClass &&
+            (receiverClrType == nil || receiverClrType.IsSameAs(typeof(object))) &&
+            TryProjectUserClassReceiverInterface(userClass, out var receiverIface) {
+            receiverClrType = receiverIface
+        }
+        return receiverClrType != nil
+    }
+
+    /// ADR-0186 / ADR-0193: a stated-nullable receiver (`T?`) matches only an extension whose receiver parameter
+    /// explicitly accepts `nil` (`Nullable<V>` or `[Nullable(2)]` reference type).
+    private func ExtensionReceiverAcceptsNullable(method MethodInfo, receiverType NullableTypeSymbol) bool {
+        let openMethod = if method.IsGenericMethod && !method.IsGenericMethodDefinition {
+            method.GetGenericMethodDefinition()
+        } else {
+            method
+        }
+        let openParams = openMethod.GetParameters()
+        if openParams.Length == 0 {
+            return false
+        }
+        let param0 = openParams[0]
+        let unwrappedClr = UnwrapByRefClrType(param0.ParameterType)
+        if NullableLifting.IsValueTypeNullableClr(unwrappedClr) {
+            return true
+        }
+        if receiverType.UnderlyingType.ClrType?.IsValueType == true {
+            return false
+        }
+        return ClrNullability.GetParameterDeclaredState(param0) == ClrNullabilityState.Annotated
+    }
+
+    private func TryMatchWriteOnlyPropertyReceiver(
+        receiverType TypeSymbol,
+        receiverClrType Type,
+        setter MethodInfo,
+        @NotNullWhen(true) out closedSetter MethodInfo?,
+        out symbolicTypeArgs ImmutableArray[TypeSymbol?]
+    ) bool {
+        closedSetter = nil
+        symbolicTypeArgs = default(ImmutableArray[TypeSymbol?])
+        let parameters = setter.GetParameters()
+        if parameters.Length != 2 {
+            return false
+        }
+        if !setter.IsGenericMethodDefinition {
+            let paramClr = UnwrapByRefClrType(parameters[0].ParameterType)
+            if !IsReceiverClrAssignableToParameter(receiverType, receiverClrType, paramClr) {
+                return false
+            }
+            closedSetter = setter
+            return true
+        }
+        let inferred = MemberLookup.InferSymbolicMethodTypeArguments(
+            setter,
+            ImmutableArray.Create[TypeSymbol?](receiverType, nil)
+        )
+        let genericParams = setter.GetGenericArguments()
+        if inferred.Length != genericParams.Length {
+            return false
+        }
+        let clrArgs = [genericParams.Length]Type
+        let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](genericParams.Length)
+        for var i = 0; i < genericParams.Length; i++ {
+            if inferred[i] is not{} sym {
+                return false
+            }
+            symBuilder.Add(sym)
+            var clr Type? = NullableLifting.GetEffectiveClrType(sym)
+            if clr == nil {
+                if !MemberLookup.TryProjectErasedClrType(sym, out clr) {
+                    clr = $scope.References!!.GetCoreType("System.Object")
+                }
+            }
+            if clr == nil {
+                return false
+            }
+            clrArgs[i] = $scope.References!!.MapClrTypeToReferences(clr) ?? clr
+        }
+        if !TryCloseGenericMethodChecked(setter, clrArgs, out var closed) {
+            return false
+        }
+        let closedParam0 = UnwrapByRefClrType(closed.GetParameters()[0].ParameterType)
+        if !IsReceiverClrAssignableToParameter(receiverType, receiverClrType, closedParam0) {
+            return false
+        }
+        closedSetter = closed
+        symbolicTypeArgs = symBuilder.MoveToImmutable()
+        return true
+    }
+
+    private func TryMatchWriteOnlyIndexerReceiverAndIndices(
+        receiverType TypeSymbol,
+        receiverClrType Type,
+        boundIndices ImmutableArray[BoundExpression],
+        setter MethodInfo,
+        indexCount int32,
+        @NotNullWhen(true) out closedSetter MethodInfo?,
+        out symbolicTypeArgs ImmutableArray[TypeSymbol?]
+    ) bool {
+        closedSetter = nil
+        symbolicTypeArgs = default(ImmutableArray[TypeSymbol?])
+        let parameters = setter.GetParameters()
+        if parameters.Length != indexCount + 2 {
+            return false
+        }
+        var effectiveSetter = setter
+        if setter.IsGenericMethodDefinition {
+            let probe = ImmutableArray.CreateBuilder[TypeSymbol?](parameters.Length)
+            probe.Add(receiverType)
+            for idx in boundIndices {
+                probe.Add(idx.Type)
+            }
+            while probe.Count < parameters.Length {
+                probe.Add(nil)
+            }
+            let inferred = MemberLookup.InferSymbolicMethodTypeArguments(setter, probe.MoveToImmutable())
+            let genericParams = setter.GetGenericArguments()
+            if inferred.Length != genericParams.Length {
+                return false
+            }
+            let clrArgs = [genericParams.Length]Type
+            let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](genericParams.Length)
+            for var i = 0; i < genericParams.Length; i++ {
+                if inferred[i] is not{} sym {
+                    return false
+                }
+                symBuilder.Add(sym)
+                var clr Type? = NullableLifting.GetEffectiveClrType(sym)
+                if clr == nil && !MemberLookup.TryProjectErasedClrType(sym, out clr) {
+                    clr = $scope.References!!.GetCoreType("System.Object")
+                }
+                if clr == nil {
+                    return false
+                }
+                clrArgs[i] = $scope.References!!.MapClrTypeToReferences(clr) ?? clr
+            }
+            if !TryCloseGenericMethodChecked(setter, clrArgs, out var closed) {
+                return false
+            }
+            effectiveSetter = closed
+            symbolicTypeArgs = symBuilder.MoveToImmutable()
+        }
+        let closedParams = effectiveSetter.GetParameters()
+        let param0Clr = UnwrapByRefClrType(closedParams[0].ParameterType)
+        if !IsReceiverClrAssignableToParameter(receiverType, receiverClrType, param0Clr) {
+            return false
+        }
+        for var k = 0; k < boundIndices.Length; k++ {
+            var targetParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                receiverType,
+                effectiveSetter,
+                k + 1,
+                symbolicTypeArgs
+            )
+            if targetParamType is ByRefTypeSymbol byRef && closedParams[k + 1].ParameterType.IsByRef {
+                targetParamType = byRef.PointeeType
+            }
+            if !Conversion.Classify(boundIndices[k].Type, targetParamType).IsImplicit {
+                return false
+            }
+        }
+        closedSetter = effectiveSetter
+        return true
+    }
+
+    private func TryMatchStaticExtensionReceiver(
+        groupingType Type,
+        markerMethod MethodInfo,
+        targetClrType Type,
+        targetType TypeSymbol,
+        out inferredClrArgs[]Type,
+        out inferredSymbolicArgs ImmutableArray[TypeSymbol?]
+    ) bool {
+        inferredClrArgs = Array.Empty[Type]()
+        inferredSymbolicArgs = default(ImmutableArray[TypeSymbol?])
+        let markerParams = markerMethod.GetParameters()
+        if markerParams.Length != 1 {
+            return false
+        }
+        let pattern = UnwrapByRefClrType(markerParams[0].ParameterType)
+        let arity = if groupingType.IsGenericTypeDefinition {
+            groupingType.GetGenericArguments().Length
+        } else {
+            0
+        }
+        if arity == 0 {
+            return ClrTypeUtilities.AreSame(pattern, targetClrType)
+        }
+        let clrBindings = [arity]Type?
+        if !UnifyStaticExtensionPattern(pattern, targetClrType, clrBindings) {
+            return false
+        }
+        let finalizedClr = [arity]Type
+        for var i = 0; i < arity; i++ {
+            if clrBindings[i] is not{} bound {
+                return false
+            }
+            finalizedClr[i] = $scope.References!!.MapClrTypeToReferences(bound) ?? bound
+        }
+        let symbolicBindings = [arity]TypeSymbol?
+        UnifyStaticExtensionSymbolicPattern(pattern, targetType, symbolicBindings)
+        let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](arity)
+        for var i = 0; i < arity; i++ {
+            symBuilder.Add(
+                symbolicBindings[i] ?? TypeSymbol.FromClrTypeWithoutNullability(
+                    finalizedClr[i],
+                    NullabilityFreeReason.TypeStructure
+                )
+            )
+        }
+        inferredClrArgs = finalizedClr
+        inferredSymbolicArgs = symBuilder.MoveToImmutable()
+        return true
+    }
+
+    private func UnifyStaticExtensionPattern(pattern Type, actual Type, bindings[]Type?) bool {
+        if pattern.IsGenericParameter && pattern.DeclaringMethod == nil {
+            let pos = pattern.GenericParameterPosition
+            if pos < 0 || pos >= bindings.Length {
+                return false
+            }
+            if bindings[pos] is {} existing {
+                return ClrTypeUtilities.AreSame(existing, actual)
+            }
+            bindings[pos] = actual
+            return true
+        }
+        if pattern.IsArray || actual.IsArray {
+            return pattern.IsArray && actual.IsArray && pattern.GetArrayRank() == actual.GetArrayRank() &&
+                pattern.IsSZArray == actual.IsSZArray &&
+                pattern.GetElementType() is {} pe && actual.GetElementType() is {} ae &&
+                UnifyStaticExtensionPattern(pe, ae, bindings)
+        }
+        if pattern.IsGenericType || actual.IsGenericType {
+            if !pattern.IsGenericType || !actual.IsGenericType {
+                return false
+            }
+            let pDef = if pattern.IsGenericTypeDefinition {
+                pattern
+            } else {
+                pattern.GetGenericTypeDefinition()
+            }
+            let aDef = if actual.IsGenericTypeDefinition {
+                actual
+            } else {
+                actual.GetGenericTypeDefinition()
+            }
+            if !ClrTypeUtilities.AreSame(pDef, aDef) {
+                return false
+            }
+            let pArgs = pattern.GetGenericArguments()
+            let aArgs = actual.GetGenericArguments()
+            if pArgs.Length != aArgs.Length {
+                return false
+            }
+            for var i = 0; i < pArgs.Length; i++ {
+                if !UnifyStaticExtensionPattern(pArgs[i], aArgs[i], bindings) {
+                    return false
+                }
+            }
+            return true
+        }
+        return ClrTypeUtilities.AreSame(pattern, actual)
+    }
+
+    private func UnifyStaticExtensionSymbolicPattern(pattern Type, actual TypeSymbol, bindings[]TypeSymbol?) {
+        if pattern.IsGenericParameter && pattern.DeclaringMethod == nil {
+            let pos = pattern.GenericParameterPosition
+            if pos >= 0 && pos < bindings.Length && bindings[pos] == nil {
+                bindings[pos] = actual
+            }
+            return
+        }
+        if pattern.IsGenericType && actual is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
+            let pArgs = pattern.GetGenericArguments()
+            if pArgs.Length == imported.TypeArguments.Length {
+                for var i = 0; i < pArgs.Length; i++ {
+                    UnifyStaticExtensionSymbolicPattern(pArgs[i], imported.TypeArguments[i], bindings)
+                }
+            }
+        }
+    }
+
+    private func TryCloseGenericMethodChecked(
+        method MethodInfo,
+        typeArguments[]Type,
+        @NotNullWhen(true) out closed MethodInfo?
+    ) bool {
+        closed = nil
+        if !method.IsGenericMethodDefinition {
+            closed = method
+            return true
+        }
+        if typeArguments.Length != method.GetGenericArguments().Length {
+            return false
+        }
+        try {
+            closed = method.MakeGenericMethod(typeArguments)
+            return true
+        } catch (ex Exception) when ex is ArgumentException ||
+            ex is NotSupportedException ||
+            ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
+    private func CloseSiblingAccessor(sibling MethodInfo?, referenceClosed MethodInfo) MethodInfo? {
+        if sibling == nil {
+            return nil
+        }
+        if !sibling.IsGenericMethodDefinition {
+            return sibling
+        }
+        if !referenceClosed.IsGenericMethod {
+            return nil
+        }
+        return if TryCloseGenericMethodChecked(sibling, referenceClosed.GetGenericArguments(), out var closed) {
+            closed
+        } else {
+            nil
+        }
+    }
+
+    private func BuildExtensionPropertyGetterCall(
+        receiver BoundExpression,
+        property ImportedExtensionProperty,
+        closedGetter MethodInfo,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        location TextLocation,
+        syntax SyntaxNode?,
+        autoDereference bool = true
+    ) BoundExpression {
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        if !TryPrepareExtensionReceiverForCall(
+            receiver,
+            closedGetter,
+            symbolicTypeArgs,
+            property.Name,
+            location,
+            statements,
+            captureForOrdering: false,
+            out var preparedReceiver,
+            out var receiverRefKind
+        ) {
+            return BoundErrorExpression(syntax)
+        }
+        let call = BuildDirectExtensionCall(
+            property.HolderType,
+            closedGetter,
+            symbolicTypeArgs,
+            ImmutableArray.Create(preparedReceiver),
+            ImmutableArray.Create(receiverRefKind),
+            receiver.Type,
+            syntax,
+            autoDereference
+        )
+        return if statements.Count == 0 {
+            call
+        } else {
+            BoundBlockExpression(syntax, statements.ToImmutable(), call)
+        }
+    }
+
+    private func BuildExtensionPropertySetterBlock(
+        property ImportedExtensionProperty,
+        closedSetter MethodInfo,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        preparedReceiver BoundExpression,
+        receiverRefKind RefKind,
+        boundValue BoundExpression,
+        valueType TypeSymbol,
+        statements ImmutableArray[BoundStatement].Builder
+    ) BoundExpression {
+        let resultLocal = DeclareExtensionTemp("extPropVal", valueType, boundValue, statements)
+        let resultRead = BoundVariableExpression(nil, resultLocal)
+        let setterCall = BuildDirectExtensionCall(
+            property.HolderType,
+            closedSetter,
+            symbolicTypeArgs,
+            ImmutableArray.Create[BoundExpression](preparedReceiver, resultRead),
+            ImmutableArray.Create(receiverRefKind, RefKind.None),
+            preparedReceiver.Type,
+            syntax: nil,
+            autoDereference: false
+        )
+        statements.Add(BoundExpressionStatement(nil, setterCall))
+        return BoundBlockExpression(nil, statements.ToImmutable(), resultRead)
+    }
+
+    private func BuildDirectExtensionCall(
+        holderType Type,
+        closedMethod MethodInfo,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        arguments ImmutableArray[BoundExpression],
+        refKinds ImmutableArray[RefKind],
+        receiverType TypeSymbol,
+        syntax SyntaxNode?,
+        autoDereference bool
+    ) BoundExpression {
+        let importedClass = $scope.CreateImportedClassSymbol(holderType, syntax as ExpressionSyntax)
+        let mergedTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(closedMethod, symbolicTypeArgs)
+        var returnType = MemberLookup.GetClrMethodReturnTypeSymbol(receiverType, closedMethod, mergedTypeArgs)
+        returnType = NormalizeImportedSemanticAggregate(returnType, closedMethod)
+        let function = ImportedFunctionSymbol(
+            closedMethod.Name,
+            importedClass,
+            closedMethod,
+            syntax as ExpressionSyntax,
+            returnType
+        )
+        let call BoundExpression = BoundImportedCallExpression(syntax, function, arguments, refKinds, symbolicTypeArgs)
+        return if autoDereference {
+            ConversionClassifier.AutoDereferenceRefReturn(call)
+        } else {
+            call
+        }
+    }
+
+    /// Prepares the receiver expression for parameter 0 of an imported extension accessor.
+    /// Handles `ref` (writable address), `in` (readonly address or spilled temp), and by-value conversions.
+    private func TryPrepareExtensionReceiverForCall(
+        receiver BoundExpression,
+        closedAccessor MethodInfo,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        memberName string,
+        location TextLocation,
+        statements ImmutableArray[BoundStatement].Builder,
+        captureForOrdering bool,
+        @NotNullWhen(true) out prepared BoundExpression?,
+        out refKind RefKind
+    ) bool {
+        prepared = nil
+        refKind = RefKind.None
+        let parameters = closedAccessor.GetParameters()
+        if parameters.Length == 0 {
+            return false
+        }
+        let param0 = parameters[0]
+        refKind = RefCapabilities.GetParameterRefKind(param0)
+        let mergedTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(closedAccessor, symbolicTypeArgs)
+        var targetParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
+            receiver.Type,
+            closedAccessor,
+            0,
+            mergedTypeArgs
+        )
+        if targetParamType is ByRefTypeSymbol byRef && param0.ParameterType.IsByRef {
+            targetParamType = byRef.PointeeType
+        }
+        if refKind == RefKind.Ref {
+            if !IsLvalue(receiver) || RefCapabilities.IsReadOnlyValueReference(receiver) ||
+                RefCapabilities.IsReadOnlyStorage(receiver) {
+                Diagnostics.ReportCannotAssign(location, memberName)
+                return false
+            }
+            let addr BoundExpression = if receiver is BoundAddressOfExpression {
+                receiver
+            } else {
+                BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: false)
+            }
+            // Capture non-variable address once to prevent double evaluation in compound writes.
+            if captureForOrdering && !(receiver is BoundVariableExpression) && !(receiver is BoundAddressOfExpression) {
+                let addrLocal = DeclareExtensionTemp("extRefRecv", addr.Type, addr, statements)
+                prepared = BoundVariableExpression(nil, addrLocal)
+            } else {
+                prepared = addr
+            }
+            return true
+        }
+        if refKind == RefKind.In {
+            if receiver is BoundAddressOfExpression {
+                prepared = receiver
+                return true
+            }
+            let sameType = receiver.Type.Equals(targetParamType) ||
+                (
+                receiver.Type.ClrType != nil && targetParamType.ClrType != nil && ClrTypeUtilities.AreSame(
+                    receiver.Type.ClrType,
+                    targetParamType.ClrType
+                )
+            )
+            if sameType && IsLvalue(receiver) && !captureForOrdering {
+                prepared = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: true)
+                return true
+            }
+            let converted = if sameType {
+                receiver
+            } else {
+                conversions.BindConversion(location, receiver, targetParamType)
+            }
+            let temp = DeclareExtensionTemp("extIn", targetParamType, converted, statements)
+            prepared = BoundAddressOfExpression(
+                nil,
+                BoundVariableExpression(nil, temp),
+                unmanaged: false,
+                isReadOnly: true
+            )
+            return true
+        }
+        let convertedReceiver = if receiver.Type.Equals(targetParamType) {
+            receiver
+        } else {
+            conversions.BindConversion(location, receiver, targetParamType)
+        }
+        if captureForOrdering && !(convertedReceiver is BoundVariableExpression) {
+            let recvTemp = DeclareExtensionTemp("extRecv", convertedReceiver.Type, convertedReceiver, statements)
+            prepared = BoundVariableExpression(nil, recvTemp)
+        } else {
+            prepared = convertedReceiver
+        }
+        return true
+    }
+
+    private func AdaptPreparedReceiverForAccessor(
+        sharedReceiver BoundExpression,
+        sharedRefKind RefKind,
+        otherAccessor MethodInfo,
+        out otherRefKind RefKind
+    ) BoundExpression {
+        let params_ = otherAccessor.GetParameters()
+        otherRefKind = if params_.Length > 0 {
+            RefCapabilities.GetParameterRefKind(params_[0])
+        } else {
+            RefKind.None
+        }
+        if otherRefKind == sharedRefKind {
+            return sharedReceiver
+        }
+        if sharedRefKind == RefKind.Ref &&
+            otherRefKind == RefKind.In &&
+            sharedReceiver is BoundAddressOfExpression addr {
+            return BoundAddressOfExpression(addr.Syntax, addr.Operand, unmanaged: false, isReadOnly: true)
+        }
+        if (sharedRefKind == RefKind.Ref || sharedRefKind == RefKind.In) &&
+            otherRefKind == RefKind.None &&
+            sharedReceiver is BoundAddressOfExpression addr2 {
+            return addr2.Operand
+        }
+        return sharedReceiver
+    }
+
+    private func BindExtensionIndexerArguments(
+        receiverType TypeSymbol,
+        closedAccessor MethodInfo,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        boundIndices ImmutableArray[BoundExpression],
+        indexLocations ImmutableArray[TextLocation],
+        location TextLocation,
+        indexCount int32,
+        statements ImmutableArray[BoundStatement].Builder,
+        out refKinds ImmutableArray[RefKind]
+    ) ImmutableArray[BoundExpression] {
+        let parameters = closedAccessor.GetParameters()
+        let mergedTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(closedAccessor, symbolicTypeArgs)
+        let argsBuilder = ImmutableArray.CreateBuilder[BoundExpression](indexCount)
+        let refKindsBuilder = ImmutableArray.CreateBuilder[RefKind](indexCount)
+        for var k = 0; k < indexCount; k++ {
+            let paramPos = 1 + k
+            let paramInfo = parameters[paramPos]
+            let rk = RefCapabilities.GetParameterRefKind(paramInfo)
+            refKindsBuilder.Add(rk)
+            var paramType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                receiverType,
+                closedAccessor,
+                paramPos,
+                mergedTypeArgs
+            )
+            if paramType is ByRefTypeSymbol byRef && paramInfo.ParameterType.IsByRef {
+                paramType = byRef.PointeeType
+            }
+            if k < boundIndices.Length {
+                let argLoc = if !indexLocations.IsDefault && k < indexLocations.Length {
+                    indexLocations[k]
+                } else {
+                    location
+                }
+                let rawArg = boundIndices[k]
+                if rk == RefKind.In && !(rawArg is BoundAddressOfExpression) {
+                    let converted = conversions.BindConversion(argLoc, rawArg, paramType)
+                    if IsLvalue(converted) {
+                        argsBuilder.Add(
+                            BoundAddressOfExpression(converted.Syntax, converted, unmanaged: false, isReadOnly: true)
+                        )
+                    } else {
+                        let temp = DeclareExtensionTemp("extIdxIn", paramType, converted, statements)
+                        argsBuilder.Add(
+                            BoundAddressOfExpression(
+                                nil,
+                                BoundVariableExpression(nil, temp),
+                                unmanaged: false,
+                                isReadOnly: true
+                            )
+                        )
+                    }
+                } else {
+                    argsBuilder.Add(conversions.BindConversion(argLoc, rawArg, paramType))
+                }
+            } else {
+                // Fill omitted optional index parameter with its metadata default value.
+                let defExpr = ConversionClassifier.CreateOptionalDefaultArgument(
+                    paramInfo,
+                    closedAccessor,
+                    receiverType,
+                    mergedTypeArgs,
+                    paramType
+                )
+                argsBuilder.Add(defExpr)
+            }
+        }
+        refKinds = refKindsBuilder.MoveToImmutable()
+        return argsBuilder.MoveToImmutable()
+    }
+
+    private func GetExtensionSetterValueTypeSymbol(
+        receiverType TypeSymbol,
+        closedSetter MethodInfo,
+        symbolicTypeArgs ImmutableArray[TypeSymbol?]
+    ) TypeSymbol {
+        let parameters = closedSetter.GetParameters()
+        let valueIndex = parameters.Length - 1
+        let mergedTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(closedSetter, symbolicTypeArgs)
+        var valueType = MemberLookup.GetClrMethodParameterTypeSymbol(
+            receiverType,
+            closedSetter,
+            valueIndex,
+            mergedTypeArgs
+        )
+        valueType = NormalizeImportedSemanticAggregate(valueType, closedSetter)
+        return valueType
+    }
+
+    private func BindExtensionAssignedValue(
+        valueSyntax ExpressionSyntax?,
+        boundValueOverride BoundExpression?,
+        targetType TypeSymbol,
+        location TextLocation
+    ) BoundExpression {
+        if boundValueOverride != nil {
+            return conversions.BindConversion(location, boundValueOverride, targetType)
+        }
+        let syntax = Invariant.Required(
+            valueSyntax,
+            "extension property or indexer write requires a value syntax",
+            expression: "valueSyntax"
+        )
+        return BindAssignmentRhs(syntax, targetType)
+    }
+
+    private func DeclareExtensionTemp(
+        prefix string,
+        type TypeSymbol,
+        initializer BoundExpression,
+        statements ImmutableArray[BoundStatement].Builder
+    ) LocalVariableSymbol {
+        let name = "<${prefix}_${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
+        let local = LocalVariableSymbol(name, isReadOnly: true, type)
+        $scope.TryDeclareVariable(local)
+        statements.Add(BoundVariableDeclaration(nil, local, initializer))
+        return local
+    }
+
+    private func GetStaticExtensionTargetType(classSymbol ImportedClassSymbol) TypeSymbol ->
+    classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver ?? TypeSymbol.FromClrTypeWithoutNullability(
+        classSymbol.ClassType,
+        NullabilityFreeReason.TypeStructure
+    )
+
+    private func IsReceiverClrAssignableToParameter(
+        receiverType TypeSymbol,
+        receiverClrType Type,
+        paramClrType Type
+    ) bool {
+        if ClrTypeUtilities.AreSame(receiverClrType, paramClrType) || ClrTypeUtilities.IsAssignableByName(
+            paramClrType,
+            receiverClrType
+        ) {
+            return true
+        }
+        return Conversion.ClassifyNonStructural(
+            receiverType,
+            TypeSymbol.FromClrTypeWithoutNullability(paramClrType, NullabilityFreeReason.IdentityComparison)
+        )
+            .IsImplicit
+    }
+
+    private func IsMoreSpecificReceiverType(candidate Type, other Type, receiverClr Type) bool {
+        if ClrTypeUtilities.AreSame(candidate, other) {
+            return false
+        }
+        if ClrTypeUtilities.AreSame(candidate, receiverClr) {
+            return true
+        }
+        if ClrTypeUtilities.AreSame(other, receiverClr) {
+            return false
+        }
+        let candToOther = ClrTypeUtilities.IsAssignableByName(other, candidate)
+        let otherToCand = ClrTypeUtilities.IsAssignableByName(candidate, other)
+        return candToOther && !otherToCand
+    }
+
+    private func UnwrapByRefClrType(type Type) Type -> if type.IsByRef && type.GetElementType() is {} element {
+        element
+    } else {
+        type
+    }
+
+    private func FormatExtensionPropertySignature(prop ImportedExtensionProperty) string ->
+    (prop.HolderType.FullName ?? prop.HolderType.Name) + "." + prop.Name
+
+    private func ExtractIndexLocations(
+        syntaxes GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ExpressionSyntax]
+    ) ImmutableArray[TextLocation] {
+        let builder = ImmutableArray.CreateBuilder[TextLocation](syntaxes.Count)
+        for item in syntaxes {
+            builder.Add(item.Location)
+        }
+        return builder.MoveToImmutable()
+    }
+}

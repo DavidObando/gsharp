@@ -2805,6 +2805,18 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(ce)
             }
+            if TryBindImportedStaticExtensionCall(
+                classSymbol,
+                methodName,
+                arguments,
+                ce,
+                explicitTypeArgs,
+                typeArgSymbols,
+                argumentNames,
+                out var staticExtCall
+            ) {
+                return staticExtCall
+            }
             if TryReportValueNullableByRefArgument(
                 ce,
                 arguments,

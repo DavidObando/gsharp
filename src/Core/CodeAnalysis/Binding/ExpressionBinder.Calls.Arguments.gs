@@ -3163,6 +3163,17 @@ internal partial class ExpressionBinder {
             )
         }
         let refKinds = ComputeArgumentRefKinds(parameters)
+        // Lower an addressable lvalue receiver for a C# 14 `ref` extension receiver parameter (#6335).
+        if !refKinds.IsDefaultOrEmpty &&
+            refKinds[0] == RefKind.Ref &&
+            !bound.IsDefaultOrEmpty &&
+            !(bound[0] is BoundAddressOfExpression) &&
+            IsLvalue(bound[0]) {
+            bound = bound.SetItem(
+                0,
+                BoundAddressOfExpression(bound[0].Syntax, bound[0], unmanaged: false, isReadOnly: false)
+            )
+        }
         overloads.ValidateRefArguments(bound, refKinds, methodName, ce.Location, parameters)
         // ADR-0174 D4: an imported `[Suspending]` extension — the batch surface
         // of D10 is written this way — is completed at the call site like any

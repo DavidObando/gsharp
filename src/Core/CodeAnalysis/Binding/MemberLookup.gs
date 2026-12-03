@@ -508,6 +508,175 @@ internal class MemberLookup {
         return result
     }
 
+    /// Collects visible C# 14/15 instance extension properties with [`propertyName`](paramref) in scope (#6335).
+    internal func CollectImportedExtensionProperties(propertyName string) List[ImportedExtensionProperty] {
+        let classes = this.GetImportedExtensionClasses()
+        let cache = binderCtx.Services.CachedImportedExtensionProperties ??
+            Dictionary[string, ImmutableArray[ImportedExtensionProperty]](StringComparer.Ordinal)
+        binderCtx.Services.CachedImportedExtensionProperties = cache
+        if cache.TryGetValue(propertyName, out var cached) {
+            return cached.ToList()
+        }
+        let result = List[ImportedExtensionProperty]()
+        for type in classes {
+            let blockMembers = binderCtx.References.GetExtensionBlockMembers(type)
+            if blockMembers.AllInstanceProperties.IsEmpty {
+                continue
+            }
+            if blockMembers.InstanceProperties.TryGetValue(propertyName, out var direct) {
+                for prop in direct {
+                    if IsVisibleImportedExtensionProperty(prop) {
+                        result.Add(prop)
+                    }
+                }
+            }
+            // Match keyword-escaped names when the written identifier differs from raw metadata.
+            for prop in blockMembers.AllInstanceProperties {
+                if string.Equals(prop.Name, propertyName, StringComparison.Ordinal) {
+                    continue
+                }
+                let emitted = SyntaxFacts.GetEmittedIdentifier(prop.Name, IdentifierNameContext.General)
+                if string.Equals(emitted, propertyName, StringComparison.Ordinal) &&
+                    IsVisibleImportedExtensionProperty(prop) {
+                    result.Add(prop)
+                }
+            }
+        }
+        cache[propertyName] = result.ToImmutableArray()
+        return result
+    }
+
+    /// Collects every visible C# 14/15 instance extension property in scope in deterministic order (#6335).
+    internal func CollectAllImportedExtensionProperties() List[ImportedExtensionProperty] {
+        let result = List[ImportedExtensionProperty]()
+        for type in this.GetImportedExtensionClasses() {
+            let blockMembers = binderCtx.References.GetExtensionBlockMembers(type)
+            for prop in blockMembers.AllInstanceProperties {
+                if IsVisibleImportedExtensionProperty(prop) {
+                    result.Add(prop)
+                }
+            }
+        }
+        return result
+    }
+
+    /// Collects every visible C# 15 instance extension indexer in scope in deterministic order (#6335).
+    internal func CollectImportedExtensionIndexers() List[ImportedExtensionIndexer] {
+        let classes = this.GetImportedExtensionClasses()
+        if binderCtx.Services.HasCachedImportedExtensionIndexers {
+            return binderCtx.Services.CachedImportedExtensionIndexers.ToList()
+        }
+        let result = List[ImportedExtensionIndexer]()
+        for type in classes {
+            let blockMembers = binderCtx.References.GetExtensionBlockMembers(type)
+            for indexer in blockMembers.InstanceIndexers {
+                if IsVisibleImportedExtensionIndexer(indexer) {
+                    result.Add(indexer)
+                }
+            }
+        }
+        binderCtx.Services.CachedImportedExtensionIndexers = result.ToImmutableArray()
+        binderCtx.Services.HasCachedImportedExtensionIndexers = true
+        return result
+    }
+
+    /// Collects visible C# 14 static extension properties with [`propertyName`](paramref) in scope (#6335).
+    internal func CollectImportedStaticExtensionProperties(propertyName string) List[ImportedExtensionProperty] {
+        let classes = this.GetImportedExtensionClasses()
+        let cache = binderCtx.Services.CachedImportedStaticExtensionProperties ??
+            Dictionary[string, ImmutableArray[ImportedExtensionProperty]](StringComparer.Ordinal)
+        binderCtx.Services.CachedImportedStaticExtensionProperties = cache
+        if cache.TryGetValue(propertyName, out var cached) {
+            return cached.ToList()
+        }
+        let result = List[ImportedExtensionProperty]()
+        for type in classes {
+            let blockMembers = binderCtx.References.GetExtensionBlockMembers(type)
+            if blockMembers.AllStaticProperties.IsEmpty {
+                continue
+            }
+            if blockMembers.StaticProperties.TryGetValue(propertyName, out var direct) {
+                for prop in direct {
+                    if IsVisibleImportedExtensionProperty(prop) {
+                        result.Add(prop)
+                    }
+                }
+            }
+        }
+        cache[propertyName] = result.ToImmutableArray()
+        return result
+    }
+
+    /// Collects visible C# 14 static extension methods with [`methodName`](paramref) in scope (#6335).
+    internal func CollectImportedStaticExtensionMethods(methodName string) List[ImportedStaticExtensionMethod] {
+        let classes = this.GetImportedExtensionClasses()
+        let cache = binderCtx.Services.CachedImportedStaticExtensionMethods ??
+            Dictionary[string, ImmutableArray[ImportedStaticExtensionMethod]](StringComparer.Ordinal)
+        binderCtx.Services.CachedImportedStaticExtensionMethods = cache
+        if cache.TryGetValue(methodName, out var cached) {
+            return cached.ToList()
+        }
+        let result = List[ImportedStaticExtensionMethod]()
+        for type in classes {
+            let blockMembers = binderCtx.References.GetExtensionBlockMembers(type)
+            if blockMembers.StaticMethods.TryGetValue(methodName, out var direct) {
+                for method in direct {
+                    if IsVisibleImportedMethod(method.Implementation) {
+                        result.Add(method)
+                    }
+                }
+            }
+        }
+        cache[methodName] = result.ToImmutableArray()
+        return result
+    }
+
+    internal func IsVisibleImportedExtensionProperty(prop ImportedExtensionProperty) bool -> (
+        prop.Getter is {} getter && IsVisibleImportedMethod(getter)
+    ) ||
+        (prop.Setter is {} setter && IsVisibleImportedMethod(setter))
+
+    internal func IsVisibleImportedExtensionIndexer(indexer ImportedExtensionIndexer) bool -> (
+        indexer.Getter is {} getter && IsVisibleImportedMethod(getter)
+    ) ||
+        (indexer.Setter is {} setter && IsVisibleImportedMethod(setter))
+
+    internal func GetVisibleExtensionGetter(
+        prop ImportedExtensionProperty
+    ) MethodInfo? -> if prop.Getter is {} getter &&
+        IsVisibleImportedMethod(getter) {
+        getter
+    } else {
+        nil
+    }
+
+    internal func GetVisibleExtensionSetter(
+        prop ImportedExtensionProperty
+    ) MethodInfo? -> if prop.Setter is {} setter &&
+        IsVisibleImportedMethod(setter) {
+        setter
+    } else {
+        nil
+    }
+
+    internal func GetVisibleExtensionIndexerGetter(
+        indexer ImportedExtensionIndexer
+    ) MethodInfo? -> if indexer.Getter is {} getter &&
+        IsVisibleImportedMethod(getter) {
+        getter
+    } else {
+        nil
+    }
+
+    internal func GetVisibleExtensionIndexerSetter(
+        indexer ImportedExtensionIndexer
+    ) MethodInfo? -> if indexer.Setter is {} setter &&
+        IsVisibleImportedMethod(setter) {
+        setter
+    } else {
+        nil
+    }
+
     /// A type declared in a namespace, with its position in the reference
     /// set's assembly and metadata order.
     private data class HolderCandidate(Candidate Type, Ordinal int32) { }
@@ -586,7 +755,7 @@ internal class MemberLookup {
                 continue
             }
             for type in types {
-                if type == nil || type.Namespace == nil {
+                if type == nil || type.IsNested || type.Namespace == nil {
                     continue
                 }
                 if !namespaces.TryGetValue(type.Namespace!!, out var bucket) {
@@ -617,15 +786,33 @@ internal class MemberLookup {
             .Concat(ClrTypeUtilities.SafeGetEvents(type, allMembers).Select((candidate EventInfo) -> candidate.Name))
             .Concat(ClrTypeUtilities.SafeGetMethods(type, allMembers).Select((candidate MethodInfo) -> candidate.Name))
             .ToArray()
+        let seenTokens = HashSet[int32]()
         for method in methods {
             CompilationMeasurements.Count("extensions.method-visits")
             if !HasExtensionAttribute(method) {
                 continue
             }
+            seenTokens.Add(method.MetadataToken)
             AddImportedExtensionCandidate(byName, method.Name, method)
             let emittedName = SyntaxFacts.GetEmittedIdentifier(method.Name, IdentifierNameContext.General, scopeNames)
             if emittedName != method.Name {
                 AddImportedExtensionCandidate(byName, emittedName, method)
+            }
+        }
+        // Merge any C# 14/15 extension-block instance methods not carrying [Extension] directly (#6335).
+        let blockMembers = ImportedExtensionBlockMetadata.Read(type)
+        for extraMethod in blockMembers.ExtraInstanceMethods {
+            if !seenTokens.Add(extraMethod.MetadataToken) {
+                continue
+            }
+            AddImportedExtensionCandidate(byName, extraMethod.Name, extraMethod)
+            let emittedName = SyntaxFacts.GetEmittedIdentifier(
+                extraMethod.Name,
+                IdentifierNameContext.General,
+                scopeNames
+            )
+            if emittedName != extraMethod.Name {
+                AddImportedExtensionCandidate(byName, emittedName, extraMethod)
             }
         }
         return ImportedExtensionIndex(
@@ -674,6 +861,11 @@ internal class MemberLookup {
             return services.CachedImportedExtensionClasses!!
         }
         services.CachedImportedExtensionMethods = nil
+        services.CachedImportedExtensionProperties = nil
+        services.HasCachedImportedExtensionIndexers = false
+        services.CachedImportedExtensionIndexers = default(ImmutableArray[ImportedExtensionIndexer])
+        services.CachedImportedStaticExtensionProperties = nil
+        services.CachedImportedStaticExtensionMethods = nil
         let namespaces = HashSet[string](StringComparer.Ordinal)
         if !imports.IsDefault {
             for import_ in imports {

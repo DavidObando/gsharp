@@ -1,0 +1,1317 @@
+// <copyright file="ImportedExtensionBlockMetadata.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.CodeAnalysis.Symbols
+
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.Linq
+import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+
+/// Describes an imported C# 14/15 extension property discovered from an extension grouping type (#6335).
+internal class ImportedExtensionProperty {
+    internal init(
+        name string,
+        holderType Type,
+        groupingType Type,
+        skeletonProperty PropertyInfo,
+        markerMethod MethodInfo,
+        getter MethodInfo?,
+        setter MethodInfo?,
+        isStatic bool
+    ) {
+        Name = name
+        HolderType = holderType
+        GroupingType = groupingType
+        SkeletonProperty = skeletonProperty
+        MarkerMethod = markerMethod
+        Getter = getter
+        Setter = setter
+        IsStatic = isStatic
+        MetadataToken = skeletonProperty.MetadataToken
+    }
+
+    internal prop Name string
+    internal prop HolderType Type
+    internal prop GroupingType Type
+    internal prop SkeletonProperty PropertyInfo
+    internal prop MarkerMethod MethodInfo
+    internal prop Getter MethodInfo?
+    internal prop Setter MethodInfo?
+    internal prop IsStatic bool
+    internal prop MetadataToken int32
+}
+
+/// Describes an imported C# 15 extension indexer discovered from an extension grouping type (#6335).
+internal class ImportedExtensionIndexer {
+    internal init(
+        name string,
+        holderType Type,
+        groupingType Type,
+        skeletonProperty PropertyInfo,
+        markerMethod MethodInfo,
+        getter MethodInfo?,
+        setter MethodInfo?,
+        indexParameterCount int32
+    ) {
+        Name = name
+        HolderType = holderType
+        GroupingType = groupingType
+        SkeletonProperty = skeletonProperty
+        MarkerMethod = markerMethod
+        Getter = getter
+        Setter = setter
+        IndexParameterCount = indexParameterCount
+        MetadataToken = skeletonProperty.MetadataToken
+    }
+
+    internal prop Name string
+    internal prop HolderType Type
+    internal prop GroupingType Type
+    internal prop SkeletonProperty PropertyInfo
+    internal prop MarkerMethod MethodInfo
+    internal prop Getter MethodInfo?
+    internal prop Setter MethodInfo?
+    internal prop IndexParameterCount int32
+    internal prop MetadataToken int32
+}
+
+/// Describes an imported C# 14 static extension method discovered from an extension grouping type (#6335).
+internal class ImportedStaticExtensionMethod {
+    internal init(
+        name string,
+        holderType Type,
+        groupingType Type,
+        skeletonMethod MethodInfo,
+        markerMethod MethodInfo,
+        implementation MethodInfo
+    ) {
+        Name = name
+        HolderType = holderType
+        GroupingType = groupingType
+        SkeletonMethod = skeletonMethod
+        MarkerMethod = markerMethod
+        Implementation = implementation
+        MetadataToken = skeletonMethod.MetadataToken
+    }
+
+    internal prop Name string
+    internal prop HolderType Type
+    internal prop GroupingType Type
+    internal prop SkeletonMethod MethodInfo
+    internal prop MarkerMethod MethodInfo
+    internal prop Implementation MethodInfo
+    internal prop MetadataToken int32
+}
+
+/// Holds the C# 14/15 extension-block members declared by one imported static class (#6335).
+internal class ImportedExtensionBlockMembers {
+    internal init(
+        instanceProperties ImmutableDictionary[string, ImmutableArray[ImportedExtensionProperty]],
+        allInstanceProperties ImmutableArray[ImportedExtensionProperty],
+        staticProperties ImmutableDictionary[string, ImmutableArray[ImportedExtensionProperty]],
+        allStaticProperties ImmutableArray[ImportedExtensionProperty],
+        instanceIndexers ImmutableArray[ImportedExtensionIndexer],
+        staticMethods ImmutableDictionary[string, ImmutableArray[ImportedStaticExtensionMethod]],
+        allStaticMethods ImmutableArray[ImportedStaticExtensionMethod],
+        extraInstanceMethods ImmutableArray[MethodInfo]
+    ) {
+        InstanceProperties = instanceProperties
+        AllInstanceProperties = allInstanceProperties
+        StaticProperties = staticProperties
+        AllStaticProperties = allStaticProperties
+        InstanceIndexers = instanceIndexers
+        StaticMethods = staticMethods
+        AllStaticMethods = allStaticMethods
+        ExtraInstanceMethods = extraInstanceMethods
+    }
+
+    internal prop InstanceProperties ImmutableDictionary[string, ImmutableArray[ImportedExtensionProperty]]
+    internal prop AllInstanceProperties ImmutableArray[ImportedExtensionProperty]
+    internal prop StaticProperties ImmutableDictionary[string, ImmutableArray[ImportedExtensionProperty]]
+    internal prop AllStaticProperties ImmutableArray[ImportedExtensionProperty]
+    internal prop InstanceIndexers ImmutableArray[ImportedExtensionIndexer]
+    internal prop StaticMethods ImmutableDictionary[string, ImmutableArray[ImportedStaticExtensionMethod]]
+    internal prop AllStaticMethods ImmutableArray[ImportedStaticExtensionMethod]
+    internal prop ExtraInstanceMethods ImmutableArray[MethodInfo]
+
+    internal prop IsEmpty bool -> AllInstanceProperties.IsEmpty &&
+        AllStaticProperties.IsEmpty &&
+        InstanceIndexers.IsEmpty &&
+        AllStaticMethods.IsEmpty &&
+        ExtraInstanceMethods.IsEmpty
+
+    shared {
+        internal let Empty ImportedExtensionBlockMembers = ImportedExtensionBlockMembers(
+            ImmutableDictionary[string, ImmutableArray[ImportedExtensionProperty]].Empty,
+            ImmutableArray[ImportedExtensionProperty].Empty,
+            ImmutableDictionary[string, ImmutableArray[ImportedExtensionProperty]].Empty,
+            ImmutableArray[ImportedExtensionProperty].Empty,
+            ImmutableArray[ImportedExtensionIndexer].Empty,
+            ImmutableDictionary[string, ImmutableArray[ImportedStaticExtensionMethod]].Empty,
+            ImmutableArray[ImportedStaticExtensionMethod].Empty,
+            ImmutableArray[MethodInfo].Empty
+        )
+    }
+}
+
+/// Handle-backed descriptor for an imported C# 14/15 extension property (ADR-0209, #6335).
+internal class MetadataExtensionProperty {
+    internal init(
+        name string,
+        holder MetadataTypeSymbol,
+        grouping MetadataTypeSymbol,
+        skeletonProperty MetadataPropertySymbol,
+        markerMethod MetadataMethodSymbol,
+        getter MetadataMethodSymbol?,
+        setter MetadataMethodSymbol?,
+        isStatic bool
+    ) {
+        Name = name
+        Holder = holder
+        Grouping = grouping
+        SkeletonProperty = skeletonProperty
+        MarkerMethod = markerMethod
+        Getter = getter
+        Setter = setter
+        IsStatic = isStatic
+    }
+
+    internal prop Name string
+    internal prop Holder MetadataTypeSymbol
+    internal prop Grouping MetadataTypeSymbol
+    internal prop SkeletonProperty MetadataPropertySymbol
+    internal prop MarkerMethod MetadataMethodSymbol
+    internal prop Getter MetadataMethodSymbol?
+    internal prop Setter MetadataMethodSymbol?
+    internal prop IsStatic bool
+}
+
+/// Handle-backed descriptor for an imported C# 15 extension indexer (ADR-0209, #6335).
+internal class MetadataExtensionIndexer {
+    internal init(
+        name string,
+        holder MetadataTypeSymbol,
+        grouping MetadataTypeSymbol,
+        skeletonProperty MetadataPropertySymbol,
+        markerMethod MetadataMethodSymbol,
+        getter MetadataMethodSymbol?,
+        setter MetadataMethodSymbol?,
+        indexParameterCount int32
+    ) {
+        Name = name
+        Holder = holder
+        Grouping = grouping
+        SkeletonProperty = skeletonProperty
+        MarkerMethod = markerMethod
+        Getter = getter
+        Setter = setter
+        IndexParameterCount = indexParameterCount
+    }
+
+    internal prop Name string
+    internal prop Holder MetadataTypeSymbol
+    internal prop Grouping MetadataTypeSymbol
+    internal prop SkeletonProperty MetadataPropertySymbol
+    internal prop MarkerMethod MetadataMethodSymbol
+    internal prop Getter MetadataMethodSymbol?
+    internal prop Setter MetadataMethodSymbol?
+    internal prop IndexParameterCount int32
+}
+
+/// Handle-backed descriptor for an imported C# 14 static extension method (ADR-0209, #6335).
+internal class MetadataStaticExtensionMethod {
+    internal init(
+        name string,
+        holder MetadataTypeSymbol,
+        grouping MetadataTypeSymbol,
+        skeletonMethod MetadataMethodSymbol,
+        markerMethod MetadataMethodSymbol,
+        implementation MetadataMethodSymbol
+    ) {
+        Name = name
+        Holder = holder
+        Grouping = grouping
+        SkeletonMethod = skeletonMethod
+        MarkerMethod = markerMethod
+        Implementation = implementation
+    }
+
+    internal prop Name string
+    internal prop Holder MetadataTypeSymbol
+    internal prop Grouping MetadataTypeSymbol
+    internal prop SkeletonMethod MetadataMethodSymbol
+    internal prop MarkerMethod MetadataMethodSymbol
+    internal prop Implementation MetadataMethodSymbol
+}
+
+/// Handle-backed collection of C# 14/15 extension-block members for one holder type (ADR-0209, #6335).
+internal class MetadataExtensionBlockMembers {
+    internal init(
+        instanceProperties ImmutableArray[MetadataExtensionProperty],
+        staticProperties ImmutableArray[MetadataExtensionProperty],
+        instanceIndexers ImmutableArray[MetadataExtensionIndexer],
+        staticMethods ImmutableArray[MetadataStaticExtensionMethod]
+    ) {
+        InstanceProperties = instanceProperties
+        StaticProperties = staticProperties
+        InstanceIndexers = instanceIndexers
+        StaticMethods = staticMethods
+    }
+
+    internal prop InstanceProperties ImmutableArray[MetadataExtensionProperty]
+    internal prop StaticProperties ImmutableArray[MetadataExtensionProperty]
+    internal prop InstanceIndexers ImmutableArray[MetadataExtensionIndexer]
+    internal prop StaticMethods ImmutableArray[MetadataStaticExtensionMethod]
+
+    internal prop IsEmpty bool -> InstanceProperties.IsEmpty &&
+        StaticProperties.IsEmpty &&
+        InstanceIndexers.IsEmpty &&
+        StaticMethods.IsEmpty
+
+    shared {
+        internal let Empty MetadataExtensionBlockMembers = MetadataExtensionBlockMembers(
+            ImmutableArray[MetadataExtensionProperty].Empty,
+            ImmutableArray[MetadataExtensionProperty].Empty,
+            ImmutableArray[MetadataExtensionIndexer].Empty,
+            ImmutableArray[MetadataStaticExtensionMethod].Empty
+        )
+    }
+}
+
+/// Reads C# 14/15 extension-block metadata across both reflection and handle-backed models (ADR-0209, #6335).
+internal shared class ImportedExtensionBlockMetadata {
+    internal const ExtensionAttributeFullName string = "System.Runtime.CompilerServices.ExtensionAttribute"
+    internal const ExtensionMarkerAttributeFullName string = "System.Runtime.CompilerServices.ExtensionMarkerAttribute"
+    internal const DefaultMemberAttributeFullName string = "System.Reflection.DefaultMemberAttribute"
+    internal const ExtensionMarkerMethodName string = "<Extension>$"
+
+    private const ExtensionAttributeNamespace string = "System.Runtime.CompilerServices"
+    private const ExtensionAttributeName string = "ExtensionAttribute"
+    private const ExtensionMarkerAttributeName string = "ExtensionMarkerAttribute"
+    private const DefaultMemberAttributeNamespace string = "System.Reflection"
+    private const DefaultMemberAttributeName string = "DefaultMemberAttribute"
+    private const AllDeclared BindingFlags = BindingFlags.Public |
+    BindingFlags.NonPublic |
+    BindingFlags.Instance |
+    BindingFlags.Static |
+    BindingFlags.DeclaredOnly
+
+    /// Returns true when [`type`](paramref) is a compiler-synthesized C# 14/15 grouping or marker type.
+    /// User-visible type lookup hides these nested types (#6335).
+    internal func IsSyntheticExtensionType(type Type?) bool {
+        if type == nil || !type.IsNested || !type.IsSpecialName {
+            return false
+        }
+        try {
+            if IsExtensionGroupingType(type) {
+                return true
+            }
+            if type.DeclaringType is {} enclosing && IsExtensionGroupingType(enclosing) && IsExtensionMarkerType(type) {
+                return true
+            }
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return false
+        }
+        return false
+    }
+
+    /// Returns true when [`symbol`](paramref) is a handle-backed C# 14/15 grouping or marker type (ADR-0209).
+    internal func IsSyntheticExtensionType(symbol MetadataTypeSymbol?) bool {
+        if symbol == nil || symbol.EnclosingType == nil || (symbol.Attributes & TypeAttributes.SpecialName) == 0 {
+            return false
+        }
+        if IsMetadataExtensionGroupingType(symbol) {
+            return true
+        }
+        return symbol.EnclosingType is {} enclosing &&
+            IsMetadataExtensionGroupingType(enclosing) &&
+            IsMetadataExtensionMarkerType(symbol)
+    }
+
+    /// Reads all C# 14/15 extension-block members declared by [`holderType`](paramref) through reflection.
+    /// Ordering follows metadata token order so output is deterministic.
+    internal func Read(holderType Type) ImportedExtensionBlockMembers {
+        if holderType.IsNested || !holderType.IsAbstract || !holderType.IsSealed || holderType.IsGenericTypeDefinition {
+            return ImportedExtensionBlockMembers.Empty
+        }
+        var nestedTypes[]Type
+        try {
+            nestedTypes = holderType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return ImportedExtensionBlockMembers.Empty
+        }
+        if nestedTypes.Length == 0 {
+            return ImportedExtensionBlockMembers.Empty
+        }
+        let groupingTypes = List[Type]()
+        for nested in nestedTypes {
+            try {
+                if IsExtensionGroupingType(nested) {
+                    groupingTypes.Add(nested)
+                }
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                continue
+            }
+        }
+        if groupingTypes.Count == 0 {
+            return ImportedExtensionBlockMembers.Empty
+        }
+        groupingTypes.Sort((left Type, right Type) -> left.MetadataToken.CompareTo(right.MetadataToken))
+        let staticMethods = ClrTypeUtilities
+            .SafeGetMethods(
+            holderType,
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
+        )
+            .OrderBy((m MethodInfo) -> m.MetadataToken)
+            .ToArray()
+        let instancePropsByName = Dictionary[string, List[ImportedExtensionProperty]](StringComparer.Ordinal)
+        let allInstanceProps = ImmutableArray.CreateBuilder[ImportedExtensionProperty]()
+        let staticPropsByName = Dictionary[string, List[ImportedExtensionProperty]](StringComparer.Ordinal)
+        let allStaticProps = ImmutableArray.CreateBuilder[ImportedExtensionProperty]()
+        let instanceIndexers = ImmutableArray.CreateBuilder[ImportedExtensionIndexer]()
+        let staticMethodsByName = Dictionary[string, List[ImportedStaticExtensionMethod]](StringComparer.Ordinal)
+        let allStaticMethods = ImmutableArray.CreateBuilder[ImportedStaticExtensionMethod]()
+        let extraInstanceMethods = ImmutableArray.CreateBuilder[MethodInfo]()
+        let seenExtraTokens = HashSet[int32]()
+        for grouping in groupingTypes {
+            try {
+                let markerMethods = ReadMarkerMethods(grouping)
+                if markerMethods.Count == 0 {
+                    continue
+                }
+                let defaultMemberName = TryReadStringAttribute(grouping, DefaultMemberAttributeFullName)
+                let groupingArity = if grouping.IsGenericTypeDefinition {
+                    grouping.GetGenericArguments().Length
+                } else {
+                    0
+                }
+                let properties = ClrTypeUtilities
+                    .SafeGetProperties(grouping, AllDeclared)
+                    .OrderBy((p PropertyInfo) -> p.MetadataToken)
+                    .ToArray()
+                for prop in properties {
+                    let skeletonGetter MethodInfo? = prop.GetGetMethod(nonPublic: true)
+                    let skeletonSetter MethodInfo? = prop.GetSetMethod(nonPublic: true)
+                    let primaryAccessor MethodInfo? = skeletonGetter ?? skeletonSetter
+                    if primaryAccessor == nil {
+                        continue
+                    }
+                    let markerName = TryReadStringAttribute(prop, ExtensionMarkerAttributeFullName) ??
+                        TryReadStringAttribute(primaryAccessor, ExtensionMarkerAttributeFullName)
+                    if markerName == nil || !markerMethods.TryGetValue(markerName, out var markerMethod) {
+                        continue
+                    }
+                    let isStatic = primaryAccessor.IsStatic
+                    let implGetter = if skeletonGetter != nil {
+                        FindLoweredImplementation(staticMethods, groupingArity, markerMethod, skeletonGetter, isStatic)
+                    } else {
+                        default(MethodInfo?)
+                    }
+                    let implSetter = if skeletonSetter != nil {
+                        FindLoweredImplementation(staticMethods, groupingArity, markerMethod, skeletonSetter, isStatic)
+                    } else {
+                        default(MethodInfo?)
+                    }
+                    if implGetter == nil && implSetter == nil {
+                        continue
+                    }
+                    let indexParamCount = prop.GetIndexParameters().Length
+                    if !isStatic && indexParamCount > 0 && defaultMemberName != nil && string.Equals(
+                        prop.Name,
+                        defaultMemberName,
+                        StringComparison.Ordinal
+                    ) {
+                        instanceIndexers.Add(
+                            ImportedExtensionIndexer(
+                                prop.Name,
+                                holderType,
+                                grouping,
+                                prop,
+                                markerMethod,
+                                implGetter,
+                                implSetter,
+                                indexParamCount
+                            )
+                        )
+                    } else if indexParamCount == 0 {
+                        let entry = ImportedExtensionProperty(
+                            prop.Name,
+                            holderType,
+                            grouping,
+                            prop,
+                            markerMethod,
+                            implGetter,
+                            implSetter,
+                            isStatic
+                        )
+                        if isStatic {
+                            allStaticProps.Add(entry)
+                            AddPropertyCandidate(staticPropsByName, prop.Name, entry)
+                        } else {
+                            allInstanceProps.Add(entry)
+                            AddPropertyCandidate(instancePropsByName, prop.Name, entry)
+                        }
+                    }
+                }
+                let methods = ClrTypeUtilities
+                    .SafeGetMethods(grouping, AllDeclared)
+                    .OrderBy((m MethodInfo) -> m.MetadataToken)
+                    .ToArray()
+                for method in methods {
+                    if method.IsSpecialName {
+                        continue
+                    }
+                    let markerName = TryReadStringAttribute(method, ExtensionMarkerAttributeFullName)
+                    if markerName == nil || !markerMethods.TryGetValue(markerName, out var markerMethod) {
+                        continue
+                    }
+                    let impl = FindLoweredImplementation(
+                        staticMethods,
+                        groupingArity,
+                        markerMethod,
+                        method,
+                        method.IsStatic
+                    )
+                    if impl == nil {
+                        continue
+                    }
+                    if method.IsStatic {
+                        let staticEntry = ImportedStaticExtensionMethod(
+                            method.Name,
+                            holderType,
+                            grouping,
+                            method,
+                            markerMethod,
+                            impl
+                        )
+                        allStaticMethods.Add(staticEntry)
+                        AddStaticMethodCandidate(staticMethodsByName, method.Name, staticEntry)
+                    } else if !HasCustomAttribute(impl, ExtensionAttributeFullName) && seenExtraTokens.Add(
+                        impl.MetadataToken
+                    ) {
+                        extraInstanceMethods.Add(impl)
+                    }
+                }
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                continue
+            }
+        }
+        return ImportedExtensionBlockMembers(
+            FreezePropertyMap(instancePropsByName),
+            allInstanceProps.ToImmutable(),
+            FreezePropertyMap(staticPropsByName),
+            allStaticProps.ToImmutable(),
+            instanceIndexers.ToImmutable(),
+            FreezeStaticMethodMap(staticMethodsByName),
+            allStaticMethods.ToImmutable(),
+            extraInstanceMethods.ToImmutable()
+        )
+    }
+
+    /// Reads all C# 14/15 extension-block members declared by [`holder`](paramref) via metadata handles (ADR-0209).
+    internal func Read(holder MetadataTypeSymbol) MetadataExtensionBlockMembers {
+        if holder.EnclosingType != nil ||
+            (holder.Attributes & TypeAttributes.Abstract) == 0 ||
+            (holder.Attributes & TypeAttributes.Sealed) == 0 ||
+            !holder.GenericParameters.IsEmpty {
+            return MetadataExtensionBlockMembers.Empty
+        }
+        let module = holder.Module
+        let reader = module.Reader
+        let nestedHandles = reader.GetTypeDefinition(holder.Handle).GetNestedTypes()
+        if nestedHandles.IsEmpty {
+            return MetadataExtensionBlockMembers.Empty
+        }
+        let groupingTypes = List[MetadataTypeSymbol]()
+        for nestedHandle in nestedHandles {
+            let nested = module.GetTypeSymbol(nestedHandle)
+            if IsMetadataExtensionGroupingType(nested) {
+                groupingTypes.Add(nested)
+            }
+        }
+        if groupingTypes.Count == 0 {
+            return MetadataExtensionBlockMembers.Empty
+        }
+        let staticMethods = List[MetadataMethodSymbol]()
+        for method in holder.Methods {
+            if (method.Flags & MethodAttributes.Static) != 0 {
+                staticMethods.Add(method)
+            }
+        }
+        let instanceProps = ImmutableArray.CreateBuilder[MetadataExtensionProperty]()
+        let staticProps = ImmutableArray.CreateBuilder[MetadataExtensionProperty]()
+        let instanceIndexers = ImmutableArray.CreateBuilder[MetadataExtensionIndexer]()
+        let staticExtensionMethods = ImmutableArray.CreateBuilder[MetadataStaticExtensionMethod]()
+        for grouping in groupingTypes {
+            let markerMethods = ReadMetadataMarkerMethods(grouping)
+            if markerMethods.Count == 0 {
+                continue
+            }
+            let defaultMemberName = TryReadMetadataStringAttribute(
+                module,
+                grouping.Handle,
+                DefaultMemberAttributeNamespace,
+                DefaultMemberAttributeName
+            )
+            let groupingArity = grouping.GenericParameters.Length
+            for prop in grouping.Properties {
+                let skeletonGetter = if prop.Getter.IsNil {
+                    default(MetadataMethodSymbol?)
+                } else {
+                    module.GetMethodSymbol(prop.Getter)
+                }
+                let skeletonSetter = if prop.Setter.IsNil {
+                    default(MetadataMethodSymbol?)
+                } else {
+                    module.GetMethodSymbol(prop.Setter)
+                }
+                let primaryAccessor = skeletonGetter ?? skeletonSetter
+                if primaryAccessor == nil {
+                    continue
+                }
+                let markerName = TryReadMetadataStringAttribute(
+                    module,
+                    prop.Handle,
+                    ExtensionAttributeNamespace,
+                    ExtensionMarkerAttributeName
+                ) ??
+                    TryReadMetadataStringAttribute(
+                    module,
+                    primaryAccessor.Handle,
+                    ExtensionAttributeNamespace,
+                    ExtensionMarkerAttributeName
+                )
+                if markerName == nil || !markerMethods.TryGetValue(markerName, out var markerMethod) {
+                    continue
+                }
+                let isStatic = (primaryAccessor.Flags & MethodAttributes.Static) != 0
+                let implGetter = if skeletonGetter != nil {
+                    FindMetadataLoweredImplementation(
+                        staticMethods,
+                        groupingArity,
+                        markerMethod,
+                        skeletonGetter,
+                        isStatic
+                    )
+                } else {
+                    default(MetadataMethodSymbol?)
+                }
+                let implSetter = if skeletonSetter != nil {
+                    FindMetadataLoweredImplementation(
+                        staticMethods,
+                        groupingArity,
+                        markerMethod,
+                        skeletonSetter,
+                        isStatic
+                    )
+                } else {
+                    default(MetadataMethodSymbol?)
+                }
+                if implGetter == nil && implSetter == nil {
+                    continue
+                }
+                let indexParamCount = prop.Signature.Parameters.Length
+                if !isStatic && indexParamCount > 0 && defaultMemberName != nil && string.Equals(
+                    prop.Name,
+                    defaultMemberName,
+                    StringComparison.Ordinal
+                ) {
+                    instanceIndexers.Add(
+                        MetadataExtensionIndexer(
+                            prop.Name,
+                            holder,
+                            grouping,
+                            prop,
+                            markerMethod,
+                            implGetter,
+                            implSetter,
+                            indexParamCount
+                        )
+                    )
+                } else if indexParamCount == 0 {
+                    let entry = MetadataExtensionProperty(
+                        prop.Name,
+                        holder,
+                        grouping,
+                        prop,
+                        markerMethod,
+                        implGetter,
+                        implSetter,
+                        isStatic
+                    )
+                    if isStatic {
+                        staticProps.Add(entry)
+                    } else {
+                        instanceProps.Add(entry)
+                    }
+                }
+            }
+            for method in grouping.Methods {
+                if (method.Flags & MethodAttributes.SpecialName) != 0 {
+                    continue
+                }
+                let markerName = TryReadMetadataStringAttribute(
+                    module,
+                    method.Handle,
+                    ExtensionAttributeNamespace,
+                    ExtensionMarkerAttributeName
+                )
+                if markerName == nil || !markerMethods.TryGetValue(markerName, out var markerMethod) {
+                    continue
+                }
+                let isStatic = (method.Flags & MethodAttributes.Static) != 0
+                if !isStatic {
+                    continue
+                }
+                let impl = FindMetadataLoweredImplementation(
+                    staticMethods,
+                    groupingArity,
+                    markerMethod,
+                    method,
+                    isStatic: true
+                )
+                if impl != nil {
+                    staticExtensionMethods.Add(
+                        MetadataStaticExtensionMethod(method.Name, holder, grouping, method, markerMethod, impl)
+                    )
+                }
+            }
+        }
+        return MetadataExtensionBlockMembers(
+            instanceProps.ToImmutable(),
+            staticProps.ToImmutable(),
+            instanceIndexers.ToImmutable(),
+            staticExtensionMethods.ToImmutable()
+        )
+    }
+
+    /// Formats reflection-discovered extension-block members for ADR-0209 parity comparison.
+    internal func Describe(members ImportedExtensionBlockMembers) List[string] {
+        let lines = List[string]()
+        for prop in members.AllInstanceProperties {
+            lines.Add(
+                "inst-prop|" +
+                    prop.Name +
+                    "|" +
+                    FormatToken(prop.Getter?.MetadataToken ?? 0) +
+                    "|" +
+                    FormatToken(prop.Setter?.MetadataToken ?? 0) +
+                    "|" +
+                    FormatToken(prop.MarkerMethod.MetadataToken)
+            )
+        }
+        for prop in members.AllStaticProperties {
+            lines.Add(
+                "stat-prop|" +
+                    prop.Name +
+                    "|" +
+                    FormatToken(prop.Getter?.MetadataToken ?? 0) +
+                    "|" +
+                    FormatToken(prop.Setter?.MetadataToken ?? 0) +
+                    "|" +
+                    FormatToken(prop.MarkerMethod.MetadataToken)
+            )
+        }
+        for idx in members.InstanceIndexers {
+            lines.Add(
+                "inst-idx|" + idx.Name + "|" + idx.IndexParameterCount.ToString() +
+                    "|" +
+                    FormatToken(idx.Getter?.MetadataToken ?? 0) +
+                    "|" +
+                    FormatToken(idx.Setter?.MetadataToken ?? 0) +
+                    "|" +
+                    FormatToken(idx.MarkerMethod.MetadataToken)
+            )
+        }
+        for method in members.AllStaticMethods {
+            lines.Add(
+                "stat-meth|" +
+                    method.Name +
+                    "|" +
+                    FormatToken(method.Implementation.MetadataToken) +
+                    "|" +
+                    FormatToken(method.MarkerMethod.MetadataToken)
+            )
+        }
+        return lines
+    }
+
+    /// Formats handle-discovered extension-block members for ADR-0209 parity comparison.
+    internal func Describe(members MetadataExtensionBlockMembers) List[string] {
+        let lines = List[string]()
+        for prop in members.InstanceProperties {
+            lines.Add(
+                "inst-prop|" +
+                    prop.Name +
+                    "|" +
+                    FormatHandleToken(prop.Getter?.Handle) +
+                    "|" +
+                    FormatHandleToken(prop.Setter?.Handle) +
+                    "|" +
+                    FormatHandleToken(prop.MarkerMethod.Handle)
+            )
+        }
+        for prop in members.StaticProperties {
+            lines.Add(
+                "stat-prop|" +
+                    prop.Name +
+                    "|" +
+                    FormatHandleToken(prop.Getter?.Handle) +
+                    "|" +
+                    FormatHandleToken(prop.Setter?.Handle) +
+                    "|" +
+                    FormatHandleToken(prop.MarkerMethod.Handle)
+            )
+        }
+        for idx in members.InstanceIndexers {
+            lines.Add(
+                "inst-idx|" + idx.Name + "|" + idx.IndexParameterCount.ToString() +
+                    "|" +
+                    FormatHandleToken(idx.Getter?.Handle) +
+                    "|" +
+                    FormatHandleToken(idx.Setter?.Handle) +
+                    "|" +
+                    FormatHandleToken(idx.MarkerMethod.Handle)
+            )
+        }
+        for method in members.StaticMethods {
+            lines.Add(
+                "stat-meth|" +
+                    method.Name +
+                    "|" +
+                    FormatHandleToken(method.Implementation.Handle) +
+                    "|" +
+                    FormatHandleToken(method.MarkerMethod.Handle)
+            )
+        }
+        return lines
+    }
+
+    private func FormatToken(token int32) string -> token.ToString("x8")
+
+    private func FormatHandleToken(handle MethodDefinitionHandle?) string -> if handle is {} h {
+        MetadataTokens.GetToken(h).ToString("x8")
+    } else {
+        "00000000"
+    }
+
+    private func IsExtensionGroupingType(type Type) bool -> type.IsNested &&
+        type.IsSpecialName &&
+        type.IsSealed &&
+        !type.IsAbstract &&
+        HasCustomAttribute(type, ExtensionAttributeFullName)
+
+    private func IsExtensionMarkerType(type Type) bool {
+        if !type.IsNested || !type.IsSpecialName || !type.IsAbstract || !type.IsSealed {
+            return false
+        }
+        return FindMarkerMethod(type) != nil
+    }
+
+    private func FindMarkerMethod(markerType Type) MethodInfo? {
+        for method in ClrTypeUtilities.SafeGetMethods(
+            markerType,
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
+        ) {
+            if method.IsSpecialName && string.Equals(
+                method.Name,
+                ExtensionMarkerMethodName,
+                StringComparison.Ordinal
+            ) &&
+                method.GetParameters().Length == 1 {
+                return method
+            }
+        }
+        return nil
+    }
+
+    private func ReadMarkerMethods(groupingType Type) Dictionary[string, MethodInfo] {
+        let markers = Dictionary[string, MethodInfo](StringComparer.Ordinal)
+        var nested[]Type
+        try {
+            nested = groupingType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return markers
+        }
+        for candidate in nested {
+            if !candidate.IsSpecialName || !candidate.IsAbstract || !candidate.IsSealed {
+                continue
+            }
+            let markerMethod = FindMarkerMethod(candidate)
+            if markerMethod != nil {
+                markers[candidate.Name] = markerMethod
+            }
+        }
+        return markers
+    }
+
+    private func FindLoweredImplementation(
+        staticMethods[]MethodInfo,
+        groupingArity int32,
+        markerMethod MethodInfo,
+        skeletonMethod MethodInfo,
+        isStatic bool
+    ) MethodInfo? {
+        let skeletonMethodArity = if skeletonMethod.IsGenericMethod {
+            skeletonMethod.GetGenericArguments().Length
+        } else {
+            0
+        }
+        let expectedGenericArity = groupingArity + skeletonMethodArity
+        let skeletonParams = skeletonMethod.GetParameters()
+        let receiverOffset = if isStatic {
+            0
+        } else {
+            1
+        }
+        let expectedParamCount = receiverOffset + skeletonParams.Length
+        let markerParams = markerMethod.GetParameters()
+        if !isStatic && markerParams.Length != 1 {
+            return nil
+        }
+        for candidate in staticMethods {
+            if !string.Equals(candidate.Name, skeletonMethod.Name, StringComparison.Ordinal) {
+                continue
+            }
+            let candidateArity = if candidate.IsGenericMethod {
+                candidate.GetGenericArguments().Length
+            } else {
+                0
+            }
+            if candidateArity != expectedGenericArity {
+                continue
+            }
+            var candidateParams[]ParameterInfo
+            try {
+                candidateParams = candidate.GetParameters()
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                continue
+            }
+            if candidateParams.Length != expectedParamCount {
+                continue
+            }
+            if !isStatic {
+                let markerParam = markerParams[0]
+                let implReceiver = candidateParams[0]
+                if markerParam.IsIn != implReceiver.IsIn ||
+                    markerParam.IsOut != implReceiver.IsOut ||
+                    !ReflectionSignatureTypesMatch(
+                    markerParam.ParameterType,
+                    implReceiver.ParameterType,
+                    groupingArity
+                ) {
+                    continue
+                }
+            }
+            var paramsMatch = true
+            for var i = 0; i < skeletonParams.Length; i++ {
+                let sp = skeletonParams[i]
+                let cp = candidateParams[receiverOffset + i]
+                if sp.IsIn != cp.IsIn ||
+                    sp.IsOut != cp.IsOut ||
+                    !ReflectionSignatureTypesMatch(sp.ParameterType, cp.ParameterType, groupingArity) {
+                    paramsMatch = false
+                    break
+                }
+            }
+            if !paramsMatch {
+                continue
+            }
+            if !ReflectionSignatureTypesMatch(skeletonMethod.ReturnType, candidate.ReturnType, groupingArity) {
+                continue
+            }
+            return candidate
+        }
+        return nil
+    }
+
+    private func ReflectionSignatureTypesMatch(skeletonType Type, implType Type, groupingArity int32) bool {
+        if skeletonType.IsByRef || implType.IsByRef {
+            return skeletonType.IsByRef && implType.IsByRef && skeletonType.GetElementType() is {} se &&
+                implType.GetElementType() is {} ie && ReflectionSignatureTypesMatch(se, ie, groupingArity)
+        }
+        if skeletonType.IsPointer || implType.IsPointer {
+            return skeletonType.IsPointer && implType.IsPointer && skeletonType.GetElementType() is {} se &&
+                implType.GetElementType() is {} ie && ReflectionSignatureTypesMatch(se, ie, groupingArity)
+        }
+        if skeletonType.IsArray || implType.IsArray {
+            return skeletonType.IsArray && implType.IsArray && skeletonType.GetArrayRank() == implType.GetArrayRank() &&
+                skeletonType.IsSZArray == implType.IsSZArray &&
+                skeletonType.GetElementType() is {} se && implType.GetElementType() is {} ie &&
+                ReflectionSignatureTypesMatch(se, ie, groupingArity)
+        }
+        if skeletonType.IsGenericParameter {
+            if !implType.IsGenericParameter || implType.DeclaringMethod == nil {
+                return false
+            }
+            let expectedPosition = if skeletonType.DeclaringMethod == nil {
+                skeletonType.GenericParameterPosition
+            } else {
+                groupingArity + skeletonType.GenericParameterPosition
+            }
+            return implType.GenericParameterPosition == expectedPosition
+        }
+        if implType.IsGenericParameter {
+            return false
+        }
+        if skeletonType.IsGenericType || implType.IsGenericType {
+            if !skeletonType.IsGenericType || !implType.IsGenericType {
+                return false
+            }
+            let sDef = if skeletonType.IsGenericTypeDefinition {
+                skeletonType
+            } else {
+                skeletonType.GetGenericTypeDefinition()
+            }
+            let iDef = if implType.IsGenericTypeDefinition {
+                implType
+            } else {
+                implType.GetGenericTypeDefinition()
+            }
+            if !ClrTypeUtilities.AreSame(sDef, iDef) {
+                return false
+            }
+            let sArgs = skeletonType.GetGenericArguments()
+            let iArgs = implType.GetGenericArguments()
+            if sArgs.Length != iArgs.Length {
+                return false
+            }
+            for var i = 0; i < sArgs.Length; i++ {
+                if !ReflectionSignatureTypesMatch(sArgs[i], iArgs[i], groupingArity) {
+                    return false
+                }
+            }
+            return true
+        }
+        return ClrTypeUtilities.AreSame(skeletonType, implType)
+    }
+
+    private func HasCustomAttribute(member MemberInfo, fullName string) bool {
+        try {
+            for attr in member.GetCustomAttributesData() {
+                if string.Equals(attr.AttributeType.FullName, fullName, StringComparison.Ordinal) {
+                    return true
+                }
+            }
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return false
+        }
+        return false
+    }
+
+    private func TryReadStringAttribute(member MemberInfo, fullName string) string? {
+        try {
+            for attr in member.GetCustomAttributesData() {
+                if !string.Equals(attr.AttributeType.FullName, fullName, StringComparison.Ordinal) {
+                    continue
+                }
+                if attr.ConstructorArguments.Count == 1 && attr.ConstructorArguments[0].Value is string text {
+                    return text
+                }
+            }
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return nil
+        }
+        return nil
+    }
+
+    private func AddPropertyCandidate(
+        entries Dictionary[string, List[ImportedExtensionProperty]],
+        name string,
+        entry ImportedExtensionProperty
+    ) {
+        if !entries.TryGetValue(name, out var bucket) {
+            bucket = List[ImportedExtensionProperty]()
+            entries.Add(name, bucket)
+        }
+        bucket.Add(entry)
+    }
+
+    private func AddStaticMethodCandidate(
+        entries Dictionary[string, List[ImportedStaticExtensionMethod]],
+        name string,
+        entry ImportedStaticExtensionMethod
+    ) {
+        if !entries.TryGetValue(name, out var bucket) {
+            bucket = List[ImportedStaticExtensionMethod]()
+            entries.Add(name, bucket)
+        }
+        bucket.Add(entry)
+    }
+
+    private func FreezePropertyMap(entries Dictionary[string, List[ImportedExtensionProperty]]) ImmutableDictionary[
+        string,
+        ImmutableArray[ImportedExtensionProperty]
+    ] {
+        if entries.Count == 0 {
+            return ImmutableDictionary[string, ImmutableArray[ImportedExtensionProperty]].Empty
+        }
+        let builder = ImmutableDictionary.CreateBuilder[string, ImmutableArray[ImportedExtensionProperty]](
+            StringComparer.Ordinal
+        )
+        for pair in entries {
+            builder.Add(pair.Key, pair.Value.ToImmutableArray())
+        }
+        return builder.ToImmutable()
+    }
+
+    private func FreezeStaticMethodMap(
+        entries Dictionary[string, List[ImportedStaticExtensionMethod]]
+    ) ImmutableDictionary[string, ImmutableArray[ImportedStaticExtensionMethod]] {
+        if entries.Count == 0 {
+            return ImmutableDictionary[string, ImmutableArray[ImportedStaticExtensionMethod]].Empty
+        }
+        let builder = ImmutableDictionary.CreateBuilder[string, ImmutableArray[ImportedStaticExtensionMethod]](
+            StringComparer.Ordinal
+        )
+        for pair in entries {
+            builder.Add(pair.Key, pair.Value.ToImmutableArray())
+        }
+        return builder.ToImmutable()
+    }
+
+    // Handle-backed (ADR-0209) helpers.
+
+    private func IsMetadataExtensionGroupingType(symbol MetadataTypeSymbol) bool -> symbol.EnclosingType != nil &&
+        (symbol.Attributes & TypeAttributes.SpecialName) != 0 &&
+        (symbol.Attributes & TypeAttributes.Sealed) != 0 &&
+        (symbol.Attributes & TypeAttributes.Abstract) == 0 &&
+        HasMetadataCustomAttribute(symbol.Module, symbol.Handle, ExtensionAttributeNamespace, ExtensionAttributeName)
+
+    private func IsMetadataExtensionMarkerType(symbol MetadataTypeSymbol) bool {
+        if symbol.EnclosingType == nil ||
+            (symbol.Attributes & TypeAttributes.SpecialName) == 0 ||
+            (symbol.Attributes & TypeAttributes.Abstract) == 0 ||
+            (symbol.Attributes & TypeAttributes.Sealed) == 0 {
+            return false
+        }
+        return FindMetadataMarkerMethod(symbol) != nil
+    }
+
+    private func FindMetadataMarkerMethod(marker MetadataTypeSymbol) MetadataMethodSymbol? {
+        for method in marker.Methods {
+            if (method.Flags & MethodAttributes.Static) != 0 &&
+                (method.Flags & MethodAttributes.SpecialName) != 0 &&
+                string.Equals(method.Name, ExtensionMarkerMethodName, StringComparison.Ordinal) &&
+                method.Signature.Parameters.Length == 1 {
+                return method
+            }
+        }
+        return nil
+    }
+
+    private func ReadMetadataMarkerMethods(grouping MetadataTypeSymbol) Dictionary[string, MetadataMethodSymbol] {
+        let markers = Dictionary[string, MetadataMethodSymbol](StringComparer.Ordinal)
+        let module = grouping.Module
+        let nestedHandles = module.Reader.GetTypeDefinition(grouping.Handle).GetNestedTypes()
+        for nestedHandle in nestedHandles {
+            let nested = module.GetTypeSymbol(nestedHandle)
+            if (nested.Attributes & TypeAttributes.SpecialName) == 0 ||
+                (nested.Attributes & TypeAttributes.Abstract) == 0 ||
+                (nested.Attributes & TypeAttributes.Sealed) == 0 {
+                continue
+            }
+            let markerMethod = FindMetadataMarkerMethod(nested)
+            if markerMethod != nil {
+                markers[nested.Name] = markerMethod
+            }
+        }
+        return markers
+    }
+
+    private func FindMetadataLoweredImplementation(
+        staticMethods List[MetadataMethodSymbol],
+        groupingArity int32,
+        markerMethod MetadataMethodSymbol,
+        skeletonMethod MetadataMethodSymbol,
+        isStatic bool
+    ) MetadataMethodSymbol? {
+        let expectedGenericArity = groupingArity + skeletonMethod.GenericParameters.Parameters.Length
+        let skeletonSig = skeletonMethod.Signature
+        let markerSig = markerMethod.Signature
+        let receiverOffset = if isStatic {
+            0
+        } else {
+            1
+        }
+        let expectedParamCount = receiverOffset + skeletonSig.Parameters.Length
+        if !isStatic && markerSig.Parameters.Length != 1 {
+            return nil
+        }
+        for candidate in staticMethods {
+            if !string.Equals(candidate.Name, skeletonMethod.Name, StringComparison.Ordinal) {
+                continue
+            }
+            if candidate.GenericParameters.Parameters.Length != expectedGenericArity {
+                continue
+            }
+            let candidateSig = candidate.Signature
+            if candidateSig.Parameters.Length != expectedParamCount {
+                continue
+            }
+            if !isStatic {
+                let markerParam = markerSig.Parameters[0]
+                let implReceiver = candidateSig.Parameters[0]
+                if ((markerParam.Attributes & ParameterAttributes.In) != 0) !=
+                ((implReceiver.Attributes & ParameterAttributes.In) != 0) ||
+                    ((markerParam.Attributes & ParameterAttributes.Out) != 0) !=
+                ((implReceiver.Attributes & ParameterAttributes.Out) != 0) ||
+                    !MetadataSignatureTypesMatch(markerParam.Type, implReceiver.Type, groupingArity) {
+                    continue
+                }
+            }
+            var paramsMatch = true
+            for var i = 0; i < skeletonSig.Parameters.Length; i++ {
+                let sp = skeletonSig.Parameters[i]
+                let cp = candidateSig.Parameters[receiverOffset + i]
+                if ((sp.Attributes & ParameterAttributes.In) != 0) !=
+                ((cp.Attributes & ParameterAttributes.In) != 0) || ((sp.Attributes & ParameterAttributes.Out) != 0) !=
+                ((cp.Attributes & ParameterAttributes.Out) != 0) ||
+                    !MetadataSignatureTypesMatch(sp.Type, cp.Type, groupingArity) {
+                    paramsMatch = false
+                    break
+                }
+            }
+            if !paramsMatch {
+                continue
+            }
+            if !MetadataSignatureTypesMatch(skeletonSig.ReturnType, candidateSig.ReturnType, groupingArity) {
+                continue
+            }
+            return candidate
+        }
+        return nil
+    }
+
+    private func MetadataSignatureTypesMatch(skeletonType TypeSymbol, implType TypeSymbol, groupingArity int32) bool {
+        let s = MetadataModifiers.Strip(skeletonType)
+        let i = MetadataModifiers.Strip(implType)
+        if s is ByRefTypeSymbol || i is ByRefTypeSymbol {
+            return s is ByRefTypeSymbol sbr &&
+                i is ByRefTypeSymbol ibr &&
+                MetadataSignatureTypesMatch(sbr.PointeeType, ibr.PointeeType, groupingArity)
+        }
+        if s is PointerTypeSymbol || i is PointerTypeSymbol {
+            return s is PointerTypeSymbol spt &&
+                i is PointerTypeSymbol ipt &&
+                MetadataSignatureTypesMatch(spt.PointeeType, ipt.PointeeType, groupingArity)
+        }
+        if s is MetadataArrayTypeSymbol || i is MetadataArrayTypeSymbol {
+            return s is MetadataArrayTypeSymbol sar &&
+                i is MetadataArrayTypeSymbol iar &&
+                sar.IsVector == iar.IsVector &&
+                MetadataSignatureTypesMatch(sar.ElementType, iar.ElementType, groupingArity)
+        }
+        if s is RectangularArrayTypeSymbol || i is RectangularArrayTypeSymbol {
+            return s is RectangularArrayTypeSymbol sra &&
+                i is RectangularArrayTypeSymbol ira &&
+                sra.Rank == ira.Rank &&
+                MetadataSignatureTypesMatch(sra.ElementType, ira.ElementType, groupingArity)
+        }
+        if s is TypeParameterSymbol stp {
+            if i is not TypeParameterSymbol itp || !itp.IsMethodTypeParameter {
+                return false
+            }
+            let expectedOrdinal = if !stp.IsMethodTypeParameter {
+                stp.Ordinal
+            } else {
+                groupingArity + stp.Ordinal
+            }
+            return itp.Ordinal == expectedOrdinal
+        }
+        if i is TypeParameterSymbol {
+            return false
+        }
+        if s is ConstructedMetadataTypeSymbol || i is ConstructedMetadataTypeSymbol {
+            if s is not ConstructedMetadataTypeSymbol sct || i is not ConstructedMetadataTypeSymbol ict {
+                return false
+            }
+            if !object.ReferenceEquals(sct.Definition, ict.Definition) ||
+                sct.TypeArguments.Length != ict.TypeArguments.Length {
+                return false
+            }
+            for var k = 0; k < sct.TypeArguments.Length; k++ {
+                if !MetadataSignatureTypesMatch(sct.TypeArguments[k], ict.TypeArguments[k], groupingArity) {
+                    return false
+                }
+            }
+            return true
+        }
+        return object.ReferenceEquals(s, i)
+    }
+
+    private func HasMetadataCustomAttribute(
+        module MetadataModule,
+        target EntityHandle,
+        attributeNamespace string,
+        attributeName string
+    ) bool {
+        let reader = module.Reader
+        for handle in reader.GetCustomAttributes(target) {
+            if IsMetadataCustomAttribute(reader, handle, attributeNamespace, attributeName) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryReadMetadataStringAttribute(
+        module MetadataModule,
+        target EntityHandle,
+        attributeNamespace string,
+        attributeName string
+    ) string? {
+        let reader = module.Reader
+        for handle in reader.GetCustomAttributes(target) {
+            if !IsMetadataCustomAttribute(reader, handle, attributeNamespace, attributeName) {
+                continue
+            }
+            let attr = reader.GetCustomAttribute(handle)
+            var blob = reader.GetBlobReader(attr.Value)
+            if blob.RemainingBytes < 3 {
+                continue
+            }
+            if blob.ReadUInt16() != 0x0001 {
+                continue
+            }
+            let text = blob.ReadSerializedString()
+            if text != nil {
+                return text
+            }
+        }
+        return nil
+    }
+
+    private func IsMetadataCustomAttribute(
+        reader MetadataReader,
+        handle CustomAttributeHandle,
+        expectedNamespace string,
+        expectedName string
+    ) bool {
+        let ctor = reader.GetCustomAttribute(handle).Constructor
+        var parent EntityHandle
+        if ctor.Kind == HandleKind.MemberReference {
+            parent = reader.GetMemberReference(cast[MemberReferenceHandle](ctor)).Parent
+        } else if ctor.Kind == HandleKind.MethodDefinition {
+            parent = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctor)).GetDeclaringType()
+        } else {
+            return false
+        }
+        if parent.Kind == HandleKind.TypeReference {
+            let typeRef = reader.GetTypeReference(cast[TypeReferenceHandle](parent))
+            return string.Equals(reader.GetString(typeRef.Namespace), expectedNamespace, StringComparison.Ordinal) &&
+                string.Equals(reader.GetString(typeRef.Name), expectedName, StringComparison.Ordinal)
+        }
+        if parent.Kind == HandleKind.TypeDefinition {
+            let typeDef = reader.GetTypeDefinition(cast[TypeDefinitionHandle](parent))
+            return string.Equals(reader.GetString(typeDef.Namespace), expectedNamespace, StringComparison.Ordinal) &&
+                string.Equals(reader.GetString(typeDef.Name), expectedName, StringComparison.Ordinal)
+        }
+        return false
+    }
+}

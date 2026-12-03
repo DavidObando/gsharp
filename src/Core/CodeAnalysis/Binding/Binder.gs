@@ -10145,9 +10145,17 @@ partial class Binder {
             name string?,
             referencingTree SyntaxTree,
             defaultPackageName string
-        )(Source ImmutableArray[FunctionSymbol], Imported ImmutableArray[MethodInfo]) {
+        )(
+            Source ImmutableArray[FunctionSymbol],
+            Imported ImmutableArray[MethodInfo],
+            ImportedProperties ImmutableArray[ImportedExtensionProperty]
+        ) {
             if globalScope == nil {
-                return (ImmutableArray[FunctionSymbol].Empty, ImmutableArray[MethodInfo].Empty)
+                return (
+                    ImmutableArray[FunctionSymbol].Empty,
+                    ImmutableArray[MethodInfo].Empty,
+                    ImmutableArray[ImportedExtensionProperty].Empty
+                )
             }
             try {
                 let parentScope = CreateParentScope(
@@ -10174,15 +10182,67 @@ partial class Binder {
                         binder.memberLookup.CollectImportedExtensionMethods(name)
                     }
                     let imported = FilterImportedExtensionMethods(candidates, receiverType)
-                    return (source, imported)
+                    let propertyCandidates = if name == nil {
+                        binder.memberLookup.CollectAllImportedExtensionProperties()
+                    } else {
+                        binder.memberLookup.CollectImportedExtensionProperties(name)
+                    }
+                    let importedProperties = FilterImportedExtensionProperties(propertyCandidates, receiverType)
+                    return (source, imported, importedProperties)
                 } finally {
                     parentScope.SetCurrentDeclaringPackage(previousPackage)
                     parentScope.SetCurrentReferencingSyntaxTree(previousTree)
                 }
             } catch (Exception) {
                 // The query must never throw into the editor pipeline.
-                return (ImmutableArray[FunctionSymbol].Empty, ImmutableArray[MethodInfo].Empty)
+                return (
+                    ImmutableArray[FunctionSymbol].Empty,
+                    ImmutableArray[MethodInfo].Empty,
+                    ImmutableArray[ImportedExtensionProperty].Empty
+                )
             }
+        }
+
+        /// Filters [`candidates`](paramref) to C# 14/15 imported extension properties whose receiver accepts [`receiverType`](paramref) (#6335).
+        internal func FilterImportedExtensionProperties(
+            candidates IEnumerable[ImportedExtensionProperty],
+            receiverType TypeSymbol
+        ) ImmutableArray[ImportedExtensionProperty] {
+            let probe = ImportedExtensionProbeReceiver(UnwrapReceiverNullability(receiverType))
+            if probe == nil {
+                return ImmutableArray[ImportedExtensionProperty].Empty
+            }
+            let liftedProbe = if receiverType is NullableTypeSymbol && NullableLifting.GetEffectiveClrType(
+                receiverType
+            ) is {} liftedClr &&
+                (probe.ClrType == nil || !ClrTypeUtilities.AreSame(liftedClr, probe.ClrType)) {
+                ImportedTypeSymbol.GetWithoutNullability(liftedClr, NullabilityFreeReason.TypeStructure)
+            } else {
+                default(TypeSymbol?)
+            }
+            let imported = ImmutableArray.CreateBuilder[ImportedExtensionProperty]()
+            for candidate in candidates {
+                let primaryAccessor = candidate.Getter ?? candidate.Setter
+                if primaryAccessor == nil {
+                    continue
+                }
+                try {
+                    if ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, probe, nil, nil) ||
+                        (
+                        liftedProbe != nil && ClrOverloadResolution.MayAcceptExtensionReceiver(
+                            primaryAccessor,
+                            liftedProbe,
+                            nil,
+                            nil
+                        )
+                    ) {
+                        imported.Add(candidate)
+                    }
+                } catch (ex Exception) when !(ex is OutOfMemoryException) {
+                    continue
+                }
+            }
+            return imported.ToImmutable()
         }
 
         /// Filters [`candidates`](paramref) to the imported extension methods whose first parameter can take

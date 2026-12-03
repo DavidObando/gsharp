@@ -49,6 +49,19 @@ internal class BindingServices {
     /// It is dropped whenever the class list is recomputed.
     var CachedImportedExtensionMethods Dictionary[string, ImmutableArray[MethodInfo]]?
 
+    /// Cached per-name C# 14/15 instance extension properties over (cref:CachedImportedExtensionClasses) (#6335).
+    var CachedImportedExtensionProperties Dictionary[string, ImmutableArray[ImportedExtensionProperty]]?
+
+    /// Cached C# 15 instance extension indexers over (cref:CachedImportedExtensionClasses) (#6335).
+    var CachedImportedExtensionIndexers ImmutableArray[ImportedExtensionIndexer]
+    var HasCachedImportedExtensionIndexers bool
+
+    /// Cached per-name C# 14 static extension properties over (cref:CachedImportedExtensionClasses) (#6335).
+    var CachedImportedStaticExtensionProperties Dictionary[string, ImmutableArray[ImportedExtensionProperty]]?
+
+    /// Cached per-name C# 14 static extension methods over (cref:CachedImportedExtensionClasses) (#6335).
+    var CachedImportedStaticExtensionMethods Dictionary[string, ImmutableArray[ImportedStaticExtensionMethod]]?
+
     /// Issue #1201: the user-defined types brought into unqualified static-member scope
     /// by a non-alias type import, with the import sequence, canonical struct snapshot and
     /// referencing file that they were computed for.

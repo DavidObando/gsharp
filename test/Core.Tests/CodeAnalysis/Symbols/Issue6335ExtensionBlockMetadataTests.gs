@@ -1,0 +1,309 @@
+// <copyright file="Issue6335ExtensionBlockMetadataTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Symbols
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import GSharp.Core.Tests
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.Diagnostics
+import System.IO
+import System.Linq
+import System.Reflection
+import System.Text
+import Xunit
+
+/// Issue #6335 (Part of #5765): verifies C# 14/15 extension-block metadata import across both
+/// reflection (`MetadataLoadContext`) and handle-backed (ADR-0209) readers, synthetic nested-type
+/// hiding, and `SemanticModel.LookupMembers` exposure.
+class Issue6335ExtensionBlockMetadataTests {
+    @Fact
+    func ReflectionAndHandleReaders_DiscoverAllExtensionBlockMembersWithZeroDisagreements() {
+        let dir = CreateWorkDir("meta")
+        try {
+            let assemblyPath = CompileCSharp15(dir, "ExtMeta6335", LibrarySource)
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{assemblyPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("ExtMeta6335")!!
+
+            // ADR-0209 parity: reflection and handle-backed models must agree with zero disagreements.
+            let disagreements = MetadataModelComparison.CompareFixture(resolver, set)
+            Assert.True(disagreements.Count == 0, MetadataModelComparison.FormatReport(disagreements))
+
+            // Verify reflection reader discovers all properties, indexers, and static methods deterministically.
+            Assert.True(resolver.TryResolveType("ExtMeta6335.BasicExtensions", out var basicType))
+            let basicMembers = resolver.GetExtensionBlockMembers(basicType)
+            let instPropNames = basicMembers
+                .AllInstanceProperties
+                .Select((p ImportedExtensionProperty) -> p.Name)
+                .ToArray()
+            Assert.Contains("Doubled", instPropNames)
+            Assert.Contains("MutableValue", instPropNames)
+            Assert.Contains("WriteOnly", instPropNames)
+            Assert.Contains("IsEmpty", instPropNames)
+            Assert.Contains("Sum", instPropNames)
+
+            let staticPropNames = basicMembers
+                .AllStaticProperties
+                .Select((p ImportedExtensionProperty) -> p.Name)
+                .ToArray()
+            Assert.Contains("DefaultSeed", staticPropNames)
+            Assert.Contains("EmptyList", staticPropNames)
+
+            Assert.True(basicMembers.InstanceIndexers.Length >= 3)
+            Assert.Contains(
+                basicMembers.InstanceIndexers,
+                (idx ImportedExtensionIndexer) -> idx.Name == "Item" && idx.IndexParameterCount == 1 && idx.Getter !=
+                nil && idx.Setter != nil
+            )
+            Assert.Contains(
+                basicMembers.InstanceIndexers,
+                (idx ImportedExtensionIndexer) -> idx.Name == "Item" && idx.IndexParameterCount == 2 && idx.Getter !=
+                nil && idx.Setter != nil
+            )
+            Assert.Contains(basicMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "StaticAdder")
+
+            // Verify custom DefaultMemberAttribute indexer name.
+            Assert.True(resolver.TryResolveType("ExtMeta6335.CustomIndexerExtensions", out var customType))
+            let customMembers = resolver.GetExtensionBlockMembers(customType)
+            Assert.Single(customMembers.InstanceIndexers)
+            Assert.Equal("CustomAt", customMembers.InstanceIndexers[0].Name)
+            Assert.NotNull(customMembers.InstanceIndexers[0].Getter)
+            Assert.NotNull(customMembers.InstanceIndexers[0].Setter)
+
+            // Verify handle-backed reader directly on the same holder.
+            Assert.True(module.TryGetDefinition("ExtMeta6335.BasicExtensions", out var basicHandle))
+            let basicSymbol = module.GetTypeSymbol(basicHandle)
+            let handleMembers = set.GetExtensionBlockMembers(basicSymbol)
+            Assert.Equal(
+                ImportedExtensionBlockMetadata.Describe(basicMembers),
+                ImportedExtensionBlockMetadata.Describe(handleMembers)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func SyntheticGroupingAndMarkerNestedTypes_NeverLeakThroughTypeLookup() {
+        let dir = CreateWorkDir("hide")
+        try {
+            let assemblyPath = CompileCSharp15(dir, "ExtHide6335", LibrarySource)
+            using let resolver = ReferenceResolver.WithReferences([]string{assemblyPath})
+            Assert.True(resolver.TryResolveType("ExtMeta6335.BasicExtensions", out var holderType))
+            let rawNested = holderType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+            Assert.NotEmpty(rawNested)
+            for nested in rawNested {
+                Assert.True(ImportedExtensionBlockMetadata.IsSyntheticExtensionType(nested))
+                Assert.False(resolver.TryResolveNestedType(holderType, nested.Name, out _))
+                Assert.False(resolver.TryResolveNestedType(holderType, nested.Name, out _, out _))
+                Assert.False(resolver.TryResolveType(nested.FullName ?? nested.Name, out _))
+                let nestedMarkers = nested.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+                Assert.NotEmpty(nestedMarkers)
+                for marker in nestedMarkers {
+                    Assert.True(ImportedExtensionBlockMetadata.IsSyntheticExtensionType(marker))
+                    Assert.False(resolver.TryResolveNestedType(nested, marker.Name, out _))
+                    Assert.False(resolver.TryResolveType(marker.FullName ?? marker.Name, out _))
+                }
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func SemanticModel_LookupMembers_IncludesImportedExtensionPropertiesWithNullability() {
+        let dir = CreateWorkDir("sem")
+        try {
+            let assemblyPath = CompileCSharp15(dir, "ExtSem6335", LibrarySource)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{assemblyPath})
+            const source = `package SemTest6335
+import System
+import ExtMeta6335
+
+func Inspect(b Box) {
+    let v = b.Doubled
+    Console.WriteLine(v)
+}`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "SemTest6335.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("b.Doubled", StringComparison.Ordinal) + 2
+            Assert.True(resolver.TryResolveType("ExtMeta6335.Box", out var boxClr))
+            let boxSymbol = ImportedTypeSymbol.GetWithoutNullability(boxClr, NullabilityFreeReason.TypeStructure)
+            let members = model.LookupMembers(offset, boxSymbol)
+            Assert.NotEmpty(members)
+            let doubled = Assert.Single(
+                members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "Doubled")
+            )
+            Assert.Equal(TypeSymbol.Int32, doubled.Type)
+            Assert.True(doubled.HasGetter)
+            Assert.False(doubled.HasSetter)
+
+            let nullableLabel = Assert.Single(
+                members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "NullableLabel")
+            )
+            Assert.IsType[NullableTypeSymbol](nullableLabel.Type)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    shared {
+        private func CreateWorkDir(tag string) string {
+            let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(dir)
+            return dir
+        }
+
+        private func CompileCSharp15(dir string, assemblyName string, source string) string {
+            let srcPath = Path.Combine(dir, assemblyName + ".cs")
+            let outPath = Path.Combine(dir, assemblyName + ".dll")
+            let rspPath = Path.Combine(dir, assemblyName + ".rsp")
+            File.WriteAllText(srcPath, source)
+            let rsp = StringBuilder()
+            rsp.AppendLine("/nologo")
+            rsp.AppendLine("/target:library")
+            rsp.AppendLine("/langversion:15")
+            rsp.AppendLine("/nullable:enable")
+            rsp.AppendLine("/deterministic")
+            rsp.AppendLine("/out:\"" + outPath + "\"")
+            for reference in ReferenceResolver.HostTrustedPlatformAssemblyPaths() {
+                rsp.AppendLine("/r:\"" + reference + "\"")
+            }
+            rsp.AppendLine("\"" + srcPath + "\"")
+            File.WriteAllText(rspPath, rsp.ToString())
+            let cscDll = FindCSharp15Compiler()
+            let psi = ProcessStartInfo("dotnet", "\"" + cscDll + "\" @\"" + rspPath + "\""){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = dir
+            }
+            using let proc = Process.Start(psi)!!
+            let stdoutTask = proc.StandardOutput.ReadToEndAsync()
+            let stderrTask = proc.StandardError.ReadToEndAsync()
+            Assert.True(proc.WaitForExit(30000), "csc.dll timed out")
+            let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
+            Assert.True(proc.ExitCode == 0 && File.Exists(outPath), "C# 15 fixture failed:\n" + output)
+            return outPath
+        }
+
+        private func FindCSharp15Compiler() string {
+            let psi = ProcessStartInfo("dotnet", "--list-sdks"){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            }
+            using let proc = Process.Start(psi)!!
+            let output = proc.StandardOutput.ReadToEnd()
+            Assert.True(proc.WaitForExit(15000))
+            var bestPath string? = nil
+            for rawLine in output.Split('\n') {
+                let line = rawLine.Trim()
+                let bracket = line.IndexOf('[')
+                let close = line.LastIndexOf(']')
+                if bracket <= 0 || close <= bracket {
+                    continue
+                }
+                let version = line.Substring(0, bracket).Trim()
+                let sdkRoot = line.Substring(bracket + 1, close - bracket - 1).Trim()
+                let candidate = Path.Combine(sdkRoot, version, "Roslyn", "bincore", "csc.dll")
+                if File.Exists(candidate) {
+                    if version.StartsWith("11.", StringComparison.Ordinal) {
+                        return candidate
+                    }
+                    bestPath = candidate
+                }
+            }
+            Assert.True(bestPath != nil, "Could not locate .NET 11 SDK csc.dll from `dotnet --list-sdks`:\n" + output)
+            return bestPath!!
+        }
+        private const LibrarySource string = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+namespace ExtMeta6335;
+
+public class Box
+{
+    public int Value { get; set; }
+    public int[] Items { get; } = new int[16];
+}
+
+public struct Point
+{
+    public int X;
+    public int Y;
+}
+
+public static class BasicExtensions
+{
+    extension(Box b)
+    {
+        public int Doubled => b.Value * 2;
+        public int MutableValue
+        {
+            get => b.Value;
+            set => b.Value = value;
+        }
+        public int WriteOnly
+        {
+            set => b.Value = value;
+        }
+        public string? NullableLabel => b.Value > 0 ? b.Value.ToString() : null;
+        public int this[int index]
+        {
+            get => b.Items[index];
+            set => b.Items[index] = value;
+        }
+        public int this[int row, int col]
+        {
+            get => b.Items[row * 4 + col];
+            set => b.Items[row * 4 + col] = value;
+        }
+        public static int DefaultSeed => 42;
+        public static int StaticAdder(int a, int c) => a + c;
+    }
+
+    extension<T>(List<T> list) where T : notnull
+    {
+        public bool IsEmpty => list.Count == 0;
+        public T this[string tag]
+        {
+            get => list[int.Parse(tag)];
+            set => list[int.Parse(tag)] = value;
+        }
+        public static List<T> EmptyList => new List<T>();
+    }
+
+    extension(ref Point p)
+    {
+        public int Sum => p.X + p.Y;
+    }
+}
+
+public static class CustomIndexerExtensions
+{
+    extension(Box b)
+    {
+        [IndexerName("CustomAt")]
+        public int this[long index]
+        {
+            get => b.Items[(int)index];
+            set => b.Items[(int)index] = value;
+        }
+    }
+}
+`
+    }
+}

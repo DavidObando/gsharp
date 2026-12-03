@@ -909,6 +909,9 @@ internal partial class ExpressionBinder {
                                 staticMethods
                             )
                         }
+                        if TryBindImportedStaticExtensionPropertyRead(classSymbol, ne, out var staticExtProp) {
+                            return staticExtProp
+                        }
                         return BindExtensionMethodGroupOrError(receiver, ne)
                     }
                     // Lookup admits a property when either accessor is
@@ -1592,6 +1595,9 @@ internal partial class ExpressionBinder {
             return receiver
         }
         if receiver != nil {
+            if TryBindImportedExtensionPropertyRead(receiver, name, out var importedExtProp) {
+                return importedExtProp
+            }
             let userCandidates = $scope.TryLookupExtensionFunctions(receiver.Type, name.IdentifierToken.ValueText)
             if !userCandidates.IsDefaultOrEmpty {
                 if userCandidates.Length == 1 &&
@@ -2078,7 +2084,12 @@ internal partial class ExpressionBinder {
                 return SatisfiesClrDataMemberAccess(clrMember, narrowedReceiver, fromDerivedType: false, kind)
             }
         }
-        return false
+        return HasApplicableImportedExtensionProperty(
+            narrowedReceiver,
+            memberName,
+            requireWrite: true,
+            requireRead: kind != NilableMemberAccessKind.Write
+        )
     }
 
     /// Issue #672: resolves a nested CLR type from the left part of an
@@ -2277,6 +2288,7 @@ internal partial class ExpressionBinder {
         indexSyntaxes GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ExpressionSyntax],
         targetLocation TextLocation
     ) BoundExpression {
+        var target = PlatformCoercion.InsertCheck(target, targetLocation, "an indexer receiver")
         let targetAnchor SyntaxNode? = target.Syntax ??
             (
             if indexSyntaxes.Count > 0 {
@@ -2440,14 +2452,47 @@ internal partial class ExpressionBinder {
                 )
                 return FailedMultiIndexError(target, multiClrArguments)
             }
+            if multiOutcome == ClrIndexerResolutionOutcome.Ambiguous &&
+                ReportClrIndexerResolutionFailure(multiOutcome, targetLocation) {
+                return FailedMultiIndexError(target, multiClrArguments)
+            }
+            if TryBindImportedExtensionIndexerRead(
+                target,
+                ExtractIndexLocations(indexSyntaxes),
+                multiClrArguments,
+                targetLocation,
+                out var multiExtIdx,
+                out _
+            ) {
+                return multiExtIdx
+            }
             if ReportClrIndexerResolutionFailure(multiOutcome, targetLocation) {
                 return FailedMultiIndexError(target, multiClrArguments)
             }
             preBoundMultiArguments = multiClrArguments
         }
         if rectangular == nil {
+            let extMultiArgs = if !preBoundMultiArguments.IsDefault {
+                preBoundMultiArguments
+            } else {
+                let builder = ImmutableArray.CreateBuilder[BoundExpression](indexSyntaxes.Count)
+                for indexSyntax in indexSyntaxes {
+                    builder.Add(BindIndexArgumentExpression(indexSyntax))
+                }
+                builder.MoveToImmutable()
+            }
+            if TryBindImportedExtensionIndexerRead(
+                target,
+                ExtractIndexLocations(indexSyntaxes),
+                extMultiArgs,
+                targetLocation,
+                out var fallbackMultiExtIdx,
+                out _
+            ) {
+                return fallbackMultiExtIdx
+            }
             Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
-            return FailedMultiIndexError(target, preBoundMultiArguments)
+            return FailedMultiIndexError(target, extMultiArgs)
         }
         if indexSyntaxes.Count != rectangular.Rank {
             Diagnostics.ReportRectangularArrayIndexRankMismatch(targetLocation, rectangular.Rank, indexSyntaxes.Count)
@@ -2692,6 +2737,20 @@ internal partial class ExpressionBinder {
         // lowers a `BoundIndexExpression` whose target is `string` to `get_Chars`
         // (#537).
         if target.Type == TypeSymbol.String {
+            if boundIndex != nil &&
+                !IsDeferredBranchyArgumentPlaceholder(boundIndex, out _) &&
+                !IsWideIntegerIndexType(boundIndex.Type) &&
+                !Conversion.Classify(boundIndex.Type, TypeSymbol.Int32).IsImplicit &&
+                TryBindImportedExtensionIndexerRead(
+                target,
+                ImmutableArray.Create(indexSyntax.Location),
+                ImmutableArray.Create(boundIndex),
+                targetLocation,
+                out var stringExtIndexer,
+                out _
+            ) {
+                return stringExtIndexer
+            }
             let index = if boundIndex != nil && !IsDeferredBranchyArgumentPlaceholder(boundIndex, out _) {
                 ConvertStringCharIndex(indexSyntax.Location, boundIndex)
             } else {
@@ -2910,6 +2969,17 @@ internal partial class ExpressionBinder {
         }
         if boundIndex != nil && ReportUnresolvedTargetlessValues(boundIndex, indexSyntax.Location) {
             return BoundErrorExpression.WithFailedOperands(target, boundIndex)
+        }
+        if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
+            TryBindImportedExtensionIndexerRead(
+            target,
+            ImmutableArray.Create(indexSyntax.Location),
+            ImmutableArray.Create(BoundIndexArg()),
+            targetLocation,
+            out var importedExtIndexerRead,
+            out _
+        ) {
+            return importedExtIndexerRead
         }
         if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location) &&
             target.Type != TypeSymbol.Error {
@@ -3542,6 +3612,36 @@ internal partial class ExpressionBinder {
                     userIndex.ConstrainedReceiverTypeParameter,
                     userIndex.ConstrainedInterfaceType
                 ){MethodTypeArguments = userIndex.MethodTypeArguments}
+                return true
+            }
+            case importedExtIndex is BoundImportedCallExpression when importedExtIndex.Arguments.Length == 2 {
+                requiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(importedExtIndex.Arguments[1])
+                capturedIndex = CaptureUserIndexerArgument(importedExtIndex.Arguments[1], statements)
+                indexRead = BoundImportedCallExpression(
+                    nil,
+                    importedExtIndex.Function,
+                    importedExtIndex.Arguments.SetItem(1, capturedIndex!!),
+                    importedExtIndex.ArgumentRefKinds,
+                    importedExtIndex.TypeArgumentSymbols,
+                    importedExtIndex.StaticContainerType
+                )
+                return true
+            }
+            case BoundDereferenceExpression{Operand: BoundImportedCallExpression importedExtRefIndex} when
+            importedExtRefIndex.Arguments.Length == 2 {
+                requiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(importedExtRefIndex.Arguments[1])
+                capturedIndex = CaptureUserIndexerArgument(importedExtRefIndex.Arguments[1], statements)
+                indexRead = BoundDereferenceExpression(
+                    nil,
+                    BoundImportedCallExpression(
+                        nil,
+                        importedExtRefIndex.Function,
+                        importedExtRefIndex.Arguments.SetItem(1, capturedIndex!!),
+                        importedExtRefIndex.ArgumentRefKinds,
+                        importedExtRefIndex.TypeArgumentSymbols,
+                        importedExtRefIndex.StaticContainerType
+                    )
+                )
                 return true
             }
             default {
@@ -4240,6 +4340,21 @@ internal partial class ExpressionBinder {
         }
         if cachedIndexValue != nil && ReportUnresolvedTargetlessValues(cachedIndexValue, indexSyntax.Location) {
             return BoundErrorExpression(nil)
+        }
+        if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
+            TryBindImportedExtensionIndexerWrite(
+            target,
+            ImmutableArray.Create(indexSyntax.Location),
+            ImmutableArray.Create(BindIndexValue()),
+            valueSyntax,
+            boundValueOverride,
+            diagnosticLocation,
+            isReadOnlyReceiver,
+            receiverCapabilitySource,
+            out var importedExtIndexerWrite,
+            out _
+        ) {
+            return importedExtIndexerWrite
         }
         if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location) &&
             targetType != TypeSymbol.Error {

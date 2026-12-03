@@ -703,15 +703,24 @@ partial class SemanticModel {
     /// `Binder.CollectExtensionMembers`); only the order is set here.
     private let extensionMembers ConcurrentDictionary[
         (Receiver TypeSymbol, Name string, All bool, Package string, Generation int64),
-        (Source ImmutableArray[FunctionSymbol], Imported ImmutableArray[MethodInfo])
+        (
+            Source ImmutableArray[FunctionSymbol],
+            Imported ImmutableArray[MethodInfo],
+            ImportedProperties ImmutableArray[ImportedExtensionProperty]
+        )
     ] = ConcurrentDictionary[
         (Receiver TypeSymbol, Name string, All bool, Package string, Generation int64),
-        (Source ImmutableArray[FunctionSymbol], Imported ImmutableArray[MethodInfo])
+        (
+            Source ImmutableArray[FunctionSymbol],
+            Imported ImmutableArray[MethodInfo],
+            ImportedProperties ImmutableArray[ImportedExtensionProperty]
+        )
     ]()
 
     private func CollectExtensionMembers(receiver TypeSymbol, name string?, function FunctionSymbol?)(
         Source ImmutableArray[FunctionSymbol],
-        Imported ImmutableArray[MethodInfo]
+        Imported ImmutableArray[MethodInfo],
+        ImportedProperties ImmutableArray[ImportedExtensionProperty]
     ) {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let globalScope = compilation.GlobalScope
@@ -779,6 +788,63 @@ partial class SemanticModel {
         for method in found.Imported {
             result.Add(ImportedMemberSymbol(default(TypeSymbol?), method))
         }
+        for extProperty in found.ImportedProperties {
+            result.Add(ImportedExtensionPropertySymbol(receiver, extProperty))
+        }
+    }
+
+    private func ImportedExtensionPropertySymbol(receiver TypeSymbol, extProperty ImportedExtensionProperty) Symbol {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let primaryAccessor = extProperty.Getter ?? extProperty.Setter
+        let propType = if extProperty.Getter is {} getter {
+            MemberLookup.GetClrMethodReturnTypeSymbol(receiver, getter)
+        } else if extProperty.Setter is {} setter && setter.GetParameters().Length >= 2 {
+            MemberLookup.GetClrMethodParameterTypeSymbol(receiver, setter, setter.GetParameters().Length - 1)
+        } else {
+            TypeSymbol.Error
+        }
+        let declaringType = ImportedTypeSymbol.GetWithoutNullability(
+            extProperty.HolderType,
+            NullabilityFreeReason.TypeStructure
+        )
+        let getterAccessibility = if extProperty.Getter is {} g {
+            ClrAccessibility(g.Attributes)
+        } else {
+            default(Accessibility?)
+        }
+        let setterAccessibility = if extProperty.Setter is {} s {
+            ClrAccessibility(s.Attributes)
+        } else {
+            default(Accessibility?)
+        }
+        let symbol = PropertySymbol(
+            extProperty.Name,
+            if propType is ByRefTypeSymbol byRef {
+                byRef.PointeeType
+            } else {
+                propType
+            },
+            if primaryAccessor != nil {
+                ClrAccessibility(primaryAccessor.Attributes)
+            } else {
+                Accessibility.Public
+            },
+            hasGetter: extProperty.Getter != nil,
+            hasSetter: extProperty.Setter != nil,
+            isAutoProperty: false,
+            isVirtual: false,
+            isOverride: false,
+            isStatic: extProperty.IsStatic,
+            isInitOnly: false,
+            getterAccessibility: getterAccessibility,
+            setterAccessibility: setterAccessibility
+        )
+        if extProperty.Getter is {} refGetter {
+            symbol.ReturnRefKind = RefCapabilities.GetReturnRefKind(refGetter)
+        }
+        symbol.ImportedMember = extProperty.SkeletonProperty
+        symbol.AnchorContainingType(declaringType)
+        return symbol
     }
 
     /// Returns the candidates the call or the member name at [`node`](paramref) resolved among, from the

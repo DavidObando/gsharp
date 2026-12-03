@@ -1,0 +1,893 @@
+// <copyright file="Issue6335ImportedExtensionMembersTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Compiler.Tests
+
+import GSharp.Compiler
+import System
+import System.Collections.Generic
+import System.Diagnostics
+import System.IO
+import System.Linq
+import System.Text
+import System.Text.RegularExpressions
+import Xunit
+
+/// Issue #6335 (Part of #5765): end-to-end tests importing real C# 14/15 extension properties,
+/// extension indexers, extension-block methods, and static extension members with ILVerify and runtime execution.
+class Issue6335ImportedExtensionMembersTests {
+    @Fact
+    func InstanceExtensionProperties_ReadWriteCompoundRefNullConditionalAndGenerics_ExecuteAndVerify() {
+        const body = `
+var b = Box()
+b.Value = 5
+Console.WriteLine(b.Doubled)
+b.MutableValue = 12
+Console.WriteLine(b.MutableValue)
+b.WriteOnly = 7
+Console.WriteLine(b.Value)
+b.MutableValue += 8
+Console.WriteLine(b.MutableValue)
+let prev = b.MutableValue++
+Console.WriteLine(prev)
+Console.WriteLine(b.MutableValue)
+let next = ++b.MutableValue
+Console.WriteLine(next)
+
+// Single-evaluation check for side-effecting receiver in compound assignment.
+var evals = 0
+let pickBox = func() Box {
+    evals++
+    return b
+}
+pickBox().MutableValue += 4
+Console.WriteLine(evals)
+Console.WriteLine(b.MutableValue)
+
+// Ref-returning extension property read and write.
+b.RefFirst = 77
+Console.WriteLine(b.RefFirst)
+
+// Null-conditional and nullable receiver extensions.
+var nb Box? = nil
+let maybeDoubled int32? = nb?.Doubled
+Console.WriteLine(maybeDoubled == nil)
+Console.WriteLine(nb.SafeValue)
+nb = b
+Console.WriteLine(nb?.Doubled ?? -1)
+Console.WriteLine(nb.SafeValue)
+
+// Receiver-aware nullability (ADR-0186 / ADR-0193).
+let label string? = b.NullableLabel
+Console.WriteLine(label ?? "none")
+b.Value = 0
+let nullLabel string? = b.NullableLabel
+Console.WriteLine(nullLabel ?? "none")
+
+// Generic extension blocks and constraints.
+let names = List[string]()
+Console.WriteLine(names.IsEmpty)
+Console.WriteLine(names.FirstOrNull ?? "empty")
+names.Add("alpha")
+Console.WriteLine(names.IsEmpty)
+Console.WriteLine(names.FirstOrNull ?? "empty")
+
+let nums = List[int32]()
+let zeroNum int32 = nums.FirstOrNull
+Console.WriteLine(zeroNum)
+nums.Add(33)
+Console.WriteLine(nums.FirstOrNull)
+
+let widgets = List[ComparableWidget]()
+Console.WriteLine(widgets.MaxOrNew.Score)
+
+let dict = Dictionary[string, int32]()
+dict["k"] = 9
+Console.WriteLine(dict.PairCount)
+
+// Value-type receivers: by-value, in (works on var/let/rvalue), and ref (mutates in place).
+var p = Point{ X: 3, Y: -4 }
+let ro = Point{ X: -2, Y: 5 }
+Console.WriteLine(p.Manhattan)
+Console.WriteLine(p.InManhattan)
+Console.WriteLine(ro.InManhattan)
+Console.WriteLine((Point{ X: 1, Y: -6 }).InManhattan)
+Console.WriteLine(p.Sum)
+p.RefX = 10
+Console.WriteLine(p.X)
+Console.WriteLine(p.Sum)
+p.RefX += 5
+let prevRefX = p.RefX++
+Console.WriteLine(prevRefX)
+Console.WriteLine(p.X)
+
+// Single-evaluation check for side-effecting ref-receiver compound assignment.
+let pts = []Point{ Point{ X: 1, Y: 2 }, Point{ X: 20, Y: 3 } }
+var ptIdxCalls = 0
+let nextPtIdx = func() int32 {
+    ptIdxCalls++
+    return 1
+}
+pts[nextPtIdx()].RefX += 7
+Console.WriteLine(ptIdxCalls)
+Console.WriteLine(pts[1].X)
+`
+        RunAndExpect(
+            "instance-properties",
+            body,
+            []string{
+                "10",
+                "12",
+                "7",
+                "15",
+                "15",
+                "16",
+                "17",
+                "1",
+                "21",
+                "77",
+                "True",
+                "-1",
+                "42",
+                "21",
+                "21",
+                "none",
+                "True",
+                "empty",
+                "False",
+                "alpha",
+                "0",
+                "33",
+                "100",
+                "1",
+                "7",
+                "7",
+                "7",
+                "7",
+                "-1",
+                "10",
+                "6",
+                "15",
+                "16",
+                "1",
+                "27"
+            }
+        )
+    }
+
+    @Fact
+    func InstanceExtensionIndexers_SingleMultiOverloadedCustomNameCompoundNullConditionalAndGenerics_ExecuteAndVerify() {
+        const body = `
+var b = Box()
+b.Value = 3
+b[0] = 42
+Console.WriteLine(b[0])
+b[0] += 8
+Console.WriteLine(b[0])
+let old0 = b[0]++
+Console.WriteLine(old0)
+Console.WriteLine(b[0])
+
+// Single evaluation of side-effecting index during compound indexer assignment.
+var idxCalls = 0
+let nextIdx = func() int32 {
+    idxCalls++
+    return 2
+}
+b[2] = 10
+b[nextIdx()] += 5
+Console.WriteLine(idxCalls)
+Console.WriteLine(b[2])
+
+// Multi-argument extension indexer read, write, and compound assignment.
+b[1, 2] = 99
+Console.WriteLine(b[1, 2])
+b[1, 2] += 1
+Console.WriteLine(b[1, 2])
+
+// Overloaded string indexer (read-only) and custom DefaultMemberAttribute ([IndexerName("CustomAt")]) long indexer.
+Console.WriteLine(b["abcd"])
+b[cast[int64](4)] = 55
+Console.WriteLine(b[cast[int64](4)])
+
+// Write-only extension indexer.
+b[true] = 123
+Console.WriteLine(b.Value)
+
+// Null-conditional extension indexing.
+var nb Box? = nil
+Console.WriteLine(nb?[0] == nil)
+Console.WriteLine(nb?[1, 2] == nil)
+nb = b
+Console.WriteLine(nb?[0] ?? -1)
+Console.WriteLine(nb?[1, 2] ?? -1)
+
+// Generic extension indexer coexisting with List<T>'s own instance indexer this[int].
+let words = List[string]()
+words.Add("zero")
+words.Add("one")
+Console.WriteLine(words[0])
+Console.WriteLine(words["1"])
+words["1"] = "ONE"
+Console.WriteLine(words[1])
+
+// Multi-arg generic extension indexer on Dictionary<TKey, TVal> with nullable return.
+let dict = Dictionary[string, string]()
+dict["a"] = "apple"
+Console.WriteLine(dict["a", "fallback"] ?? "nil")
+Console.WriteLine(dict["missing", "fallback"] ?? "nil")
+
+// String extension indexer coexisting with built-in string[int] char indexing.
+let greeting = "hello"
+Console.WriteLine(greeting[1])
+Console.WriteLine(greeting["ll"])
+`
+        RunAndExpect(
+            "instance-indexers",
+            body,
+            []string{
+                "42",
+                "50",
+                "50",
+                "51",
+                "1",
+                "15",
+                "99",
+                "100",
+                "7",
+                "55",
+                "123",
+                "True",
+                "True",
+                "51",
+                "100",
+                "zero",
+                "one",
+                "ONE",
+                "apple",
+                "fallback",
+                "e",
+                "2"
+            }
+        )
+    }
+
+    @Fact
+    func ExtensionBlockMethodsAndStaticExtensionMembers_ExecuteAndVerify() {
+        const body = `
+var b = Box()
+b.Value = 10
+Console.WriteLine(b.Add(5))
+
+let nums = List[int32]()
+nums.Add(4)
+Console.WriteLine(nums.FirstOr(99))
+Console.WriteLine(nums.MapFirst(func(x int32) int32 { return x * 10 }))
+
+var p = Point{ X: 2, Y: 3 }
+p.Bump(5)
+Console.WriteLine(p.X)
+
+var nb Box? = nil
+Console.WriteLine(nb.SafeMethod(42))
+
+// Static extension properties and static extension methods.
+Console.WriteLine(Box.DefaultSeed)
+Console.WriteLine(Box.TypeOnlySeed)
+Console.WriteLine(Box.OnlyStaticProp)
+Console.WriteLine(Box.StaticAdder(11, 22))
+let empty = List[int32].EmptyList
+Console.WriteLine(empty.Count)
+`
+        RunAndExpect("methods-and-statics", body, []string{"15", "4", "40", "7", "42", "42", "99", "7", "33", "0"})
+    }
+
+    @Fact
+    func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
+        const body = `
+let own = OwnMemberBox()
+Console.WriteLine(own.Shadowed)
+Console.WriteLine(own[0])
+`
+        RunAndExpect("precedence", body, []string{"instance-prop", "instance-idx"})
+    }
+
+    @Fact
+    func ObliviousExtensionProperty_ImportsAsPlatformType() {
+        let dir = CreateWorkDir("oblivious")
+        try {
+            let obliviousLib = CompileCSharp(dir, "ObliviousExt6335", ObliviousLibrarySource, nullable: false)
+            let appPath = Path.Combine(dir, "App.dll")
+            const src = `package ObliviousApp
+import System
+import ObliviousExt6335
+
+func Main() {
+    let o = OblivBox()
+    // Platform type string! allows direct member access and optional null check.
+    let s = o.Tag
+    Console.WriteLine(s.Length)
+    let maybe string? = o.Tag
+    Console.WriteLine(maybe ?? "nil")
+}
+`
+            let log = Compile(dir, "App.gs", src, appPath, "/target:exe", "/reference:" + obliviousLib)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{obliviousLib})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"2", "ok"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func AccessibilityAndInternalsVisibleTo_EnforcedForExtensionProperties() {
+        let dir = CreateWorkDir("ivt")
+        try {
+            let ivtLib = CompileCSharp(dir, "IvtExt6335", IvtLibrarySource, nullable: true)
+            // Non-friend cannot see internal extension property or internal static holder.
+            let deniedPath = Path.Combine(dir, "DeniedApp.dll")
+            const deniedSrc = `package DeniedApp
+import System
+import IvtExt6335
+
+func Main() {
+    let b = IvtBox()
+    Console.WriteLine(b.SecretProp)
+}
+`
+            let deniedLog = Compile(dir, "DeniedApp.gs", deniedSrc, deniedPath, "/target:exe", "/reference:" + ivtLib)
+            Assert.False(File.Exists(deniedPath), "Non-friend must not compile:\n" + deniedLog)
+            Assert.Contains("GS0158", ErrorIds(deniedLog))
+
+            // Friend assembly sees both internal extension property and internal static holder.
+            let friendPath = Path.Combine(dir, "FriendExt6335.dll")
+            const friendSrc = `package FriendExt6335
+import System
+import IvtExt6335
+
+func Main() {
+    let b = IvtBox()
+    Console.WriteLine(b.SecretProp)
+    Console.WriteLine(b.HolderSecret)
+}
+`
+            let friendLog = Compile(
+                dir,
+                "FriendExt6335.gs",
+                friendSrc,
+                friendPath,
+                "/target:exe",
+                "/assemblyname:FriendExt6335",
+                "/reference:" + ivtLib
+            )
+            Assert.DoesNotContain("GS9998", friendLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(friendPath), "Friend must compile:\n" + friendLog)
+            IlVerifier.Verify(friendPath, []string{ivtLib})
+            let (exit, output) = RunDotnet(friendPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"77", "88"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Theory
+    @MemberData("DiagnosticCases")
+    func InvalidExtensionPropertyAndIndexerUsages_ReportExpectedDiagnostics(
+        name string,
+        useExtImport bool,
+        body string,
+        expectedId string
+    ) {
+        let dir = CreateWorkDir("diag_" + name)
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+            let ambigLibPath = CompileCSharp(dir, "ExtAmbig6335", AmbiguityLibrarySource, nullable: true, libPath)
+            let appPath = Path.Combine(dir, "App.dll")
+            let imports = if useExtImport {
+                "import System\nimport System.Collections.Generic\nimport ExtDemo6335\n"
+            } else {
+                "import System\nimport System.Collections.Generic\n"
+            }
+            let fullSource = "package DiagApp6335\n" + imports + "func Main() {\n" + body + "\n}\n"
+            let log = Compile(
+                dir,
+                "App.gs",
+                fullSource,
+                appPath,
+                "/target:exe",
+                "/reference:" + libPath,
+                "/reference:" + ambigLibPath
+            )
+            Assert.False(File.Exists(appPath), "'" + name + "' must not compile. Log:\n" + log)
+            Assert.Contains(expectedId, ErrorIds(log))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func AmbiguousExtensionPropertiesAndIndexers_ReportDeterministicAmbiguityDiagnostics() {
+        let dir = CreateWorkDir("ambig")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+            let ambigLibPath = CompileCSharp(dir, "ExtAmbig6335", AmbiguityLibrarySource, nullable: true, libPath)
+
+            // Ambiguous extension property -> GS0160.
+            let propApp = Path.Combine(dir, "AmbigProp.dll")
+            const propSrc = `package AmbigProp6335
+import System
+import ExtDemo6335
+import ExtAmbig6335
+
+func Main() {
+    let b = Box()
+    Console.WriteLine(b.Doubled)
+}
+`
+            let propLog = Compile(
+                dir,
+                "AmbigProp.gs",
+                propSrc,
+                propApp,
+                "/target:exe",
+                "/reference:" + libPath,
+                "/reference:" + ambigLibPath
+            )
+            Assert.False(File.Exists(propApp), "Ambiguous property must not compile:\n" + propLog)
+            Assert.Contains("GS0160", ErrorIds(propLog))
+
+            // Ambiguous extension indexer -> GS0266.
+            let idxApp = Path.Combine(dir, "AmbigIdx.dll")
+            const idxSrc = `package AmbigIdx6335
+import System
+import ExtDemo6335
+import ExtAmbig6335
+
+func Main() {
+    let b = Box()
+    Console.WriteLine(b[0])
+}
+`
+            let idxLog = Compile(
+                dir,
+                "AmbigIdx.gs",
+                idxSrc,
+                idxApp,
+                "/target:exe",
+                "/reference:" + libPath,
+                "/reference:" + ambigLibPath
+            )
+            Assert.False(File.Exists(idxApp), "Ambiguous indexer must not compile:\n" + idxLog)
+            Assert.Contains("GS0266", ErrorIds(idxLog))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    shared {
+        func DiagnosticCases() IEnumerable[[]object] {
+            yield []object{"write-readonly-property", true, `let b = Box()
+b.Doubled = 10`, "GS0127"}
+            yield []object{"read-writeonly-property", true, `let b = Box()
+Console.WriteLine(b.WriteOnly)`, "GS0158"}
+            yield []object{"compound-readonly-property", true, `let b = Box()
+b.Doubled += 1`, "GS0127"}
+            yield []object{"nonnull-extension-property-on-nullable-receiver", true, `var nb Box? = nil
+Console.WriteLine(nb.Doubled)`, "GS0158"}
+            yield []object{"ref-extension-property-on-readonly-struct", true, `let ro = Point{ X: 1, Y: 2 }
+ro.RefX = 9`, "GS0127"}
+            yield []object{"write-readonly-indexer", true, `let b = Box()
+b["key"] = 5`, "GS0116"}
+            yield []object{"read-writeonly-indexer", true, `let b = Box()
+Console.WriteLine(b[true])`, "GS0116"}
+            yield []object{"unimported-namespace-hides-extension-property", false, `let b = ExtDemo6335.Box()
+Console.WriteLine(b.Doubled)`, "GS0158"}
+            yield []object{"unimported-namespace-hides-extension-indexer", false, `let b = ExtDemo6335.Box()
+Console.WriteLine(b[0])`, "GS0116"}
+            yield []object{"generic-constraint-violation-on-extension-property", true, `let xs = List[string]()
+Console.WriteLine(xs.MaxOrNew)`, "GS0158"}
+            yield []object{"nullable-property-return-enforced", true, `let b = Box()
+Console.WriteLine(b.NullableLabel.Length)`, "GS0158"}
+        }
+
+        private const Preamble string = `package App6335
+import System
+import System.Collections.Generic
+import ExtDemo6335
+
+func Main() {
+`
+
+        private const LibrarySource string = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+namespace ExtDemo6335;
+
+public class Box
+{
+    public int Value { get; set; }
+    public int[] Items { get; } = new int[16];
+}
+
+public class OwnMemberBox
+{
+    public string Shadowed => "instance-prop";
+    public string this[int i] => "instance-idx";
+}
+
+public class ComparableWidget : IComparable<ComparableWidget>
+{
+    public int Score { get; set; } = 100;
+    public int CompareTo(ComparableWidget? other) => Score.CompareTo(other?.Score ?? 0);
+}
+
+public struct Point
+{
+    public int X;
+    public int Y;
+}
+
+public static class BasicExtensions
+{
+    extension(Box b)
+    {
+        public int Doubled => b.Value * 2;
+        public int MutableValue
+        {
+            get => b.Value;
+            set => b.Value = value;
+        }
+        public int WriteOnly
+        {
+            set => b.Value = value;
+        }
+        public ref int RefFirst => ref b.Items[0];
+        public string? NullableLabel => b.Value > 0 ? b.Value.ToString() : null;
+        public int Add(int delta) => b.Value + delta;
+        public int this[int index]
+        {
+            get => b.Items[index];
+            set => b.Items[index] = value;
+        }
+        public int this[int row, int col]
+        {
+            get => b.Items[row * 4 + col];
+            set => b.Items[row * 4 + col] = value;
+        }
+        public int this[string key] => key.Length + b.Value;
+        public int this[bool flag]
+        {
+            set => b.Value = flag ? value : -value;
+        }
+        public static int DefaultSeed => 42;
+        public static int StaticAdder(int a, int c) => a + c;
+    }
+
+    extension(Box? b)
+    {
+        public int SafeValue => b?.Value ?? -1;
+        public int SafeMethod(int fallback) => b?.Value ?? fallback;
+    }
+
+    extension(Box)
+    {
+        public static int TypeOnlySeed => 99;
+    }
+
+    extension(OwnMemberBox o)
+    {
+        public string Shadowed => "extension-prop";
+        public string this[int i] => "extension-idx";
+    }
+
+    extension<T>(List<T> list) where T : notnull
+    {
+        public bool IsEmpty => list.Count == 0;
+        public T FirstOr(T fallback) => list.Count > 0 ? list[0] : fallback;
+        public T? FirstOrNull => list.Count > 0 ? list[0] : default;
+        public U MapFirst<U>(Func<T, U> f) => f(list[0]);
+        public T this[string tag]
+        {
+            get => list[int.Parse(tag)];
+            set => list[int.Parse(tag)] = value;
+        }
+        public static List<T> EmptyList => new List<T>();
+    }
+
+    extension<T>(List<T> xs) where T : class, IComparable<T>, new()
+    {
+        public T MaxOrNew => xs.Count > 0 ? xs[0] : new T();
+    }
+
+    extension<TKey, TVal>(Dictionary<TKey, TVal> map) where TKey : notnull
+    {
+        public int PairCount => map.Count;
+        public TVal? this[TKey key, TVal? fallback] => map.TryGetValue(key, out var v) ? v : fallback;
+    }
+
+    extension(ref Point p)
+    {
+        public int Sum => p.X + p.Y;
+        public int RefX
+        {
+            get => p.X;
+            set => p.X = value;
+        }
+        public void Bump(int dx) { p.X += dx; }
+    }
+
+    extension(in Point p)
+    {
+        public int InManhattan => Math.Abs(p.X) + Math.Abs(p.Y);
+    }
+
+    extension(Point p)
+    {
+        public int Manhattan => Math.Abs(p.X) + Math.Abs(p.Y);
+    }
+
+    extension(string s)
+    {
+        public int this[string needle] => s.IndexOf(needle, StringComparison.Ordinal);
+    }
+}
+
+public static class CustomIndexerExtensions
+{
+    extension(Box b)
+    {
+        [IndexerName("CustomAt")]
+        public int this[long index]
+        {
+            get => b.Items[(int)index];
+            set => b.Items[(int)index] = value;
+        }
+    }
+}
+
+public static class StaticOnlyExtensions
+{
+    extension(Box)
+    {
+        public static int OnlyStaticProp => 7;
+    }
+}
+`
+
+        private const AmbiguityLibrarySource string = `#nullable enable
+using ExtDemo6335;
+
+namespace ExtAmbig6335;
+
+public static class ConflictingExtensions
+{
+    extension(Box b)
+    {
+        public int Doubled => b.Value * 3;
+        public int this[int index] => b.Items[index] + 1;
+    }
+}
+`
+
+        private const ObliviousLibrarySource string = `#nullable disable
+namespace ObliviousExt6335;
+
+public class OblivBox { }
+
+public static class OblivExtensions
+{
+    extension(OblivBox b)
+    {
+        public string Tag => "ok";
+    }
+}
+`
+
+        private const IvtLibrarySource string = `#nullable enable
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("FriendExt6335")]
+
+namespace IvtExt6335;
+
+public class IvtBox { }
+
+public static class PublicHolder
+{
+    extension(IvtBox b)
+    {
+        internal int SecretProp => 77;
+    }
+}
+
+internal static class InternalHolder
+{
+    extension(IvtBox b)
+    {
+        public int HolderSecret => 88;
+    }
+}
+`
+
+        private func CreateWorkDir(tag string) string {
+            let dir = Path.Combine(AppContext.BaseDirectory, "ext-6335-tests", tag + "_" + Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(dir)
+            return dir
+        }
+
+        private func RunAndExpect(name string, body string, expectedLines[]string) {
+            let dir = CreateWorkDir(name)
+            try {
+                let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+                let appPath = Path.Combine(dir, "App.dll")
+                let log = Compile(
+                    dir,
+                    "App.gs",
+                    Preamble + body + "\n}\n",
+                    appPath,
+                    "/target:exe",
+                    "/reference:" + libPath
+                )
+                Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+                Assert.True(File.Exists(appPath), "'" + name + "' must compile. Log:\n" + log)
+                IlVerifier.Verify(appPath, []string{libPath})
+                let (exit, output) = RunDotnet(appPath)
+                Assert.True(exit == 0, "'" + name + "' must run cleanly. Exit " + exit.ToString() + ":\n" + output)
+                Assert.Equal(expectedLines, NonEmptyLines(output))
+            } finally {
+                Directory.Delete(dir, recursive: true)
+            }
+        }
+
+        private func NonEmptyLines(output string)[]string -> output
+            .Split('\n')
+            .Select((line string) -> line.TrimEnd('\r'))
+            .Where((line string) -> line.Length > 0)
+            .ToArray()
+
+        private func ErrorIds(log string)[]string -> Regex
+            .Matches(log, "error (GS[0-9]{4})")
+            .Select((match Match) -> match.Groups[1].Value)
+            .ToArray()
+
+        private func CompileCSharp(
+            dir string,
+            assemblyName string,
+            source string,
+            nullable bool,
+            extraReference string? = nil
+        ) string {
+            let srcPath = Path.Combine(dir, assemblyName + ".cs")
+            let libPath = Path.Combine(dir, assemblyName + ".dll")
+            let rspPath = Path.Combine(dir, assemblyName + ".rsp")
+            File.WriteAllText(srcPath, source)
+            let rsp = StringBuilder()
+            rsp.AppendLine("/nologo")
+            rsp.AppendLine("/target:library")
+            rsp.AppendLine("/langversion:15")
+            rsp.AppendLine(
+                if nullable {
+                    "/nullable:enable"
+                } else {
+                    "/nullable:disable"
+                }
+            )
+            rsp.AppendLine("/deterministic")
+            rsp.AppendLine("/out:\"" + libPath + "\"")
+            for path in TrustedPlatformAssemblies() {
+                rsp.AppendLine("/r:\"" + path + "\"")
+            }
+            if extraReference != nil {
+                rsp.AppendLine("/r:\"" + extraReference + "\"")
+            }
+            rsp.AppendLine("\"" + srcPath + "\"")
+            File.WriteAllText(rspPath, rsp.ToString())
+            let cscDll = FindCSharp15Compiler()
+            let psi = ProcessStartInfo("dotnet", "\"" + cscDll + "\" @\"" + rspPath + "\""){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = dir
+            }
+            using let proc = Process.Start(psi)!!
+            let stdoutTask = proc.StandardOutput.ReadToEndAsync()
+            let stderrTask = proc.StandardError.ReadToEndAsync()
+            Assert.True(proc.WaitForExit(30000), "csc.dll timed out")
+            let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
+            Assert.True(
+                proc.ExitCode == 0 && File.Exists(libPath),
+                "C# 15 fixture '" + assemblyName + "' must compile:\n" + output
+            )
+            return libPath
+        }
+
+        private func FindCSharp15Compiler() string {
+            let psi = ProcessStartInfo("dotnet", "--list-sdks"){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            }
+            using let proc = Process.Start(psi)!!
+            let output = proc.StandardOutput.ReadToEnd()
+            Assert.True(proc.WaitForExit(15000))
+            var bestPath string? = nil
+            for rawLine in output.Split('\n') {
+                let line = rawLine.Trim()
+                let bracket = line.IndexOf('[')
+                let close = line.LastIndexOf(']')
+                if bracket <= 0 || close <= bracket {
+                    continue
+                }
+                let version = line.Substring(0, bracket).Trim()
+                let sdkRoot = line.Substring(bracket + 1, close - bracket - 1).Trim()
+                let candidate = Path.Combine(sdkRoot, version, "Roslyn", "bincore", "csc.dll")
+                if File.Exists(candidate) {
+                    if version.StartsWith("11.", StringComparison.Ordinal) {
+                        return candidate
+                    }
+                    bestPath = candidate
+                }
+            }
+            Assert.True(bestPath != nil, "Could not locate .NET 11 SDK csc.dll from `dotnet --list-sdks`:\n" + output)
+            return bestPath!!
+        }
+
+        private func Compile(
+            tempDir string,
+            sourceName string,
+            source string,
+            outPath string,
+            extraArgs ...string
+        ) string {
+            let srcPath = Path.Combine(tempDir, sourceName)
+            File.WriteAllText(srcPath, source)
+            let args = List[string]{"/out:" + outPath, "/deterministic"}
+            args.AddRange(extraArgs)
+            for reference in TrustedPlatformAssemblies() {
+                args.Add("/reference:" + reference)
+            }
+            args.Add(srcPath)
+            using let compileOut = StringWriter()
+            using let compileErr = StringWriter()
+            let prevOut = Console.Out
+            let prevErr = Console.Error
+            Console.SetOut(compileOut)
+            Console.SetError(compileErr)
+            try {
+                Program.Main(args.ToArray())
+            } finally {
+                Console.SetOut(prevOut)
+                Console.SetError(prevErr)
+            }
+            return compileOut.ToString() + compileErr.ToString()
+        }
+
+        private func RunDotnet(dllPath string)(ExitCode int32, Output string) {
+            let psi = ProcessStartInfo("dotnet", "\"$dllPath\""){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = Path.GetDirectoryName(dllPath) ?? "."
+            }
+            using let proc = Process.Start(psi)!!
+            let stdoutTask = proc.StandardOutput.ReadToEndAsync()
+            let stderrTask = proc.StandardError.ReadToEndAsync()
+            Assert.True(proc.WaitForExit(30000), "Process timed out: " + dllPath)
+            let combined = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
+            return (proc.ExitCode, combined)
+        }
+
+        private func TrustedPlatformAssemblies() IEnumerable[string] {
+            let tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? ""
+            return tpa.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+        }
+    }
+}
