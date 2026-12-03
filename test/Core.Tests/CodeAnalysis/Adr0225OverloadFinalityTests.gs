@@ -1943,6 +1943,16 @@ class Math {
         "}\n",
         "}\n\nclass String {\n    prop Length bool -> false\n}\n"
     )
+    @InlineData(
+        "package P\n\nclass Holder {\n    let Value object = \"a\"\n\n    func Use() {\n        if this.Value is string {\n            let ok bool = this.Value.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use(x object) {\n    let ok bool = x is string ? x.Length : 0\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
     func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
         prefix string,
         closer string,
@@ -2230,6 +2240,36 @@ class Math {
     )
     @InlineData(
         "package System.Text\n\nimport S = System.Text\n\nclass S {\n}\n\nfunc Use(sb S.StringBuilder) {\n    let ok bool = sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Holder {\n    let Value object = Box()\n\n    func Use() {\n        if this.Value is Box {\n            let bad bool = this.Value.Sb.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Holder {\n    let Value object = Box()\n\n    func Use() {\n        if this.Value is not Box {\n            return\n        }\n        let bad bool = this.Value.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nstruct Box {\n    var V int32\n\n    func operator implicit (v String) Box {\n        return Box{ V: 0 }\n    }\n}\n\nclass Maker {\n    func Get(b Box) int32 {\n        return 0\n    }\n\n    func Get(o object) bool {\n        return true\n    }\n}\n\nfunc Use(m Maker) {\n    let ok bool = m.Get(\"s\")\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(b Base) {\n    let ok bool = b is Derived ? b.Sb.Length : false\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(b Base) bool {\n    return b is Derived ? b.Sb.Length : false\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"

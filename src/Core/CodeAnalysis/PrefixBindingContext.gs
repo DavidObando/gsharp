@@ -2180,6 +2180,9 @@ internal shared class PrefixBindingContext {
         if expr is NameExpressionSyntax nameExpr {
             let name = nameExpr.IdentifierToken.ValueText
             if name == "this" {
+                if FlowNarrowsSubjectToNonKeyword("this", statement, nameExpr.Span.Start, context, depth, visited) {
+                    return LaterTypeShape.Dependent
+                }
                 return context.GetEnclosingThisShape(depth)
             }
             return ResolveNameShape(name, statement, nameExpr.Span.Start, context, depth, visited)
@@ -2691,6 +2694,17 @@ internal shared class PrefixBindingContext {
             return ResolveMemberChain(midShape, nested.RightPart, statement, context, depth, visited)
         }
         if rightPart is NameExpressionSyntax memberName {
+            if receiverShape.Kind == LaterTypeKind.SourceStruct &&
+                FlowNarrowsSubjectToNonKeyword(
+                memberName.IdentifierToken.ValueText,
+                statement,
+                memberName.Span.Start,
+                context,
+                depth,
+                visited
+            ) {
+                return LaterTypeShape.Dependent
+            }
             return ResolveSingleMember(
                 receiverShape,
                 memberName.IdentifierToken.ValueText,
@@ -2900,8 +2914,9 @@ internal shared class PrefixBindingContext {
                         context.Index,
                         depth - 1
                     )
-                    // Overload applicability depends on every substituted type argument of a parameter (#6247).
-                    if !IsShapeFullyIndependent(paramShape, depth - 1) {
+                    // Source-shaped parameters can carry user-defined implicit conversions or base
+                    // contracts whose applicability changes under a later hiding type (#6247).
+                    if paramShape.Kind != LaterTypeKind.Keyword {
                         return LaterTypeShape.Dependent
                     }
                 }
@@ -3024,21 +3039,71 @@ internal shared class PrefixBindingContext {
         default: SyntaxKind.BadToken
     }
 
-    private func IsShapeFullyIndependent(shape LaterTypeShape, depth int32) bool {
-        if depth < 0 || shape.Kind == LaterTypeKind.Dependent {
-            return false
-        }
-        if shape.Kind == LaterTypeKind.Keyword {
+    // Whether [`statement`](paramref)'s own header or any earlier/enclosing statement narrows a read
+    // subject (`this`, a bare name, or a member path segment) using a non-keyword type before
+    // [`readPosition`](paramref) (#6247).
+    private func FlowNarrowsSubjectToNonKeyword(
+        name string,
+        statement StatementSyntax,
+        readPosition int32,
+        context LaterTypeContext,
+        depth int32,
+        visited HashSet[object]
+    ) bool {
+        if depth < 0 {
             return true
         }
-        if shape.TypeArgMap is {} argMap {
-            for entry in argMap {
-                if !IsShapeFullyIndependent(entry.Value, depth - 1) {
-                    return false
+        if CurrentHeaderNarrowsBeforePosition(statement, name, readPosition, context, depth - 1) {
+            return true
+        }
+        let earlier = CollectEarlierStatements(statement, context)
+        for candidate in earlier {
+            let encloses = candidate.Span.Start <= statement.Span.Start && statement.Span.End <= candidate.Span.End
+            if !encloses && NestedStatementMayAffectName(candidate, candidate, name, context.ActiveCode) {
+                if !SubtreeIsIndependent(candidate, context, depth - 1, visited, requireKeywordTargets: true) {
+                    return true
                 }
             }
+            if StatementNarrowsToNonKeyword(candidate, name, context, depth - 1) {
+                return true
+            }
+            if MentionsNameInHeader(candidate, candidate, false, name, context.ActiveCode) &&
+                !IsIndependentOfLaterTypes(candidate, context, depth - 1, visited) {
+                return true
+            }
         }
-        return true
+        return false
+    }
+
+    private func MentionsNameInHeader(
+        statement StatementSyntax,
+        node SyntaxNode,
+        inExpression bool,
+        name string,
+        activeCode ConditionalCompilationMap
+    ) bool {
+        for child in node.GetChildren() {
+            if !activeCode.IsActive(child) {
+                continue
+            }
+            if child is SyntaxToken token {
+                if token.Kind == SyntaxKind.IdentifierToken && token.ValueText == name {
+                    return true
+                }
+                continue
+            }
+            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+                !IsHeaderSubStatement(node, child) {
+                continue
+            }
+            if child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
+                continue
+            }
+            if MentionsNameInHeader(statement, child, inExpression || child is ExpressionSyntax, name, activeCode) {
+                return true
+            }
+        }
+        return false
     }
 
     // Whether [`statement`](paramref)'s condition, guard, or switch patterns narrow [`name`](paramref)
@@ -3097,9 +3162,10 @@ internal shared class PrefixBindingContext {
     ) bool -> MentionsName(narrowingNode, name, context.ActiveCode) &&
         HeaderContainsNonKeywordType(owner, narrowingNode, true, context, depth)
 
-    // Whether [`statement`](paramref)'s own header contains a non-keyword `is` test mentioning
-    // [`name`](paramref) strictly before [`readPosition`](paramref) (such as
-    // `if let b = v && (b is Derived ? b.Sb.Length : false)`, #6247).
+    // Whether [`statement`](paramref)'s own header (for ANY statement container: `let`, `var`,
+    // `return`, assignment, `if`, `while`, `do`/`while`, `for`, `guard let`, `if let`, `switch`)
+    // contains a non-keyword `is` test mentioning [`name`](paramref) strictly before
+    // [`readPosition`](paramref) (#6247).
     private func CurrentHeaderNarrowsBeforePosition(
         statement StatementSyntax,
         name string,
@@ -3111,24 +3177,13 @@ internal shared class PrefixBindingContext {
         while target is LabeledStatementSyntax labeled {
             target = labeled.Statement
         }
-        let narrowingRoot SyntaxNode? = switch target {
-            case ifStmt is IfStatementSyntax: ifStmt.Condition
-            case whileStmt is WhileStatementSyntax: whileStmt.Condition
-            case doWhileStmt is DoWhileStatementSyntax: doWhileStmt.Condition
-            case forCond is ForConditionStatementSyntax: forCond.Condition
-            case forClause is ForClauseStatementSyntax: forClause.Condition
-            case ifLet is IfLetStatementSyntax: ifLet.Guard
-            case guardLet is GuardLetStatementSyntax: guardLet.Guard
-            case whileLet is WhileLetStatementSyntax: whileLet.Guard
-            default: default(SyntaxNode?)
-        }
-        return narrowingRoot != nil &&
-            HasNonKeywordIsTestBeforePosition(target, narrowingRoot, name, readPosition, context, depth)
+        return HasNonKeywordIsTestBeforePosition(target, target, false, name, readPosition, context, depth)
     }
 
     private func HasNonKeywordIsTestBeforePosition(
         owner StatementSyntax,
         node SyntaxNode,
+        inExpression bool,
         name string,
         readPosition int32,
         context LaterTypeContext,
@@ -3147,7 +3202,19 @@ internal shared class PrefixBindingContext {
             if child is SyntaxToken || child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
                 continue
             }
-            if HasNonKeywordIsTestBeforePosition(owner, child, name, readPosition, context, depth) {
+            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, owner) &&
+                !IsHeaderSubStatement(node, child) {
+                continue
+            }
+            if HasNonKeywordIsTestBeforePosition(
+                owner,
+                child,
+                inExpression || child is ExpressionSyntax,
+                name,
+                readPosition,
+                context,
+                depth
+            ) {
                 return true
             }
         }
