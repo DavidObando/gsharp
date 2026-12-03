@@ -135,6 +135,13 @@ internal sealed class PrefixCut {
         set;
     }
 
+    /// Gets or sets the canonical default package name for trees without a `package` declaration
+    /// (matching `Binder.GetDefaultPackageName`, `"Default"` unless overridden by submission options) (#6247).
+    internal prop DefaultPackageName string? {
+        get;
+        set;
+    }
+
     // #6179: the spans of the expressions whose type a later declaration can change. Bodies can bind in
     // parallel, so the lock guards both collections.
     private let provisionalGate object = SystemObject()
@@ -179,21 +186,33 @@ internal sealed class PrefixCut {
 
     private var laterTypeIndex LaterTypeIndex?
     private var laterTypeIndexActivity ConditionalCompilationMap?
+    private var laterTypeIndexDefaultPackage string?
 
     /// Returns the compilation-level syntax index used by (cref:PrefixBindingContext.MayDependOnLaterType)
     /// (#6215, #6247). Reads only the final active syntax trees, so chained and scratch binds agree.
     /// @param activeCode The activity map of the prefix compilation.
     /// @returns The cached index.
     internal func GetLaterTypeIndex(activeCode ConditionalCompilationMap) LaterTypeIndex {
+        let defaultPackage string = if DefaultPackageName is {} configured && configured.Length > 0 {
+            configured
+        } else {
+            "Default"
+        }
         lock provisionalGate {
-            if object.ReferenceEquals(laterTypeIndexActivity, activeCode) && laterTypeIndex is {} known {
+            if object.ReferenceEquals(laterTypeIndexActivity, activeCode) && string.Equals(
+                laterTypeIndexDefaultPackage,
+                defaultPackage,
+                StringComparison.Ordinal
+            ) &&
+                laterTypeIndex is {} known {
                 return known
             }
         }
-        let built = LaterTypeIndex.Build(ProvisionalTreeList(), activeCode)
+        let built = LaterTypeIndex.Build(ProvisionalTreeList(), activeCode, defaultPackage)
         lock provisionalGate {
             laterTypeIndex = built
             laterTypeIndexActivity = activeCode
+            laterTypeIndexDefaultPackage = defaultPackage
             return built
         }
     }
@@ -1907,7 +1926,7 @@ internal shared class PrefixBindingContext {
         }
         let index = cut.GetLaterTypeIndex(activeCode)
         let typeParameters = CollectInScopeTypeParameters(tree, function ?? cast[SyntaxNode](statement))
-        let packageName = LaterTypeIndex.GetPackageName(tree.Root, activeCode)
+        let packageName = index.GetPackageName(tree.Root)
         var enclosingThisType StructDeclarationSyntax? = nil
         if function != nil &&
             enclosingStruct != nil &&
@@ -2098,6 +2117,12 @@ internal shared class PrefixBindingContext {
                 }
             }
         }
+        if statement is SwitchStatementSyntax swStmt {
+            if ResolveExpressionShape(swStmt.Expression, statement, context, depth, visited).Kind !=
+            LaterTypeKind.Keyword {
+                return false
+            }
+        }
         if statement is GuardLetStatementSyntax guardLet &&
             !SubtreeIsIndependent(guardLet.ElseStatement, context, depth - 1, visited, requireKeywordTargets: false) {
             return false
@@ -2163,7 +2188,7 @@ internal shared class PrefixBindingContext {
         if context.Index.GetStructParts(decl) is not{} parts {
             return false
         }
-        let declPkg = LaterTypeIndex.GetPackageName(decl.SyntaxTree.Root, context.ActiveCode)
+        let declPkg = context.Index.GetPackageName(decl.SyntaxTree.Root)
         for part in parts {
             if IsIncompleteType(part, context.Cut) {
                 return false
@@ -2749,8 +2774,10 @@ internal shared class PrefixBindingContext {
             return LaterTypeShape.Dependent
         }
         if expr is SwitchExpressionSyntax swExpr {
-            if ResolveExpressionShape(swExpr.Expression, statement, context, depth, visited).Kind ==
-            LaterTypeKind.Dependent {
+            // Source-shaped discriminants carry unverified base hierarchies and conversion/operator
+            // contracts for pattern matching (#6247).
+            if ResolveExpressionShape(swExpr.Expression, statement, context, depth, visited).Kind !=
+            LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
             for arm in swExpr.Arms {
@@ -2778,11 +2805,11 @@ internal shared class PrefixBindingContext {
             return LaterTypeShape.Keyword
         }
         if expr is IsExpressionSyntax isExpr {
-            if ResolveExpressionShape(isExpr.Expression, statement, context, depth, visited).Kind ==
-            LaterTypeKind.Dependent {
+            if ResolveExpressionShape(isExpr.Expression, statement, context, depth, visited).Kind !=
+            LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
-            if !PatternIsIndependent(isExpr.Pattern, statement, context, depth, visited, requireKeywordTypes: false) {
+            if !PatternIsIndependent(isExpr.Pattern, statement, context, depth, visited, requireKeywordTypes: true) {
                 return LaterTypeShape.Dependent
             }
             return LaterTypeShape.Keyword
@@ -2974,7 +3001,7 @@ internal shared class PrefixBindingContext {
             }
         }
         if pattern is ExpressionSyntax expr {
-            return ResolveExpressionShape(expr, statement, context, depth, visited).Kind != LaterTypeKind.Dependent
+            return ResolveExpressionShape(expr, statement, context, depth, visited).Kind == LaterTypeKind.Keyword
         }
         for child in pattern.GetChildren() {
             if !context.ActiveCode.IsActive(child) {
@@ -3121,7 +3148,7 @@ internal shared class PrefixBindingContext {
         if context.Index.GetStructParts(decl) is not{} parts {
             return LaterTypeShape.Dependent
         }
-        let declPkg = LaterTypeIndex.GetPackageName(decl.SyntaxTree.Root, context.ActiveCode)
+        let declPkg = context.Index.GetPackageName(decl.SyntaxTree.Root)
         var anyPartial = false
         var anyOpen = false
         var anyBase = false
@@ -4891,7 +4918,7 @@ internal shared class PrefixBindingContext {
         if context.Index.GetStructParts(decl) is not{} parts {
             return true
         }
-        let declPkg = LaterTypeIndex.GetPackageName(decl.SyntaxTree.Root, context.ActiveCode)
+        let declPkg = context.Index.GetPackageName(decl.SyntaxTree.Root)
         for part in parts {
             let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part)
             if !part.IsShared {
@@ -5256,7 +5283,7 @@ internal shared class PrefixBindingContext {
             return false
         }
         let declTypeParams = CollectInScopeTypeParameters(tree, owner)
-        let declPkg = LaterTypeIndex.GetPackageName(tree.Root, index.ActiveCode)
+        let declPkg = index.GetPackageName(tree.Root)
         let declEnclosing = if owner is StructDeclarationSyntax || owner is InterfaceDeclarationSyntax {
             owner
         } else {
@@ -5876,7 +5903,8 @@ internal sealed class LaterTypeIndex {
         globalsByTree Dictionary[SyntaxTree, HashSet[string]],
         importAliasesByTree Dictionary[SyntaxTree, HashSet[string]],
         importTargetsByTree Dictionary[SyntaxTree, List[string]],
-        activeCode ConditionalCompilationMap
+        activeCode ConditionalCompilationMap,
+        defaultPackageName string
     ) {
         ReceiverFunctionNames = receiverFunctionNames
         UnsafeOperatorNames = unsafeOperatorNames
@@ -5887,6 +5915,7 @@ internal sealed class LaterTypeIndex {
         this.importAliasesByTree = importAliasesByTree
         this.importTargetsByTree = importTargetsByTree
         ActiveCode = activeCode
+        DefaultPackageName = defaultPackageName
     }
 
     internal func HasImportAlias(tree SyntaxTree, name string) bool -> importAliasesByTree.TryGetValue(
@@ -5946,6 +5975,16 @@ internal sealed class LaterTypeIndex {
         get;
     }
 
+    internal prop DefaultPackageName string {
+        get;
+    }
+
+    internal func GetPackageName(root CompilationUnitSyntax) string -> GetPackageName(
+        root,
+        ActiveCode,
+        DefaultPackageName
+    )
+
     internal prop ReceiverFunctionNames HashSet[string] {
         get;
     }
@@ -5963,7 +6002,7 @@ internal sealed class LaterTypeIndex {
     }
 
     internal func GetNominalKey(decl MemberSyntax)(Package string, NominalPath string) {
-        let pkg = GetPackageName(decl.SyntaxTree.Root, ActiveCode)
+        let pkg = GetPackageName(decl.SyntaxTree.Root)
         return (pkg, BuildNominalPath(decl))
     }
 
@@ -6208,11 +6247,15 @@ internal sealed class LaterTypeIndex {
             return string.Join("+", segments)
         }
 
-        internal func GetPackageName(root CompilationUnitSyntax, activeCode ConditionalCompilationMap) string {
+        internal func GetPackageName(
+            root CompilationUnitSyntax,
+            activeCode ConditionalCompilationMap,
+            defaultPackageName string
+        ) string {
             for member in root.Members {
                 if member is PackageSyntax pkg && activeCode.IsActive(pkg) {
                     if pkg.Identifiers.Length == 0 {
-                        return string.Empty
+                        return defaultPackageName
                     }
                     let parts = [pkg.Identifiers.Length]string
                     for var i = 0; i < pkg.Identifiers.Length; i++ {
@@ -6221,10 +6264,19 @@ internal sealed class LaterTypeIndex {
                     return string.Join(".", parts)
                 }
             }
-            return string.Empty
+            return defaultPackageName
         }
 
-        internal func Build(trees List[SyntaxTree], activeCode ConditionalCompilationMap) LaterTypeIndex {
+        internal func Build(
+            trees List[SyntaxTree],
+            activeCode ConditionalCompilationMap,
+            defaultPackageName string = "Default"
+        ) LaterTypeIndex {
+            let effectiveDefaultPackage = if string.IsNullOrEmpty(defaultPackageName) {
+                "Default"
+            } else {
+                defaultPackageName
+            }
             let receiverNames = HashSet[string](StringComparer.Ordinal)
             let unsafeOperators = HashSet[string](StringComparer.Ordinal)
             let allOperators = HashSet[string](StringComparer.Ordinal)
@@ -6235,7 +6287,7 @@ internal sealed class LaterTypeIndex {
             let importTargetsByTree = Dictionary[SyntaxTree, List[string]](ReferenceEqualityComparer.Instance)
 
             for tree in trees {
-                let pkg = GetPackageName(tree.Root, activeCode)
+                let pkg = GetPackageName(tree.Root, activeCode, effectiveDefaultPackage)
                 let treeGlobals = HashSet[string](StringComparer.Ordinal)
                 let treeAliases = HashSet[string](StringComparer.Ordinal)
                 let treeTargets = List[string]()
@@ -6280,7 +6332,8 @@ internal sealed class LaterTypeIndex {
                 globalsByTree,
                 importAliasesByTree,
                 importTargetsByTree,
-                activeCode
+                activeCode,
+                effectiveDefaultPackage
             )
         }
 

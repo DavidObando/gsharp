@@ -2739,6 +2739,111 @@ class Math {
         }
     }
 
+    /// #6247: trees without a `package` clause share the canonical default package (`"Default"`, or
+    /// `Submission.DefaultPackageName`) with explicit `package Default` trees, and source-shaped pattern
+    /// conversions (`GS0171` via `ReportSwitchCaseTypeMismatch` and `PatternIsIndependent`) stay
+    /// future-dependent while keyword pattern conversions stay `Final`.
+    @Fact
+    func DefaultPackageAlignmentAndSourcePatternConversions_MatchBinderSemantics() {
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+
+        // 1. Two-tree default-package `@MemberNotNull` across package-less tree1 + `package Default` tree2:
+        //    `Value!!` reports `GS0536` that disappears when tree1 appends `class MemberNotNullAttribute`,
+        //    so `GS0536` must be `FutureDependent (later-type)` and chained cuts must match scratch.
+        const f1Tree1Prefix = "partial class Box {\n    var Value string? = nil\n    func Use() {\n        Helper()\n        let x = Value!!\n    }\n}\nlet done = 0\n"
+        const f1Tree1Suffix = "class MemberNotNullAttribute(m string) : System.Attribute {\n}\n"
+        const f1Tree2 = "package Default\n\nimport System.Diagnostics.CodeAnalysis\n\npartial class Box {\n    @MemberNotNull(\"Value\")\n    func Helper() {\n        Value = \"a\"\n    }\n}\n"
+        let f1T1 = SyntaxTree.Parse(SourceText.From(f1Tree1Prefix, "tree1.gs"))
+        let f1T2 = SyntaxTree.Parse(SourceText.From(f1Tree2, "tree2.gs"))
+        let f1Comp = Compilation(f1T1, f1T2)
+        let f1Res = f1Comp.BindPrefix(f1T1, f1Tree1Prefix.Length, options)
+        AssertFutureDependent(f1Res, "GS0536", "later-type")
+        let f1Witness = Compilation(
+            SyntaxTree.Parse(SourceText.From(f1Tree1Prefix + f1Tree1Suffix, "tree1.gs")),
+            f1T2
+        ).GetDiagnostics()
+        Assert.Empty(f1Witness)
+        let f1Body = f1T1
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let f1Cuts = f1Body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        f1Cuts.Add(f1Tree1Prefix.Length)
+        f1Cuts.Add(f1Cuts[0])
+        var f1Prev PrefixBindResult? = nil
+        for cut in f1Cuts {
+            let scratch = f1Comp.BindPrefix(f1T1, cut, options)
+            let chained = f1Comp.BindPrefix(f1T1, cut, options, f1Prev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            f1Prev = chained
+        }
+
+        // 2. Positive same-package default control: package-less tree resolves closed `Box` in `package Default`.
+        let useTree = SyntaxTree.Parse(
+            SourceText.From("func Use(b Box) {\n    let bad bool = b.Count\n    let done = 0\n", "use.gs")
+        )
+        let defTree = SyntaxTree.Parse(
+            SourceText.From("package Default\n\nclass Box {\n    var Count int32\n}\n", "def.gs")
+        )
+        let samePkgRes = Compilation(useTree, defTree).BindPrefix(useTree, useTree.Text.Length, options)
+        let samePkgDiag = Assert.Single(
+            samePkgRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, samePkgDiag.Finality)
+
+        // 3. Duplicate non-partial `Box` across package-less and explicit `package Default` stays `later-type`.
+        let dupUseTree = SyntaxTree.Parse(
+            SourceText.From(
+                "class Box {\n    var Count int32\n}\n\nfunc Use(b Box) {\n    let bad bool = b.Count\n    let done = 0\n",
+                "dup_use.gs"
+            )
+        )
+        let dupDefTree = SyntaxTree.Parse(
+            SourceText.From("package Default\n\nclass Box {\n    var Count int32\n}\n", "dup_def.gs")
+        )
+        let dupRes = Compilation(dupUseTree, dupDefTree).BindPrefix(dupUseTree, dupUseTree.Text.Length, options)
+        AssertFutureDependent(dupRes, "GS0155", "later-type")
+
+        // 4. Pattern conversion `t is default(Source)` with partial structural projection (`GS0171`):
+        //    later `partial struct Source { var Age int32 }` removes `GS0171` cleanly, so `GS0171` must
+        //    be `FutureDependent` (via canonical `ReportConversion` -> `later-declaration`) and chained == scratch.
+        const patPrefix = "package P\n\npartial struct Source {\n    var Name string\n}\n\ndata struct Target {\n    var Name string\n    var Age int32\n}\n\nfunc Use(t Target) {\n    let matched = t is default(Source)\n    let done = 0\n"
+        const patCloser = "}\n"
+        const patWitness = "}\n\npartial struct Source {\n    var Age int32\n}\n"
+        let patTree = SyntaxTree.Parse(SourceText.From(patPrefix, "pat.gs"))
+        let patRes = Compilation(patTree).BindPrefix(patTree, patPrefix.Length, options)
+        AssertFutureDependent(patRes, "GS0171", "later-declaration")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(patPrefix + patWitness, "pat.gs"))).GetDiagnostics())
+        let patComplete = SyntaxTree.Parse(SourceText.From(patPrefix + patCloser, "pat.gs"))
+        let patComp = Compilation(patComplete)
+        let patBody = patComplete
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let patCuts = patBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        patCuts.Add(patPrefix.Length)
+        patCuts.Add(patCuts[0])
+        var patPrev PrefixBindResult? = nil
+        for cut in patCuts {
+            let scratch = patComp.BindPrefix(patComplete, cut, options)
+            let chained = patComp.BindPrefix(patComplete, cut, options, patPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            patPrev = chained
+        }
+
+        // 5. Keyword constant-pattern mismatch (`int32` vs `"a"`) stays `Final` under `Nothing`.
+        const kwPatPrefix = "package P\n\nfunc Use(n int32) {\n    let matched = n is \"a\"\n    let done = 0\n"
+        let kwPatRes = BindNothing(kwPatPrefix, []string{"}\n", "}\n\nclass String {\n}\n"})
+        let kwPatDiag = Assert.Single(
+            kwPatRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171")
+        )
+        Assert.Equal(DiagnosticFinality.Final, kwPatDiag.Finality)
+    }
+
     @Fact
     func ResolvedCall_AnExactNonGenericMatchCannotBeBeaten() {
         const prefix = `package P

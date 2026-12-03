@@ -1483,8 +1483,9 @@ open class Compilation : IDisposable {
             successor = previous.Compilation.ReplaceSyntaxTree(previous.SyntaxTree, prefixTree)
             // Both prefix trees have the host's text, so a member body that did not change has the same
             // spans and the same diagnostics: the body cache can serve it. The open body changed, so its
-            // hash misses and it binds again.
-            if successor.ReusedGlobalScope != nil && object.ReferenceEquals(
+            // hash misses and it binds again. Fork compilations (#6269) reuse base bodies directly by
+            // `DirtyBodyTrees` without content hashing, so they must keep `prefixTree` dirty.
+            if !successor.isForkCompilation && successor.ReusedGlobalScope != nil && object.ReferenceEquals(
                 previous.SyntaxTree.Text,
                 prefixTree.Text
             ) &&
@@ -1588,6 +1589,7 @@ open class Compilation : IDisposable {
                     prefixCut.AddTree(other)
                 }
                 prefixCut.ActiveCode = ConditionalCompilation
+                prefixCut.DefaultPackageName = Submission?.DefaultPackageName ?? "Default"
                 return prefixCut
             }
         }
