@@ -84,6 +84,7 @@ internal shared class RuntimeAsyncEligibility {
     /// Walks a method body to enforce the Slice 1 safety boundary (ADR-0232 D6 Slice 1).
     private class Slice1BodyEligibilityWalker : BoundTreeWalker {
         private var allowedTopLevelAwait BoundAwaitExpression?
+        private var expressionDepth int32
         internal prop IsEligible bool {
             get;
             private set;
@@ -107,7 +108,7 @@ internal shared class RuntimeAsyncEligibility {
                     return
                 }
                 case exprStmt is BoundExpressionStatement {
-                    if TryExtractSafeTopLevelAwait(exprStmt.Expression, out var topAwait) {
+                    if expressionDepth == 0 && TryExtractSafeTopLevelAwait(exprStmt.Expression, out var topAwait) {
                         VisitWithAllowedAwait(exprStmt.Expression, topAwait)
                         return
                     }
@@ -120,13 +121,17 @@ internal shared class RuntimeAsyncEligibility {
                         Reject()
                         return
                     }
-                    if decl.Initializer != nil && TryExtractSafeTopLevelAwait(decl.Initializer, out var topAwait) {
+                    if expressionDepth == 0 &&
+                        decl.Initializer != nil &&
+                        TryExtractSafeTopLevelAwait(decl.Initializer, out var topAwait) {
                         VisitWithAllowedAwait(decl.Initializer, topAwait)
                         return
                     }
                 }
                 case ret is BoundReturnStatement {
-                    if ret.Expression != nil && TryExtractSafeTopLevelAwait(ret.Expression, out var topAwait) {
+                    if expressionDepth == 0 &&
+                        ret.Expression != nil &&
+                        TryExtractSafeTopLevelAwait(ret.Expression, out var topAwait) {
                         VisitWithAllowedAwait(ret.Expression, topAwait)
                         return
                     }
@@ -139,76 +144,85 @@ internal shared class RuntimeAsyncEligibility {
             if !IsEligible || node == nil {
                 return
             }
-            switch node {
-                case BoundStackAllocExpression,
-                BoundBaseClassCallExpression,
-                BoundBaseInterfaceCallExpression,
-                BoundFunctionLiteralExpression {
-                    Reject()
-                    return
-                }
-                case userCall is BoundUserInstanceCallExpression {
-                    if userCall.Method.Name.StartsWith("<>n__", StringComparison.Ordinal) {
+            // Increment expressionDepth for every expression so statements nested inside expressions
+            // (for example BoundBlockExpression) can never be treated as stack-empty statement-level awaits.
+            expressionDepth++
+            try {
+                switch node {
+                    case BoundStackAllocExpression,
+                    BoundBaseClassCallExpression,
+                    BoundBaseInterfaceCallExpression,
+                    BoundFunctionLiteralExpression {
                         Reject()
                         return
                     }
-                }
-                case methodGroup is BoundMethodGroupExpression {
-                    if methodGroup.ForceNonVirtualDispatch ||
-                        (methodGroup.Function?.Name.StartsWith("<>n__", StringComparison.Ordinal) == true) {
-                        Reject()
+                    case userCall is BoundUserInstanceCallExpression {
+                        if userCall.Method.Name.StartsWith("<>n__", StringComparison.Ordinal) {
+                            Reject()
+                            return
+                        }
+                    }
+                    case methodGroup is BoundMethodGroupExpression {
+                        if methodGroup.ForceNonVirtualDispatch ||
+                            (methodGroup.Function?.Name.StartsWith("<>n__", StringComparison.Ordinal) == true) {
+                            Reject()
+                            return
+                        }
+                    }
+                    case eventSub is BoundEventSubscriptionExpression {
+                        if eventSub.IsNonVirtualBaseCall {
+                            Reject()
+                            return
+                        }
+                    }
+                    case clrEventSub is BoundClrEventSubscriptionExpression {
+                        if clrEventSub.IsNonVirtualBaseCall {
+                            Reject()
+                            return
+                        }
+                    }
+                    case importedInstance is BoundImportedInstanceCallExpression {
+                        if importedInstance.IsNonVirtualBaseCall || ChannelRuntimeBinder.IsScopeExit(
+                            importedInstance
+                        ) ||
+                            ChannelRuntimeBinder.IsSelectWait(importedInstance) ||
+                            ChannelRuntimeBinder.IsAsyncLetCancelIfUnread(importedInstance) {
+                            Reject()
+                            return
+                        }
+                    }
+                    case importedStatic is BoundImportedCallExpression {
+                        if ChannelRuntimeBinder.IsFacadeCall(importedStatic, "Receive") ||
+                            ChannelRuntimeBinder.IsFacadeCall(importedStatic, "Receive2") ||
+                            ChannelRuntimeBinder.IsFacadeCall(importedStatic, "Send") {
+                            Reject()
+                            return
+                        }
+                    }
+                    case awaitExpr is BoundAwaitExpression {
+                        if !object.ReferenceEquals(awaitExpr, allowedTopLevelAwait) {
+                            Reject()
+                            return
+                        }
+                        if !CanEmitAwaitExpression(awaitExpr) {
+                            Reject()
+                            return
+                        }
+                        // Clear allowedTopLevelAwait before visiting the operand so nested awaits reject.
+                        let saved = allowedTopLevelAwait
+                        allowedTopLevelAwait = nil
+                        try {
+                            VisitExpression(awaitExpr.Expression)
+                        } finally {
+                            allowedTopLevelAwait = saved
+                        }
                         return
                     }
                 }
-                case eventSub is BoundEventSubscriptionExpression {
-                    if eventSub.IsNonVirtualBaseCall {
-                        Reject()
-                        return
-                    }
-                }
-                case clrEventSub is BoundClrEventSubscriptionExpression {
-                    if clrEventSub.IsNonVirtualBaseCall {
-                        Reject()
-                        return
-                    }
-                }
-                case importedInstance is BoundImportedInstanceCallExpression {
-                    if importedInstance.IsNonVirtualBaseCall || ChannelRuntimeBinder.IsScopeExit(importedInstance) ||
-                        ChannelRuntimeBinder.IsSelectWait(importedInstance) ||
-                        ChannelRuntimeBinder.IsAsyncLetCancelIfUnread(importedInstance) {
-                        Reject()
-                        return
-                    }
-                }
-                case importedStatic is BoundImportedCallExpression {
-                    if ChannelRuntimeBinder.IsFacadeCall(importedStatic, "Receive") ||
-                        ChannelRuntimeBinder.IsFacadeCall(importedStatic, "Receive2") ||
-                        ChannelRuntimeBinder.IsFacadeCall(importedStatic, "Send") {
-                        Reject()
-                        return
-                    }
-                }
-                case awaitExpr is BoundAwaitExpression {
-                    if !object.ReferenceEquals(awaitExpr, allowedTopLevelAwait) {
-                        Reject()
-                        return
-                    }
-                    if !CanEmitAwaitExpression(awaitExpr) {
-                        Reject()
-                        return
-                    }
-                    // Clear allowedTopLevelAwait before visiting the operand so nested awaits reject.
-                    let saved = allowedTopLevelAwait
-                    allowedTopLevelAwait = nil
-                    try {
-                        VisitExpression(awaitExpr.Expression)
-                    } finally {
-                        allowedTopLevelAwait = saved
-                    }
-                    return
-                }
+                base.VisitExpression(node)
+            } finally {
+                expressionDepth--
             }
-            base.VisitExpression(node)
         }
 
         private func VisitWithAllowedAwait(expression BoundExpression, topAwait BoundAwaitExpression) {

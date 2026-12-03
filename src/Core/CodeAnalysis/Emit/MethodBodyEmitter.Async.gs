@@ -153,14 +153,13 @@ internal partial class MethodBodyEmitter {
         let awaitableIsValueType = clrType.IsValueTypeSafe()
         let awaiterIsValueType = awaiterClrType.IsValueTypeSafe()
         this.EmitExpression(node.Expression)
-        if awaitableIsValueType {
+        if awaitableIsValueType || bare is TypeParameterSymbol {
             this.il.StoreLocal(awaitableSlot)
-            this.il.LoadLocalAddress(awaitableSlot)
-            this.il.OpCode(ILOpCode.Call)
+            this.EmitRuntimeAsyncReceiverCall(awaitableSlot, awaitableIsValueType, bare, shape.GetAwaiterMethod)
         } else {
             this.il.OpCode(ILOpCode.Callvirt)
+            this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(shape.GetAwaiterMethod, bare))
         }
-        this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(shape.GetAwaiterMethod, bare))
         this.il.StoreLocal(awaiterSlot)
         // 2. Fast-path get_IsCompleted() check.
         let completedLabel = this.il.DefineLabel()
@@ -169,7 +168,7 @@ internal partial class MethodBodyEmitter {
             "an awaiter IsCompleted property has a getter",
             expression: "shape.IsCompletedProperty.GetMethod"
         )
-        this.EmitRuntimeAsyncAwaiterCall(awaiterSlot, awaiterIsValueType, awaiterTypeSymbol, isCompletedGetter)
+        this.EmitRuntimeAsyncReceiverCall(awaiterSlot, awaiterIsValueType, awaiterTypeSymbol, isCompletedGetter)
         this.il.Branch(ILOpCode.Brtrue, completedLabel)
         // 3. Suspend by passing the awaiter by value to AsyncHelpers.[Unsafe]AwaitAwaiter<TAwaiter>.
         this.il.LoadLocal(awaiterSlot)
@@ -183,7 +182,7 @@ internal partial class MethodBodyEmitter {
         this.il.Token(awaiterSpec)
         // 4. Resume and call GetResult().
         this.il.MarkLabel(completedLabel)
-        this.EmitRuntimeAsyncAwaiterCall(awaiterSlot, awaiterIsValueType, awaiterTypeSymbol, shape.GetResultMethod)
+        this.EmitRuntimeAsyncReceiverCall(awaiterSlot, awaiterIsValueType, awaiterTypeSymbol, shape.GetResultMethod)
         // 5. Clear awaiter (and value-type awaitable) locals so loop iterations do not retain references.
         if awaiterIsValueType || awaiterTypeSymbol is TypeParameterSymbol {
             this.il.LoadLocalAddress(awaiterSlot)
@@ -193,32 +192,40 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Ldnull)
             this.il.StoreLocal(awaiterSlot)
         }
-        if awaitableIsValueType && awaitableSlot >= 0 {
+        if (awaitableIsValueType || bare is TypeParameterSymbol) && awaitableSlot >= 0 {
             this.il.LoadLocalAddress(awaitableSlot)
             this.il.OpCode(ILOpCode.Initobj)
             this.il.Token(this.outer.memberRefs.GetElementTypeToken(bare))
         }
     }
 
-    private func EmitRuntimeAsyncAwaiterCall(
-        awaiterSlot int32,
-        awaiterIsValueType bool,
-        awaiterTypeSymbol TypeSymbol,
+    private func EmitRuntimeAsyncReceiverCall(
+        receiverSlot int32,
+        receiverIsValueType bool,
+        receiverTypeSymbol TypeSymbol,
         method MethodInfo
     ) {
-        if awaiterTypeSymbol is TypeParameterSymbol {
-            this.il.LoadLocalAddress(awaiterSlot)
+        let methodDecl = method.DeclaringType
+        // Interface-declared (including explicit interface implementations) and non-struct virtual calls
+        // on a value-type or type-parameter receiver require constrained. + callvirt (ECMA-335 III.2.1).
+        let requiresConstrained = receiverTypeSymbol is TypeParameterSymbol ||
+            (
+            receiverIsValueType &&
+                (methodDecl?.IsInterface == true || (method.IsVirtual && methodDecl?.IsValueTypeSafe() != true))
+        )
+        if requiresConstrained {
+            this.il.LoadLocalAddress(receiverSlot)
             this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(awaiterTypeSymbol))
+            this.il.Token(this.outer.memberRefs.GetElementTypeToken(receiverTypeSymbol))
             this.il.OpCode(ILOpCode.Callvirt)
-        } else if awaiterIsValueType {
-            this.il.LoadLocalAddress(awaiterSlot)
+        } else if receiverIsValueType {
+            this.il.LoadLocalAddress(receiverSlot)
             this.il.OpCode(ILOpCode.Call)
         } else {
-            this.il.LoadLocal(awaiterSlot)
+            this.il.LoadLocal(receiverSlot)
             this.il.OpCode(ILOpCode.Callvirt)
         }
-        this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(method, awaiterTypeSymbol))
+        this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(method, receiverTypeSymbol))
     }
 
     private func MakeSingleTypeArgMethodSpec(openMethodRef MemberReferenceHandle, typeArg TypeSymbol) EntityHandle {

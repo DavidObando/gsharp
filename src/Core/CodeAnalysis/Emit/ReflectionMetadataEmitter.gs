@@ -4549,7 +4549,7 @@ internal class ReflectionMetadataEmitter {
                     continue
                 }
                 var awaitableSlot = -1
-                if clr.IsValueTypeSafe() {
+                if clr.IsValueTypeSafe() || bare is TypeParameterSymbol {
                     awaitableSlot = this.localTypes.Count
                     this.localTypes.Add(bare)
                 }

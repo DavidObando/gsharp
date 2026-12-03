@@ -252,6 +252,146 @@ public async func Main() int32 {
     }
 
     @Fact
+    func StructAwaitableAndAwaiter_WithExplicitInterfaceMembers_EmitConstrainedCallvirt_AndExecuteOnNet11() {
+        using let work = Workspace()
+        using let fixture = CSharpFixture(`using System;
+using System.Runtime.CompilerServices;
+using System.Threading;
+
+namespace ExplicitInterfaceAwaiters;
+
+public interface IExplicitAwaiter : ICriticalNotifyCompletion
+{
+    bool IsCompleted { get; }
+    int GetResult();
+}
+
+public interface IExplicitAwaitable
+{
+    ExplicitStructAwaiter GetAwaiter();
+}
+
+public struct ExplicitStructAwaiter : IExplicitAwaiter
+{
+    private readonly int _value;
+    private readonly bool _completeSync;
+    public ExplicitStructAwaiter(int value, bool completeSync) { _value = value; _completeSync = completeSync; }
+    bool IExplicitAwaiter.IsCompleted => _completeSync;
+    void INotifyCompletion.OnCompleted(Action continuation) => ThreadPool.QueueUserWorkItem(_ => continuation());
+    void ICriticalNotifyCompletion.UnsafeOnCompleted(Action continuation) => ThreadPool.QueueUserWorkItem(_ => continuation());
+    int IExplicitAwaiter.GetResult() => _value;
+}
+
+public readonly struct ExplicitStructAwaitable : IExplicitAwaitable
+{
+    private readonly int _value;
+    private readonly bool _completeSync;
+    public ExplicitStructAwaitable(int value, bool completeSync) { _value = value; _completeSync = completeSync; }
+    ExplicitStructAwaiter IExplicitAwaitable.GetAwaiter() => new ExplicitStructAwaiter(_value, _completeSync);
+}`, assemblyName: "ExplicitInterfaceAwaitersFixture")
+
+        let source = `package Probe.ExplicitIface
+
+import System
+import ExplicitInterfaceAwaiters
+
+async func RunExplicitAsync() int32 {
+    let a = await ExplicitStructAwaitable(17, completeSync: false)
+    let b = await ExplicitStructAwaitable(25, completeSync: true)
+    return a + b
+}
+
+public async func Main() int32 {
+    let total = await RunExplicitAsync()
+    Console.WriteLine(total)
+    return 0
+}`
+        let appPath = work.CompileApp(
+            "Probe.ExplicitIface.dll",
+            "ExplicitIface.gs",
+            source,
+            runtimeAsync: true,
+            extraReferences: []string{fixture.AssemblyPath}
+        )
+        File.Copy(
+            fixture.AssemblyPath,
+            Path.Combine(work.Root, Path.GetFileName(fixture.AssemblyPath)),
+            overwrite: true
+        )
+
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "RunExplicitAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
+        Assert.Empty(StateMachineTypeNames(appPath))
+        IlVerifier.Verify(
+            appPath,
+            []string{fixture.AssemblyPath},
+            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
+            ignoredErrorScope: "RunExplicitAsync|\\.Main$"
+        )
+        Assert.Equal("42" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
+    }
+
+    @Fact
+    func AwaitInsideExpressionBlock_FallsBackToStateMachine_AndPreservesStructReceiverSafety() {
+        using let work = Workspace()
+        let source = `package Probe.ExprBlock
+
+import System
+import System.Threading.Tasks
+
+struct Adder {
+    public var Base int32
+
+    public func Add(delta int32) int32 {
+        return this.Base + delta
+    }
+}
+
+async func StructArgBlockExpressionAsync(pending Task[int32]) int32 {
+    var s = Adder{Base: 10}
+    return s.Add({
+        let x = await pending
+        x + 5
+    })
+}
+
+async func TopLevelBlockExpressionAsync(pending Task[int32]) int32 {
+    let value = {
+        let x = await pending
+        x * 2
+    }
+    return value
+}
+
+async func PendingAsync(v int32) int32 {
+    await Task.Yield()
+    return v
+}
+
+public async func Main() int32 {
+    let t1 = PendingAsync(7)
+    let t2 = PendingAsync(9)
+    let r1 = await StructArgBlockExpressionAsync(t1)
+    let r2 = await TopLevelBlockExpressionAsync(t2)
+    Console.WriteLine("$r1,$r2")
+    return 0
+}`
+        let appPath = work.CompileApp("Probe.ExprBlock.dll", "ExprBlock.gs", source, runtimeAsync: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "StructArgBlockExpressionAsync", expected: false)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "TopLevelBlockExpressionAsync", expected: false)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "PendingAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
+        Assert.NotEmpty(StateMachineTypeNames(appPath))
+        IlVerifier.Verify(
+            appPath,
+            Array.Empty[string](),
+            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
+            ignoredErrorScope: "PendingAsync|\\.Main$"
+        )
+        Assert.Equal("22,18" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
+    }
+
+    @Fact
     func ExceptionPropagationAcrossSuspension_ExecutesCleanlyOnNet11() {
         using let work = Workspace()
         let source = `package Probe.Ex
@@ -881,9 +1021,16 @@ public async func Work(x int32) int32 {
             psi.ArgumentList.Add(Path.ChangeExtension(appPath, ".runtimeconfig.json"))
             psi.ArgumentList.Add(appPath)
             using let process = Process.Start(psi) ?? throw InvalidOperationException("failed to start dotnet exec")
-            let stdout = process.StandardOutput.ReadToEnd()
-            let stderr = process.StandardError.ReadToEnd()
-            Assert.True(process.WaitForExit(60_000), "dotnet exec timed out")
+            let stdoutTask = process.StandardOutput.ReadToEndAsync()
+            let stderrTask = process.StandardError.ReadToEndAsync()
+            if !process.WaitForExit(60_000) {
+                try {
+                    process.Kill(entireProcessTree: true)
+                } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                Assert.Fail("dotnet exec timed out after 60s for $appPath")
+            }
+            let stdout = stdoutTask.GetAwaiter().GetResult()
+            let stderr = stderrTask.GetAwaiter().GetResult()
             Assert.True(
                 process.ExitCode == expectedExitCode,
                 "expected exit $expectedExitCode, got ${process.ExitCode}\nstdout:\n$stdout\nstderr:\n$stderr"
