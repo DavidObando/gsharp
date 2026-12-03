@@ -80,6 +80,13 @@ internal partial class MethodBodyEmitter {
         // ctor already arrives with `symbolicTargetCtorRef`.
         let targetIsNaturalShape = targetIsDelegateBase || this.IsNaturalDelegateShapeOf(targetDelegateType, sourceFn)
         let constructSymbolicNaturalShape = sourceNeedsSymbolic && targetIsNaturalShape
+        if source is BoundBlockExpression{Expression: BoundFunctionLiteralExpression blockLiteral} blockSource {
+            for stmt in blockSource.Statements {
+                this.EmitStatement(stmt)
+            }
+            this.EmitFunctionToDelegateConversion(blockLiteral, sourceFn, targetDelegateHostType, symbolicTargetCtorRef)
+            return
+        }
         if source is BoundFunctionLiteralExpression literal {
             if (symbolicTargetCtorRef != nil) {
                 this.EmitFunctionLiteral(
@@ -1066,14 +1073,15 @@ internal partial class MethodBodyEmitter {
             "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
         )
         let delegateType = this.outer.signatures.ResolveTargetDelegateClrType(hostDelegate)
-        let methodRef = this.outer.memberRefs.GetMethodReference(method)
-        if method.IsStatic && methodGroup.Receiver != nil {
-            this.EmitClosedStaticMethodGroup(
-                methodGroup.Receiver,
-                methodRef,
-                this.outer.memberRefs.GetTypeHandleForMember(delegateType),
-                method
-            )
+        let methodRef = this.outer.memberRefs.GetMethodEntityHandle(method, methodGroup.SymbolicMethodTypeArguments)
+        if method.IsStatic && methodGroup.Receiver is {} staticReceiver {
+            let delegateTypeHandle = if methodGroup.DelegateType is {} delegateTypeSymbol &&
+                TypeSymbol.RequiresSymbolicProjection(delegateTypeSymbol) {
+                this.outer.memberRefs.GetTypeOfToken(delegateTypeSymbol)
+            } else {
+                this.outer.memberRefs.GetTypeHandleForMember(delegateType)
+            }
+            this.EmitClosedStaticMethodGroup(staticReceiver, methodRef, delegateTypeHandle, method)
             return
         }
         if method.IsStatic {
@@ -1123,12 +1131,12 @@ internal partial class MethodBodyEmitter {
         this.il.Token(delegateTypeHandle)
         this.il.Call(this.outer.wellKnown.GetTypeFromHandleReference())
         this.EmitExpression(receiver)
-        if ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) {
+        if ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) || receiver.Type is TypeParameterSymbol {
             this.il.OpCode(ILOpCode.Box)
             this.il.Token(this.outer.memberRefs.GetElementTypeToken(receiver.Type))
         }
         if importedMethod != nil {
-            this.EmitMethodInfoLiteral(importedMethod)
+            this.EmitMethodInfoLiteral(importedMethod, methodReference: methodHandle)
         } else {
             this.il.OpCode(ILOpCode.Ldtoken)
             this.il.Token(methodHandle)

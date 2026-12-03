@@ -309,7 +309,12 @@ internal shared class NullableFlagsBuilder {
                         !importedClr.IsGenericTypeDefinition {
                         projectedArguments = importedClr
                             .GetGenericArguments()
-                            .Select(TypeSymbol.FromClrType)
+                            .Select(
+                            (argument Type) -> TypeSymbol.FromClrTypeWithoutNullability(
+                                argument,
+                                NullabilityFreeReason.TypeStructure
+                            )
+                        )
                             .ToImmutableArray()
                     }
                     if projectedArguments.Length == layoutArguments.Length {

@@ -2447,7 +2447,8 @@ abstract class BoundTreeRewriter {
                     node.DelegateType,
                     "a resolved CLR method group has a delegate type",
                     expression: "node.DelegateType"
-                )
+                ),
+                node.SymbolicMethodTypeArguments
             )
         } else {
             BoundClrMethodGroupExpression(node.Syntax, receiver, node.DeclaringType, node.MethodName, node.Candidates)
