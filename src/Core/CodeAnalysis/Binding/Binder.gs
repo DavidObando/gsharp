@@ -16016,7 +16016,7 @@ partial class Binder {
 
         // Issue #4744: compares constraint type arguments while preserving
         // reference, platform, and value nullability contracts (`T?` vs `T!` vs `T`).
-        private func SameConstraintType(left TypeSymbol?, right TypeSymbol?) bool {
+        internal func SameConstraintType(left TypeSymbol?, right TypeSymbol?) bool {
             if left == right || object.ReferenceEquals(left, right) {
                 return true
             }
@@ -16104,7 +16104,7 @@ partial class Binder {
             return def.FullName is {} name && name.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
         }
 
-        private func GetClrSlotAlignedArguments(type TypeSymbol) ImmutableArray[TypeSymbol] {
+        internal func GetClrSlotAlignedArguments(type TypeSymbol) ImmutableArray[TypeSymbol] {
             let positions = type.GetElementPositions()
             if positions.Length < 8 || type.ClrType is not{IsGenericType: true, IsGenericTypeDefinition: false} clr {
                 return positions
