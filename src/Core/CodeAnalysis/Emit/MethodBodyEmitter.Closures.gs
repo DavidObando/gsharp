@@ -1063,11 +1063,7 @@ internal partial class MethodBodyEmitter {
             "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
         )
         let delegateType = this.outer.signatures.ResolveTargetDelegateClrType(hostDelegate)
-        let methodRef = if !methodGroup.SymbolicMethodTypeArguments.IsDefaultOrEmpty {
-            this.outer.memberRefs.GetMethodEntityHandle(method, methodGroup.SymbolicMethodTypeArguments)
-        } else {
-            this.outer.memberRefs.GetMethodReference(method)
-        }
+        let methodRef = this.outer.memberRefs.GetMethodEntityHandle(method, methodGroup.SymbolicMethodTypeArguments)
         if method.IsStatic && methodGroup.Receiver != nil {
             this.EmitClosedStaticMethodGroup(
                 methodGroup.Receiver,

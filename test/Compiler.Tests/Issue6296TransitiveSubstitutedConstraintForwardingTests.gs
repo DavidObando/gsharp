@@ -1585,6 +1585,115 @@ Console.WriteLine(result)
         }
     }
 
+    @Fact
+    func ExtensionMethodGroup_ParameterNullabilityContract_AcceptsSafeAndRejectsNullableToNonNull() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_mg_paramnull_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+
+            // Native Roslyn nullable-analysis control: safe parameter contracts compile cleanly
+            // while nullable-delegate-param -> non-null-method-param raises CS8622.
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")))
+                .Split(Path.PathSeparator)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+                .ToList()
+            references.Add(MetadataReference.CreateFromFile(libPath))
+            let cs8622Error = Dictionary[string, ReportDiagnostic]()
+            cs8622Error["CS8622"] = ReportDiagnostic.Error
+            let csOptions = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+                .WithSpecificDiagnosticOptions(cs8622Error)
+            let nativeGood = CSharpCompilation.Create("NativeParamNullGood", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+using System;
+using System.Collections.Generic;
+using ForwardingControl;
+public sealed class Items : List<int> { }
+public static class Probe
+{
+    public static int Run()
+    {
+        var xs = new Items();
+        Func<int, string, int> exact = xs.ExtText;
+        Func<int, string, int> widen = xs.ExtNullableText;
+        return exact(7, "ok") + widen(9, "ok");
+    }
+}
+`)}, references, csOptions)
+            Assert.True(nativeGood.Emit(Path.Combine(tempDir, "NativeParamNullGood.dll")).Success)
+
+            let nativeBad = CSharpCompilation.Create("NativeParamNullBad", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
+using System;
+using System.Collections.Generic;
+using ForwardingControl;
+public sealed class Items : List<int> { }
+public static class Probe
+{
+    public static Func<int, string?, int> Run()
+    {
+        var xs = new Items();
+        Func<int, string?, int> bad = xs.ExtText;
+        return bad;
+    }
+}
+`)}, references, csOptions)
+            let nativeBadResult = nativeBad.Emit(Path.Combine(tempDir, "NativeParamNullBad.dll"))
+            Assert.False(nativeBadResult.Success)
+            Assert.Contains(nativeBadResult.Diagnostics, (d Diagnostic) -> d.Id == "CS8622")
+
+            let goodPath = Path.Combine(tempDir, "GoodParamNull.dll")
+            let goodLog = Compile(tempDir, "GoodParamNull.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+class Items : List[int32] {}
+
+let xs = Items()
+let exact Func[int32, string, int32] = xs.ExtText
+let widen Func[int32, string, int32] = xs.ExtNullableText
+let a = exact(7, "ok")
+let b = widen(9, "ok")
+Console.WriteLine("$a|$b")
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(goodPath),
+                "Safe exact and contravariant parameter contracts must compile. Log:\n$goodLog"
+            )
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodParamNull must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"7|9"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "BadParamNull.dll")
+            let badLog = Compile(tempDir, "BadParamNull.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+class Items : List[int32] {}
+
+func Probe() {
+    let xs = Items()
+    let fn Func[int32, string?, int32] = xs.ExtText
+    let _ = fn
+}
+`, badPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badPath),
+                "Nullable delegate parameter to non-null method parameter must not emit. Log:\n$badLog"
+            )
+            Assert.Contains("(10,42,10,52): error GS0218:", badLog, StringComparison.Ordinal)
+            let errorCount = SplitLines(badLog).Count(
+                (line string) -> line.Contains(": error GS", StringComparison.Ordinal)
+            )
+            Assert.True(errorCount == 1, "Expected 1 error, got $errorCount. Log:\n$badLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 60_000
 
@@ -1645,6 +1754,14 @@ public static class ListExt
     public static T Echo<T>(this object receiver, T value) => value;
 
     public static T Head<T>(this List<T> items) => items[0];
+
+    public static T ExtText<T, U>(this U items, T value, string text) where U : IList<T>
+    {
+        _ = text.Length;
+        return value;
+    }
+
+    public static T ExtNullableText<T, U>(this U items, T value, string? text) where U : IList<T> => value;
 }
 
 public static class Api

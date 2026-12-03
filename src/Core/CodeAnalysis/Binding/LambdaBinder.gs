@@ -2211,6 +2211,22 @@ internal class LambdaBinder {
         } else {
             Array.Empty[ParameterInfo]()
         }
+        let effectiveMethodArgsForSymbolic = if openMethodForSymbolic != nil {
+            let closedArgs = method.GetGenericArguments()
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol?](closedArgs.Length)
+            for var j = 0; j < closedArgs.Length; j++ {
+                let symArg TypeSymbol? = if j < group.SymbolicMethodTypeArguments.Length &&
+                    group.SymbolicMethodTypeArguments[j] != nil {
+                    group.SymbolicMethodTypeArguments[j]
+                } else {
+                    TypeSymbol.FromClrTypeWithoutNullability(closedArgs[j], NullabilityFreeReason.TypeStructure)
+                }
+                builder.Add(symArg)
+            }
+            builder.MoveToImmutable()
+        } else {
+            default(ImmutableArray[TypeSymbol?])
+        }
         let GetAdaptedParameterType = func (paramIndex int32, closedParameter ParameterInfo) TypeSymbol {
             if openMethodForSymbolic != nil && paramIndex < openParametersForSymbolic.Length {
                 return MemberLookup.GetClrOpenParameterTypeSymbol(
@@ -2218,7 +2234,7 @@ internal class LambdaBinder {
                     openMethodForSymbolic.DeclaringType,
                     ImmutableArray[TypeSymbol].Empty,
                     openMethodForSymbolic,
-                    group.SymbolicMethodTypeArguments
+                    effectiveMethodArgsForSymbolic
                 )
             }
             return ClrNullability.GetParameterTypeSymbol(closedParameter)

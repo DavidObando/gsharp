@@ -3264,7 +3264,91 @@ internal class ConversionClassifier {
                     symbolicMethodGroupArgs,
                     isExpanded: false
                 )
-                if targetFunctionForSymbols != nil &&
+                let openMethodForSig = if resolvedMethod.IsGenericMethodDefinition {
+                    resolvedMethod
+                } else {
+                    resolvedMethod.GetGenericMethodDefinition()
+                }
+                let closedMethodArgsForSig = resolvedMethod.GetGenericArguments()
+                let effectiveMethodArgsBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](
+                    closedMethodArgsForSig.Length
+                )
+                for var j = 0; j < closedMethodArgsForSig.Length; j++ {
+                    let symArg TypeSymbol? = if !resolvedSymbolicArgs.IsDefaultOrEmpty &&
+                        j < resolvedSymbolicArgs.Length &&
+                        resolvedSymbolicArgs[j] != nil {
+                        resolvedSymbolicArgs[j]
+                    } else {
+                        TypeSymbol.FromClrTypeWithoutNullability(
+                            closedMethodArgsForSig[j],
+                            NullabilityFreeReason.TypeStructure
+                        )
+                    }
+                    effectiveMethodArgsBuilder.Add(symArg)
+                }
+                let effectiveMethodArgsForSig = effectiveMethodArgsBuilder.MoveToImmutable()
+                let openParametersForSig = ImportedFunctionSymbol.GetLogicalParameters(openMethodForSig, out _)
+                let openParamOffset = if closesExtensionReceiver {
+                    1
+                } else {
+                    0
+                }
+                if closesExtensionReceiver &&
+                    group.Receiver is {} extReceiverForSig &&
+                    openParametersForSig.Length > 0 {
+                    let substitutedReceiverParam = MemberLookup.GetClrOpenParameterTypeSymbol(
+                        openParametersForSig[0],
+                        openMethodForSig.DeclaringType,
+                        ImmutableArray[TypeSymbol].Empty,
+                        openMethodForSig,
+                        effectiveMethodArgsForSig
+                    )
+                    let recvConversion = Conversion.Classify(extReceiverForSig.Type, substitutedReceiverParam)
+                    if !recvConversion.IsImplicit || recvConversion.RequiresPlatformNilCheck {
+                        resolvedMethod = nil
+                    }
+                }
+                if resolvedMethod != nil && targetFunctionForSymbols != nil {
+                    for var i = 0; i < targetFunctionForSymbols.ParameterTypes.Length; i++ {
+                        let openIdx = i + openParamOffset
+                        if openIdx >= openParametersForSig.Length {
+                            resolvedMethod = nil
+                            break
+                        }
+                        let substitutedParam = MemberLookup.GetClrOpenParameterTypeSymbol(
+                            openParametersForSig[openIdx],
+                            openMethodForSig.DeclaringType,
+                            ImmutableArray[TypeSymbol].Empty,
+                            openMethodForSig,
+                            effectiveMethodArgsForSig
+                        )
+                        let delegateParam = targetFunctionForSymbols.ParameterTypes[i]
+                        if i < targetParameterRefKinds.Length && targetParameterRefKinds[i] != RefKind.None {
+                            let delegatePointee = if delegateParam is ByRefTypeSymbol br {
+                                br.PointeeType
+                            } else {
+                                delegateParam
+                            }
+                            let methodPointee = if substitutedParam is ByRefTypeSymbol mbr {
+                                mbr.PointeeType
+                            } else {
+                                substitutedParam
+                            }
+                            if !Binder.SameConstraintType(delegatePointee, methodPointee) {
+                                resolvedMethod = nil
+                                break
+                            }
+                        } else {
+                            let paramConversion = Conversion.Classify(delegateParam, substitutedParam)
+                            if !paramConversion.IsImplicit || paramConversion.RequiresPlatformNilCheck {
+                                resolvedMethod = nil
+                                break
+                            }
+                        }
+                    }
+                }
+                if resolvedMethod != nil &&
+                    targetFunctionForSymbols != nil &&
                     targetFunctionForSymbols.ReturnType != TypeSymbol.Void &&
                     targetFunctionForSymbols.ReturnType != TypeSymbol.Error &&
                     MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(
