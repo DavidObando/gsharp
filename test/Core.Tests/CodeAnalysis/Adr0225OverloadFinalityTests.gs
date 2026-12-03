@@ -1938,6 +1938,11 @@ class Math {
         "    }\n}\n",
         "    }\n}\n\nclass String {\n    prop Length bool -> false\n}\n"
     )
+    @InlineData(
+        "package P\n\nfunc Use(x string) {\n    if var x = 1; true {\n    }\n    let ok bool = x.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
     func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
         prefix string,
         closer string,
@@ -2191,6 +2196,42 @@ class Math {
         "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(v Base) {\n    if var b = v; b is Derived {\n        let ok bool = b.Sb.Length\n    }\n}\n\nlet done = 0\n",
         "\n",
         "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Outer {\n    var Sb string = \"\"\n\n    func Make() object {\n        return object {\n            var Sb StringBuilder = StringBuilder()\n\n            func Inner() {\n                let b bool = this.Sb.Length\n                let done = 0\n",
+        "            }\n        }\n    }\n}\n",
+        "            }\n        }\n    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nopen class Base {\n}\n\nclass Box : Exception {\n}\n\nclass Maker {\n    func Get(b Base) bool {\n        return true\n    }\n\n    func Get(o object) int32 {\n        return 0\n    }\n}\n\nfunc Use(m Maker, b Box) {\n    let ok bool = m.Get(b)\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception : Base {\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\ninterface I {\n    prop Sb string { get; }\n}\n\nclass Box : I {\n    private prop (I) Sb string -> \"\"\n    prop Sb StringBuilder -> StringBuilder()\n}\n\nfunc Use(b Box) {\n    let ok bool = b.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(b Base) {\n    do {\n    } while b is not Derived\n    let ok bool = b.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x = \"\"; true {\n    }\n    let ok bool = x.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package System.Text\n\nimport S = System.Text\n\nclass S {\n}\n\nfunc Use(sb S.StringBuilder) {\n    let ok bool = sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
     )
     func AdversarialLaterTypeRegressions_StayFutureDependent(

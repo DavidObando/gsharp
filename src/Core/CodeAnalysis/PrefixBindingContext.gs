@@ -1856,7 +1856,9 @@ internal shared class PrefixBindingContext {
                 next is FieldDeclarationSyntax ||
                 next is ConstructorDeclarationSyntax ||
                 next is TypeClauseSyntax {
-                supported = false
+                // Excluded lexical boundaries are monotone: an inner method or body (such as a method
+                // inside an anonymous object) cannot re-enable eligibility under an outer receiver (#6247).
+                return true
             } else if supported && next is StatementSyntax inner {
                 statement = inner
             }
@@ -2225,7 +2227,7 @@ internal shared class PrefixBindingContext {
                 return LaterTypeShape.Dependent
             }
             for arg in call.Arguments {
-                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind == LaterTypeKind.Dependent {
+                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind != LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
             }
@@ -2717,7 +2719,9 @@ internal shared class PrefixBindingContext {
                 }
             }
             for arg in call.Arguments {
-                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind == LaterTypeKind.Dependent {
+                // Source-shaped arguments carry unverified base types and implicit conversions that can
+                // switch overloads when a later source type hides a base or target type (#6247).
+                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind != LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
             }
@@ -2841,6 +2845,7 @@ internal shared class PrefixBindingContext {
                 for propDecl in part.Properties {
                     if context.ActiveCode.IsActive(propDecl) &&
                         !propDecl.IsIndexer &&
+                        !propDecl.HasExplicitInterfaceClause &&
                         propDecl.Identifier.ValueText == memberName {
                         return if propDecl.Type is {} propType {
                             ResolveTypeClause(
@@ -2862,6 +2867,7 @@ internal shared class PrefixBindingContext {
                 if context.ActiveCode.IsActive(method) &&
                     !method.HasStaticModifier &&
                     !method.IsExtension &&
+                    !method.HasExplicitInterfaceClause &&
                     method.Identifier.ValueText == memberName {
                     // Do not skip matching generic candidates in the overload set (#6247).
                     if method.IsGeneric {
@@ -3053,6 +3059,9 @@ internal shared class PrefixBindingContext {
         if target is WhileStatementSyntax whileStmt {
             return NodeNarrowsToNonKeyword(target, whileStmt.Condition, name, context, depth)
         }
+        if target is DoWhileStatementSyntax doWhileStmt {
+            return NodeNarrowsToNonKeyword(target, doWhileStmt.Condition, name, context, depth)
+        }
         if target is ForConditionStatementSyntax forCond {
             return NodeNarrowsToNonKeyword(target, forCond.Condition, name, context, depth)
         }
@@ -3105,6 +3114,7 @@ internal shared class PrefixBindingContext {
         let narrowingRoot SyntaxNode? = switch target {
             case ifStmt is IfStatementSyntax: ifStmt.Condition
             case whileStmt is WhileStatementSyntax: whileStmt.Condition
+            case doWhileStmt is DoWhileStatementSyntax: doWhileStmt.Condition
             case forCond is ForConditionStatementSyntax: forCond.Condition
             case forClause is ForClauseStatementSyntax: forClause.Condition
             case ifLet is IfLetStatementSyntax: ifLet.Guard
@@ -3152,6 +3162,74 @@ internal shared class PrefixBindingContext {
         return target is ExpressionStatementSyntax exprStmt &&
             exprStmt.Expression is AssignmentExpressionSyntax assign &&
             assign.IdentifierToken.ValueText == name
+    }
+
+    // Whether a header declaration of [`name`](paramref) in a completed preceding statement
+    // (`encloses == false`) remains in scope after [`candidate`](paramref) finishes (#6247).
+    // Statement-scoped initializers (`if var x = ...; cond {}`, `for var x = ...`, `if let`, `while let`,
+    // `for x in`, `switch`, `try`/`catch`) expire when the statement ends; `guard let`, `let`/`var`,
+    // `using let`, and deconstructions persist in the enclosing block.
+    private func DeclarationPersistsAfterStatement(
+        candidate StatementSyntax,
+        name string,
+        activeCode ConditionalCompilationMap,
+        out leaksInlineOutVar bool
+    ) bool {
+        leaksInlineOutVar = false
+        var target StatementSyntax = candidate
+        while target is LabeledStatementSyntax labeled {
+            target = labeled.Statement
+        }
+        if target is VariableDeclarationSyntax ||
+            target is UsingStatementSyntax ||
+            target is AwaitUsingStatementSyntax ||
+            target is GuardLetStatementSyntax ||
+            target is TupleDeconstructionStatementSyntax ||
+            target is NamedDeconstructionStatementSyntax ||
+            target is MultiAssignmentStatementSyntax {
+            return true
+        }
+        // Inline `out var x` inside a preceding `if`/`while`/`for` header can escape into the enclosing
+        // block; flag it so the caller treats it conservatively as Dependent.
+        if HeaderDeclaresInlineOutVar(target, target, false, name, activeCode) {
+            leaksInlineOutVar = true
+            return true
+        }
+        return false
+    }
+
+    private func HeaderDeclaresInlineOutVar(
+        statement StatementSyntax,
+        node SyntaxNode,
+        inExpression bool,
+        name string,
+        activeCode ConditionalCompilationMap
+    ) bool {
+        if node is RefArgumentExpressionSyntax refArg && refArg.DeclarationIdentifier?.ValueText == name {
+            return true
+        }
+        for child in node.GetChildren() {
+            if child is SyntaxToken || !activeCode.IsActive(child) {
+                continue
+            }
+            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+                !IsHeaderSubStatement(node, child) {
+                continue
+            }
+            if child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
+                continue
+            }
+            if HeaderDeclaresInlineOutVar(
+                statement,
+                child,
+                inExpression || child is ExpressionSyntax,
+                name,
+                activeCode
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     // Resolves the independence shape of a bare name [`name`](paramref) read at
@@ -3220,6 +3298,21 @@ internal shared class PrefixBindingContext {
                 return LaterTypeShape.Dependent
             }
             if declared.Contains(name) && !IsPlainAssignmentStatement(candidate, name) {
+                if !encloses {
+                    if !DeclarationPersistsAfterStatement(
+                        candidate,
+                        name,
+                        context.ActiveCode,
+                        out var leaksInlineOutVar
+                    ) {
+                        // Body-scoped header declaration (`if var x = ""; true {}`, `for`, `if let`)
+                        // expired when `candidate` ended; keep walking to the actual visible declaration.
+                        continue
+                    }
+                    if leaksInlineOutVar {
+                        return LaterTypeShape.Dependent
+                    }
+                }
                 found = true
                 resolvedShape = InferDeclaredNameShape(
                     candidate,
@@ -3650,6 +3743,7 @@ internal shared class PrefixBindingContext {
             let childInCondition = inCondition ||
                 (node is IfStatementSyntax ifStmt && object.ReferenceEquals(ifStmt.Condition, child)) ||
                 (node is WhileStatementSyntax whileStmt && object.ReferenceEquals(whileStmt.Condition, child)) ||
+                (node is DoWhileStatementSyntax doWhileStmt && object.ReferenceEquals(doWhileStmt.Condition, child)) ||
                 (node is ForConditionStatementSyntax forCond && object.ReferenceEquals(forCond.Condition, child)) ||
                 (node is ForClauseStatementSyntax forClause && object.ReferenceEquals(forClause.Condition, child)) ||
                 (node is IfExpressionSyntax ifExpr && object.ReferenceEquals(ifExpr.Condition, child)) ||
@@ -3996,21 +4090,24 @@ internal shared class PrefixBindingContext {
         }
         let headName = headToken.ValueText
         let fullName = clause.DottedName
+        // Leading import aliases (`import S = System.Text`) expand the dotted name before CLR lookup,
+        // so a closed `class S {}` does not prove the expanded type unhideable (#6247).
+        if index.HasImportAlias(clause.SyntaxTree, headName) {
+            return LaterTypeShape.Dependent
+        }
         if index.QualifiedSourceTypeNames.Contains(fullName) {
             return LaterTypeShape.Dependent
         }
-        // Check that the prefix tree's package is not a namespace prefix of `S_0.S_1...S_{k-1}`.
-        if !string.IsNullOrEmpty(packageName) {
-            var prefix = headName
-            if string.Equals(packageName, prefix, StringComparison.Ordinal) {
-                return LaterTypeShape.Dependent
-            }
-            for var i = 0; i < clause.QualifierIdentifierTokens.Length - 1; i++ {
-                prefix = prefix + "." + clause.QualifierIdentifierTokens[i].ValueText
-                if string.Equals(packageName, prefix, StringComparison.Ordinal) {
-                    return LaterTypeShape.Dependent
-                }
-            }
+        // Check both the written dotted name and every import-prefixed expansion (`Binder.TryResolveOuterPrefix`)
+        // against active source types and the prefix tree's package prefix (#6247).
+        if index.DottedNameCanResolveInPackageOrSource(
+            clause.SyntaxTree,
+            packageName,
+            headName,
+            clause.QualifierIdentifierTokens,
+            fullName
+        ) {
+            return LaterTypeShape.Dependent
         }
         // Head blocked by an independent in-scope type parameter: a later `class Head` cannot win
         // `LookupType(head)`.
@@ -4926,6 +5023,8 @@ internal sealed class LaterTypeContext {
 internal sealed class LaterTypeIndex {
     private let typesByNominalKey Dictionary[(Package string, NominalPath string), List[MemberSyntax]]
     private let globalsByTree Dictionary[SyntaxTree, HashSet[string]]
+    private let importAliasesByTree Dictionary[SyntaxTree, HashSet[string]]
+    private let importTargetsByTree Dictionary[SyntaxTree, List[string]]
 
     private init(
         receiverFunctionNames HashSet[string],
@@ -4934,6 +5033,8 @@ internal sealed class LaterTypeIndex {
         typesByNominalKey Dictionary[(Package string, NominalPath string), List[MemberSyntax]],
         qualifiedSourceTypeNames HashSet[string],
         globalsByTree Dictionary[SyntaxTree, HashSet[string]],
+        importAliasesByTree Dictionary[SyntaxTree, HashSet[string]],
+        importTargetsByTree Dictionary[SyntaxTree, List[string]],
         activeCode ConditionalCompilationMap
     ) {
         ReceiverFunctionNames = receiverFunctionNames
@@ -4942,7 +5043,62 @@ internal sealed class LaterTypeIndex {
         this.typesByNominalKey = typesByNominalKey
         QualifiedSourceTypeNames = qualifiedSourceTypeNames
         this.globalsByTree = globalsByTree
+        this.importAliasesByTree = importAliasesByTree
+        this.importTargetsByTree = importTargetsByTree
         ActiveCode = activeCode
+    }
+
+    internal func HasImportAlias(tree SyntaxTree, name string) bool -> importAliasesByTree.TryGetValue(
+        tree,
+        out var aliases
+    ) &&
+        aliases.Contains(name)
+
+    // Whether the written dotted name or any import-prefixed expansion can resolve to an active source
+    // type or falls under the prefix tree's package namespace (#6247).
+    internal func DottedNameCanResolveInPackageOrSource(
+        tree SyntaxTree,
+        packageName string,
+        headName string,
+        tailSegments ImmutableArray[SyntaxToken],
+        fullName string
+    ) bool {
+        if PackageMatchesDottedNamespace(packageName, headName, tailSegments) {
+            return true
+        }
+        if importTargetsByTree.TryGetValue(tree, out var targets) {
+            for target in targets {
+                let expandedFull = target + "." + fullName
+                if QualifiedSourceTypeNames.Contains(expandedFull) {
+                    return true
+                }
+                if PackageMatchesDottedNamespace(packageName, target + "." + headName, tailSegments) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func PackageMatchesDottedNamespace(
+        packageName string,
+        firstPrefix string,
+        tailSegments ImmutableArray[SyntaxToken]
+    ) bool {
+        if string.IsNullOrEmpty(packageName) {
+            return false
+        }
+        var prefix = firstPrefix
+        if string.Equals(packageName, prefix, StringComparison.Ordinal) {
+            return true
+        }
+        for var i = 0; i < tailSegments.Length - 1; i++ {
+            prefix = prefix + "." + tailSegments[i].ValueText
+            if string.Equals(packageName, prefix, StringComparison.Ordinal) {
+                return true
+            }
+        }
+        return false
     }
 
     internal prop ActiveCode ConditionalCompilationMap {
@@ -5234,16 +5390,32 @@ internal sealed class LaterTypeIndex {
             let typesByNominalKey = Dictionary[(Package string, NominalPath string), List[MemberSyntax]]()
             let qualifiedNames = HashSet[string](StringComparer.Ordinal)
             let globalsByTree = Dictionary[SyntaxTree, HashSet[string]](ReferenceEqualityComparer.Instance)
+            let importAliasesByTree = Dictionary[SyntaxTree, HashSet[string]](ReferenceEqualityComparer.Instance)
+            let importTargetsByTree = Dictionary[SyntaxTree, List[string]](ReferenceEqualityComparer.Instance)
 
             for tree in trees {
                 let pkg = GetPackageName(tree.Root, activeCode)
                 let treeGlobals = HashSet[string](StringComparer.Ordinal)
+                let treeAliases = HashSet[string](StringComparer.Ordinal)
+                let treeTargets = List[string]()
                 globalsByTree[tree] = treeGlobals
+                importAliasesByTree[tree] = treeAliases
+                importTargetsByTree[tree] = treeTargets
                 for member in tree.Root.Members {
                     if !activeCode.IsActive(member) {
                         continue
                     }
-                    if member is GlobalStatementSyntax globalStmt {
+                    if member is ImportSyntax importDecl {
+                        if importDecl.AliasIdentifier is {} alias && !alias.IsMissing {
+                            treeAliases.Add(alias.ValueText)
+                        } else if importDecl.Identifiers.Length > 0 {
+                            let segs = [importDecl.Identifiers.Length]string
+                            for var i = 0; i < importDecl.Identifiers.Length; i++ {
+                                segs[i] = importDecl.Identifiers[i].ValueText
+                            }
+                            treeTargets.Add(string.Join(".", segs))
+                        }
+                    } else if member is GlobalStatementSyntax globalStmt {
                         CollectTopLevelGlobalNames(globalStmt.Statement, treeGlobals, activeCode)
                     }
                     RecordTypeHierarchy(
@@ -5265,6 +5437,8 @@ internal sealed class LaterTypeIndex {
                 typesByNominalKey,
                 qualifiedNames,
                 globalsByTree,
+                importAliasesByTree,
+                importTargetsByTree,
                 activeCode
             )
         }
