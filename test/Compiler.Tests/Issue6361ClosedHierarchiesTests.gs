@@ -699,6 +699,138 @@ Console.WriteLine(d.CheckProtInt(Host.MakeProtInt()))
         Assert.Equal("1\n2\n4\n6\n", env.RunExecutable(derivedProg))
     }
 
+    @Fact
+    func ImportedClosedHierarchy_Round2EdgeCases_OpaqueRepeatedBindingTypeParamPlatformSourceVarianceAndNestedSourceArgs() {
+        using let env = ClosedInteropEnv("cs15-round2-edges")
+        let csLib = env.CompileCSharp15(`#nullable enable
+using System;
+namespace Round2Closed6361 {
+    public closed class PairRoot<A, B> { }
+    public sealed class PairAny<A, B> : PairRoot<A, B> { }
+    public sealed class PairSame<V> : PairRoot<V, V> { }
+
+    public closed class SimpleRoot { }
+    public sealed class SimpleA : SimpleRoot { }
+    public sealed class SimpleB : SimpleRoot { }
+
+#nullable disable
+    public static class ObliviousApi {
+        public static SimpleRoot GetNull() => null;
+        public static SimpleRoot GetA() => new SimpleA();
+    }
+#nullable enable
+
+    public interface IOut<out T> { }
+    public closed class CovRoot<T> { }
+    public sealed class CovLeaf<T> : CovRoot<T>, IOut<T> { }
+
+    public closed class WrapRoot<T> { }
+    public sealed class WrapLeaf<U> : WrapRoot<U> { }
+}
+`, "Round2Closed6361")
+
+        // Round 2 #1: opaque Other arguments (map[string, X] vs map[string, int32]) must not falsely rule out PairSame.
+        let (opaqueCode, opaqueOut) = env.TryCompileGSharpNet11(`import Round2Closed6361
+func Check[X any](r PairRoot[map[string, X], map[string, int32]]) int32 {
+    return switch r {
+        case _ is PairAny[map[string, X], map[string, int32]]: 1
+    }
+}
+`, "r2-opaque-same", executable: false, []string{csLib})
+        Assert.NotEqual(0, opaqueCode)
+        Assert.Contains("GS0177", opaqueOut, StringComparison.Ordinal)
+        Assert.Contains("PairSame", opaqueOut, StringComparison.Ordinal)
+
+        // Round 2 #3: oblivious platform discriminant SimpleRoot! requires nil coverage.
+        let (platExprCode, platExprOut) = env.TryCompileGSharpNet11(`import Round2Closed6361
+func Check() int32 {
+    let x = ObliviousApi.GetNull()
+    return switch x {
+        case _ is SimpleA: 1
+        case _ is SimpleB: 2
+    }
+}
+`, "r2-platform-miss-expr", executable: false, []string{csLib})
+        Assert.NotEqual(0, platExprCode)
+        Assert.Contains("GS0177", platExprOut, StringComparison.Ordinal)
+        Assert.Contains("nil", platExprOut, StringComparison.Ordinal)
+
+        let (platStmtCode, platStmtOut) = env.TryCompileGSharpNet11(`import Round2Closed6361
+func Check() {
+    let x = ObliviousApi.GetNull()
+    switch x {
+        case _ is SimpleA { }
+        case _ is SimpleB { }
+    }
+}
+`, "r2-platform-miss-stmt", executable: false, []string{csLib})
+        Assert.NotEqual(0, platStmtCode)
+        Assert.Contains("GS0178", platStmtOut, StringComparison.Ordinal)
+        Assert.Contains("nil", platStmtOut, StringComparison.Ordinal)
+
+        // Round 2 #5: nested source type arguments (Host[X].Tag vs Host[int32].Tag) must NOT compare equal!
+        let (nestedCode, nestedOut) = env.TryCompileGSharpNet11(`import Round2Closed6361
+class Host[T any] {
+    public class Tag { }
+}
+func Check[X any](r WrapRoot[Host[X].Tag]) int32 {
+    return switch r {
+        case _ is WrapLeaf[Host[int32].Tag]: 1
+    }
+}
+`, "r2-nested-mismatch", executable: false, []string{csLib})
+        Assert.NotEqual(0, nestedCode)
+        Assert.Contains("GS0177", nestedOut, StringComparison.Ordinal)
+
+        // Positive controls for Round 2 #2 (type-param same-type pattern), #3 (platform with nil arm),
+        // #4 (covariant interface over source class hierarchy Dog : Animal), and #5 (matching nested Host[X].Tag).
+        let okProg = env.CompileGSharpNet11(`import System
+import Round2Closed6361
+
+open class Animal { }
+class Dog : Animal { }
+
+class Host[T any] {
+    public class Tag { }
+}
+
+func CoverTypeParam[X SimpleRoot](x X) int32 {
+    return switch x {
+        case _ is X: 10
+    }
+}
+
+func CoverPlatform(useNull bool) int32 {
+    let x = if useNull { ObliviousApi.GetNull() } else { ObliviousApi.GetA() }
+    return switch x {
+        case _ is SimpleA: 20
+        case _ is SimpleB: 21
+        case nil: 22
+    }
+}
+
+func CoverSourceVariance(x CovRoot[Dog]) int32 {
+    return switch x {
+        case _ is IOut[Animal]: 30
+    }
+}
+
+func CoverNestedMatching[X any](r WrapRoot[Host[X].Tag]) int32 {
+    return switch r {
+        case _ is WrapLeaf[Host[X].Tag]: 40
+    }
+}
+
+Console.WriteLine(CoverTypeParam[SimpleRoot](SimpleA()))
+Console.WriteLine(CoverPlatform(false))
+Console.WriteLine(CoverPlatform(true))
+Console.WriteLine(CoverSourceVariance(CovLeaf[Dog]()))
+Console.WriteLine(CoverNestedMatching[string](WrapLeaf[Host[string].Tag]()))
+`, "r2-all-ok", executable: true, []string{csLib})
+        IlVerifier.Verify(okProg, []string{csLib})
+        Assert.Equal("10\n20\n22\n30\n40\n", env.RunExecutable(okProg))
+    }
+
     shared {
         private const ClosedFixtureSource string = `using System;
 using System.Runtime.CompilerServices;
