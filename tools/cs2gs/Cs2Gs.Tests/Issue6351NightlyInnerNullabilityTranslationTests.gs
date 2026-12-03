@@ -1275,6 +1275,284 @@ namespace Corpus.Issue6351StringJoinOrderUnsupported
         )
     }
 
+    @Fact
+    func ExplicitInterfaceAndCustomAccessorEvent_PromoteConsistentlyWithInterfaceGroup() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351ExplicitEvent
+{
+    public interface IChanged
+    {
+        event Func<string, Task<string>> Changed;
+    }
+
+    public class Impl : IChanged
+    {
+        private Func<string, Task<string>> _handler;
+
+        event Func<string, Task<string>> IChanged.Changed
+        {
+            add { _handler = value; }
+            remove { _handler = null; }
+        }
+
+        public static void Subscribe(IChanged target)
+        {
+            target.Changed += async s =>
+            {
+                await Task.Yield();
+                return s.Length > 0 ? s : null;
+            };
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        // Both interface event and explicit-interface custom accessor event must promote consistently.
+        Assert.Contains("event (IChanged) Changed Func[string, Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("event Changed Func[string, Task[string]]", rendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("event (IChanged) Changed Func[string, Task[string]]", rendered, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func PeReferencedProviderOverrideAndInterfaceGroup_CanonicalizesSourceAcrossProjects() {
+        let providerSource = `using System;
+using System.Threading.Tasks;
+
+namespace PeProvider6351
+{
+    public interface IRunner
+    {
+        event Func<string, Task<string>> Changed;
+        Task RunAsync(Func<Task<string>> callback);
+    }
+
+    public class BaseRunner : IRunner
+    {
+        public virtual event Func<string, Task<string>> Changed;
+
+        public virtual async Task RunAsync(Func<Task<string>> callback)
+        {
+            string value = await callback();
+            if (value != null) _ = value.Length;
+            if (Changed != null)
+            {
+                string updated = await Changed("base");
+                if (updated != null) _ = updated.Length;
+            }
+        }
+    }
+}
+`
+        let consumerSource = `using System;
+using System.Threading.Tasks;
+using PeProvider6351;
+
+namespace PeConsumer6351
+{
+    public class DerivedRunner : BaseRunner
+    {
+        public override event Func<string, Task<string>> Changed;
+
+        public override async Task RunAsync(Func<Task<string>> callback)
+        {
+            string value = await callback();
+            if (value != null) _ = value.Length;
+            if (Changed != null)
+            {
+                string updated = await Changed("derived");
+                if (updated != null) _ = updated.Length;
+            }
+        }
+
+        public static async Task DriveAsync(DerivedRunner runner)
+        {
+            runner.Changed += async s =>
+            {
+                await Task.Yield();
+                return s.Length > 0 ? s : null;
+            };
+            await runner.RunAsync(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`
+        let providerProject = LoadProject(providerSource, "PeProvider6351", NullableContextOptions.Disable, nil)
+        let peStream = MemoryStream()
+        let emitResult = providerProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "PE provider emit must succeed.")
+        let providerRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let consumerProject = LoadProject(
+            consumerSource,
+            "PeConsumer6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{providerRef}
+        )
+        let allCompilations = []CSharpCompilation{providerProject.Compilation, consumerProject.Compilation}
+        let TranslateOne = func (project LoadedCSharpProject) string {
+            let doc = Assert.Single(project.Documents)
+            let context = TranslationContext(
+                project.Compilation,
+                doc.SemanticModel,
+                doc.FilePath,
+                siblingCompilations: allCompilations
+            )
+            let unit = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+            Assert.DoesNotContain(
+                context.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+            )
+            return GSharpPrinter.Print(unit)
+        }
+        let providerGs = TranslateOne(providerProject)
+        let consumerGs = TranslateOne(consumerProject)
+        Assert.Contains("async () -> string?", providerGs, StringComparison.Ordinal)
+        Assert.Contains("Func[string, Task[string?]]", providerGs, StringComparison.Ordinal)
+        Assert.Contains("async () -> string?", consumerGs, StringComparison.Ordinal)
+        Assert.Contains("Func[string, Task[string?]]", consumerGs, StringComparison.Ordinal)
+        Assert.DoesNotContain("async () -> string)", providerGs, StringComparison.Ordinal)
+        Assert.DoesNotContain("async () -> string)", consumerGs, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func StringJoinWithImplicitConversionCastOrUnaryOperatorArgument_DoesNotCopyBeforeSideEffects() {
+        let rendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351ConversionOrder
+{
+    public readonly struct MutatingIndex
+    {
+        private readonly string[] _values;
+
+        public MutatingIndex(string[] values)
+        {
+            _values = values;
+        }
+
+        public static implicit operator int(MutatingIndex index)
+        {
+            index._values[0] = "changed";
+            return 0;
+        }
+    }
+
+    public static class Sample
+    {
+        public static string Run()
+        {
+            var values = new string[] { "before" };
+            var idx = new MutatingIndex(values);
+            return string.Join('/', values, idx, 1);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", rendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            rendered,
+            "Console.WriteLine(Corpus.Issue6351ConversionOrder.Sample.Run())",
+            "changed"
+        )
+
+        let implicitConvDiag = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351ImplicitConvUnsupported
+{
+    public readonly struct MutatingIndex
+    {
+        private readonly string[] _values;
+        public MutatingIndex(string[] values) { _values = values; }
+        public static implicit operator int(MutatingIndex index) { index._values[0] = "changed"; return 0; }
+    }
+
+    public static class Sample
+    {
+        public static string Run(string csv)
+        {
+            var values = csv.Split(',');
+            var idx = new MutatingIndex(values);
+            return string.Join('/', values, idx, 1);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            implicitConvDiag,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+
+        let explicitCastDiag = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351ExplicitCastUnsupported
+{
+    public readonly struct ExplicitIndex
+    {
+        private readonly string[] _values;
+        public ExplicitIndex(string[] values) { _values = values; }
+        public static explicit operator int(ExplicitIndex index) { index._values[0] = "changed"; return 0; }
+    }
+
+    public static class Sample
+    {
+        public static string Run(string csv)
+        {
+            var values = csv.Split(',');
+            var idx = new ExplicitIndex(values);
+            return string.Join('/', values, (int)idx, 1);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            explicitCastDiag,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+
+        let unaryOpDiag = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351UnaryOpUnsupported
+{
+    public readonly struct UnaryIndex
+    {
+        private readonly string[] _values;
+        public UnaryIndex(string[] values) { _values = values; }
+        public static int operator -(UnaryIndex index) { index._values[0] = "changed"; return 0; }
+    }
+
+    public static class Sample
+    {
+        public static string Run(string csv)
+        {
+            var values = csv.Split(',');
+            var idx = new UnaryIndex(values);
+            return string.Join('/', values, -idx, 1);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            unaryOpDiag,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
     shared {
         private func TranslateDiagnostics(source string, nullable NullableContextOptions) IReadOnlyList[
             TranslationDiagnostic

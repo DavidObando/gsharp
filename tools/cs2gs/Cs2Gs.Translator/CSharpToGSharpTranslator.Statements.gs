@@ -7406,80 +7406,65 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             for var i = argIndex + 1; i < argList.Arguments.Count; i++ {
-                if !this.ExpressionCannotMutateHeap(argList.Arguments[i].Expression, model) {
+                let boundArg = model.GetOperation(argList.Arguments[i])
+                let valueOp IOperation? = if boundArg is IArgumentOperation argOp {
+                    argOp.Value
+                } else {
+                    model.GetOperation(argList.Arguments[i].Expression)
+                }
+                if !this.OperationCannotMutateHeap(valueOp) {
                     return false
                 }
             }
             return true
         }
 
-        private func ExpressionCannotMutateHeap(expression ExpressionSyntax?, model SemanticModel) bool {
-            let unwrapped = Unparenthesize(expression)
-            if unwrapped == nil {
+        private func OperationCannotMutateHeap(operation IOperation?) bool {
+            if operation == nil {
                 return false
             }
-            if unwrapped is LiteralExpressionSyntax ||
-                unwrapped is DefaultExpressionSyntax ||
-                unwrapped is TypeOfExpressionSyntax ||
-                unwrapped is SizeOfExpressionSyntax {
-                return true
-            }
-            if unwrapped is InvocationExpressionSyntax inv &&
-                inv.Expression is IdentifierNameSyntax{Identifier: {ValueText: "nameof"}} &&
-                model.GetSymbolInfo(inv).Symbol == nil {
-                return true
-            }
-            if unwrapped is IdentifierNameSyntax id {
-                let sym = model.GetSymbolInfo(id).Symbol
-                return sym is ILocalSymbol ||
-                    sym is IParameterSymbol ||
-                    (sym is IFieldSymbol field && (field.IsConst || field.IsReadOnly))
-            }
-            if unwrapped is MemberAccessExpressionSyntax ma {
-                let sym = model.GetSymbolInfo(ma).Symbol
-                if sym is IFieldSymbol field && (field.IsConst || field.IsReadOnly) {
-                    return field.IsStatic || this.ExpressionCannotMutateHeap(ma.Expression, model)
-                }
-                if sym is IPropertySymbol prop &&
-                    prop.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-                    (prop.Name is "Length" or "LongLength") &&
+            return switch operation {
+                case paren is IParenthesizedOperation: this.OperationCannotMutateHeap(paren.Operand)
+                case _ is ILiteralOperation: true
+                case _ is IDefaultValueOperation: true
+                case _ is ITypeOfOperation: true
+                case _ is ISizeOfOperation: true
+                case _ is INameOfOperation: true
+                case _ is ILocalReferenceOperation: true
+                case _ is IParameterReferenceOperation: true
+                case fieldRef is IFieldReferenceOperation: (fieldRef.Field.IsConst || fieldRef.Field.IsReadOnly) &&
+                    (fieldRef.Instance == nil || this.OperationCannotMutateHeap(fieldRef.Instance))
+                case propRef is IPropertyReferenceOperation: propRef
+                    .Property
+                    .DeclaringSyntaxReferences
+                    .IsDefaultOrEmpty &&
+                    (propRef.Property.Name is "Length" or "LongLength") &&
                     (
-                    prop.ContainingType?.SpecialType == SpecialType.System_Array ||
-                        prop.ContainingType?.SpecialType == SpecialType.System_String
-                ) {
-                    return this.ExpressionCannotMutateHeap(ma.Expression, model)
-                }
-                return false
-            }
-            if unwrapped is PrefixUnaryExpressionSyntax prefix &&
-                (
-                prefix.IsKind(SyntaxKind.UnaryPlusExpression) || prefix.IsKind(SyntaxKind.UnaryMinusExpression) ||
-                    prefix.IsKind(SyntaxKind.LogicalNotExpression) || prefix.IsKind(SyntaxKind.BitwiseNotExpression)
-            ) {
-                return this.ExpressionCannotMutateHeap(prefix.Operand, model)
-            }
-            if unwrapped is BinaryExpressionSyntax bin && model.GetSymbolInfo(bin)
-                .Symbol is not IMethodSymbol{MethodKind: MethodKind.UserDefinedOperator} {
-                return this.ExpressionCannotMutateHeap(bin.Left, model) && this.ExpressionCannotMutateHeap(
-                    bin.Right,
-                    model
-                )
-            }
-            if unwrapped is CastExpressionSyntax castExpr {
-                let targetType = model.GetTypeInfo(castExpr.Type).Type
-                return targetType != nil &&
-                    targetType.SpecialType != SpecialType.None &&
-                    targetType.IsValueType &&
-                    this.ExpressionCannotMutateHeap(castExpr.Expression, model)
-            }
-            if unwrapped is ConditionalExpressionSyntax cond {
-                return this.ExpressionCannotMutateHeap(cond.Condition, model) && this.ExpressionCannotMutateHeap(
-                    cond.WhenTrue,
-                    model
+                    propRef.Property.ContainingType?.SpecialType == SpecialType.System_Array ||
+                        propRef.Property.ContainingType?.SpecialType == SpecialType.System_String
                 ) &&
-                    this.ExpressionCannotMutateHeap(cond.WhenFalse, model)
+                    this.OperationCannotMutateHeap(propRef.Instance)
+                case unary is IUnaryOperation: unary.OperatorMethod == nil &&
+                    (
+                    unary.OperatorKind == UnaryOperatorKind.Plus ||
+                        unary.OperatorKind == UnaryOperatorKind.Minus ||
+                        unary.OperatorKind == UnaryOperatorKind.Not ||
+                        unary.OperatorKind == UnaryOperatorKind.BitwiseNegation
+                ) &&
+                    this.OperationCannotMutateHeap(unary.Operand)
+                case binary is IBinaryOperation: binary.OperatorMethod == nil && this.OperationCannotMutateHeap(
+                    binary.LeftOperand
+                ) &&
+                    this.OperationCannotMutateHeap(binary.RightOperand)
+                case conv is IConversionOperation: conv.OperatorMethod == nil &&
+                    conv.Type is {} convType &&
+                    convType.SpecialType != SpecialType.None &&
+                    convType.IsValueType &&
+                    this.OperationCannotMutateHeap(conv.Operand)
+                case cond is IConditionalOperation: this.OperationCannotMutateHeap(cond.Condition) &&
+                    this.OperationCannotMutateHeap(cond.WhenTrue) && this.OperationCannotMutateHeap(cond.WhenFalse)
+                default: false
             }
-            return false
         }
 
         private func LocalUsesCovariantEnumerableStorage(local ILocalSymbol) bool {

@@ -683,7 +683,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(GTypeReference?)
             }
-            let type GTypeReference? = if symbol != nil {
+            var type GTypeReference? = if symbol != nil {
                 this.typeMapper.MapEventType(
                     symbol.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
                     this.context,
@@ -692,6 +692,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 this.MapTypeSyntax(node.Type)
             }
+            type = this.PromoteObliviousTaskEventType(type, symbol)
             let addAccessor AccessorDeclarationSyntax? = node
                 .AccessorList
                 ?.Accessors

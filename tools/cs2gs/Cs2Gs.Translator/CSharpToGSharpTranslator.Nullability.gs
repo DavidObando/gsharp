@@ -1241,11 +1241,27 @@ partial class CSharpToGSharpTranslator {
             let seenDocIds = HashSet[string](System.StringComparer.Ordinal)
             let seenSymbols = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let queue = Queue[IMethodSymbol]()
+            let canonicalize = func (candidate IMethodSymbol) IMethodSymbol {
+                let def = candidate.OriginalDefinition
+                if def.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                    let ownerName = def.ContainingAssembly?.Identity.GetDisplayName()
+                    if !string.IsNullOrEmpty(ownerName) {
+                        for comp in compilations {
+                            if comp.Assembly.Identity.GetDisplayName() == ownerName &&
+                                ObliviousNullabilityAnalyzer.RemapToCompilation(comp, def) is IMethodSymbol sourceDef &&
+                                !sourceDef.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                                return sourceDef.OriginalDefinition
+                            }
+                        }
+                    }
+                }
+                return def
+            }
             let enqueue = func (candidate IMethodSymbol?) {
                 if candidate == nil {
                     return
                 }
-                let def = candidate.OriginalDefinition
+                let def = canonicalize(candidate)
                 let docId string? = def.GetDocumentationCommentId()
                 let added = if !string.IsNullOrEmpty(docId) {
                     seenDocIds.Add(docId)
@@ -1348,11 +1364,27 @@ partial class CSharpToGSharpTranslator {
             let seenDocIds = HashSet[string](System.StringComparer.Ordinal)
             let seenSymbols = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let queue = Queue[IEventSymbol]()
+            let canonicalize = func (candidate IEventSymbol) IEventSymbol {
+                let def = candidate.OriginalDefinition
+                if def.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                    let ownerName = def.ContainingAssembly?.Identity.GetDisplayName()
+                    if !string.IsNullOrEmpty(ownerName) {
+                        for comp in compilations {
+                            if comp.Assembly.Identity.GetDisplayName() == ownerName &&
+                                ObliviousNullabilityAnalyzer.RemapToCompilation(comp, def) is IEventSymbol sourceDef &&
+                                !sourceDef.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                                return sourceDef.OriginalDefinition
+                            }
+                        }
+                    }
+                }
+                return def
+            }
             let enqueue = func (candidate IEventSymbol?) {
                 if candidate == nil {
                     return
                 }
-                let def = candidate.OriginalDefinition
+                let def = canonicalize(candidate)
                 let docId string? = def.GetDocumentationCommentId()
                 let added = if !string.IsNullOrEmpty(docId) {
                     seenDocIds.Add(docId)
