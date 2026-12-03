@@ -2195,7 +2195,7 @@ internal shared class PrefixBindingContext {
     // Matches `DeclarationBinder.InferAnonymousClassLiteralReturnType` (#6247): an omitted return-type
     // clause whose desugared body is a single `return <anonymous-class-literal>` infers a non-void
     // return type (synthesized anonymous class or declared supertype) rather than defaulting to `void`.
-    private func HasInferredAnonymousReturn(body BlockStatementSyntax?) bool -> body != nil &&
+    internal func HasInferredAnonymousReturn(body BlockStatementSyntax?) bool -> body != nil &&
         body.Statements.Length == 1 &&
         body.Statements[0] is ReturnStatementSyntax{Expression: AnonymousClassExpressionSyntax}
 
@@ -2421,11 +2421,13 @@ internal shared class PrefixBindingContext {
                 call.TypeArgumentList is {} castArgs &&
                 castArgs.Arguments.Count == 1 &&
                 call.Arguments.Count == 1 {
-                if ResolveExpressionShape(call.Arguments[0], statement, context, depth, visited).Kind ==
-                LaterTypeKind.Dependent {
+                // Source-shaped cast operands or targets carry unverified base/conversion hierarchies
+                // that a later hiding base type can alter (#6247).
+                if ResolveExpressionShape(call.Arguments[0], statement, context, depth, visited).Kind !=
+                LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
-                return ResolveTypeClause(
+                let castTargetShape = ResolveTypeClause(
                     castArgs.Arguments[0],
                     context.TypeParameters,
                     nil,
@@ -2434,6 +2436,11 @@ internal shared class PrefixBindingContext {
                     context.Index,
                     depth
                 )
+                return if castTargetShape.Kind == LaterTypeKind.Keyword {
+                    LaterTypeShape.Keyword
+                } else {
+                    LaterTypeShape.Dependent
+                }
             }
             if call.TypeArgumentList != nil {
                 return LaterTypeShape.Dependent
@@ -2464,7 +2471,9 @@ internal shared class PrefixBindingContext {
                 return LaterTypeShape.Dependent
             }
             for arg in indexExpr.Indices {
-                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind == LaterTypeKind.Dependent {
+                // Source-shaped index arguments can switch overloaded indexers when a later source type
+                // alters a base or conversion contract (#6247).
+                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind != LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
             }
@@ -2555,20 +2564,36 @@ internal shared class PrefixBindingContext {
         if expr is FieldAssignmentExpressionSyntax fieldAssign {
             let recvName = fieldAssign.Receiver.ValueText
             let recvShape = if recvName == "this" {
-                context.GetEnclosingThisShape(depth)
+                if FlowNarrowsSubjectToNonKeyword(
+                    "this",
+                    statement,
+                    fieldAssign.Receiver.Span.Start,
+                    context,
+                    depth - 1,
+                    visited
+                ) {
+                    LaterTypeShape.Dependent
+                } else {
+                    context.GetEnclosingThisShape(depth)
+                }
             } else {
                 ResolveNameShape(recvName, statement, fieldAssign.Receiver.Span.Start, context, depth, visited)
             }
             if recvShape.Kind == LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
-            let memberShape = ResolveSingleMember(
-                recvShape,
-                fieldAssign.FieldIdentifier.ValueText,
-                isCall: false,
+            let fieldName = fieldAssign.FieldIdentifier.ValueText
+            if FlowNarrowsSubjectToNonKeyword(
+                fieldName,
+                statement,
+                fieldAssign.FieldIdentifier.Span.Start,
                 context,
-                depth
-            )
+                depth - 1,
+                visited
+            ) {
+                return LaterTypeShape.Dependent
+            }
+            let memberShape = ResolveSingleMember(recvShape, fieldName, isCall: false, context, depth)
             if memberShape.Kind == LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
@@ -2699,11 +2724,13 @@ internal shared class PrefixBindingContext {
             return LaterTypeShape.Keyword
         }
         if expr is AsExpressionSyntax asExpr {
-            if ResolveExpressionShape(asExpr.Expression, statement, context, depth, visited).Kind ==
-            LaterTypeKind.Dependent {
+            // Source-shaped `as` operands or targets carry unverified base hierarchies that a later
+            // hiding base type can make valid (#6247).
+            if ResolveExpressionShape(asExpr.Expression, statement, context, depth, visited).Kind !=
+            LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
-            return ResolveTypeClause(
+            let targetShape = ResolveTypeClause(
                 asExpr.TypeClause,
                 context.TypeParameters,
                 nil,
@@ -2712,6 +2739,11 @@ internal shared class PrefixBindingContext {
                 context.Index,
                 depth
             )
+            return if targetShape.Kind == LaterTypeKind.Keyword {
+                LaterTypeShape.Keyword
+            } else {
+                LaterTypeShape.Dependent
+            }
         }
         if expr is DefaultExpressionSyntax defaultExpr {
             return if defaultExpr.TypeClause is {} typeClause {
@@ -2969,7 +3001,9 @@ internal shared class PrefixBindingContext {
                 return LaterTypeShape.Dependent
             }
             for arg in indexExpr.Indices {
-                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind == LaterTypeKind.Dependent {
+                // Source-shaped index arguments can switch overloaded indexers when a later source type
+                // alters a base or conversion contract (#6247).
+                if ResolveExpressionShape(arg, statement, context, depth, visited).Kind != LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
             }
@@ -3150,6 +3184,11 @@ internal shared class PrefixBindingContext {
                     LaterTypeShape.Keyword
                 }
                 if retShape.Kind == LaterTypeKind.Dependent {
+                    return LaterTypeShape.Dependent
+                }
+                // `async`/`suspend` methods wrap their declared return type in `Task[T]`/`ValueTask[T]`;
+                // do not expose an unwrapped `SourceStruct` as the direct call result (#6247).
+                if (method.IsAsync || method.IsSuspend) && retShape.Kind != LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
                 if agreedShape == nil {
@@ -3676,6 +3715,10 @@ internal shared class PrefixBindingContext {
         }
         // Unqualified field or property on the enclosing `this` type (#6247).
         if context.EnclosingThisType != nil {
+            if FlowNarrowsSubjectToNonKeyword("this", statement, readPosition, context, depth - 1, visited) ||
+                FlowNarrowsSubjectToNonKeyword(name, statement, readPosition, context, depth - 1, visited) {
+                return LaterTypeShape.Dependent
+            }
             let thisShape = context.GetEnclosingThisShape(depth)
             if thisShape.Kind == LaterTypeKind.SourceStruct {
                 let memberShape = ResolveSingleMember(thisShape, name, isCall: false, context, depth)
@@ -5866,7 +5909,11 @@ internal sealed class LaterTypeIndex {
                 (recv.Type is not{} recvType || !PrefixBindingContext.IsPlainKeywordTypeClause(recvType)) {
                 return false
             }
-            if function.Type is {} retType && !PrefixBindingContext.IsPlainKeywordTypeClause(retType) {
+            if function.Type is {} retType {
+                if !PrefixBindingContext.IsPlainKeywordTypeClause(retType) {
+                    return false
+                }
+            } else if PrefixBindingContext.HasInferredAnonymousReturn(function.Body) {
                 return false
             }
             for param in function.Parameters {

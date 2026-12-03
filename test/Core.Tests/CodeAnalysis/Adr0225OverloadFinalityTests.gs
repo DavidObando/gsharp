@@ -1963,6 +1963,21 @@ class Math {
         "}\n",
         "}\n\nclass String {\n    prop Length bool -> false\n}\n"
     )
+    @InlineData(
+        "package P\n\nfunc Use(v object) {\n    let s = v as string\n    let bad bool = cast[int32](v)\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Maker {\n    async func Get() int32 {\n        return 1\n    }\n}\n\nfunc Use(m Maker) {\n    let bad bool = m.Get().Result\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Holder {\n    let Value object = \"a\"\n\n    func Use() {\n        if this.Value is string {\n            let bad bool = Value.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
     func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
         prefix string,
         closer string,
@@ -2314,6 +2329,30 @@ class Math {
         "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
         "later-type"
     )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Result string = \"\"\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Maker {\n    async func Get() Box {\n        return Box()\n    }\n}\n\nfunc Use(m Maker) {\n    let bad bool = m.Get().Result.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Holder {\n    let Value object = Box()\n\n    func Use() {\n        if this.Value is Box {\n            let bad bool = Value.Sb.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Holder {\n    let Value object = Box()\n\n    func Use() {\n        if this.Value is not Box {\n            return\n        }\n        let bad bool = Value.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nprivate func (s string) operator * (n int32) -> object {\n    var Sb StringBuilder = StringBuilder()\n    func Marker() {\n    }\n}\n\nfunc Use(s string) {\n    let bad bool = (s * 2).Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
     func AdversarialLaterTypeRegressions_StayFutureDependent(
         prefix string,
         closer string,
@@ -2410,6 +2449,13 @@ class Math {
         "GS0119",
         true
     )
+    @InlineData(
+        "package P\n\nimport System\n\nopen class Base {\n}\n\nclass Box : Exception {\n}\n\nfunc Use(b Box) {\n    let x = b as Base\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception : Base {\n}\n",
+        "GS0637",
+        false
+    )
     func ImplicitDisposalAndVoidReturnFinality_MatchWitnessAndChainedCuts(
         prefix string,
         closer string,
@@ -2446,6 +2492,44 @@ class Math {
         for cut in cuts {
             let scratch = compilation.BindPrefix(tree, cut, options)
             let chained = compilation.BindPrefix(tree, cut, options, previous)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            previous = chained
+        }
+    }
+
+    /// #6247: indexing an unhideable imported target with a source-typed argument can switch
+    /// overloads when a later hiding base type changes assignability, so it stays `FutureDependent`.
+    @Fact
+    func OverloadedIndexerSourceArgument_StaysFutureDependentUnderNothing() {
+        let prefix = "package P\n\nimport System\n\nclass GSharp {\n}\n\nclass Box : Exception {\n}\n\nfunc Use(t GSharp.Core.Tests.CodeAnalysis.Adr0225OverloadedIndexerFixture, b Box) {\n    let ok bool = t[b]\n    let done = 0\n"
+        let closer = "}\n"
+        let witness = "}\n\nopen class Exception : Attribute {\n}\n"
+        using let resolver = ReferenceResolver.WithReferences(
+            []string{typeof(Adr0225OverloadedIndexerFixture).Assembly.Location}
+        )
+        let tree = SyntaxTree.Parse(SourceText.From(prefix, "prefix.gs"))
+        let compilation = Compilation(resolver, tree)
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+        let result = compilation.BindPrefix(tree, prefix.Length, options)
+        AssertFutureDependent(result, "GS0155", "later-type")
+        let witnessTree = SyntaxTree.Parse(SourceText.From(prefix + witness, "prefix.gs"))
+        let witnessDiags = Compilation(resolver, witnessTree).GetDiagnostics()
+        Assert.DoesNotContain(witnessDiags, (d Diagnostic) -> d.Id == "GS0155")
+        let completeTree = SyntaxTree.Parse(SourceText.From(prefix + closer, "prefix.gs"))
+        let completeComp = Compilation(resolver, completeTree)
+        let body = completeTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .Last((f FunctionDeclarationSyntax) -> f.Body != nil)
+            .Body!!
+        let cuts = body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        cuts.Add(prefix.Length)
+        cuts.Add(cuts[0])
+        var previous PrefixBindResult? = nil
+        for cut in cuts {
+            let scratch = completeComp.BindPrefix(completeTree, cut, options)
+            let chained = completeComp.BindPrefix(completeTree, cut, options, previous)
             Assert.Equal(Classify(scratch), Classify(chained))
             previous = chained
         }
@@ -5390,4 +5474,10 @@ async func Main() {
 
         private func Key(d Diagnostic) string -> "${d.Id}@${d.Location.Span.Start}:${d.Location.Span.Length}"
     }
+}
+
+public class Adr0225OverloadedIndexerFixture {
+    public prop this[k object]int32 -> 0
+
+    public prop this[k Attribute]bool -> false
 }
