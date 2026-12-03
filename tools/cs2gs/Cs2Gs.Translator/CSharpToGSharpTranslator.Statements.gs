@@ -319,6 +319,14 @@ partial class CSharpToGSharpTranslator {
                             ) {
                                 type = MakeNullable(type)
                             }
+                            if type is ArrayTypeReference arrRef && this.LocalUsesCovariantEnumerableStorage(
+                                localSymbol
+                            ) {
+                                type = NamedTypeReference(
+                                    "System.Collections.Generic.IEnumerable",
+                                    []GTypeReference{arrRef.ElementType}
+                                ){IsNullable = arrRef.IsNullable}
+                            }
                         }
                     }
                 } else if initializer != nil && this.context.GetDeclaredSymbol(
@@ -7283,6 +7291,11 @@ partial class CSharpToGSharpTranslator {
                 targetElement.TypeKind != TypeKind.Error &&
                 this.context.Compilation.ClassifyConversion(source, target).IsImplicit {
                 let (directSink, directPrefix) = this.DirectValueSink(expression)
+                if directPrefix == "" &&
+                    directSink is ILocalSymbol localSink &&
+                    this.LocalUsesCovariantEnumerableStorage(localSink) {
+                    return translated
+                }
                 let sinkPromotesElement = directPrefix == "" &&
                     directSink != nil &&
                     (
@@ -7370,11 +7383,135 @@ partial class CSharpToGSharpTranslator {
 
         private func IsTrustedReadOnlyNonAliasingArraySink(sink ISymbol?, prefix string) bool -> prefix == "" &&
             sink is IParameterSymbol parameter &&
+            parameter.Type is IArrayTypeSymbol{Rank: 1, ElementType: {SpecialType: SpecialType.System_String}} &&
             parameter.ContainingSymbol is IMethodSymbol method &&
             method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
             method.ContainingType?.SpecialType == SpecialType.System_String &&
             (method.Name is "Join" or "Concat") &&
             method.ReturnType.SpecialType == SpecialType.System_String
+
+        private func LocalUsesCovariantEnumerableStorage(local ILocalSymbol) bool {
+            if local.Type is not IArrayTypeSymbol arr ||
+                arr.Rank != 1 ||
+                !arr.ElementType.IsReferenceType ||
+                arr.ElementType.TypeKind == TypeKind.Error {
+                return false
+            }
+            let targetElementNullable = arr
+                .ElementType
+                .NullableAnnotation == Microsoft
+                .CodeAnalysis
+                .NullableAnnotation
+                .Annotated ||
+                this.ObliviousContainerPositions(local)?.Contains("0") == true
+            if !targetElementNullable {
+                return false
+            }
+            if local
+                .DeclaringSyntaxReferences
+                .FirstOrDefault()
+                ?.GetSyntax() is not VariableDeclaratorSyntax declarator ||
+                declarator.Parent is not VariableDeclarationSyntax{Type: {IsVar: false}} {
+                return false
+            }
+            let bodyScope SyntaxNode? = declarator.Ancestors().FirstOrDefault(
+                (node SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
+                    node is AccessorDeclarationSyntax ||
+                    node is LocalFunctionStatementSyntax ||
+                    node is AnonymousFunctionExpressionSyntax ||
+                    node is GlobalStatementSyntax
+            )
+            if bodyScope == nil {
+                return false
+            }
+            let model = this.context.GetOwnedSemanticModel(declarator.SyntaxTree, this.context.Compilation)
+            var sawNonNullArrayWrite = false
+            let checkWrite = func (rhs ExpressionSyntax) bool {
+                var unwrapped = Unparenthesize(rhs)
+                while unwrapped is PostfixUnaryExpressionSyntax supp && supp.IsKind(
+                    SyntaxKind.SuppressNullableWarningExpression
+                ) {
+                    unwrapped = Unparenthesize(supp.Operand)
+                }
+                if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) || IsNullOrSuppressedNull(unwrapped) {
+                    return true
+                }
+                if model.GetTypeInfo(unwrapped).Type is not IArrayTypeSymbol srcArr ||
+                    srcArr.Rank != 1 ||
+                    !srcArr.ElementType.IsReferenceType ||
+                    srcArr.ElementType.TypeKind == TypeKind.Error ||
+                    !this.context.Compilation.ClassifyConversion(srcArr, arr).IsImplicit {
+                    return false
+                }
+                if srcArr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !this.TranslatedArrayAlreadyHasNullableElement(unwrapped, nil) {
+                    sawNonNullArrayWrite = true
+                }
+                return true
+            }
+            if declarator.Initializer?.Value is {} initExpr && !checkWrite(initExpr) {
+                return false
+            }
+            for id in bodyScope.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                if !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(id).Symbol, local) {
+                    continue
+                }
+                var expr ExpressionSyntax = id
+                while true {
+                    if expr.Parent is ParenthesizedExpressionSyntax paren {
+                        expr = paren
+                    } else if expr.Parent is PostfixUnaryExpressionSyntax supp && supp.IsKind(
+                        SyntaxKind.SuppressNullableWarningExpression
+                    ) {
+                        expr = supp
+                    } else {
+                        break
+                    }
+                }
+                if expr.Parent is AssignmentExpressionSyntax assign && assign.IsKind(
+                    SyntaxKind.SimpleAssignmentExpression
+                ) &&
+                    assign.Left == expr {
+                    if !checkWrite(assign.Right) {
+                        return false
+                    }
+                    continue
+                }
+                if expr.Parent is ForEachStatementSyntax fe && fe.Expression == expr {
+                    continue
+                }
+                if expr.Parent is BinaryExpressionSyntax bin &&
+                    (bin.IsKind(SyntaxKind.EqualsExpression) || bin.IsKind(SyntaxKind.NotEqualsExpression)) {
+                    let other = if bin.Left == expr {
+                        bin.Right
+                    } else {
+                        bin.Left
+                    }
+                    if IsNullOrDefaultLiteral(other) {
+                        continue
+                    }
+                }
+                if expr.Parent is IsPatternExpressionSyntax isPat &&
+                    isPat.Expression == expr &&
+                    (
+                    (isPat.Pattern is ConstantPatternSyntax cp && IsNullOrDefaultLiteral(cp.Expression)) ||
+                        (
+                        isPat.Pattern is UnaryPatternSyntax{Pattern: ConstantPatternSyntax ucp} &&
+                            IsNullOrDefaultLiteral(ucp.Expression)
+                    )
+                ) {
+                    continue
+                }
+                if expr.Parent is ArgumentSyntax arg &&
+                    arg.Parent?.Parent is InvocationExpressionSyntax nameOfInv &&
+                    nameOfInv.Expression is IdentifierNameSyntax{Identifier: {ValueText: "nameof"}} &&
+                    model.GetSymbolInfo(nameOfInv).Symbol == nil {
+                    continue
+                }
+                return false
+            }
+            return sawNonNullArrayWrite
+        }
 
         private func IsFreshUnaliasedSameElementArrayValue(expression ExpressionSyntax?, model SemanticModel) bool {
             var unwrapped = Unparenthesize(expression)
@@ -7398,13 +7535,7 @@ partial class CSharpToGSharpTranslator {
                 method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
                 method.ContainingType != nil {
                 let owner = method.ContainingType.OriginalDefinition.ToDisplayString()
-                return (
-                    owner == "System.Reflection.Assembly" &&
-                        method.Name is "GetTypes" or
-                        "GetForwardedTypes" or
-                        "GetExportedTypes"
-                ) ||
-                    (method.ContainingType.SpecialType == SpecialType.System_String && method.Name == "Split") ||
+                return (method.ContainingType.SpecialType == SpecialType.System_String && method.Name == "Split") ||
                     (
                     method.Name == "ToArray" &&
                         owner is "System.Linq.Enumerable" or

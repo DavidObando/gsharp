@@ -1252,6 +1252,15 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             for comp in compilations {
+                let targetMethod IMethodSymbol? = if object.ReferenceEquals(comp, this.context.Compilation) {
+                    ownerDefinition
+                } else {
+                    ObliviousNullabilityAnalyzer.RemapToCompilation(comp, ownerDefinition) as IMethodSymbol
+                }
+                if targetMethod == nil {
+                    continue
+                }
+                let targetMethodDef = targetMethod.OriginalDefinition
                 for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
                     let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
                     for argument in TranslationContext.GetEffectiveNodes(root, comp).OfType[ArgumentSyntax]() {
@@ -1261,7 +1270,7 @@ partial class CSharpToGSharpTranslator {
                         let argParam = argOp.Parameter!!
                         if argParam.Ordinal != symbol.Ordinal ||
                             argParam.ContainingSymbol is not IMethodSymbol calledMethod ||
-                            !SymbolEqualityComparer.Default.Equals(calledMethod.OriginalDefinition, ownerDefinition) {
+                            !SymbolEqualityComparer.Default.Equals(calledMethod.OriginalDefinition, targetMethodDef) {
                             continue
                         }
                         let argExpr = Unparenthesize(argument.Expression)
@@ -1384,8 +1393,14 @@ partial class CSharpToGSharpTranslator {
             if IsNullOrDefaultLiteral(unwrapped) {
                 return true
             }
-            let exprType ITypeSymbol? = model.GetTypeInfo(unwrapped).Type
-            if exprType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+            if unwrapped is ConditionalExpressionSyntax conditional {
+                return this.ExpressionReturnsNullableInOblivious(conditional.WhenTrue, model) ||
+                    this.ExpressionReturnsNullableInOblivious(conditional.WhenFalse, model)
+            }
+            let typeInfo = model.GetTypeInfo(unwrapped)
+            let exprType ITypeSymbol? = typeInfo.Type
+            if typeInfo.Nullability.FlowState == Microsoft.CodeAnalysis.NullableFlowState.MaybeNull ||
+                exprType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
                 return true
             }
             if exprType?.IsReferenceType == true &&
@@ -1432,6 +1447,16 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             for comp in compilations {
+                let targetEventDef IEventSymbol? = if object.ReferenceEquals(comp, this.context.Compilation) {
+                    eventDefinition
+                } else {
+                    (
+                        ObliviousNullabilityAnalyzer.RemapToCompilation(comp, eventDefinition) as IEventSymbol
+                    )?.OriginalDefinition
+                }
+                if targetEventDef == nil {
+                    continue
+                }
                 for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
                     let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
                     for assignment in TranslationContext.GetEffectiveNodes(root, comp)
@@ -1442,7 +1467,7 @@ partial class CSharpToGSharpTranslator {
                             continue
                         }
                         if model.GetSymbolInfo(assignment.Left).Symbol is not IEventSymbol targetEvent ||
-                            !SymbolEqualityComparer.Default.Equals(targetEvent.OriginalDefinition, eventDefinition) {
+                            !SymbolEqualityComparer.Default.Equals(targetEvent.OriginalDefinition, targetEventDef) {
                             continue
                         }
                         let rhs = Unparenthesize(assignment.Right)

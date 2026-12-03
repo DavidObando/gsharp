@@ -4618,7 +4618,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     /// compilations (see the long comment on the calling overload). Returns
     /// `null` when no matching declaration exists in
     /// [`targetCompilation`](paramref) (e.g. `symbol` is unrelated to it).
-    private func RemapToCompilation(targetCompilation Compilation?, symbol ISymbol?) ISymbol? {
+    internal func RemapToCompilation(targetCompilation Compilation?, symbol ISymbol?) ISymbol? {
         if symbol is ITypeSymbol type {
             if type is IArrayTypeSymbol array {
                 let element ITypeSymbol? = RemapToCompilation(targetCompilation, array.ElementType) as ITypeSymbol

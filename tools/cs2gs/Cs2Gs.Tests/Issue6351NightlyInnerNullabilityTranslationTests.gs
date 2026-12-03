@@ -12,6 +12,7 @@ import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
 import System.Collections.Generic
+import System.IO
 import System.Linq
 import Xunit
 
@@ -38,7 +39,7 @@ namespace Corpus.Issue6351
             return segments.Length == 1 ? "" : string.Join('/', segments, 0, segments.Length - 1);
         }
 
-        public static Type?[] ReadTypes(Assembly asm)
+        public static System.Collections.Generic.IEnumerable<Type> ReadTypes(Assembly asm)
         {
             Type?[] definedTypes;
             try
@@ -49,7 +50,13 @@ namespace Corpus.Issue6351
             {
                 definedTypes = ex.Types;
             }
-            return definedTypes;
+            foreach (var t in definedTypes)
+            {
+                if (t != null)
+                {
+                    yield return t;
+                }
+            }
         }
 
         public static string?[] Choose(ImmutableArray<string> explicitArgs, bool useExplicit)
@@ -63,7 +70,12 @@ namespace Corpus.Issue6351
 }
 `, nullable: NullableContextOptions.Enable)
         Assert.Contains("System.Linq.Enumerable.ToArray[string?](segments)", rendered, StringComparison.Ordinal)
-        Assert.Contains("System.Linq.Enumerable.ToArray[Type?](asm.GetTypes())", rendered, StringComparison.Ordinal)
+        Assert.Contains("System.Collections.Generic.IEnumerable[Type?]", rendered, StringComparison.Ordinal)
+        Assert.DoesNotContain(
+            "System.Linq.Enumerable.ToArray[Type?](asm.GetTypes())",
+            rendered,
+            StringComparison.Ordinal
+        )
         Assert.Contains(
             "System.Linq.Enumerable.ToArray[string?](explicitArgs.ToArray())",
             rendered,
@@ -670,6 +682,333 @@ namespace Consumer6351
         Assert.DoesNotContain("System.Linq.Enumerable.ToArray", consumerGs, StringComparison.Ordinal)
         Assert.Contains("cast[[]object?](items)", consumerGs, StringComparison.Ordinal)
         Assert.Contains("cast[[]object?]([]string?{\"a\"})", consumerGs, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func IndependentlyLoadedProviderAndConsumer_RemapDelegateAndEventHandlers_AcrossProjectGraphs() {
+        let providerSource = `using System;
+using System.Threading.Tasks;
+
+namespace Provider6351
+{
+    public class Service
+    {
+        public event Func<string, Task<string>> BrowseRequested;
+
+        public async Task AddCoversAsync(Func<string, Task<byte[]>> downloadFunc)
+        {
+            byte[] img = await downloadFunc("u");
+            if (img == null) return;
+            _ = img.Length;
+        }
+
+        public async Task BrowseAsync()
+        {
+            if (BrowseRequested != null)
+            {
+                string dir = await BrowseRequested("init");
+                if (dir != null) _ = dir.Length;
+            }
+        }
+    }
+}
+`
+        let consumerSource = `#nullable enable
+using System.Threading.Tasks;
+using Provider6351;
+
+namespace Consumer6351
+{
+    public static class Runner
+    {
+        public static async Task RunAsync(Service service)
+        {
+            service.BrowseRequested += async (string initial) =>
+            {
+                await Task.Yield();
+                return initial.Length > 0 ? initial : null;
+            };
+            await service.AddCoversAsync(async (string url) =>
+            {
+                await Task.Yield();
+                return url.Length > 0 ? new byte[1] : null;
+            });
+        }
+    }
+}
+`
+        let providerProject = LoadProject(providerSource, "Provider6351", NullableContextOptions.Disable, nil)
+        let peStream = MemoryStream()
+        let emitResult = providerProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "Provider PE emit must succeed.")
+        let independentRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let consumerProject = LoadProject(
+            consumerSource,
+            "Consumer6351Indep",
+            NullableContextOptions.Enable,
+            []MetadataReference{independentRef}
+        )
+        let allCompilations = []CSharpCompilation{providerProject.Compilation, consumerProject.Compilation}
+        let doc = Assert.Single(providerProject.Documents)
+        let context = TranslationContext(
+            providerProject.Compilation,
+            doc.SemanticModel,
+            doc.FilePath,
+            siblingCompilations: allCompilations
+        )
+        let unit = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        let providerGs = GSharpPrinter.Print(unit)
+        Assert.Contains("async (string) -> []?uint8", providerGs, StringComparison.Ordinal)
+        Assert.Contains("Func[string, Task[string?]]", providerGs, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func SiblingSignatureGroupOverrideAndInterfaceMembers_PropagatePromotedContainerPositions() {
+        let providerSource = `namespace SigGroup6351
+{
+    public interface IStore
+    {
+        object[] GetItems();
+        void Take(object[] items);
+    }
+
+    public class BaseStore : IStore
+    {
+        public virtual object[] GetItems()
+        {
+            return new object[] { null };
+        }
+
+        public virtual void Take(object[] items)
+        {
+            items[0] = null;
+        }
+    }
+
+    public class DerivedStore : BaseStore
+    {
+        public override object[] GetItems()
+        {
+            return new object[] { "ok" };
+        }
+
+        public override void Take(object[] items)
+        {
+            base.Take(items);
+        }
+
+        public static void Seed(IStore store)
+        {
+            store.Take(new object[] { null });
+        }
+    }
+}
+`
+        let consumerSource = `#nullable enable
+using SigGroup6351;
+
+namespace SigGroupConsumer6351
+{
+    public static class Caller
+    {
+        public static object UseInterface(IStore store)
+        {
+            store.Take(new string[] { "a" });
+            return new { items = store.GetItems() };
+        }
+
+        public static object UseDerived(DerivedStore store)
+        {
+            store.Take(new string[] { "b" });
+            return new { items = store.GetItems() };
+        }
+    }
+}
+`
+        let providerProject = LoadProject(providerSource, "SigGroup6351", NullableContextOptions.Disable, nil)
+        let peStream = MemoryStream()
+        let emitResult = providerProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "SigGroup provider PE emit must succeed.")
+        let independentRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let consumerProject = LoadProject(
+            consumerSource,
+            "SigGroupConsumer6351",
+            NullableContextOptions.Enable,
+            []MetadataReference{independentRef}
+        )
+        let allCompilations = []CSharpCompilation{providerProject.Compilation, consumerProject.Compilation}
+        let doc = Assert.Single(consumerProject.Documents)
+        let context = TranslationContext(
+            consumerProject.Compilation,
+            doc.SemanticModel,
+            doc.FilePath,
+            siblingCompilations: allCompilations
+        )
+        let unit = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        let consumerGs = GSharpPrinter.Print(unit)
+        Assert.Contains("cast[[]object?]([]string?{\"a\"})", consumerGs, StringComparison.Ordinal)
+        Assert.Contains("cast[[]object?]([]string?{\"b\"})", consumerGs, StringComparison.Ordinal)
+        Assert.Contains("items []object?", consumerGs, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func GenericMethodGroupConversion_BlocksSharedArrayStoragePromotion() {
+        let diagnostics = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351GenericMethodGroup
+{
+    public static class Sample
+    {
+        public static void Set(string?[] x)
+        {
+            x[0] = "changed";
+        }
+
+        public static void Forward<T>(string[] items)
+        {
+            Set(items);
+        }
+
+        public static Action<string[]> GetCallback()
+        {
+            Action<string[]> callback = Forward<int>;
+            return callback;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func StringJoinAndConcatObjectArrayOverloads_PreserveIdentityOrReportUnsupported() {
+        let rendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351ObjectConcat
+{
+    public sealed class Mutator
+    {
+        private readonly object[] _target;
+
+        public Mutator(object[] target)
+        {
+            _target = target;
+        }
+
+        public override string ToString()
+        {
+            _target[1] = "changed";
+            return "mutated:";
+        }
+    }
+
+    public static class Sample
+    {
+        public static string Run()
+        {
+            var values = new object[2];
+            values[0] = new Mutator(values);
+            values[1] = "before";
+            return string.Concat(values);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", rendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            rendered,
+            "Console.WriteLine(Corpus.Issue6351ObjectConcat.Sample.Run())",
+            "mutated:changed"
+        )
+
+        let unpromotableDiagnostics = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351ObjectConcatUnsupported
+{
+    public static class Sample
+    {
+        public static string Combine(object[] values)
+        {
+            _ = System.MemoryExtensions.AsSpan(values);
+            return string.Concat(values);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            unpromotableDiagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func VirtualAssemblyGetTypes_ReportsUnsupportedWhenMutatedOrEscaping() {
+        let mutateDiagnostics = TranslateDiagnostics(`#nullable enable
+using System;
+using System.Reflection;
+
+namespace Corpus.Issue6351VirtualGetTypesMutate
+{
+    public static class Sample
+    {
+        public static void Mutate(Assembly asm)
+        {
+            Type?[] types = asm.GetTypes();
+            types[0] = null;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            mutateDiagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+
+        let escapeDiagnostics = TranslateDiagnostics(`#nullable enable
+using System;
+using System.Reflection;
+
+namespace Corpus.Issue6351VirtualGetTypesEscape
+{
+    public static class Sample
+    {
+        public static Type?[] Escape(Assembly asm)
+        {
+            return asm.GetTypes();
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            escapeDiagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
     }
 
     shared {

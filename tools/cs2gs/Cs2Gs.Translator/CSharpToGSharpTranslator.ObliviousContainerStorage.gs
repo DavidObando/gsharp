@@ -3897,16 +3897,21 @@ partial class CSharpToGSharpTranslator {
                 return nil
             }
             try {
-                let docId string? = ObliviousContainerFlow.DestinationDocId(UnreducedDefinition(symbol))
-                if string.IsNullOrEmpty(docId) {
-                    return nil
-                }
+                let unreduced = UnreducedDefinition(symbol)
                 let siblingFlow = ObliviousContainerFlowCache.GetOrCreateValue(this.context.CatalogIdentity).GetValue(
                     siblingCompilation,
                     (comp Compilation) -> this.CollectObliviousContainerFlow(comp)
                 )
-                return if siblingFlow.DestinationsByDocId.TryGetValue(docId, out var positions) {
-                    positions
+                let docId string? = ObliviousContainerFlow.DestinationDocId(unreduced)
+                if !string.IsNullOrEmpty(docId) && siblingFlow.DestinationsByDocId.TryGetValue(
+                    docId,
+                    out var positions
+                ) {
+                    return positions
+                }
+                let remapped ISymbol? = ObliviousNullabilityAnalyzer.RemapToCompilation(siblingCompilation, unreduced)
+                return if remapped != nil {
+                    DeclaredPositions(siblingFlow, UnreducedDefinition(remapped))
                 } else {
                     nil
                 }
@@ -4240,7 +4245,7 @@ partial class CSharpToGSharpTranslator {
                 let tree = root.SyntaxTree
                 let model = this.context.GetOwnedSemanticModel(tree, cast[CSharpCompilation](compilation))
                 for node in TranslationContext.GetEffectiveNodes(root, compilation) {
-                    if node is not IdentifierNameSyntax id {
+                    if node is not SimpleNameSyntax id {
                         continue
                     }
                     let sym = model.GetSymbolInfo(id).Symbol
