@@ -678,6 +678,9 @@ partial class SemanticModel {
                 if clause.Variable is {} caught {
                     SemanticModel.RecordDeclarations(caught, tree, declaredBySyntax)
                 }
+                if clause.FailedFilter is {} failedFilter {
+                    RecordFailedCall(failedFilter)
+                }
             }
             base.VisitTryStatement(node)
         }

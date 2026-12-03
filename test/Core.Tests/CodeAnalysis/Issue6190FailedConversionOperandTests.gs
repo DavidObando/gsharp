@@ -316,6 +316,129 @@ func F(s string, optObj object?, flag bool) {
     }
 
     @Fact
+    func InvalidCatchFilter_PreservesOperandAndUnfilteredCatchReachabilityGS0573() {
+        let source = `package P
+
+import System
+
+func F(s string, flag bool) {
+    try {
+    } catch (e Exception) when 1 {
+    } catch (e FormatException) {
+    }
+    try {
+    } catch (e Exception) when s {
+    } catch (e Exception) {
+    }
+    try {
+    } catch (e Exception) when flag {
+    } catch (e FormatException) {
+    }
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "issue6190_catch_reachability.gs"))
+        let compilation = Compilation(tree)
+        let diagnosticsBefore = RenderErrors(source, compilation)
+        Assert.Equal(
+            []string{
+                "GS0155 1: Cannot convert type 'int32' to 'bool'.",
+                "GS0573 FormatException: This 'catch' clause is unreachable: an earlier clause catches 'System.Exception', which already covers 'System.FormatException'. Reorder the clauses so the more specific one comes first, or give this one a 'when' filter.",
+                "GS0155 s: Cannot convert type 'string' to 'bool'.",
+                "GS0573 Exception: This 'catch' clause is unreachable: an earlier clause catches 'System.Exception', which already covers 'System.Exception'. Reorder the clauses so the more specific one comes first, or give this one a 'when' filter."
+            },
+            diagnosticsBefore
+        )
+
+        let model = compilation.GetSemanticModel(tree)
+        let oneLiteral = tree
+            .Root
+            .DescendantNodes()
+            .OfType[LiteralExpressionSyntax]()
+            .Single((lit LiteralExpressionSyntax) -> lit.LiteralToken.Text == "1")
+        Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(oneLiteral).Type)
+
+        let sRef = Assert.Single(Names(tree, "s"))
+        Assert.Equal("s", Assert.IsType[ParameterSymbol](model.GetSymbolInfo(sRef).Symbol).Name)
+        Assert.Same(TypeSymbol.String, model.GetTypeInfo(sRef).Type)
+
+        let flagRef = Assert.Single(Names(tree, "flag"))
+        Assert.Equal("flag", Assert.IsType[ParameterSymbol](model.GetSymbolInfo(flagRef).Symbol).Name)
+        Assert.Same(TypeSymbol.Bool, model.GetTypeInfo(flagRef).Type)
+
+        Assert.Equal(diagnosticsBefore, RenderErrors(source, compilation))
+        let peStream = MemoryStream()
+        Assert.False(compilation.Emit(peStream).Success)
+        Assert.Equal(0, peStream.Length)
+    }
+
+    @Fact
+    func InvalidCatchFilter_InAsyncRefStructFunction_PreservesReachabilityAndAvoidsSpuriousGS0219() {
+        let invalidFilterSource = `package P
+
+import System
+import System.Threading.Tasks
+
+async func F(arr []int32) Task[int32] {
+    var s ReadOnlySpan[int32] = arr
+    try {
+        await Task.Yield()
+    } catch (e Exception) when 1 {
+    } catch (e FormatException) {
+        return s.Length
+    }
+    return 0
+}
+`
+        let invalidTree = SyntaxTree.Parse(SourceText.From(invalidFilterSource, "issue6190_async_invalid_filter.gs"))
+        let invalidCompilation = Compilation(invalidTree)
+        let invalidErrors = RenderErrors(invalidFilterSource, invalidCompilation)
+        Assert.Equal(
+            []string{
+                "GS0155 1: Cannot convert type 'int32' to 'bool'.",
+                "GS0573 FormatException: This 'catch' clause is unreachable: an earlier clause catches 'System.Exception', which already covers 'System.FormatException'. Reorder the clauses so the more specific one comes first, or give this one a 'when' filter."
+            },
+            invalidErrors
+        )
+        let invalidModel = invalidCompilation.GetSemanticModel(invalidTree)
+        let oneLiteral = invalidTree
+            .Root
+            .DescendantNodes()
+            .OfType[LiteralExpressionSyntax]()
+            .Single((lit LiteralExpressionSyntax) -> lit.LiteralToken.Text == "1")
+        Assert.Same(TypeSymbol.Int32, invalidModel.GetTypeInfo(oneLiteral).Type)
+        Assert.Equal(invalidErrors, RenderErrors(invalidFilterSource, invalidCompilation))
+        let peStream = MemoryStream()
+        Assert.False(invalidCompilation.Emit(peStream).Success)
+        Assert.Equal(0, peStream.Length)
+
+        // Control: a valid `when flag` filter leaves the second catch reachable, so `s` across `await` reports GS0219.
+        let validFilterSource = `package P
+
+import System
+import System.Threading.Tasks
+
+async func F(arr []int32, flag bool) Task[int32] {
+    var s ReadOnlySpan[int32] = arr
+    try {
+        await Task.Yield()
+    } catch (e Exception) when flag {
+    } catch (e FormatException) {
+        return s.Length
+    }
+    return 0
+}
+`
+        let validTree = SyntaxTree.Parse(SourceText.From(validFilterSource, "issue6190_async_valid_filter.gs"))
+        let validCompilation = Compilation(validTree)
+        let validIds = validCompilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .Select((d Diagnostic) -> d.Id)
+            .ToArray()
+        Assert.Equal([]string{"GS0219"}, validIds)
+    }
+
+    @Fact
     func CodeFixProviders_RespectRecoveredOperandTypesWithoutInvalidFixes() {
         let source = `package P
 

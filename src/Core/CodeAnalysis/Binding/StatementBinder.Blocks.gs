@@ -465,12 +465,12 @@ internal partial class StatementBinder {
                 bindLocalVariable(catchSyntax.Identifier, true, catchType)
             }
             let filterAliasesAtEntry = CaptureExternalCallableAliases()
-            let filter BoundExpression? = BindCatchFilter(catchSyntax)
+            let filter BoundExpression? = BindCatchFilter(catchSyntax, out var failedFilter)
             callableExceptionalEntry.ExceptWith(ApplyHeaderCallableEffects(filter) ?? HashSet[VariableSymbol]())
             // ADR-0208 R10 (#5168): a filter runs before its handler is chosen. A
             // false or throwing filter continues the search (ADR-0177), so its
             // writes reach this body, every later clause and the finally block.
-            if filter != nil && !(filter is BoundErrorExpression) {
+            if filter != nil {
                 InvalidateNarrowingsForAssignedVariables(
                     catchSyntax.Filter!!,
                     BoundExpressionStatement(nil, filter),
@@ -506,7 +506,11 @@ internal partial class StatementBinder {
             if filter == nil && catchTypeResolved {
                 unfilteredCoverage.Add(catchType)
             }
-            catches.Add(BoundCatchClause(catchType, variable, filter, body, exitsThroughFinally: false))
+            catches.Add(
+                BoundCatchClause(catchType, variable, filter, body, exitsThroughFinally: false){
+                    FailedFilter = failedFilter
+                }
+            )
             let callableCatchExit = CaptureExternalCallableAliases()
             let nonNullByRefCatchExit = CaptureNonNullByRefVariables()
             callableFinallyEntries = JoinExternalCallableAliases(callableFinallyEntries, callableCatchExit)
@@ -828,18 +832,25 @@ internal partial class StatementBinder {
     /// handler regions, making a `rethrow` inside it GS0570), and it cannot
     /// suspend (so an `await` inside it is GS0572).
     /// @param catchSyntax The catch clause being bound.
-    /// @returns The bound filter, or `null` when the clause has none.
-    private func BindCatchFilter(catchSyntax CatchClauseSyntax) BoundExpression? {
+    /// @param failedFilter Semantic-only error carrying a failed filter's operand (#6190), or `null`.
+    /// @returns The bound filter, or `null` when the clause has none or the filter is in error.
+    private func BindCatchFilter(
+        catchSyntax CatchClauseSyntax,
+        out failedFilter BoundErrorExpression?
+    ) BoundExpression? {
+        failedFilter = nil
         if catchSyntax.Filter is not{} filterSyntax {
             return nil
         }
         let filter = OutsideExceptionHandlers(() -> bindExpression(filterSyntax, false))
-        if filter is BoundErrorExpression {
-            return filter
+        if filter is BoundErrorExpression filterError {
+            failedFilter = filterError
+            return nil
         }
         if filter.Type != TypeSymbol.Bool {
             Diagnostics.ReportCannotConvert(filterSyntax.Location, filter.Type, TypeSymbol.Bool)
-            return BoundErrorExpression.WithFailedOperands(filter)
+            failedFilter = BoundErrorExpression.WithFailedOperands(filter)
+            return nil
         }
         for awaitLocation in AwaitFinder.Locations(filter) {
             Diagnostics.ReportAwaitInsideCatchFilter(awaitLocation)
