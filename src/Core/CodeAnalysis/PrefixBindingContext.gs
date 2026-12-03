@@ -1923,6 +1923,7 @@ internal shared class PrefixBindingContext {
             tree.Root
         }
         let context = LaterTypeContext(
+            cut,
             tree,
             bodyRoot,
             function,
@@ -2112,7 +2113,7 @@ internal shared class PrefixBindingContext {
     }
 
     // Verifies that [`decl`](paramref)'s own disposal methods and transitive base hierarchy are
-    // non-partial and immune to hiding by a later source type (#6247).
+    // complete at the cut (neither open nor partial) and immune to hiding by a later source type (#6247).
     private func IsDisposalTypeHierarchyIndependent(
         decl StructDeclarationSyntax,
         typeArgMap Dictionary[string, LaterTypeShape]?,
@@ -2128,7 +2129,7 @@ internal shared class PrefixBindingContext {
         }
         let declPkg = LaterTypeIndex.GetPackageName(decl.SyntaxTree.Root, context.ActiveCode)
         for part in parts {
-            if part.IsPartial {
+            if IsIncompleteType(part, context.Cut) {
                 return false
             }
             let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part)
@@ -5082,11 +5083,15 @@ internal shared class PrefixBindingContext {
     /// cut, one of its partial parts is open, or it is partial and nothing follows the cut.
     /// @param syntax A type declaration. For a partial type it is the node that merges the parts.
     /// @returns `true` when a later declaration can add a member to the type.
-    internal func IsIncompleteType(syntax StructDeclarationSyntax) bool {
+    internal func IsIncompleteType(syntax StructDeclarationSyntax) bool -> IsIncompleteType(syntax, current.Value)
+
+    /// Returns a value that tells whether a type can still get members after [`cut`](paramref): it is
+    /// open at the cut, one of its partial parts is open, or it is partial and nothing follows the cut.
+    internal func IsIncompleteType(syntax StructDeclarationSyntax, cut PrefixCut?) bool {
         if IsOpen(syntax) {
             return true
         }
-        if !syntax.IsPartial || current.Value is not{} cut {
+        if !syntax.IsPartial || cut == nil {
             return false
         }
         if cut.Remainder == PrefixRemainder.Nothing {
@@ -5231,6 +5236,7 @@ internal sealed class LaterTypeContext {
     private var enclosingThisShape LaterTypeShape?
 
     internal init(
+        cut PrefixCut,
         tree SyntaxTree,
         bodyRoot SyntaxNode,
         function FunctionDeclarationSyntax?,
@@ -5241,6 +5247,7 @@ internal sealed class LaterTypeContext {
         index LaterTypeIndex,
         activeCode ConditionalCompilationMap
     ) {
+        Cut = cut
         Tree = tree
         BodyRoot = bodyRoot
         Function = function
@@ -5250,6 +5257,10 @@ internal sealed class LaterTypeContext {
         TypeParameters = typeParameters
         Index = index
         ActiveCode = activeCode
+    }
+
+    internal prop Cut PrefixCut {
+        get;
     }
 
     internal prop Tree SyntaxTree {

@@ -2382,6 +2382,34 @@ class Math {
         "GS0124",
         true
     )
+    @InlineData(
+        "package P\n\nclass Resource {\n    func Use(r Resource) {\n        using let resource = r\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n    func Dispose() {\n    }\n}\n",
+        "GS0119",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System.Threading.Tasks\n\nclass Resource {\n    async func Use(r Resource) Task {\n        await using let resource = r\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n    func DisposeAsync() ValueTask -> ValueTask()\n}\n",
+        "GS0272",
+        false
+    )
+    @InlineData(
+        "package P\n\nopen class Base {\n    class Sub : Base {\n    }\n\n    func Use(s Sub) {\n        using let resource = s\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n    func Dispose() {\n    }\n}\n",
+        "GS0119",
+        false
+    )
+    @InlineData(
+        "package P\n\nclass Resource {\n}\n\nfunc Use(r Resource) {\n    using let resource = r\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Unrelated {\n    func Dispose() {\n    }\n}\n",
+        "GS0119",
+        true
+    )
     func ImplicitDisposalAndVoidReturnFinality_MatchWitnessAndChainedCuts(
         prefix string,
         closer string,
