@@ -130,6 +130,8 @@ Console.WriteLine(Describe(created))
     @InlineData("let h = MemberHost()\nlet _ = h is { MarkedProp: 1 }")
     @InlineData("for x in MarkedEnumerable() { let _ = x }")
     @InlineData("for x in MarkedCurrentEnumerable() { let _ = x }")
+    @InlineData("switch MemberHost.MarkedConst { case 99 { } default { } }")
+    @InlineData("switch 1 { case 1 { } case 2 { MemberHost.MarkedStatic() } }")
     func MemberLevelRequiredFeature_IsRejectedWithGS0644(body string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = CompileFeatureLibrary(fixture)
@@ -152,9 +154,21 @@ Console.WriteLine(Describe(created))
     @InlineData("class Impl : IMarkedPropInterface { public prop MarkedSlotProp int32 { get -> 1 } }")
     @InlineData("class Impl : IMarkedPropInterface { prop (IMarkedPropInterface) MarkedSlotProp int32 { get -> 1 } }")
     @InlineData("@MarkedCtorAttr()\nclass Tagged {}")
+    @InlineData("@PlainAttr(MemberHost.MarkedConst)\nclass Tagged {}")
+    @InlineData("@PlainAttr(Tag = MemberHost.MarkedConst)\nclass Tagged {}")
+    @InlineData("@PlainArrayAttr([]int32{MemberHost.MarkedConst})\nclass Tagged {}")
+    @InlineData("class ConstHolder { const X int32 = MemberHost.MarkedConst }")
+    @InlineData("interface IConstHolder { shared { const X int32 = MemberHost.MarkedConst } }")
+    @InlineData("func WithDefault(x int32 = MemberHost.MarkedConst) {}")
+    @InlineData("switch 1 { case 1 { } case 2 { MemberHost.MarkedStatic() } }")
     @InlineData("import System.Threading.Tasks\nasync func Run() Task { await MarkedAwaitable() }")
+    @InlineData("import System.Threading.Tasks\nasync func Run(a IDerivedMarkedAwaitable) Task { await a }")
+    @InlineData("import System.Threading.Tasks\nasync func Run(a IInheritedAwaiterAwaitable) Task { await a }")
     @InlineData(
         "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedAsyncEnumerable() { let _ = x } }"
+    )
+    @InlineData(
+        "import System.Threading.Tasks\nasync func Run() Task { await for x in MarkedFieldCurrentAsyncEnumerable() { let _ = x } }"
     )
     func OverrideInterfaceAndAttributeRequiredFeature_IsRejectedWithGS0644(declaration string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -174,7 +188,15 @@ Console.WriteLine(Describe(created))
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = CompileFeatureLibrary(fixture)
         let program = fixture.Compile(`import System
+import System.Threading.Tasks
 import FeatureLib6331
+async func Drain(items async sequence[DateTime]) Task[int32] {
+    var count = 0
+    await for _ in items { count++ }
+    await for _ in DualOverloadAsyncEnumerable() { count++ }
+    await for _ in IfaceWithUnusedMarkedPatternAsyncEnumerable() { count++ }
+    return count
+}
 let h = MemberHost()
 h.GetterMarkedProp = 5
 let a = h.SetterMarkedProp
@@ -431,16 +453,64 @@ namespace FeatureLib6331 {
         public int Current => 0;
     }
 
-    public class MarkedAsyncEnumerable : IAsyncEnumerable<int> {
+    public class MarkedAsyncEnumerable {
         [FeatureMarker("FutureMember")]
-        public IAsyncEnumerator<int> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
-            new MarkedAsyncEnumerator();
+        public MarkedAsyncEnumerator GetAsyncEnumerator() => new MarkedAsyncEnumerator();
     }
 
-    public sealed class MarkedAsyncEnumerator : IAsyncEnumerator<int> {
+    public sealed class MarkedAsyncEnumerator {
         public int Current => 0;
         public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(false);
         public ValueTask DisposeAsync() => default;
+    }
+
+    public class MarkedFieldCurrentAsyncEnumerable {
+        public MarkedFieldCurrentAsyncEnumerator GetAsyncEnumerator() => new MarkedFieldCurrentAsyncEnumerator();
+    }
+
+    public sealed class MarkedFieldCurrentAsyncEnumerator {
+        [FeatureMarker("FutureMember")]
+        public int Current;
+        public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(false);
+    }
+
+    public class DualOverloadAsyncEnumerable {
+        [FeatureMarker("FutureMember")]
+        public MarkedAsyncEnumerator GetAsyncEnumerator(CancellationToken cancellationToken) =>
+            new MarkedAsyncEnumerator();
+        public MarkedAsyncEnumerator GetAsyncEnumerator() => new MarkedAsyncEnumerator();
+    }
+
+    public class IfaceWithUnusedMarkedPatternAsyncEnumerable : IAsyncEnumerable<int> {
+        [FeatureMarker("FutureMember")]
+        public MarkedAsyncEnumerator GetAsyncEnumerator() => new MarkedAsyncEnumerator();
+        IAsyncEnumerator<int> IAsyncEnumerable<int>.GetAsyncEnumerator(CancellationToken cancellationToken) =>
+            new PlainInterfaceAsyncEnumerator();
+    }
+
+    public sealed class PlainInterfaceAsyncEnumerator : IAsyncEnumerator<int> {
+        public int Current => 0;
+        public ValueTask<bool> MoveNextAsync() => new ValueTask<bool>(false);
+        public ValueTask DisposeAsync() => default;
+    }
+
+    public interface IMarkedAwaitableBase {
+        [FeatureMarker("FutureMember")]
+        MarkedAwaiter GetAwaiter();
+    }
+
+    public interface IDerivedMarkedAwaitable : IMarkedAwaitableBase {}
+
+    public interface IMarkedAwaiterBase : INotifyCompletion {
+        bool IsCompleted { get; }
+        [FeatureMarker("FutureMember")]
+        void GetResult();
+    }
+
+    public interface IMarkedAwaiterDerived : IMarkedAwaiterBase {}
+
+    public interface IInheritedAwaiterAwaitable {
+        IMarkedAwaiterDerived GetAwaiter();
     }
 
     public struct MarkedAwaitable {
@@ -458,6 +528,18 @@ namespace FeatureLib6331 {
     public sealed class MarkedCtorAttrAttribute : Attribute {
         [FeatureMarker("FutureMember")]
         public MarkedCtorAttrAttribute() {}
+    }
+
+    [AttributeUsage(AttributeTargets.All)]
+    public sealed class PlainAttrAttribute : Attribute {
+        public PlainAttrAttribute() {}
+        public PlainAttrAttribute(int value) {}
+        public int Tag { get; set; }
+    }
+
+    [AttributeUsage(AttributeTargets.All)]
+    public sealed class PlainArrayAttrAttribute : Attribute {
+        public PlainArrayAttrAttribute(int[] values) {}
     }
 
     [FeatureMarker("OptionalFuture", IsOptional = true)]

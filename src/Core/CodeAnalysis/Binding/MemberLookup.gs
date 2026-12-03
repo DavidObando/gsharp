@@ -33,6 +33,17 @@ internal enum ClrIndexerResolutionOutcome {
     Resolved
 }
 
+/// Holds the resolved CLR protocol members for an `await for` stream (#6331).
+internal data struct ClrAsyncEnumerableProtocol(
+    StreamClr Type,
+    AsyncSequenceElement TypeSymbol?,
+    AsyncEnumerableInterface Type?,
+    GetAsyncEnumerator MethodInfo,
+    MoveNextAsync MethodInfo,
+    CurrentMember MemberInfo,
+    DisposeAsync MethodInfo?
+) { }
+
 /// PR-B-2: the binder-facing facade for "given a type T and a member name N,
 /// return the candidates". Delegates low-level CLR member walks (including
 /// inherited interfaces) to (cref:ClrTypeUtilities) and user-symbol
@@ -1968,6 +1979,90 @@ internal class MemberLookup {
             getAsyncEnumerator = resolved
             moveNextAsync = moveNext
             currentMember = current
+            return true
+        }
+
+        /// Resolves the CLR `await for` protocol members shared by lowering and required-feature analysis (#4020, #6331).
+        internal func TryResolveClrAsyncEnumerableProtocol(
+            streamType TypeSymbol?,
+            out protocol ClrAsyncEnumerableProtocol
+        ) bool {
+            protocol = default(ClrAsyncEnumerableProtocol)
+            if streamType == nil {
+                return false
+            }
+            var streamClr Type? = streamType.ClrType
+            var asyncSequenceElement TypeSymbol? = nil
+            // Keep async sequence[T] on the erased IAsyncEnumerable<object> shape to avoid TypeBuilderInstantiation reflection (#4020).
+            if streamType is AsyncSequenceTypeSymbol asyncSequenceStream {
+                asyncSequenceElement = asyncSequenceStream.ElementType
+                streamClr = typeof(IAsyncEnumerable[object])
+            }
+            if streamClr == nil || ClrTypeUtilities.IsTypeBuilderInstantiation(streamClr) ||
+                ClrTypeUtilities.IsUnfinishedEmitType(streamClr) {
+                return false
+            }
+            var asyncEnumerableInterface Type? = nil
+            if streamClr.IsGenericType && !streamClr.IsGenericTypeDefinition && streamClr.GetGenericTypeDefinition()
+                .FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
+                asyncEnumerableInterface = streamClr
+            } else {
+                for iface in ClrTypeUtilities.SafeGetInterfaces(streamClr) {
+                    if iface.IsGenericType && !iface.IsGenericTypeDefinition && iface.GetGenericTypeDefinition()
+                        .FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
+                        asyncEnumerableInterface = iface
+                        break
+                    }
+                }
+            }
+            var getAsyncEnumerator MethodInfo?
+            var moveNextAsync MethodInfo?
+            var currentMember MemberInfo?
+            if asyncEnumerableInterface != nil {
+                getAsyncEnumerator = asyncEnumerableInterface.GetMethod("GetAsyncEnumerator")
+                if getAsyncEnumerator == nil {
+                    return false
+                }
+                let ifaceEnumeratorClr = getAsyncEnumerator.ReturnType
+                moveNextAsync = ifaceEnumeratorClr.GetMethod("MoveNextAsync")
+                currentMember = ifaceEnumeratorClr.GetProperty("Current")
+            } else if !TryResolveClrPatternAsyncEnumerator(
+                streamClr,
+                out getAsyncEnumerator,
+                out moveNextAsync,
+                out currentMember
+            ) {
+                return false
+            }
+            if getAsyncEnumerator == nil || moveNextAsync == nil || currentMember == nil {
+                return false
+            }
+            let enumeratorClr = getAsyncEnumerator.ReturnType
+            var disposeAsync MethodInfo? = nil
+            for iface in ClrTypeUtilities.SafeGetInterfaces(enumeratorClr) {
+                if iface.FullName == "System.IAsyncDisposable" {
+                    disposeAsync = iface.GetMethod("DisposeAsync")
+                    break
+                }
+            }
+            if disposeAsync == nil {
+                disposeAsync = enumeratorClr.GetMethod(
+                    "DisposeAsync",
+                    BindingFlags.Instance | BindingFlags.Public,
+                    binder: nil,
+                    types: Type.EmptyTypes,
+                    modifiers: nil
+                )
+            }
+            protocol = ClrAsyncEnumerableProtocol(
+                streamClr,
+                asyncSequenceElement,
+                asyncEnumerableInterface,
+                getAsyncEnumerator,
+                moveNextAsync,
+                currentMember,
+                disposeAsync
+            )
             return true
         }
 

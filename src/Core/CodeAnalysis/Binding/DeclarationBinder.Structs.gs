@@ -4575,6 +4575,9 @@ internal partial class DeclarationBinder {
             )
             bound = BoundErrorExpression(initializer)
         }
+        if !(bound is BoundErrorExpression) {
+            CompilerFeatureRequiredAnalyzer.AnalyzeExpression(bound, initializer, Diagnostics)
+        }
         return (constField, bound, initializer.Location)
     }
 

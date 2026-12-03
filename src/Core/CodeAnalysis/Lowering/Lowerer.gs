@@ -633,115 +633,17 @@ class Lowerer : BoundTreeRewriter {
         breakLabel BoundLabel,
         continueLabel BoundLabel
     ) BoundStatement {
-        var streamClr Type? = stream.Type?.ClrType
-        // Issue #4020: an `async sequence[T]` IS `IAsyncEnumerable[T]`
-        // (ADR-0041), but its `ClrType` cannot be trusted to answer reflection
-        // for it, in EITHER of the two ways
-        // `AsyncSequenceTypeSymbol.MakeClrType` can fail. It is null when the
-        // element has no CLR backing at all (an in-scope type parameter, a
-        // same-compilation class), which left `await for v in s` over an OPEN
-        // `async sequence[T]` parameter dead-ending while the closed
-        // `async sequence[int32]` spelling iterated. And — the trap #4023
-        // documents, and the reason this is NOT a `ClrType == null` test — it
-        // is NON-null but useless when the element is merely IMPORTED
-        // (`async sequence[DateTime]`, `async sequence[List[int32]]`,
-        // `async sequence[ImportedBase]`): closing the host
-        // `IAsyncEnumerable<>` over a MetadataLoadContext argument answers a
-        // `TypeBuilderInstantiation` whose `GetMethod("GetAsyncEnumerator")`
-        // throws `NotSupportedException`, which surfaced as GS9998.
-        //
-        // So every `AsyncSequenceTypeSymbol` takes the symbolic path, exactly
-        // as every `SequenceTypeSymbol` already does in
-        // `TryBuildSymbolicOpenGetEnumeratorCall` — whose own comment gives
-        // this same reason, and which is why the SYNCHRONOUS
-        // `for v in sequence[DateTime]` never had either half of this bug. The
-        // type-ERASED `IAsyncEnumerable<object>` drives reflection while the
-        // element stays symbolic, which is the #1002 shape the arms below
-        // already handle.
-        var asyncSequenceElement TypeSymbol? = nil
-        if stream.Type is AsyncSequenceTypeSymbol asyncSequenceStream {
-            asyncSequenceElement = asyncSequenceStream.ElementType
-            streamClr = typeof(IAsyncEnumerable[object])
-        }
-        if streamClr == nil {
+        if !MemberLookup.TryResolveClrAsyncEnumerableProtocol(stream.Type, out var protocol) {
             return BoundExpressionStatement(nil, BoundErrorExpression(nil))
         }
-        var asyncEnumerableInterface Type? = nil
-        if streamClr.IsGenericType && !streamClr.IsGenericTypeDefinition && streamClr.GetGenericTypeDefinition()
-            .FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
-            asyncEnumerableInterface = streamClr
-        } else {
-            for iface in streamClr.GetInterfaces() {
-                if iface.IsGenericType && !iface.IsGenericTypeDefinition && iface.GetGenericTypeDefinition()
-                    .FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
-                    asyncEnumerableInterface = iface
-                    break
-                }
-            }
-        }
-        // Issue #652: resolve all helper types from the same MetadataLoadContext
-        // as the stream type. Using typeof(...) here would yield host-runtime types
-        // that cannot be mixed with MLC-loaded types in MakeGenericType/GetMethod
-        // calls, causing ArgumentException ("Type must be a type provided by the
-        // MetadataLoadContext").  Instead, derive everything from the interface and
-        // method signatures that are already in the correct context.
-        var getAsyncEnumerator MethodInfo?
-        var moveNextAsync MethodInfo?
-        var currentMember MemberInfo?
-        if asyncEnumerableInterface != nil {
-            // Fast path: GetAsyncEnumerator is the sole method on IAsyncEnumerable<T>.
-            getAsyncEnumerator = asyncEnumerableInterface.GetMethod("GetAsyncEnumerator")
-            if getAsyncEnumerator == nil {
-                return BoundExpressionStatement(nil, BoundErrorExpression(nil))
-            }
-            let ifaceEnumeratorClr = getAsyncEnumerator.ReturnType
-            moveNextAsync = ifaceEnumeratorClr.GetMethod("MoveNextAsync")
-            currentMember = ifaceEnumeratorClr.GetProperty("Current")
-        } else if !MemberLookup.TryResolveClrPatternAsyncEnumerator(
-            streamClr,
-            out getAsyncEnumerator,
-            out moveNextAsync,
-            out currentMember
-        ) {
-            // Issue #2280: neither the `IAsyncEnumerable[T]` interface nor
-            // the duck-typed `await foreach` pattern (a public instance
-            // `GetAsyncEnumerator(...)` whose enumerator exposes
-            // `MoveNextAsync()`/`Current`) is present — e.g.
-            // `System.Runtime.CompilerServices.ConfiguredCancelableAsyncEnumerable[T]`
-            // (from `IAsyncEnumerable[T].ConfigureAwait(false)`) qualifies
-            // via this fallback since it implements no interfaces at all.
-            // The binder already validated one of the two shapes exists, so
-            // this branch should not be reachable for well-typed programs.
-            return BoundExpressionStatement(nil, BoundErrorExpression(nil))
-        }
-        if moveNextAsync == nil || currentMember == nil {
-            return BoundExpressionStatement(nil, BoundErrorExpression(nil))
-        }
-        // Issue #2280: `DisposeAsync` may be reached through the
-        // `IAsyncDisposable` interface (the common case for compiler-
-        // generated iterators), or — for a fully duck-typed enumerator such
-        // as `ConfiguredCancelableAsyncEnumerable[T].Enumerator`, which
-        // implements no interfaces — as a plain public instance method found
-        // directly on the enumerator type. Per the C# spec, when neither
-        // shape is present the loop performs no disposal at all (rather than
-        // failing to bind), so `disposeAsync` is allowed to stay null here.
+        let streamClr = protocol.StreamClr
+        let asyncSequenceElement = protocol.AsyncSequenceElement
+        let asyncEnumerableInterface = protocol.AsyncEnumerableInterface
+        let getAsyncEnumerator = protocol.GetAsyncEnumerator
+        let moveNextAsync = protocol.MoveNextAsync
+        let currentMember = protocol.CurrentMember
         let enumeratorClr = getAsyncEnumerator.ReturnType
-        var disposeAsync MethodInfo? = nil
-        for iface in enumeratorClr.GetInterfaces() {
-            if iface.FullName == "System.IAsyncDisposable" {
-                disposeAsync = iface.GetMethod("DisposeAsync")
-                break
-            }
-        }
-        if disposeAsync == nil {
-            disposeAsync = enumeratorClr.GetMethod(
-                "DisposeAsync",
-                BindingFlags.Instance | BindingFlags.Public,
-                binder: nil,
-                types: Type.EmptyTypes,
-                modifiers: nil
-            )
-        }
+        let disposeAsync = protocol.DisposeAsync
         // The awaited result type of MoveNextAsync()/DisposeAsync() — from
         // their actual return types (MLC context). These may be
         // `ValueTask<bool>`/`ValueTask` (the interface shape) or a

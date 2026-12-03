@@ -3016,11 +3016,6 @@ internal partial class StatementBinder {
             Diagnostics.ReportTypeIsNotAsyncEnumerable(syntax.Stream.Location, stream.Type ?? TypeSymbol.Error)
             return BindAwaitForRangeBodyWithoutIteration(syntax, labelName, originatingSyntax, stream)
         }
-        CompilerFeatureRequiredAnalyzer.ReportAwaitForRangeStreamFeature(
-            stream.Type?.ClrType,
-            syntax.Stream.Location,
-            Diagnostics
-        )
         $scope = BoundScope($scope)
         let sourceType = Invariant.Required(
             elementType,

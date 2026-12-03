@@ -314,11 +314,11 @@ internal shared class CompilerFeatureRequiredMetadata {
         out unsupported UnsupportedCompilerFeature
     ) bool {
         unsupported = default(UnsupportedCompilerFeature)
-        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-        return TryGetUnsupportedMetadataTypeFeatureCore(type, visited, out unsupported)
+        let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        return TryGetUnsupportedTypeSymbolFeatureCore(type, true, visited, out unsupported)
     }
 
-    /// Checks a handle-backed method symbol and its declaring type (ADR-0209).
+    /// Checks a handle-backed method symbol, its declaring type, and its decoded signature types (ADR-0209).
     internal func TryGetUnsupportedMetadataMethodFeature(
         method MetadataMethodSymbol,
         out unsupported UnsupportedCompilerFeature
@@ -327,10 +327,22 @@ internal shared class CompilerFeatureRequiredMetadata {
             unsupported = UnsupportedCompilerFeature("${method.Owner.FullName}.${method.Name}", feature)
             return true
         }
-        return TryGetUnsupportedMetadataTypeFeature(method.Owner, out unsupported)
+        if TryGetUnsupportedMetadataTypeFeature(method.Owner, out unsupported) {
+            return true
+        }
+        let signature = method.Signature
+        if TryGetUnsupportedTypeSymbolFeature(signature.ReturnType, out unsupported) {
+            return true
+        }
+        for parameter in signature.Parameters {
+            if TryGetUnsupportedTypeSymbolFeature(parameter.Type, out unsupported) {
+                return true
+            }
+        }
+        return false
     }
 
-    /// Checks a handle-backed field symbol and its declaring type (ADR-0209).
+    /// Checks a handle-backed field symbol, its declaring type, and its decoded field type (ADR-0209).
     internal func TryGetUnsupportedMetadataFieldFeature(
         field MetadataFieldSymbol,
         out unsupported UnsupportedCompilerFeature
@@ -339,10 +351,13 @@ internal shared class CompilerFeatureRequiredMetadata {
             unsupported = UnsupportedCompilerFeature("${field.Owner.FullName}.${field.Name}", feature)
             return true
         }
-        return TryGetUnsupportedMetadataTypeFeature(field.Owner, out unsupported)
+        if TryGetUnsupportedMetadataTypeFeature(field.Owner, out unsupported) {
+            return true
+        }
+        return TryGetUnsupportedTypeSymbolFeature(field.FieldType, out unsupported)
     }
 
-    /// Checks a handle-backed property symbol and its requested accessors (ADR-0209).
+    /// Checks a handle-backed property symbol, its requested accessors, and its decoded signature types (ADR-0209).
     internal func TryGetUnsupportedMetadataPropertyFeature(
         property MetadataPropertySymbol,
         checkGetter bool,
@@ -368,10 +383,22 @@ internal shared class CompilerFeatureRequiredMetadata {
             unsupported = UnsupportedCompilerFeature("${property.Owner.FullName}.$name", setterFeature)
             return true
         }
-        return TryGetUnsupportedMetadataTypeFeature(property.Owner, out unsupported)
+        if TryGetUnsupportedMetadataTypeFeature(property.Owner, out unsupported) {
+            return true
+        }
+        let signature = property.Signature
+        if TryGetUnsupportedTypeSymbolFeature(signature.ReturnType, out unsupported) {
+            return true
+        }
+        for parameter in signature.Parameters {
+            if TryGetUnsupportedTypeSymbolFeature(parameter.Type, out unsupported) {
+                return true
+            }
+        }
+        return false
     }
 
-    /// Checks a handle-backed event symbol and its requested accessors (ADR-0209).
+    /// Checks a handle-backed event symbol, its requested accessors, and its decoded handler type (ADR-0209).
     internal func TryGetUnsupportedMetadataEventFeature(
         eventSymbol MetadataEventSymbol,
         checkAdd bool,
@@ -397,7 +424,10 @@ internal shared class CompilerFeatureRequiredMetadata {
             unsupported = UnsupportedCompilerFeature("${eventSymbol.Owner.FullName}.$name", removeFeature)
             return true
         }
-        return TryGetUnsupportedMetadataTypeFeature(eventSymbol.Owner, out unsupported)
+        if TryGetUnsupportedMetadataTypeFeature(eventSymbol.Owner, out unsupported) {
+            return true
+        }
+        return TryGetUnsupportedTypeSymbolFeature(eventSymbol.HandlerType, out unsupported)
     }
 
     private func TryGetUnsupportedTypeSymbolFeatureCore(
@@ -547,11 +577,40 @@ internal shared class CompilerFeatureRequiredMetadata {
                     out unsupported
                 )
             }
+            case metaArray is MetadataArrayTypeSymbol {
+                return TryGetUnsupportedTypeSymbolFeatureCore(
+                    metaArray.ElementType,
+                    includeTypeArguments,
+                    visited,
+                    out unsupported
+                )
+            }
+            case metaFnPtr is MetadataFunctionPointerTypeSymbol {
+                for param in metaFnPtr.ParameterTypes {
+                    if TryGetUnsupportedTypeSymbolFeatureCore(param, includeTypeArguments, visited, out unsupported) {
+                        return true
+                    }
+                }
+                return TryGetUnsupportedTypeSymbolFeatureCore(
+                    metaFnPtr.ReturnType,
+                    includeTypeArguments,
+                    visited,
+                    out unsupported
+                )
+            }
+            case metaMod is MetadataModifiedTypeSymbol {
+                return TryGetUnsupportedTypeSymbolFeatureCore(
+                    metaMod.Unmodified,
+                    includeTypeArguments,
+                    visited,
+                    out unsupported
+                )
+            }
             case metaType is MetadataTypeSymbol {
-                return TryGetUnsupportedMetadataTypeFeature(metaType, out unsupported)
+                return TryGetUnsupportedMetadataTypeFeatureCore(metaType, visited, out unsupported)
             }
             case constructedMeta is ConstructedMetadataTypeSymbol {
-                if TryGetUnsupportedMetadataTypeFeature(constructedMeta.Definition, out unsupported) {
+                if TryGetUnsupportedTypeSymbolFeatureCore(constructedMeta.Definition, true, visited, out unsupported) {
                     return true
                 }
                 if includeTypeArguments {
@@ -663,15 +722,19 @@ internal shared class CompilerFeatureRequiredMetadata {
             }
         } catch (exception Exception) when IsMetadataException(exception) { }
         try {
-            let interfaces = ClrTypeUtilities.SafeGetInterfaces(definition)
+            var interfaces = ClrTypeUtilities.SafeGetInterfaces(definition)
             if interfaces.Length > 1 {
+                // Copy before sorting so the shared SafeGetInterfaces cache array is never mutated (#6331).
+                let sorted = [interfaces.Length]Type
+                Array.Copy(interfaces, sorted, interfaces.Length)
                 Array.Sort(
-                    interfaces,
+                    sorted,
                     (left Type, right Type) -> string.CompareOrdinal(
                         left.FullName ?? left.Name,
                         right.FullName ?? right.Name
                     )
                 )
+                interfaces = sorted
             }
             for iface in interfaces {
                 if TryWalkTypeHierarchyTarget(iface, visited, out unsupported) {
@@ -716,49 +779,47 @@ internal shared class CompilerFeatureRequiredMetadata {
 
     private func TryGetUnsupportedMetadataTypeFeatureCore(
         type MetadataTypeSymbol,
-        visited HashSet[MetadataTypeSymbol],
+        visited HashSet[TypeSymbol],
         out unsupported UnsupportedCompilerFeature
     ) bool {
         unsupported = default(UnsupportedCompilerFeature)
-        if !visited.Add(type) {
-            return false
-        }
         if TryGetDirectUnsupportedFeature(type.Module, type.Handle, out var ownFeature) {
             unsupported = UnsupportedCompilerFeature(type.FullName, ownFeature)
             return true
         }
         if type.EnclosingType is {} enclosing &&
-            TryGetUnsupportedMetadataTypeFeatureCore(enclosing, visited, out unsupported) {
+            TryGetUnsupportedTypeSymbolFeatureCore(enclosing, true, visited, out unsupported) {
             return true
         }
-        if type.BaseDefinition is {IsResolved: true, Module: {} baseModule} baseRef &&
-            TryGetUnsupportedMetadataTypeFeatureCore(
-            baseModule.GetTypeSymbol(baseRef.Handle),
-            visited,
-            out unsupported
-        ) {
+        if type.BaseType is {} baseType &&
+            TryGetUnsupportedTypeSymbolFeatureCore(baseType, true, visited, out unsupported) {
             return true
         }
         let reader = type.Module.Reader
-        let ifaceSymbols = List[MetadataTypeSymbol]()
-        for implHandle in reader.GetTypeDefinition(type.Handle).GetInterfaceImplementations() {
-            let impl = reader.GetInterfaceImplementation(implHandle)
-            let resolved = type.Module.Set.ResolveTypeEntity(type.Module, impl.Interface)
-            if resolved != nil && resolved.IsResolved && resolved.Module is {} ifaceModule {
-                ifaceSymbols.Add(ifaceModule.GetTypeSymbol(resolved.Handle))
-            }
-        }
-        if ifaceSymbols.Count > 1 {
-            ifaceSymbols.Sort(
-                (left MetadataTypeSymbol, right MetadataTypeSymbol) -> string.CompareOrdinal(
-                    left.FullName,
-                    right.FullName
-                )
+        let implHandles = reader.GetTypeDefinition(type.Handle).GetInterfaceImplementations()
+        if implHandles.Count > 0 {
+            let context = MetadataGenericContext(
+                MetadataTypeParameters.CastUp(type.TypeParameters),
+                ImmutableArray[TypeSymbol].Empty
             )
-        }
-        for ifaceMeta in ifaceSymbols {
-            if TryGetUnsupportedMetadataTypeFeatureCore(ifaceMeta, visited, out unsupported) {
-                return true
+            let decodedInterfaces = List[(Key string, Type TypeSymbol)](implHandles.Count)
+            for implHandle in implHandles {
+                let impl = reader.GetInterfaceImplementation(implHandle)
+                let decoded = type.Module.Decoder.Decode(impl.Interface, context)
+                decodedInterfaces.Add((MetadataTypeKeys.Of(decoded), decoded))
+            }
+            if decodedInterfaces.Count > 1 {
+                decodedInterfaces.Sort(
+                    (left(Key string, Type TypeSymbol), right(Key string, Type TypeSymbol)) -> string.CompareOrdinal(
+                        left.Key,
+                        right.Key
+                    )
+                )
+            }
+            for entry in decodedInterfaces {
+                if TryGetUnsupportedTypeSymbolFeatureCore(entry.Type, true, visited, out unsupported) {
+                    return true
+                }
             }
         }
         return false

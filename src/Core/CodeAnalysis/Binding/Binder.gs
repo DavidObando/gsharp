@@ -8944,7 +8944,16 @@ partial class Binder {
             for structSym in globalScope.Structs {
                 BindStaticInitializerBlocks(parentScope, structSym, diagnostics)
             }
-            var statement = Lowerer.Lower(BoundBlockStatement(nil, globalScope.Statements))
+            let unloweredTopLevel = BoundBlockStatement(nil, globalScope.Statements)
+            let topLevelFeatureDiagnostics = DiagnosticBag()
+            CompilerFeatureRequiredAnalyzer.AnalyzeStatement(
+                unloweredTopLevel,
+                unloweredTopLevel.Syntax,
+                diagnostics,
+                topLevelFeatureDiagnostics
+            )
+            diagnostics.AddRange(topLevelFeatureDiagnostics.ToImmutableArray())
+            var statement = Lowerer.Lower(unloweredTopLevel)
             // If the entry point is the synthesized top-level function, its body is
             // the lowered top-level statements block. Register it under EntryPoint so
             // the emitter sees a uniform "Functions[EntryPoint]" view.
@@ -9092,10 +9101,9 @@ partial class Binder {
                 parentScope.References
             )
             let featureDiagnostics = DiagnosticBag()
-            CompilerFeatureRequiredAnalyzer.Analyze(
-                orderedFunctions,
-                statement,
+            CompilerFeatureRequiredAnalyzer.AnalyzeDeclarationInitializers(
                 allStructs,
+                globalScope.Interfaces,
                 diagnostics,
                 featureDiagnostics
             )
@@ -9829,6 +9837,8 @@ partial class Binder {
             // Issue #4453: the protected-receiver rule reads the bound body, where
             // every receiver still has the static type the source gave it.
             ProtectedReceiverDiagnostics.Report(bound, function, diagnostics)
+            // Analyze required features before destructive lowering discards constant-switch arms or protocol nodes (#6331).
+            CompilerFeatureRequiredAnalyzer.AnalyzeStatement(bound, function.Declaration, diagnostics)
             let body = lowered.PreEmitAnalysisBody ?? lowered
             MethodGroupDiagnostics.ReportUnresolved(body, diagnostics)
             DefiniteAssignmentAnalyzer.Analyze(body, function, diagnostics)
@@ -9916,6 +9926,7 @@ partial class Binder {
                 binder.Diagnostics.PopPremiseIf(labelsPushed)
                 let combined = BoundBlockStatement(nil, boundBlocks)
                 ProtectedReceiverDiagnostics.Report(combined, context, binder.Diagnostics)
+                CompilerFeatureRequiredAnalyzer.AnalyzeStatement(combined, structSym.Declaration, binder.Diagnostics)
                 let lowered = Lowerer.Lower(combined, structSym)
                 MethodGroupDiagnostics.ReportUnresolved(lowered, binder.Diagnostics)
                 diagnostics.AddRange(binder.Diagnostics.ToImmutableArray())

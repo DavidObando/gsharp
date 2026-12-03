@@ -3,6 +3,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -30,89 +31,52 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
     }
 
     shared {
-        internal func ReportAwaitForRangeStreamFeature(
-            streamClr Type?,
-            location TextLocation,
-            diagnostics DiagnosticBag
-        ) {
-            if TryGetUnsupportedAwaitForRangeFeature(streamClr, out var unsupported) {
-                diagnostics.ReportUnsupportedCompilerFeatureRequired(
-                    location,
-                    unsupported.SymbolName,
-                    unsupported.FeatureName
-                )
-            }
+        /// Analyzes a single unlowered statement (function body or static initializer block) before lowering (#6331).
+        internal func AnalyzeStatement(statement BoundStatement, anchor SyntaxNode?, diagnostics DiagnosticBag) {
+            let reportedLocations = HashSet[TextLocation]()
+            let reportedDiagnostics = List[(Location TextLocation, Message string)]()
+            SeedExistingDiagnostics(diagnostics, reportedLocations, reportedDiagnostics)
+            let analyzer = CompilerFeatureRequiredAnalyzer(diagnostics, reportedLocations, reportedDiagnostics)
+            analyzer.AnalyzeStatementRoot(anchor ?? statement.Syntax, statement)
         }
 
-        private func TryGetUnsupportedAwaitForRangeFeature(
-            streamClr Type?,
-            out unsupported UnsupportedCompilerFeature
-        ) bool {
-            unsupported = default(UnsupportedCompilerFeature)
-            if streamClr == nil {
-                return false
-            }
-            const InstancePublic = BindingFlags.Public | BindingFlags.Instance
-            let getAsyncEnumerator = streamClr.GetMethods(InstancePublic).FirstOrDefault(
-                (m MethodInfo) -> m.Name == "GetAsyncEnumerator" && m.GetParameters().Length <= 1
-            )
-            if getAsyncEnumerator == nil {
-                return false
-            }
-            if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(getAsyncEnumerator, out unsupported) {
-                return true
-            }
-            let enumeratorType = getAsyncEnumerator.ReturnType
-            if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeFeature(enumeratorType, out unsupported) {
-                return true
-            }
-            if enumeratorType.GetMethod("MoveNextAsync", InstancePublic, nil, Type.EmptyTypes, nil) is {} moveNext &&
-                CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(moveNext, out unsupported) {
-                return true
-            }
-            if enumeratorType.GetProperty("Current", InstancePublic) is {} currentProp &&
-                CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
-                currentProp,
-                checkGetter: true,
-                checkSetter: false,
-                out unsupported
-            ) {
-                return true
-            }
-            if enumeratorType.GetMethod("DisposeAsync", InstancePublic, nil, Type.EmptyTypes, nil) is {} disposeAsync &&
-                CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(disposeAsync, out unsupported) {
-                return true
-            }
-            return false
-        }
-
-        internal func Analyze(
-            orderedFunctions ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
-            topLevelStatement BoundBlockStatement,
-            types ImmutableArray[StructSymbol],
+        /// Analyzes a single unlowered statement, seeding deduplication from an existing diagnostic builder (#6331).
+        internal func AnalyzeStatement(
+            statement BoundStatement,
+            anchor SyntaxNode?,
             existingDiagnostics ImmutableArray[Diagnostic].Builder,
             diagnostics DiagnosticBag
         ) {
-            // Pre-seed locations already diagnosed during declaration or type-clause binding to avoid duplicates.
             let reportedLocations = HashSet[TextLocation]()
             let reportedDiagnostics = List[(Location TextLocation, Message string)]()
-            for existing in existingDiagnostics {
-                if existing.Id == DiagnosticDescriptors.UnsupportedCompilerFeatureRequired.Id {
-                    reportedLocations.Add(existing.Location)
-                    reportedDiagnostics.Add((existing.Location, existing.Message))
-                }
-            }
+            SeedExistingDiagnostics(existingDiagnostics, reportedLocations, reportedDiagnostics)
             let analyzer = CompilerFeatureRequiredAnalyzer(diagnostics, reportedLocations, reportedDiagnostics)
-            var visitedTopLevel = false
-            for pair in orderedFunctions {
-                if object.ReferenceEquals(pair.Value, topLevelStatement) {
-                    visitedTopLevel = true
-                }
-                analyzer.AnalyzeBody(pair.Key.Declaration, pair.Value)
+            analyzer.AnalyzeStatementRoot(anchor ?? statement.Syntax, statement)
+        }
+
+        /// Analyzes a standalone bound expression (such as a const initializer, attribute argument, or default value) (#6331).
+        internal func AnalyzeExpression(expression BoundExpression?, anchor SyntaxNode?, diagnostics DiagnosticBag) {
+            if expression == nil {
+                return
             }
-            if !visitedTopLevel {
-                analyzer.AnalyzeBody(topLevelStatement.Syntax, topLevelStatement)
-            }
+            let reportedLocations = HashSet[TextLocation]()
+            let reportedDiagnostics = List[(Location TextLocation, Message string)]()
+            SeedExistingDiagnostics(diagnostics, reportedLocations, reportedDiagnostics)
+            let analyzer = CompilerFeatureRequiredAnalyzer(diagnostics, reportedLocations, reportedDiagnostics)
+            analyzer.AnalyzeExpressionRoot(anchor ?? expression.Syntax, expression)
+        }
+
+        /// Analyzes declaration initializers (base constructor arguments and field initializers) across types and interfaces (#6331).
+        internal func AnalyzeDeclarationInitializers(
+            types ImmutableArray[StructSymbol],
+            interfaces ImmutableArray[InterfaceSymbol],
+            existingDiagnostics ImmutableArray[Diagnostic].Builder,
+            diagnostics DiagnosticBag
+        ) {
+            let reportedLocations = HashSet[TextLocation]()
+            let reportedDiagnostics = List[(Location TextLocation, Message string)]()
+            SeedExistingDiagnostics(existingDiagnostics, reportedLocations, reportedDiagnostics)
+            let analyzer = CompilerFeatureRequiredAnalyzer(diagnostics, reportedLocations, reportedDiagnostics)
             for type in types {
                 analyzer.AnalyzeBaseInitializer(type.Declaration, type.BaseConstructorInitializer)
                 for constructor in type.ExplicitConstructors {
@@ -131,22 +95,28 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                         analyzer.AnalyzeExpressionRoot(field.Declaration ?? type.Declaration, initializer)
                     }
                 }
-                if !type.StaticInitializerStatements.IsDefaultOrEmpty {
-                    for stmt in type.StaticInitializerStatements {
-                        analyzer.AnalyzeStatementRoot(stmt.Syntax ?? type.Declaration, stmt)
+            }
+            for iface in interfaces {
+                for field in iface.StaticFields {
+                    if iface.StaticFieldInitializers.TryGetValue(field, out var initializer) {
+                        analyzer.AnalyzeExpressionRoot(field.Declaration ?? iface.Declaration, initializer)
                     }
                 }
             }
         }
-    }
 
-    private func AnalyzeBody(anchor SyntaxNode?, body BoundBlockStatement) {
-        let saved = currentAnchor
-        currentAnchor = anchor
-        try {
-            VisitStatement(body)
-        } finally {
-            currentAnchor = saved
+        private func SeedExistingDiagnostics(
+            existingDiagnostics IEnumerable[Diagnostic],
+            reportedLocations HashSet[TextLocation],
+            reportedDiagnostics List[(Location TextLocation, Message string)]
+        ) {
+            // Pre-seed locations already diagnosed during declaration or type-clause binding to avoid duplicates.
+            for existing in existingDiagnostics {
+                if existing.Id == DiagnosticDescriptors.UnsupportedCompilerFeatureRequired.Id {
+                    reportedLocations.Add(existing.Location)
+                    reportedDiagnostics.Add((existing.Location, existing.Message))
+                }
+            }
         }
     }
 
@@ -428,11 +398,16 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         if node.IterationKind != ForRangeKind.PatternEnumerator && node.IterationKind != ForRangeKind.Enumerable {
             return
         }
-        let collectionClr = node.Collection.Type.ClrType
-        if collectionClr == nil {
+        let location = node.Collection.Syntax?.Location ?? node.Syntax?.Location ?? default(TextLocation)
+        if node.Collection.Type is SequenceTypeSymbol seqSym {
+            CheckTypeSymbol(location, seqSym.ElementType)
             return
         }
-        let location = node.Collection.Syntax?.Location ?? node.Syntax?.Location ?? default(TextLocation)
+        let collectionClr = node.Collection.Type.ClrType
+        if collectionClr == nil || ClrTypeUtilities.IsTypeBuilderInstantiation(collectionClr) ||
+            ClrTypeUtilities.IsUnfinishedEmitType(collectionClr) {
+            return
+        }
         let getEnumerator = MemberLookup.ResolveGetEnumerator(collectionClr, out _)
         if getEnumerator == nil {
             return
@@ -469,34 +444,81 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
     }
 
     private func CheckAwaitForRangeStream(node BoundAwaitForRangeStatement) {
-        if TryGetUnsupportedAwaitForRangeFeature(node.Stream.Type.ClrType, out var unsupported) {
-            let location = node.Stream.Syntax?.Location ?? node.Syntax?.Location ?? default(TextLocation)
+        let location = node.Stream.Syntax?.Location ?? node.Syntax?.Location ?? default(TextLocation)
+        if node.Stream.Type is AsyncSequenceTypeSymbol asyncSeq {
+            CheckTypeSymbol(location, asyncSeq.ElementType)
+            return
+        }
+        if !MemberLookup.TryResolveClrAsyncEnumerableProtocol(node.Stream.Type, out var protocol) {
+            return
+        }
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+            protocol.GetAsyncEnumerator,
+            out var unsupported
+        ) {
             ReportOnce(location, unsupported)
+            return
+        }
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeFeature(
+            protocol.GetAsyncEnumerator.ReturnType,
+            out var enumUnsupported
+        ) {
+            ReportOnce(location, enumUnsupported)
+            return
+        }
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+            protocol.MoveNextAsync,
+            out var moveNextUnsupported
+        ) {
+            ReportOnce(location, moveNextUnsupported)
+            return
+        }
+        if protocol.CurrentMember is PropertyInfo currentProp {
+            if CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+                currentProp,
+                checkGetter: true,
+                checkSetter: false,
+                out var currentUnsupported
+            ) {
+                ReportOnce(location, currentUnsupported)
+                return
+            }
+        } else if protocol.CurrentMember is FieldInfo currentField {
+            if CompilerFeatureRequiredMetadata.TryGetUnsupportedFieldFeature(currentField, out var currentUnsupported) {
+                ReportOnce(location, currentUnsupported)
+                return
+            }
+        }
+        if protocol.DisposeAsync is {} disposeAsync && CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+            disposeAsync,
+            out var disposeUnsupported
+        ) {
+            ReportOnce(location, disposeUnsupported)
         }
     }
 
     private func CheckAwaitExpression(location TextLocation, node BoundAwaitExpression) {
-        let awaitableClr = node.Expression.Type.ClrType
-        if awaitableClr == nil {
+        let awaitableType = node.Expression.Type
+        var awaitableClr = awaitableType.ClrType
+        if awaitableClr != nil && ClrTypeUtilities.IsTypeBuilderInstantiation(awaitableClr) &&
+            awaitableType is ImportedTypeSymbol imported &&
+            imported.OpenDefinition is {} openDef {
+            awaitableClr = openDef
+        }
+        let shape = AwaitableShape.Resolve(awaitableClr)
+        if shape == nil {
             return
         }
-        const InstancePublic = BindingFlags.Public | BindingFlags.Instance
-        let getAwaiter = awaitableClr.GetMethod("GetAwaiter", InstancePublic, nil, Type.EmptyTypes, nil)
-        if getAwaiter == nil {
-            return
-        }
-        if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(getAwaiter, out var unsupported) {
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(shape.GetAwaiterMethod, out var unsupported) {
             ReportOnce(location, unsupported)
             return
         }
-        let awaiterType = getAwaiter.ReturnType
-        if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeFeature(awaiterType, out var awaiterUnsupported) {
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeFeature(shape.AwaiterType, out var awaiterUnsupported) {
             ReportOnce(location, awaiterUnsupported)
             return
         }
-        if awaiterType.GetProperty("IsCompleted", InstancePublic) is {} isCompleted &&
-            CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
-            isCompleted,
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+            shape.IsCompletedProperty,
             checkGetter: true,
             checkSetter: false,
             out var isCompletedUnsupported
@@ -504,8 +526,10 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             ReportOnce(location, isCompletedUnsupported)
             return
         }
-        if awaiterType.GetMethod("GetResult", InstancePublic, nil, Type.EmptyTypes, nil) is {} getResult &&
-            CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(getResult, out var getResultUnsupported) {
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+            shape.GetResultMethod,
+            out var getResultUnsupported
+        ) {
             ReportOnce(location, getResultUnsupported)
         }
     }

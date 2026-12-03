@@ -152,6 +152,103 @@ class CompilerFeatureRequiredMetadataTests {
         Assert.False(CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeFeature(refStruct, out _))
         let refStructMeta = ResolveMetadataType(imageSet, "MetaFeature6331.MyRefStruct")
         Assert.False(CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataTypeFeature(refStructMeta, out _))
+
+        // Finding #2: walking a multi-interface type must not mutate the shared SafeGetInterfaces cache array.
+        let multiIface = ResolveClrType(resolver, "MetaFeature6331.MultiIfaceHost")
+        let beforeOrder = ClrTypeUtilities.SafeGetInterfaces(multiIface).Select((t Type) -> t.Name).ToArray()
+        Assert.False(CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeDefinitionFeature(multiIface, out _))
+        let afterOrder = ClrTypeUtilities.SafeGetInterfaces(multiIface).Select((t Type) -> t.Name).ToArray()
+        Assert.Equal(beforeOrder, afterOrder)
+
+        // Finding #8 & #9: handle-backed member readers inspect decoded signatures, arrays, fnptrs, and modified types.
+        let sigHostMeta = ResolveMetadataType(imageSet, "MetaFeature6331.SignatureHost")
+        let makeMarked = sigHostMeta.Methods.Single((m MetadataMethodSymbol) -> m.Name == "MakeMarked")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataMethodFeature(makeMarked, out var makeInfo)
+        )
+        Assert.Equal("FutureType", makeInfo.FeatureName)
+
+        let takeMarked = sigHostMeta.Methods.Single((m MetadataMethodSymbol) -> m.Name == "TakeMarked")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataMethodFeature(takeMarked, out var takeInfo)
+        )
+        Assert.Equal("FutureType", takeInfo.FeatureName)
+
+        let markedTypedField = sigHostMeta.Fields.Single((f MetadataFieldSymbol) -> f.Name == "MarkedTypedField")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataFieldFeature(markedTypedField, out var mfInfo)
+        )
+        Assert.Equal("FutureType", mfInfo.FeatureName)
+
+        let markedArrayField = sigHostMeta.Fields.Single((f MetadataFieldSymbol) -> f.Name == "MarkedArrayField")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataFieldFeature(markedArrayField, out var arrInfo)
+        )
+        Assert.Equal("FutureType", arrInfo.FeatureName)
+
+        let markedFnPtrField = sigHostMeta.Fields.Single((f MetadataFieldSymbol) -> f.Name == "MarkedFnPtrField")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataFieldFeature(markedFnPtrField, out var fpInfo)
+        )
+        Assert.Equal("FutureType", fpInfo.FeatureName)
+
+        let volatileMarkedField = sigHostMeta.Fields.Single((f MetadataFieldSymbol) -> f.Name == "VolatileMarkedField")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataFieldFeature(volatileMarkedField, out var volInfo)
+        )
+        Assert.Equal("FutureType", volInfo.FeatureName)
+
+        let markedTypedProp = sigHostMeta.Properties.Single((p MetadataPropertySymbol) -> p.Name == "MarkedTypedProp")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataPropertyFeature(
+                markedTypedProp,
+                false,
+                false,
+                out var mpInfo
+            )
+        )
+        Assert.Equal("FutureType", mpInfo.FeatureName)
+
+        let markedIndexer = sigHostMeta.Properties.Single((p MetadataPropertySymbol) -> p.Name == "Item")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataPropertyFeature(
+                markedIndexer,
+                false,
+                false,
+                out var idxInfo
+            )
+        )
+        Assert.Equal("FutureType", idxInfo.FeatureName)
+
+        let markedTypedEvent = sigHostMeta.Events.Single((e MetadataEventSymbol) -> e.Name == "MarkedTypedEvent")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataEventFeature(
+                markedTypedEvent,
+                false,
+                false,
+                out var evInfo
+            )
+        )
+        Assert.Equal("FutureType", evInfo.FeatureName)
+
+        // Finding #10: handle-backed hierarchy walk inspects generic base and interface arguments with cycle safety.
+        let genericDerivedMeta = ResolveMetadataType(imageSet, "MetaFeature6331.DerivedFromGenericMarked")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataTypeFeature(
+                genericDerivedMeta,
+                out var genDerivedInfo
+            )
+        )
+        Assert.Equal("FutureType", genDerivedInfo.FeatureName)
+
+        let genericImplMeta = ResolveMetadataType(imageSet, "MetaFeature6331.ImplGenericMarked")
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataTypeFeature(genericImplMeta, out var genImplInfo)
+        )
+        Assert.Equal("FutureType", genImplInfo.FeatureName)
+
+        let selfEquatableMeta = ResolveMetadataType(imageSet, "MetaFeature6331.SelfEquatable")
+        Assert.False(CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataTypeFeature(selfEquatableMeta, out _))
     }
 
     @Fact
@@ -208,6 +305,8 @@ namespace MetaShim6331 {
 
         private func CreateFeatureFixture(shim CSharpFixture) CSharpFixture {
             let fixture = CSharpFixture(`using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using MetaShim6331;
 
@@ -254,9 +353,36 @@ namespace MetaFeature6331 {
     public ref struct MyRefStruct {
         public int Value;
     }
+
+    public interface IZeta {}
+    public interface IAlpha {}
+    public class MultiIfaceHost : IZeta, IAlpha {}
+
+    public unsafe class SignatureHost {
+        public MarkedBase? MakeMarked() => null;
+        public void TakeMarked(MarkedBase? value) {}
+        public MarkedBase? MarkedTypedField;
+        public MarkedBase[]? MarkedArrayField;
+        public delegate*<MarkedBase?, void> MarkedFnPtrField;
+        public volatile MarkedBase? VolatileMarkedField;
+        public MarkedBase? MarkedTypedProp => null;
+        public int this[MarkedBase? key] => 0;
+        public event Action<MarkedBase?>? MarkedTypedEvent { add {} remove {} }
+    }
+
+    public class DerivedFromGenericMarked : List<MarkedBase> {}
+
+    public class ImplGenericMarked : IEnumerable<MarkedBase> {
+        public IEnumerator<MarkedBase> GetEnumerator() => throw new NotImplementedException();
+        IEnumerator IEnumerable.GetEnumerator() => throw new NotImplementedException();
+    }
+
+    public class SelfEquatable : IEquatable<SelfEquatable> {
+        public bool Equals(SelfEquatable? other) => false;
+    }
 }`, additionalReferences: []Roslyn.MetadataReference{
                     Roslyn.MetadataReference.CreateFromFile(shim.AssemblyPath)
-                }, assemblyName: "MetaFeature6331")
+                }, assemblyName: "MetaFeature6331", allowUnsafe: true)
             PromoteShim(fixture.AssemblyPath)
             return fixture
         }

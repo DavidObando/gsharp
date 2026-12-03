@@ -1057,6 +1057,7 @@ internal partial class DeclarationBinder {
         switch syntax {
             case LiteralExpressionSyntax, DefinedExpressionSyntax {
                 if bindExpression(syntax) is BoundLiteralExpression bl {
+                    CompilerFeatureRequiredAnalyzer.AnalyzeExpression(bl, syntax, Diagnostics)
                     value = bl.Value
                     type = bl.Type
                     return true
@@ -1108,6 +1109,7 @@ internal partial class DeclarationBinder {
                     ConstantExpressionEvaluator.TryEvaluate(boundUnary, out var foldedValue) &&
                     foldedValue != nil &&
                     IsSerialisableAttributeConstant(unaryType) {
+                    CompilerFeatureRequiredAnalyzer.AnalyzeExpression(boundUnary, unarySyntax, Diagnostics)
                     value = foldedValue
                     type = unaryType
                     return true
@@ -1120,6 +1122,7 @@ internal partial class DeclarationBinder {
                     ConstantExpressionEvaluator.TryEvaluate(boundBinary, out var foldedBinary) &&
                     foldedBinary != nil &&
                     IsSerialisableAttributeConstant(binaryType) {
+                    CompilerFeatureRequiredAnalyzer.AnalyzeExpression(boundBinary, binarySyntax, Diagnostics)
                     value = foldedBinary
                     type = binaryType
                     return true
@@ -1152,6 +1155,7 @@ internal partial class DeclarationBinder {
             if !object.ReferenceEquals(unwrappedExpr, bound) &&
                 unwrappedExpr.Syntax is ExpressionSyntax innerSyntax &&
                 TryBindAttributeArgument(innerSyntax, out var innerValue, out var innerType) {
+                CompilerFeatureRequiredAnalyzer.AnalyzeExpression(bound, syntax, Diagnostics)
                 value = if innerValue is not BoundAttributeArgument &&
                     ShouldPreserveBoxedAttributeElementType(innerValue, innerType) {
                     cast[object?](BoundAttributeArgument(nil, innerValue, innerType))
@@ -1169,6 +1173,7 @@ internal partial class DeclarationBinder {
             }
             if ConstantExpressionEvaluator.TryEvaluate(bound, out var convertedValue) &&
                 (convertedValue != nil || (bound is BoundConversionExpression && !constantType.IsValueType)) {
+                CompilerFeatureRequiredAnalyzer.AnalyzeExpression(bound, syntax, Diagnostics)
                 value = if !object.ReferenceEquals(unwrappedExpr, bound) &&
                     ShouldPreserveBoxedAttributeElementType(convertedValue, unwrappedExpr.Type) {
                     cast[object?](BoundAttributeArgument(nil, convertedValue, unwrappedExpr.Type))
@@ -1184,6 +1189,7 @@ internal partial class DeclarationBinder {
         if bound is BoundLiteralExpression lit &&
             IsValidAttributeParameterType(lit.Type) &&
             (syntax is AccessorExpressionSyntax || IsEnumLikeType(lit.Type)) {
+            CompilerFeatureRequiredAnalyzer.AnalyzeExpression(lit, syntax, Diagnostics)
             value = lit.Value
             type = lit.Type
             return true
@@ -1200,6 +1206,9 @@ internal partial class DeclarationBinder {
         type = nil
         if bindArrayCreationExpression(syntax) is not BoundArrayCreationExpression bound {
             return false
+        }
+        if bound.LengthExpression is {} lengthExpression {
+            CompilerFeatureRequiredAnalyzer.AnalyzeExpression(lengthExpression, syntax, Diagnostics)
         }
         // Attribute arrays must be a serialisable SZARRAY (1-D) shape over an
         // otherwise-valid attribute parameter type per ECMA-335 II.23.3. Both
