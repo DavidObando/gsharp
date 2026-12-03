@@ -669,6 +669,19 @@ internal shared class CompilerFeatureRequiredMetadata {
             }
             current = element
         }
+        if current.IsFunctionPointer {
+            try {
+                if TryGetUnsupportedTypeFeature(current.GetFunctionPointerReturnType(), out var fnReturnUnsupported) {
+                    return CachedResult(true, fnReturnUnsupported)
+                }
+                for paramType in current.GetFunctionPointerParameterTypes() {
+                    if TryGetUnsupportedTypeFeature(paramType, out var fnParamUnsupported) {
+                        return CachedResult(true, fnParamUnsupported)
+                    }
+                }
+            } catch (exception Exception) when IsMetadataException(exception) { }
+            return CachedResult(false, default(UnsupportedCompilerFeature))
+        }
         if TryGetUnsupportedTypeDefinitionFeature(current, out var unsupported) {
             return CachedResult(true, unsupported)
         }
@@ -760,6 +773,19 @@ internal shared class CompilerFeatureRequiredMetadata {
         }
         if current.IsGenericParameter || ClrTypeUtilities.IsTypeBuilderInstantiation(current) ||
             ClrTypeUtilities.IsUnfinishedEmitType(current) {
+            return false
+        }
+        if current.IsFunctionPointer {
+            try {
+                if TryWalkTypeHierarchyTarget(current.GetFunctionPointerReturnType(), visited, out unsupported) {
+                    return true
+                }
+                for paramType in current.GetFunctionPointerParameterTypes() {
+                    if TryWalkTypeHierarchyTarget(paramType, visited, out unsupported) {
+                        return true
+                    }
+                }
+            } catch (exception Exception) when IsMetadataException(exception) { }
             return false
         }
         if TryWalkTypeDefinition(current, visited, out unsupported) {

@@ -1501,7 +1501,7 @@ internal class ConversionClassifier {
             // Adapt the constant before the ordinary value-nullable lift (#5414).
             return BindConversion(
                 diagnosticLocation,
-                BoundLiteralExpression(expression.Syntax, adaptedConstant, integerType),
+                BoundLiteralExpression.Adapt(expression.Syntax, adaptedConstant, integerType, expression),
                 type,
                 allowExplicit,
                 callParameter

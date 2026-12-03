@@ -192,6 +192,17 @@ class CompilerFeatureRequiredMetadataTests {
         )
         Assert.Equal("FutureType", fpInfo.FeatureName)
 
+        // Finding #6: reflection reader also traverses function-pointer parameter and return types.
+        let sigHostClr = ResolveClrType(resolver, "MetaFeature6331.SignatureHost")
+        let clrFnPtrField = sigHostClr.GetField("MarkedFnPtrField")!!
+        Assert.True(CompilerFeatureRequiredMetadata.TryGetUnsupportedFieldFeature(clrFnPtrField, out var clrFpInfo))
+        Assert.Equal("FutureType", clrFpInfo.FeatureName)
+        let clrFnPtrReturnField = sigHostClr.GetField("MarkedFnPtrReturnField")!!
+        Assert.True(
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedFieldFeature(clrFnPtrReturnField, out var clrFpRetInfo)
+        )
+        Assert.Equal("FutureType", clrFpRetInfo.FeatureName)
+
         let volatileMarkedField = sigHostMeta.Fields.Single((f MetadataFieldSymbol) -> f.Name == "VolatileMarkedField")
         Assert.True(
             CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataFieldFeature(volatileMarkedField, out var volInfo)
@@ -279,6 +290,24 @@ func Use() {
         Assert.Contains("FutureType", gs0644[1].Message, StringComparison.Ordinal)
     }
 
+    @Fact
+    func ReflectionFunctionPointerField_ReportsGS0644() {
+        using let shim = CreateShimFixture()
+        using let lib = CreateFeatureFixture(shim)
+        using let resolver = ReferenceResolver.WithReferences([]string{lib.AssemblyPath, shim.AssemblyPath})
+
+        let tree = SyntaxTree.Parse(`import MetaFeature6331
+unsafe func Use() {
+    let _ = SignatureHost().MarkedFnPtrField
+}
+`)
+        let compilation = Compilation(resolver, tree)
+        let gs0644 = compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0644").ToArray()
+        Assert.Single(gs0644)
+        Assert.Equal(2, gs0644[0].Location.StartLine)
+        Assert.Contains("FutureType", gs0644[0].Message, StringComparison.Ordinal)
+    }
+
     shared {
         private func ResolveClrType(resolver ReferenceResolver, fullName string) Type {
             Assert.True(resolver.TryResolveType(fullName, out var resolved))
@@ -364,6 +393,7 @@ namespace MetaFeature6331 {
         public MarkedBase? MarkedTypedField;
         public MarkedBase[]? MarkedArrayField;
         public delegate*<MarkedBase?, void> MarkedFnPtrField;
+        public delegate*<MarkedBase?> MarkedFnPtrReturnField;
         public volatile MarkedBase? VolatileMarkedField;
         public MarkedBase? MarkedTypedProp => null;
         public int this[MarkedBase? key] => 0;

@@ -395,7 +395,9 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
     }
 
     private func CheckForRangeCollection(node BoundForRangeStatement) {
-        if node.IterationKind != ForRangeKind.PatternEnumerator && node.IterationKind != ForRangeKind.Enumerable {
+        if node.IterationKind != ForRangeKind.PatternEnumerator &&
+            node.IterationKind != ForRangeKind.Enumerable &&
+            node.IterationKind != ForRangeKind.Dictionary {
             return
         }
         let location = node.Collection.Syntax?.Location ?? node.Syntax?.Location ?? default(TextLocation)
@@ -403,42 +405,52 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             CheckTypeSymbol(location, seqSym.ElementType)
             return
         }
-        let collectionClr = node.Collection.Type.ClrType
-        if collectionClr == nil || ClrTypeUtilities.IsTypeBuilderInstantiation(collectionClr) ||
-            ClrTypeUtilities.IsUnfinishedEmitType(collectionClr) {
+        if node.Collection.Type is MapTypeSymbol mapSym {
+            CheckTypeSymbol(location, mapSym.KeyType)
+            CheckTypeSymbol(location, mapSym.ValueType)
             return
         }
-        let getEnumerator = MemberLookup.ResolveGetEnumerator(collectionClr, out _)
-        if getEnumerator == nil {
+        if !MemberLookup.TryResolveClrSyncEnumerableProtocol(node.Collection.Type.ClrType, out var protocol) {
             return
         }
-        if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(getEnumerator, out var unsupported) {
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(protocol.GetEnumerator, out var unsupported) {
             ReportOnce(location, unsupported)
             return
         }
-        let enumeratorType = getEnumerator.ReturnType
-        if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeFeature(enumeratorType, out var enumUnsupported) {
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeFeature(
+            protocol.GetEnumerator.ReturnType,
+            out var enumUnsupported
+        ) {
             ReportOnce(location, enumUnsupported)
             return
         }
-        const InstancePublic = BindingFlags.Public | BindingFlags.Instance
-        if enumeratorType.GetMethod("MoveNext", InstancePublic, nil, Type.EmptyTypes, nil) is {} moveNext &&
-            CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(moveNext, out var moveNextUnsupported) {
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+            protocol.MoveNext,
+            out var moveNextUnsupported
+        ) {
             ReportOnce(location, moveNextUnsupported)
             return
         }
-        if enumeratorType.GetProperty("Current", InstancePublic) is {} currentProp &&
-            CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
-            currentProp,
-            checkGetter: true,
-            checkSetter: false,
-            out var currentUnsupported
-        ) {
-            ReportOnce(location, currentUnsupported)
-            return
+        if protocol.CurrentMember is PropertyInfo currentProp {
+            if CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+                currentProp,
+                checkGetter: true,
+                checkSetter: false,
+                out var currentUnsupported
+            ) {
+                ReportOnce(location, currentUnsupported)
+                return
+            }
+        } else if protocol.CurrentMember is FieldInfo currentField {
+            if CompilerFeatureRequiredMetadata.TryGetUnsupportedFieldFeature(currentField, out var currentUnsupported) {
+                ReportOnce(location, currentUnsupported)
+                return
+            }
         }
-        if enumeratorType.GetMethod("Dispose", InstancePublic, nil, Type.EmptyTypes, nil) is {} dispose &&
-            CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(dispose, out var disposeUnsupported) {
+        if protocol.Dispose is {} dispose && CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+            dispose,
+            out var disposeUnsupported
+        ) {
             ReportOnce(location, disposeUnsupported)
         }
     }

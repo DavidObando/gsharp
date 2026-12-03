@@ -110,6 +110,9 @@ Console.WriteLine(Describe(created))
     @InlineData("let _ = MemberHost().MarkedField")
     @InlineData("let h = MemberHost()\nh.MarkedField = 1")
     @InlineData("let _ = MemberHost.MarkedConst")
+    @InlineData("let _ uint8 = MemberHost.MarkedConst")
+    @InlineData("let b uint8 = 1\nlet _ = b + MemberHost.MarkedConst")
+    @InlineData("let b uint8 = 1\nlet _ = b is MemberHost.MarkedConst")
     @InlineData("let _ = MemberHost().MarkedProp")
     @InlineData("let h = MemberHost()\nh.MarkedProp = 1")
     @InlineData("let _ = MemberHost().GetterMarkedProp")
@@ -130,6 +133,10 @@ Console.WriteLine(Describe(created))
     @InlineData("let h = MemberHost()\nlet _ = h is { MarkedProp: 1 }")
     @InlineData("for x in MarkedEnumerable() { let _ = x }")
     @InlineData("for x in MarkedCurrentEnumerable() { let _ = x }")
+    @InlineData("for k, v in MarkedDict() { let _ = k; let _ = v }")
+    @InlineData("for x in InheritedMoveNextEnumerable() { let _ = x }")
+    @InlineData("for x in FieldCurrentEnumerable() { let _ = x }")
+    @InlineData("for x in MarkedStructDisposeEnumerable() { let _ = x }")
     @InlineData("switch MemberHost.MarkedConst { case 99 { } default { } }")
     @InlineData("switch 1 { case 1 { } case 2 { MemberHost.MarkedStatic() } }")
     func MemberLevelRequiredFeature_IsRejectedWithGS0644(body string) {
@@ -206,6 +213,7 @@ let b = opt.OptionalMethod()
 let d = default(MarkedCtorStruct)
 let rs = RealRefStruct(3)
 let reqOk = RealRequiredType(7)
+for _ in UnusedDisposeClassEnumerable() { }
 Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
 `, "allowed-features", executable: true, "/r:" + library)
         IlVerifier.Verify(program, []string{library})
@@ -451,6 +459,56 @@ namespace FeatureLib6331 {
         public bool MoveNext() => false;
         [FeatureMarker("FutureMember")]
         public int Current => 0;
+    }
+
+    public class MarkedDict : Dictionary<int, int> {
+        [FeatureMarker("FutureMember")]
+        public new Enumerator GetEnumerator() => base.GetEnumerator();
+    }
+
+    public interface IMarkedMoveNextBase {
+        [FeatureMarker("FutureMember")]
+        bool MoveNext();
+    }
+
+    public interface IMarkedMoveNextDerived : IMarkedMoveNextBase {
+        int Current { get; }
+    }
+
+    public class InheritedMoveNextEnumerable {
+        public IMarkedMoveNextDerived GetEnumerator() => throw new NotImplementedException();
+    }
+
+    public class FieldCurrentEnumerable {
+        public FieldCurrentEnumerator GetEnumerator() => new FieldCurrentEnumerator();
+    }
+
+    public struct FieldCurrentEnumerator {
+        public bool MoveNext() => false;
+        [FeatureMarker("FutureMember")]
+        public int Current;
+    }
+
+    public class MarkedStructDisposeEnumerable {
+        public MarkedStructDisposeEnumerator GetEnumerator() => new MarkedStructDisposeEnumerator();
+    }
+
+    public struct MarkedStructDisposeEnumerator {
+        public bool MoveNext() => false;
+        public int Current => 0;
+        [FeatureMarker("FutureMember")]
+        public void Dispose() {}
+    }
+
+    public class UnusedDisposeClassEnumerable {
+        public UnusedDisposeClassEnumerator GetEnumerator() => new UnusedDisposeClassEnumerator();
+    }
+
+    public sealed class UnusedDisposeClassEnumerator {
+        public bool MoveNext() => false;
+        public int Current => 0;
+        [FeatureMarker("FutureMember")]
+        public void Dispose() {}
     }
 
     public class MarkedAsyncEnumerable {

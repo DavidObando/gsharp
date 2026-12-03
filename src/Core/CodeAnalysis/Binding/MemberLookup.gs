@@ -33,6 +33,14 @@ internal enum ClrIndexerResolutionOutcome {
     Resolved
 }
 
+/// Holds the resolved CLR protocol members for a synchronous `for` range collection (#6331).
+internal data struct ClrSyncEnumerableProtocol(
+    GetEnumerator MethodInfo,
+    MoveNext MethodInfo,
+    CurrentMember MemberInfo,
+    Dispose MethodInfo?
+) { }
+
 /// Holds the resolved CLR protocol members for an `await for` stream (#6331).
 internal data struct ClrAsyncEnumerableProtocol(
     StreamClr Type,
@@ -1979,6 +1987,89 @@ internal class MemberLookup {
             getAsyncEnumerator = resolved
             moveNextAsync = moveNext
             currentMember = current
+            return true
+        }
+
+        /// Resolves synchronous CLR `MoveNext` and `Current` (property or field, including inherited interfaces) (#6331).
+        internal func TryResolveClrSyncEnumeratorMembers(
+            enumeratorClr Type?,
+            @NotNullWhen(true) out moveNext MethodInfo?,
+            @NotNullWhen(true) out currentMember MemberInfo?
+        ) bool {
+            moveNext = nil
+            currentMember = nil
+            if enumeratorClr == nil || ClrTypeUtilities.IsTypeBuilderInstantiation(enumeratorClr) ||
+                ClrTypeUtilities.IsUnfinishedEmitType(enumeratorClr) {
+                return false
+            }
+            moveNext = SafeGetMethodIncludingSelfAndInterfaces(enumeratorClr, "MoveNext", Type.EmptyTypes) ??
+                typeof(IEnumerator).GetMethod("MoveNext", Type.EmptyTypes)
+            currentMember = cast[MemberInfo?](SafeGetPropertyIncludingSelfAndInterfaces(enumeratorClr, "Current")) ??
+                cast[MemberInfo?](enumeratorClr.GetField("Current", BindingFlags.Instance | BindingFlags.Public)) ??
+                typeof(IEnumerator).GetProperty("Current")
+            return moveNext != nil && currentMember != nil
+        }
+
+        /// Resolves the synchronous enumerator `Dispose` method selected by lowering (#3501, #3708, #6331).
+        internal func ResolveClrSyncEnumeratorDispose(enumeratorClr Type?) MethodInfo? {
+            if enumeratorClr == nil || ClrTypeUtilities.IsTypeBuilderInstantiation(enumeratorClr) ||
+                ClrTypeUtilities.IsUnfinishedEmitType(enumeratorClr) {
+                return nil
+            }
+            if enumeratorClr.IsValueType {
+                let ownDispose MethodInfo? = enumeratorClr.GetMethod(
+                    "Dispose",
+                    BindingFlags.Instance | BindingFlags.Public,
+                    binder: nil,
+                    types: Type.EmptyTypes,
+                    modifiers: nil
+                )
+                if ownDispose != nil && ownDispose.ReturnType.IsSameAs(typeof(Void)) {
+                    return ownDispose
+                }
+            }
+            if ClrTypeUtilities.IsByRefLike(enumeratorClr) {
+                return nil
+            }
+            let disposableInterface Type? = FindDisposableInterface(enumeratorClr)
+            if disposableInterface == nil {
+                return nil
+            }
+            return disposableInterface.GetMethodSafe("Dispose", Type.EmptyTypes)
+        }
+
+        private func FindDisposableInterface(clrType Type) Type? {
+            if clrType.IsInterface && clrType.FullName == "System.IDisposable" {
+                return clrType
+            }
+            for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
+                if iface.FullName == "System.IDisposable" {
+                    return iface
+                }
+            }
+            return nil
+        }
+
+        /// Resolves the synchronous CLR `for` range protocol members shared by lowering and required-feature analysis (#6331).
+        internal func TryResolveClrSyncEnumerableProtocol(
+            collectionClr Type?,
+            out protocol ClrSyncEnumerableProtocol
+        ) bool {
+            protocol = default(ClrSyncEnumerableProtocol)
+            if collectionClr == nil || ClrTypeUtilities.IsTypeBuilderInstantiation(collectionClr) ||
+                ClrTypeUtilities.IsUnfinishedEmitType(collectionClr) {
+                return false
+            }
+            let getEnumerator = ResolveGetEnumerator(collectionClr, out _)
+            if getEnumerator == nil {
+                return false
+            }
+            let enumeratorClr = getEnumerator.ReturnType
+            if !TryResolveClrSyncEnumeratorMembers(enumeratorClr, out var moveNext, out var currentMember) {
+                return false
+            }
+            let dispose = ResolveClrSyncEnumeratorDispose(enumeratorClr)
+            protocol = ClrSyncEnumerableProtocol(getEnumerator, moveNext, currentMember, dispose)
             return true
         }
 

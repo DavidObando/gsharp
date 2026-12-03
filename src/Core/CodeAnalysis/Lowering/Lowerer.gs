@@ -1233,57 +1233,7 @@ class Lowerer : BoundTreeRewriter {
         }
 
         private func TryBuildEnumeratorDisposeCall(enumeratorSymbol LocalVariableSymbol) BoundExpression? {
-            let clrType Type? = enumeratorSymbol.Type?.ClrType
-            if clrType == nil {
-                return nil
-            }
-            var disposeMethod MethodInfo? = nil
-            // Pattern-based dispose for struct enumerators: prefer the type's
-            // own public parameterless Dispose() so we get a direct `call` on
-            // a managed pointer to the struct (no boxing). This matches how
-            // Roslyn lowers `foreach` over List<T>/Dictionary<K,V> etc., and
-            // is important because the IDisposable-typed call would box the
-            // enumerator on every iteration of an enclosing loop nest.
-            if clrType.IsValueType {
-                let ownDispose MethodInfo? = clrType.GetMethod(
-                    "Dispose",
-                    BindingFlags.Instance | BindingFlags.Public,
-                    binder: nil,
-                    types: Type.EmptyTypes,
-                    modifiers: nil
-                )
-                if ownDispose != nil && ownDispose.ReturnType.IsSameAs(typeof(Void)) {
-                    disposeMethod = ownDispose
-                }
-            }
-            // Fall back to the IDisposable interface dispatch when the
-            // enumerator is a reference type, or when it is a value type that
-            // implements IDisposable only via explicit interface. (The latter
-            // boxes — but pattern-based dispose simply isn't available for
-            // those.)
-            if disposeMethod == nil {
-                // Issue #3501: a byref-like enumerator (Span<T>.Enumerator) can
-                // report IDisposable on modern runtimes (ref structs implement
-                // interfaces since .NET 9), but the interface dispatch below
-                // boxes — invalid IL for a byref-like type. Roslyn likewise
-                // emits no disposal for the span pattern enumerator.
-                if ClrTypeUtilities.IsByRefLike(clrType) {
-                    return nil
-                }
-                // Issue #3708: `typeof(IDisposable).IsAssignableFrom(clrType)` is
-                // unconditionally false when `clrType` comes from a
-                // MetadataLoadContext — i.e. for every imported enumerator in a
-                // `/reference:`-based compile — so this guard used to suppress the
-                // `finally` for `File.ReadLines(...)`, `Directory.EnumerateFiles(...)`,
-                // `xs.Where(...)` and friends, leaking the handle. Resolve
-                // `IDisposable` (and its `Dispose`) out of the receiver's own
-                // reflection context instead, matching the MLC-safe sibling arm above.
-                let disposableInterface Type? = FindDisposableInterface(clrType)
-                if disposableInterface == nil {
-                    return nil
-                }
-                disposeMethod = disposableInterface.GetMethodSafe("Dispose", Type.EmptyTypes)
-            }
+            let disposeMethod MethodInfo? = MemberLookup.ResolveClrSyncEnumeratorDispose(enumeratorSymbol.Type?.ClrType)
             if disposeMethod == nil {
                 return nil
             }
@@ -1295,29 +1245,6 @@ class Lowerer : BoundTreeRewriter {
                 TypeSymbol.Void,
                 ImmutableArray[BoundExpression].Empty
             )
-        }
-
-        /// Issue #3708: returns the `System.IDisposable` interface as seen from
-        /// [`clrType`](paramref)'s own reflection context, or `null`
-        /// when the type does not implement it. Walking the receiver's transitive
-        /// interface set by name is safe across the live-runtime /
-        /// (cref:System.Reflection.MetadataLoadContext) boundary, where
-        /// `typeof(IDisposable).IsAssignableFrom(...)` always answers
-        /// `false`, and it yields the interface handle that the
-        /// `Dispose` lookup must be rooted in so the emitted member reference
-        /// resolves in the same context as the receiver.
-        /// @param clrType The enumerator's CLR type (live or MLC).
-        /// @returns The context-matched `System.IDisposable`, or `null`.
-        private func FindDisposableInterface(clrType Type) Type? {
-            if clrType.IsInterface && clrType.FullName == "System.IDisposable" {
-                return clrType
-            }
-            for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
-                if iface.FullName == "System.IDisposable" {
-                    return iface
-                }
-            }
-            return nil
         }
 
         private func TryBuildGetEnumeratorCall(
@@ -1629,29 +1556,24 @@ class Lowerer : BoundTreeRewriter {
         ) bool {
             let enumeratorClr Type? = enumeratorType.ClrType
             if enumeratorClr != nil {
-                let moveNext MethodInfo? = MemberLookup.SafeGetMethodIncludingSelfAndInterfaces(
+                if MemberLookup.TryResolveClrSyncEnumeratorMembers(
                     enumeratorClr,
-                    "MoveNext",
-                    Type.EmptyTypes
-                ) ??
-                    typeof(IEnumerator).GetMethod("MoveNext", Type.EmptyTypes)
-                let currentMember MemberInfo? = cast[MemberInfo?](
-                    MemberLookup.SafeGetPropertyIncludingSelfAndInterfaces(enumeratorClr, "Current")
-                ) ??
-                    cast[MemberInfo?](enumeratorClr.GetField("Current", BindingFlags.Instance | BindingFlags.Public)) ??
-                    typeof(IEnumerator).GetProperty("Current")
-                if moveNext != nil && currentMember != nil {
+                    out var moveNext,
+                    out var currentMember
+                ) &&
+                    moveNext is {} resolvedMoveNext &&
+                    currentMember is {} resolvedCurrentMember {
                     // Project the declared Current member; generic argument order does not identify the element type.
-                    let currentType = switch currentMember {
+                    let currentType = switch resolvedCurrentMember {
                         case property is PropertyInfo: MemberLookup.GetClrPropertyTypeSymbol(enumeratorType, property)
                         case field is FieldInfo: MemberLookup.GetClrFieldTypeSymbol(enumeratorType, field)
-                        default: GetClrMemberType(currentMember)
+                        default: GetClrMemberType(resolvedCurrentMember)
                     }
                     let createMoveNextCall(BoundExpression) -> BoundExpression = (receiver BoundExpression) -> {
                         return BoundImportedInstanceCallExpression(
                             nil,
                             receiver,
-                            moveNext,
+                            resolvedMoveNext,
                             TypeSymbol.Bool,
                             ImmutableArray[BoundExpression].Empty
                         )
@@ -1664,7 +1586,7 @@ class Lowerer : BoundTreeRewriter {
                         // dereferences (the emitter's ldind), matching the
                         // binder-side element typing.
                         return ConversionClassifier.AutoDereferenceRefReturn(
-                            BoundClrPropertyAccessExpression(nil, receiver, currentMember, currentType)
+                            BoundClrPropertyAccessExpression(nil, receiver, resolvedCurrentMember, currentType)
                         )
                     }
                     return true
