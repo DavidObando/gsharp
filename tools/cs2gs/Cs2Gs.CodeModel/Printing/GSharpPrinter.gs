@@ -585,14 +585,14 @@ shared class GSharpPrinter {
     // Postfix member access, calls, and indexing bind tighter than non-primary operators.
     // Bare numeric literals cannot take a postfix chain (ADR-0054).
     // Empty array allocations (`[n]T.M`) parse `.M` as a qualified type tail.
-    // Unparenthesized null-conditional targets (`a?.b.M`) absorb `.M` into `?.`.
-    // See issues #4350 and #6308.
+    // Keep `ConditionalAccessExpression` bare so `config?.Pointer->Value` and `w?.Value!!` preserve syntax.
+    // Static and bare extension receivers wrap `IConditionalAccessOperation` explicitly.
+    // See issues #2821, #4350, and #6308.
     private func NeedsPostfixTargetParentheses(target GExpression?) bool -> switch target {
         case BinaryExpression,
         UnaryExpression,
         AwaitExpression,
         LambdaExpression,
-        ConditionalAccessExpression,
         WithExpression,
         ThrowExpression,
         FromEndIndexExpression,
@@ -903,11 +903,7 @@ shared class GSharpPrinter {
                 }
             }
             case nonNull is NonNullAssertionExpression {
-                return if nonNull.Operand is ConditionalAccessExpression {
-                    "${RenderExpression(nonNull.Operand, indent)}!!"
-                } else {
-                    "${RenderPostfixTarget(nonNull.Operand, indent)}!!"
-                }
+                return "${RenderPostfixTarget(nonNull.Operand, indent)}!!"
             }
             case incDec is IncrementDecrementExpression {
                 return if incDec.IsPrefix {

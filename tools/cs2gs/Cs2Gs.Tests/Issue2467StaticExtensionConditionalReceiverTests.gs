@@ -338,11 +338,13 @@ public static class Use
         int[] preInc = Use.Pack(++n);
         string[][] freshArray = Use.Pack(new string[2]);
         string[] switched = Pack(n switch { 6 => "six", _ => "other" });
+        string?[] condStatic = Use.Pack(ubox?.Text);
+        string?[] condBare = Pack(ubox?.Text);
 #pragma warning disable CS8604
         int unaryAsserted = Use.NonNullLen(!ubox);
 #pragma warning restore CS8604
 
-        return $"{neg[0]},{bareNeg[0]},{inv[0]},{bits[0]},{sum[0]},{asStr[0]},{isStr[0]},{isNum[0]},{assigned[0]},{slot},{exprLambda[0](3)},{blockLambda[0](3)},{updated[0].Value},{preInc[0]},{n},{freshArray[0].Length},{switched[0]},{unaryAsserted}";
+        return $"{neg[0]},{bareNeg[0]},{inv[0]},{bits[0]},{sum[0]},{asStr[0]},{isStr[0]},{isNum[0]},{assigned[0]},{slot},{exprLambda[0](3)},{blockLambda[0](3)},{updated[0].Value},{preInc[0]},{n},{freshArray[0].Length},{switched[0]},{condStatic[0]},{condBare[0]},{unaryAsserted}";
     }
 
     public static string SingleEvaluation(string p)
@@ -374,6 +376,7 @@ public static class Use
         Assert.DoesNotContain("((n += 1)).Pack()", printed, StringComparison.Ordinal)
         Assert.Contains("([2]string).Pack()", printed, StringComparison.Ordinal)
         Assert.Contains("(switch n {", printed, StringComparison.Ordinal)
+        Assert.Contains("(ubox?.Text).Pack()", printed, StringComparison.Ordinal)
         Assert.Contains("(!ubox)!!.NonNullLen()", printed, StringComparison.Ordinal)
 
         AssertNativeCSharpParityAndIlVerify(
@@ -382,7 +385,7 @@ public static class Use
             printed,
             []string{
                 "LowPrecedenceShapes",
-                "-5,-5,True,-6,7,ab,True,True,ab!,ab!,4,6,9,6,6,2,six,3",
+                "-5,-5,True,-6,7,ab,True,True,ab!,ab!,4,6,9,6,6,2,six,abu,abu,3",
                 "SingleEvaluation",
                 "AB|CD|11|11|E|E|ABCDE"
             }
