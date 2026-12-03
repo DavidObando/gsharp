@@ -950,26 +950,30 @@ internal class SignatureEncoder {
     /// method signature: Task/Task<T> for ordinary async, or Action for
     /// explicit async void.
     internal func ResolveAsyncDelegateClrType(fnType FunctionTypeSymbol, function FunctionSymbol) Type {
-        // Find the async plan for this function.
-        var plan AsyncStateMachinePlan? = nil
-        for p in this.outer.stateMachines.AsyncStateMachinePlans {
-            if p.KickoffMethod == function {
-                plan = p
-                break
-            }
-        }
-        if plan == nil {
-            return this.ResolveDelegateClrType(fnType)
-        }
-        let builderInfo = plan.StateMachine.BuilderInfo
-        if builderInfo.Kind == AsyncMethodBuilderKind.Void {
-            return this.ResolveDelegateClrType(fnType)
-        }
         var taskClrType Type
-        if builderInfo.TaskProperty != nil {
-            taskClrType = builderInfo.TaskProperty.PropertyType
+        if this.outer.stateMachines.TryGetRuntimeAsyncPlan(function, out var runtimePlan) {
+            taskClrType = runtimePlan.TaskClrType
         } else {
-            taskClrType = typeof(Task)
+            // Find the async plan for this function.
+            var plan AsyncStateMachinePlan? = nil
+            for p in this.outer.stateMachines.AsyncStateMachinePlans {
+                if p.KickoffMethod == function {
+                    plan = p
+                    break
+                }
+            }
+            if plan == nil {
+                return this.ResolveDelegateClrType(fnType)
+            }
+            let builderInfo = plan.StateMachine.BuilderInfo
+            if builderInfo.Kind == AsyncMethodBuilderKind.Void {
+                return this.ResolveDelegateClrType(fnType)
+            }
+            if builderInfo.TaskProperty != nil {
+                taskClrType = builderInfo.TaskProperty.PropertyType
+            } else {
+                taskClrType = typeof(Task)
+            }
         }
         let arity = fnType.ParameterTypes.Length
         let typeName = "System.Func`" + (arity + 1).ToString(CultureInfo.InvariantCulture)

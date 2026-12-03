@@ -1,6 +1,6 @@
 # ADR-0232: .NET 11 Runtime Async opt-in emission
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-02)
 - **Date**: 2026-12-02
 - **Phase**: Emit pipeline / .NET 11 runtime interop
 - **Issue**: [#6332](https://github.com/DavidObando/gsharp/issues/6332) (Part of [#5765](https://github.com/DavidObando/gsharp/issues/5765))
@@ -27,7 +27,7 @@ G# currently lowers every `async func`, async lambda, and suspending function to
 
 Inspection of the shipped `.NET 11.0.100` SDK (`Microsoft.NETCore.App.Ref/11.0.0/ref/net11.0/System.Runtime.dll`, `shared/Microsoft.NETCore.App/11.0.0/System.Private.CoreLib.dll`, and Roslyn `11.0.100`) established three facts that directly bound this design:
 
-1. **`RuntimeFeature.Async` is not present in .NET 11.0.0.** Although the ECMA-335 draft (`runtime-async.md` §I.8.4.5) specifies probing `RuntimeFeature.Async`, `System.Runtime.CompilerServices.RuntimeFeature` in shipped `.NET 11.0.0` declares no `Async` field and `RuntimeFeature.IsSupported("Async")` returns `false`. Roslyn `11.0.100` (`AssemblySymbol.get_RuntimeSupportsAsyncMethods`) instead checks the target corlib for the static class `System.Runtime.CompilerServices.AsyncHelpers`.
+1. **`RuntimeFeature.Async` is not present in .NET 11.0.0.** Although the ECMA-335 draft (`runtime-async.md` §I.8.4.5) specifies probing `RuntimeFeature.Async` (see [dotnet/runtime#138668](https://github.com/dotnet/runtime/issues/138668)), `System.Runtime.CompilerServices.RuntimeFeature` in shipped `.NET 11.0.0` declares no `Async` field and `RuntimeFeature.IsSupported("Async")` returns `false`. Roslyn `11.0.100` (`AssemblySymbol.get_RuntimeSupportsAsyncMethods`) instead checks the target corlib for the static class `System.Runtime.CompilerServices.AsyncHelpers`.
 2. **Exact public `AsyncHelpers` surface in `.NET 11.0.0`.** `System.Runtime.CompilerServices.AsyncHelpers` (`public abstract sealed`) exposes 12 public static methods:
    - `void AwaitAwaiter<TAwaiter>(TAwaiter awaiter) where TAwaiter : INotifyCompletion` (by-value parameter, not `ref`)
    - `void UnsafeAwaitAwaiter<TAwaiter>(TAwaiter awaiter) where TAwaiter : ICriticalNotifyCompletion` (by-value parameter, not `ref`)
@@ -63,7 +63,7 @@ SDK plumbing requirements:
 
 When `Compilation.RuntimeAsync` is `true`, `LowerForEmit` probes the target compilation's `ReferenceResolver` (never the host runtime and never by string-matching `/targetframework:`) for a `RuntimeAsyncCapabilities` descriptor requiring:
 
-1. `System.Runtime.CompilerServices.AsyncHelpers` resolved from the target references as an `abstract sealed` (static) class.
+1. `System.Runtime.CompilerServices.AsyncHelpers` resolved from the target references (never via host-runtime fallback) as a non-experimental (`![Experimental]`) `abstract sealed` (static) class. (`.NET 10` reference packs ship `AsyncHelpers` marked `[Experimental("SYSLIB5007")]` without GA runtime support; `.NET 11` removes `[Experimental]`.)
 2. All 10 public static suspension methods on `AsyncHelpers`:
    - `Await(Task)`, `Await<T>(Task<T>)`
    - `Await(ValueTask)`, `Await<T>(ValueTask<T>)`
@@ -78,11 +78,11 @@ G# does **not** gate on `RuntimeFeature.Async` because `.NET 11.0.0` does not sh
 
 #### Diagnostic on incapable target corlib
 
-If the user explicitly enables Runtime Async (`Compilation.RuntimeAsync == true`) against a target reference set that lacks the required `AsyncHelpers` surface (for example `net10.0`, `net8.0`, or a custom minimal corlib), `LowerForEmit` reports a compile-time **error** diagnostic (`GS0644`, `RuntimeAsyncUnsupportedByTargetFramework`) and aborts emit. Explicit opt-in fails loudly rather than silently emitting state machines, so multi-targeted builds and benchmarks cannot misreport mode. A future default-on `auto` mode (D6 Slice 4) will probe capability and select Runtime Async only when the target corlib supports it.
+If the user explicitly enables Runtime Async (`Compilation.RuntimeAsync == true`) against a target reference set that lacks the required `AsyncHelpers` surface (for example `net10.0`, `net8.0`, or a custom minimal corlib), `LowerForEmit` reports a compile-time **error** diagnostic (`GS0645`, `RuntimeAsyncUnsupportedByTargetFramework`) and aborts emit. Explicit opt-in fails loudly rather than silently emitting state machines, so multi-targeted builds and benchmarks cannot misreport mode. A future default-on `auto` mode (D6 Slice 4) will probe capability and select Runtime Async only when the target corlib supports it. (`GS0644` was taken by `UnsupportedCompilerFeatureRequired` in PR #6337.)
 
 #### Reject manual `@MethodImpl(MethodImplOptions.Async)`
 
-`FunctionEmitter.EmitMethodDefinition` currently ORs user `@MethodImpl(MethodImplOptions.…)` bits directly into `MethodImplAttributes`. The binder (`KnownAttributes.FindMethodImpl` validation) must reject any user-applied `MethodImplOptions.Async` (`0x2000`) with a compile-time error (`GS0645`, `MethodImplAsyncNotAllowed`), matching ECMA-335 and Roslyn. Only the compiler's Runtime Async emitter may set `0x2000`.
+`FunctionEmitter.EmitMethodDefinition` currently ORs user `@MethodImpl(MethodImplOptions.…)` bits directly into `MethodImplAttributes`. The binder (`DeclarationBinder.Attributes` / `KnownAttributes`) must reject any user-applied `MethodImplOptions.Async` (`0x2000`) with a compile-time error (`GS0646`, `MethodImplAsyncNotAllowed`), matching ECMA-335 and Roslyn. Only the compiler's Runtime Async emitter may set `0x2000`.
 
 ### D2 — Method eligibility and fallback matrix
 
@@ -252,10 +252,10 @@ Implement across four scoped slices:
 
 1. **Slice 1 — Opt-in plumbing, capability probe, and safe core emission**:
    - Add `Compilation.RuntimeAsync`, `gsc /runtime-async[+|-]`, SDK `<GSharpRuntimeAsync>` / `<Features>runtime-async=on</Features>`, `BuildTask`, and `_GsharpCreateCoreCompileInputsCache` hashing.
-   - Implement `RuntimeAsyncCapabilities` corlib probe (`AsyncHelpers` + `MethodImplOptions.Async`), `GS0644` (unsupported target corlib), and `GS0645` (disallowed manual `@MethodImpl(MethodImplOptions.Async)`).
+   - Implement `RuntimeAsyncCapabilities` corlib probe (`AsyncHelpers` + `MethodImplOptions.Async`), `GS0645` (unsupported target corlib), and `GS0646` (disallowed manual `@MethodImpl(MethodImplOptions.Async)`).
    - Implement `RuntimeAsyncEligibility`, `WellKnownReferences` lookup for all `AsyncHelpers` entry points, and `MethodBodyEmitter` emission for `Task`, `Task[T]`, `ValueTask`, `ValueTask[T]`, `Configured*Awaitable[*]`, duck-typed `AwaitAwaiter`/`UnsafeAwaitAwaiter`, and async entry-point driving (`EntryPointNeedsSeparateStub` preserving authored `Main`'s Task-returning ABI per `Issue3883AsyncMainMetadataTests`, private helper only for synthesized top-level `await`, and `HandleAsyncEntryPoint` on `<Main>$`).
    - **Slice 1 safety boundary (no invalid IL in intermediate slices)**: restrict Slice 1 Runtime Async eligibility to bodies supported without the Slice 2 lowering passes — specifically free, `shared`, and class instance `async func` methods whose awaits appear at statement/declaration/return top level without `try`/`catch`/`finally` regions, channel/`select`/`scope` suspension rewrites, addressable `ref` locals spanning `await`, or `base.` calls. Retain automatic ADR-0023 state-machine fallback for struct instance methods (pending by-value `*this` snapshot lowering), async lambdas/local functions, and all bodies requiring Slice 2 preparation passes.
-   - ADR-0154 witnesses: metadata assertions (`MethodImplAttributes.Async` set, no `<...>d__N` struct, no `[AsyncStateMachine]`, and `Issue3883AsyncMainMetadataTests`-equivalent ABI preservation for class/package authored `async func Main` vs `<Main>$` PE entry stub), fallback assertions for both permanent fallbacks (`async void`, async iterators, `stackalloc`, `Synchronized`, `suspend func`) and Slice 1 temporary fallbacks (`await` in `catch`/`finally`, struct instance methods, compound-expression `await`), `GS0644`/`GS0645` rejections, and live `.NET 11` execution tests.
+   - ADR-0154 witnesses: metadata assertions (`MethodImplAttributes.Async` set, no `<...>d__N` struct, no `[AsyncStateMachine]`, and `Issue3883AsyncMainMetadataTests`-equivalent ABI preservation for class/package authored `async func Main` vs `<Main>$` PE entry stub), fallback assertions for both permanent fallbacks (`async void`, async iterators, `stackalloc`, `Synchronized`, `suspend func`) and Slice 1 temporary fallbacks (`await` in `catch`/`finally`, struct instance methods, compound-expression `await`), `GS0645`/`GS0646` rejections, and live `.NET 11` execution tests.
 2. **Slice 2 — Full lowering parity, struct receivers, closures, generics, and PDB**:
    - Wire `ChannelOperationRewriter`, `AsyncExceptionHandlerRewriter`, `SpillSequenceSpiller` (preserving direct two-call adjacency), `RefInitializationHoister`, `return`-inside-`try` epilogue lowering, and `BaseCallForwarderRewriter` bypass for direct runtime-async bodies, lifting the Slice 1 preparation fallbacks.
    - Implement by-value struct receiver snapshot lowering (`ldarg.0; ldobj T; stloc thisCopy` in prologue, rewriting `this` accesses to `thisCopy`) with ADR-0154 witnesses proving caller struct storage is not mutated before or after suspension, then lift the struct-receiver fallback.
@@ -291,7 +291,7 @@ Implement across four scoped slices:
 ## Alternatives considered
 
 - **Gate capability on `RuntimeFeature.Async` or TFM string (`net11.0+`):** Rejected. Verified empirically that `.NET 11.0.0` does not ship `RuntimeFeature.Async`, so gating on it would fail on `.NET 11.0.0` GA. String-matching `/targetframework:` fails when custom or downlevel reference packs are supplied directly to `gsc /r:`. Probing `AsyncHelpers` and `MethodImplOptions.Async` in `ReferenceResolver` matches Roslyn `11.0.100` and is sound across all reference sets.
-- **Silently fall back to state machines when `/runtime-async+` targets an incapable corlib:** Rejected. Silent downgrade hides misconfigured multi-targeting and invalidates benchmark comparisons. Explicit opt-in must fail loudly (`GS0644`); automatic selection belongs to a future `auto`/default mode.
+- **Silently fall back to state machines when `/runtime-async+` targets an incapable corlib:** Rejected. Silent downgrade hides misconfigured multi-targeting and invalidates benchmark comparisons. Explicit opt-in must fail loudly (`GS0645`); automatic selection belongs to a future `auto`/default mode.
 - **Make Runtime Async default immediately on `net11.0`:** Rejected. `dotnet-ilverify` 10.0.8 cannot verify runtime-async `ret` shapes yet, and shipping opt-in first (matching Roslyn's `runtime-async=on` rollout) lets CI conformance and benchmarks validate parity before changing defaults.
 - **Move `suspend func` and ADR-0174 goroutines onto Runtime Async in Phase 1:** Rejected. `suspend func` relies on `PoolingAsyncValueTaskMethodBuilder` for amortized zero-allocation goroutine parking, which had known allocation regressions under Runtime Async in `.NET 11` (`dotnet/runtime#129004`). Re-evaluating D4 belongs in Slice 3 behind D11 benchmark gates.
 - **Skip `SpillSequenceSpiller` and `RefInitializationHoister` for runtime-async methods:** Rejected. ECMA-335 §I.8.4.5 clears by-ref locals and forbids live byref evaluation-stack values across suspension points; skipping these passes would silently zero ref locals or emit unverifiable IL for compound expressions containing `await`.

@@ -99,7 +99,10 @@ internal partial class MethodBodyEmitter {
                 // Issue #4358: the symbolic async ctor is the NATURAL
                 // `Func<…, Task<…>>` shape, so it is only correct for a natural
                 // target; a named target keeps its own ctor (see above).
-                let asyncSymbolicCtor = if planKey.StateMachineType != nil && targetIsNaturalShape {
+                let asyncSymbolicCtor = if (
+                    planKey.StateMachineType != nil || this.outer.stateMachines.TryGetRuntimeAsyncPlan(planKey, out _)
+                ) &&
+                    targetIsNaturalShape {
                     this.outer.memberRefs.TryGetSymbolicAsyncDelegateCtorRef(literal.FunctionType, planKey)
                 } else {
                     nil
@@ -730,7 +733,7 @@ internal partial class MethodBodyEmitter {
             if this.outer.closures.ClosureInfos.TryGetValue(literal, out var closureForAsync) {
                 planKey = closureForAsync.InvokeMethod
             }
-            if planKey.StateMachineType != nil {
+            if planKey.StateMachineType != nil || this.outer.stateMachines.TryGetRuntimeAsyncPlan(planKey, out _) {
                 // Issue #1502: when the Task-wrapped delegate shape carries a
                 // source-defined user type or a type-parameter result/parameter
                 // (`Func<...,Task<TOutput>>`), route through the symbolic

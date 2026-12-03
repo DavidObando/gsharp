@@ -55,11 +55,27 @@ shared class AsyncStateMachineRewriter {
     /// resolves and no plan is produced.
     /// @returns A rewrite result containing the original program and one plan
     /// per async function whose builder could be resolved.
-    func Rewrite(program BoundProgram?, references ReferenceResolver?) AsyncStateMachineRewriteResult {
+    func Rewrite(program BoundProgram?, references ReferenceResolver?) AsyncStateMachineRewriteResult -> Rewrite(
+        program,
+        references,
+        runtimeAsyncCapabilities: nil
+    )
+
+    /// Builds state-machine and Runtime Async plans for every async function in [`program`](paramref) (ADR-0232, #6340).
+    /// @param program The bound program to inspect.
+    /// @param references The compilation reference resolver, or `null`.
+    /// @param runtimeAsyncCapabilities The probed corlib capabilities when Runtime Async is enabled, or `null`.
+    /// @returns A rewrite result containing state-machine plans and Runtime Async plans.
+    internal func Rewrite(
+        program BoundProgram?,
+        references ReferenceResolver?,
+        runtimeAsyncCapabilities RuntimeAsyncCapabilities?
+    ) AsyncStateMachineRewriteResult {
         if program == nil {
             throw ArgumentNullException("program")
         }
         let plans = ImmutableArray.CreateBuilder[AsyncStateMachinePlan]()
+        let runtimeAsyncPlans = ImmutableArray.CreateBuilder[RuntimeAsyncMethodPlan]()
         let ordinalsByScopeAndName = Dictionary[string, int32]()
         // Issue #4663: the key ties for same-named, same-signature methods on
         // different types; break ties in source order, never hash order.
@@ -81,6 +97,15 @@ shared class AsyncStateMachineRewriter {
             if AsyncIteratorDetection.IsAsyncIteratorFunction(function, pair.Value) {
                 continue
             }
+            if RuntimeAsyncEligibility.IsEligible(program, function, pair.Value, runtimeAsyncCapabilities) {
+                if RuntimeAsyncMethodPlan.TryCreate(function, pair.Value, references) is {} runtimePlan {
+                    function.StateMachineType = nil
+                    function.IsRuntimeAsyncEmitted = true
+                    runtimeAsyncPlans.Add(runtimePlan)
+                    continue
+                }
+            }
+            function.IsRuntimeAsyncEmitted = false
             let ordinal = AllocateTypeOrdinal(program, function, ordinalsByScopeAndName)
             let spilledBody = PrepareBody(pair.Value, references)
             // Eliminate ref locals (byref pointers) that cannot be hoisted into
@@ -113,7 +138,12 @@ shared class AsyncStateMachineRewriter {
                 )
             )
         }
-        return AsyncStateMachineRewriteResult(program, plans.ToImmutable())
+        return AsyncStateMachineRewriteResult(
+            program,
+            plans.ToImmutable(),
+            runtimeAsyncPlans.ToImmutable(),
+            runtimeAsyncCapabilities
+        )
     }
 
     /// Builds a state-machine plan for a single async lambda function.
@@ -195,6 +225,19 @@ class AsyncStateMachineRewriteResult {
     init(program BoundProgram, stateMachines ImmutableArray[AsyncStateMachinePlan]) {
         Program = program
         StateMachines = stateMachines
+        RuntimeAsyncMethods = ImmutableArray[RuntimeAsyncMethodPlan].Empty
+    }
+
+    internal init(
+        program BoundProgram,
+        stateMachines ImmutableArray[AsyncStateMachinePlan],
+        runtimeAsyncMethods ImmutableArray[RuntimeAsyncMethodPlan],
+        runtimeAsyncCapabilities RuntimeAsyncCapabilities?
+    ) {
+        Program = program
+        StateMachines = stateMachines
+        RuntimeAsyncMethods = runtimeAsyncMethods
+        RuntimeAsyncCapabilities = runtimeAsyncCapabilities
     }
 
     /// Gets the bound program passed to the rewriter.
@@ -204,6 +247,16 @@ class AsyncStateMachineRewriteResult {
 
     /// Gets the synthesized state-machine plans.
     prop StateMachines ImmutableArray[AsyncStateMachinePlan] {
+        get;
+    }
+
+    /// Gets the methods lowered for .NET 11 Runtime Async emission (ADR-0232, #6340).
+    internal prop RuntimeAsyncMethods ImmutableArray[RuntimeAsyncMethodPlan] {
+        get;
+    }
+
+    /// Gets the probed corlib capabilities when Runtime Async is enabled.
+    internal prop RuntimeAsyncCapabilities RuntimeAsyncCapabilities? {
         get;
     }
 }
