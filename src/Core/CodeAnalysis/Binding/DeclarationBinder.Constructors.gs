@@ -412,6 +412,17 @@ internal partial class DeclarationBinder {
             }
             return nil
         }
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+            bestCtor,
+            out var unsupportedBaseCtor,
+            checkDeclaringType: false
+        ) {
+            Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                location,
+                unsupportedBaseCtor.SymbolName,
+                unsupportedBaseCtor.FeatureName
+            )
+        }
         // Issue #1812: mirror RebindFormattableInterpolationArguments (the
         // step every ExpressionBinder CLR-call path runs) — now that overload
         // resolution has selected `bestCtor`, re-lower each interpolated-string

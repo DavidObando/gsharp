@@ -1681,13 +1681,13 @@ internal partial class ExpressionBinder {
             !(whenFalse is BoundLiteralExpression) &&
             IsIntegerType(whenFalse.Type) &&
             TryAdaptIntegerLiteral(trueLit.Value, whenFalse.Type, out var adaptedTrue) {
-            whenTrue = BoundLiteralExpression(whenTrue.Syntax, adaptedTrue)
+            whenTrue = BoundLiteralExpression.Adapt(whenTrue.Syntax, adaptedTrue, trueLit)
         } else if whenFalse is BoundLiteralExpression falseLit &&
             IsIntegerLiteralValue(falseLit.Value) &&
             !(whenTrue is BoundLiteralExpression) &&
             IsIntegerType(whenTrue.Type) &&
             TryAdaptIntegerLiteral(falseLit.Value, whenTrue.Type, out var adaptedFalse) {
-            whenFalse = BoundLiteralExpression(whenFalse.Syntax, adaptedFalse)
+            whenFalse = BoundLiteralExpression.Adapt(whenFalse.Syntax, adaptedFalse, falseLit)
         }
     }
 
@@ -3128,7 +3128,7 @@ internal partial class ExpressionBinder {
                 EnumOperatorTable.GetUnderlyingType(boundLeft.Type),
                 out var rightZeroValue
             ) {
-                boundRight = BoundLiteralExpression(boundRight.Syntax, rightZeroValue, boundLeft.Type)
+                boundRight = BoundLiteralExpression.Adapt(boundRight.Syntax, rightZeroValue, boundLeft.Type, boundRight)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             } else if EnumOperatorTable.IsEnumType(boundRight.Type) && !EnumOperatorTable.IsEnumType(boundLeft.Type) &&
                 TryGetConstantIntegerValue(boundLeft, out var leftZero) &&
@@ -3138,7 +3138,7 @@ internal partial class ExpressionBinder {
                 EnumOperatorTable.GetUnderlyingType(boundRight.Type),
                 out var leftZeroValue
             ) {
-                boundLeft = BoundLiteralExpression(boundLeft.Syntax, leftZeroValue, boundRight.Type)
+                boundLeft = BoundLiteralExpression.Adapt(boundLeft.Syntax, leftZeroValue, boundRight.Type, boundLeft)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             }
         }
@@ -3150,12 +3150,12 @@ internal partial class ExpressionBinder {
             if boundLeft is BoundLiteralExpression leftLit &&
                 IsIntegerLiteralValue(leftLit.Value) &&
                 TryAdaptIntegerLiteral(leftLit.Value, boundRight.Type, out var adaptedLeftValue) {
-                boundLeft = BoundLiteralExpression(boundLeft.Syntax, adaptedLeftValue)
+                boundLeft = BoundLiteralExpression.Adapt(boundLeft.Syntax, adaptedLeftValue, leftLit)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             } else if boundRight is BoundLiteralExpression rightLit &&
                 IsIntegerLiteralValue(rightLit.Value) &&
                 TryAdaptIntegerLiteral(rightLit.Value, boundLeft.Type, out var adaptedRightValue) {
-                boundRight = BoundLiteralExpression(boundRight.Syntax, adaptedRightValue)
+                boundRight = BoundLiteralExpression.Adapt(boundRight.Syntax, adaptedRightValue, rightLit)
                 boundOperator = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundRight.Type)
             }
         }
@@ -3298,14 +3298,14 @@ internal partial class ExpressionBinder {
                     !(boundRight is BoundLiteralExpression) &&
                     IsIntegerType(rightUnderlying) &&
                     TryAdaptIntegerLiteral(leftNumLit.Value, rightUnderlying, out var adaptedLeftNum) {
-                    boundLeft = BoundLiteralExpression(boundLeft.Syntax, adaptedLeftNum)
+                    boundLeft = BoundLiteralExpression.Adapt(boundLeft.Syntax, adaptedLeftNum, leftNumLit)
                     commonUnderlying = rightUnderlying
                 } else if boundRight is BoundLiteralExpression rightNumLit &&
                     IsIntegerLiteralValue(rightNumLit.Value) &&
                     !(boundLeft is BoundLiteralExpression) &&
                     IsIntegerType(leftUnderlying) &&
                     TryAdaptIntegerLiteral(rightNumLit.Value, leftUnderlying, out var adaptedRightNum) {
-                    boundRight = BoundLiteralExpression(boundRight.Syntax, adaptedRightNum)
+                    boundRight = BoundLiteralExpression.Adapt(boundRight.Syntax, adaptedRightNum, rightNumLit)
                     commonUnderlying = leftUnderlying
                 } else if IsIntegerType(leftUnderlying) &&
                     IsIntegerType(rightUnderlying) &&
@@ -3422,7 +3422,7 @@ internal partial class ExpressionBinder {
     private func ConvertStringConcatCharOperand(expression BoundExpression, location TextLocation) BoundExpression {
         return switch expression {
             case BoundLiteralExpression{Value: char value}: cast[BoundExpression](
-                BoundLiteralExpression(expression.Syntax, value.ToString())
+                BoundLiteralExpression.Adapt(expression.Syntax, value.ToString(), expression)
             )
             default: ConvertToString(expression, location)
         }

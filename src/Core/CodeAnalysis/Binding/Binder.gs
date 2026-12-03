@@ -4586,6 +4586,7 @@ partial class Binder {
                 )
                 return nil
             }
+            ReportUnsupportedCompilerFeatureTypeDefinition(identifierToken.Location, clrOpenType)
             let topLevelTypeArguments = Invariant.Required(
                 syntax.TypeArguments,
                 "HasTypeArguments implies the parser set TypeArguments",
@@ -4686,6 +4687,7 @@ partial class Binder {
             }
             // ADR-0047 §6 / #175: obsolete-use reporting still applies.
             ReportObsoleteUseIfApplicable(identifierToken.Location, element, element.Name)
+            ReportUnsupportedCompilerFeatureTypeDefinition(identifierToken.Location, element)
             // BindQualifiedTypeName already consumed `syntax.TypeArguments` if
             // there was an arity match; skip the single-identifier generic
             // construction branch below by falling straight through to the
@@ -4769,6 +4771,7 @@ partial class Binder {
             // (parameter types, return types, field types, generic-argument
             // positions, type aliases, etc.).
             ReportObsoleteUseIfApplicable(identifierToken.Location, element, element.Name)
+            ReportUnsupportedCompilerFeatureTypeDefinition(identifierToken.Location, element)
             if element is EnumSymbol nestedEnum {
                 element = EnumSymbol.ConstructNestedFromTypeParameterScope(nestedEnum, binderCtx.CurrentTypeParameters)
             }
@@ -6981,6 +6984,33 @@ partial class Binder {
         (Location TextLocation, Symbol Symbol, DisplayName string)
     ]()
 
+    private func ReportUnsupportedCompilerFeatureTypeDefinition(location TextLocation, clrType Type?) {
+        if clrType != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeDefinitionFeature(
+            clrType,
+            out var unsupported
+        ) {
+            Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                location,
+                unsupported.SymbolName,
+                unsupported.FeatureName
+            )
+        }
+    }
+
+    private func ReportUnsupportedCompilerFeatureTypeDefinition(location TextLocation, type TypeSymbol?) {
+        if type != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
+            type,
+            out var unsupported,
+            includeTypeArguments: false
+        ) {
+            Diagnostics.ReportUnsupportedCompilerFeatureRequired(
+                location,
+                unsupported.SymbolName,
+                unsupported.FeatureName
+            )
+        }
+    }
+
     private func ReportObsoleteUseIfApplicable(location TextLocation, symbol Symbol?, displayName string) {
         if symbol == nil {
             return
@@ -8914,7 +8944,16 @@ partial class Binder {
             for structSym in globalScope.Structs {
                 BindStaticInitializerBlocks(parentScope, structSym, diagnostics)
             }
-            var statement = Lowerer.Lower(BoundBlockStatement(nil, globalScope.Statements))
+            let unloweredTopLevel = BoundBlockStatement(nil, globalScope.Statements)
+            let topLevelFeatureDiagnostics = DiagnosticBag()
+            CompilerFeatureRequiredAnalyzer.AnalyzeStatement(
+                unloweredTopLevel,
+                unloweredTopLevel.Syntax,
+                diagnostics,
+                topLevelFeatureDiagnostics
+            )
+            diagnostics.AddRange(topLevelFeatureDiagnostics.ToImmutableArray())
+            var statement = Lowerer.Lower(unloweredTopLevel)
             // If the entry point is the synthesized top-level function, its body is
             // the lowered top-level statements block. Register it under EntryPoint so
             // the emitter sees a uniform "Functions[EntryPoint]" view.
@@ -9061,6 +9100,14 @@ partial class Binder {
                 diagnostics,
                 parentScope.References
             )
+            let featureDiagnostics = DiagnosticBag()
+            CompilerFeatureRequiredAnalyzer.AnalyzeDeclarationInitializers(
+                allStructs,
+                globalScope.Interfaces,
+                diagnostics,
+                featureDiagnostics
+            )
+            diagnostics.AddRange(featureDiagnostics.ToImmutableArray())
             // Issue #3501 A2: union the ref-kind delegates synthesized while
             // binding top-level statements (already in globalScope.Delegates via
             // BindGlobalScope) with those synthesized while binding
@@ -9790,6 +9837,8 @@ partial class Binder {
             // Issue #4453: the protected-receiver rule reads the bound body, where
             // every receiver still has the static type the source gave it.
             ProtectedReceiverDiagnostics.Report(bound, function, diagnostics)
+            // Analyze required features before destructive lowering discards constant-switch arms or protocol nodes (#6331).
+            CompilerFeatureRequiredAnalyzer.AnalyzeStatement(bound, function.Declaration, diagnostics)
             let body = lowered.PreEmitAnalysisBody ?? lowered
             MethodGroupDiagnostics.ReportUnresolved(body, diagnostics)
             DefiniteAssignmentAnalyzer.Analyze(body, function, diagnostics)
@@ -9877,6 +9926,7 @@ partial class Binder {
                 binder.Diagnostics.PopPremiseIf(labelsPushed)
                 let combined = BoundBlockStatement(nil, boundBlocks)
                 ProtectedReceiverDiagnostics.Report(combined, context, binder.Diagnostics)
+                CompilerFeatureRequiredAnalyzer.AnalyzeStatement(combined, structSym.Declaration, binder.Diagnostics)
                 let lowered = Lowerer.Lower(combined, structSym)
                 MethodGroupDiagnostics.ReportUnresolved(lowered, binder.Diagnostics)
                 diagnostics.AddRange(binder.Diagnostics.ToImmutableArray())
@@ -15830,6 +15880,20 @@ partial class Binder {
                     return false
                 }
                 return HasDefaultConstructorForConstraint(nullable.UnderlyingType)
+            }
+            if type is ImportedTypeSymbol importedCandidate && importedCandidate.ClrType is {} importedClr {
+                try {
+                    let ctor ConstructorInfo? = importedClr.GetConstructor(Type.EmptyTypes)
+                    if ctor != nil &&
+                        ctor.IsPublic &&
+                        CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+                        ctor,
+                        out _,
+                        checkDeclaringType: false
+                    ) {
+                        return false
+                    }
+                } catch { }
             }
             if IsNonNullableValueTypeForConstraint(type) {
                 return true

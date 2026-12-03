@@ -2668,6 +2668,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "'{0}' is not generic and cannot be used with type arguments."
     )
+    internal let UnsupportedCompilerFeatureRequired DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0644",
+        DiagnosticSeverity.Error,
+        "'{0}' is not supported by the language because it requires compiler feature '{1}'."
+    )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",
         DiagnosticSeverity.Error,
