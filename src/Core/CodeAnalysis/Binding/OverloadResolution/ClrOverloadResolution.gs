@@ -8112,7 +8112,7 @@ internal shared class ClrOverloadResolution {
     /// constraint checks see through the `object` erasure of
     /// same-compilation user value types.
     /// @returns `true` when every constraint is satisfied.
-    private func SatisfiesGenericConstraints(
+    internal func SatisfiesGenericConstraints(
         openMethod MethodInfo?,
         typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])

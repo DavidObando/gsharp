@@ -3164,6 +3164,7 @@ internal partial class ExpressionBinder {
         }
         let refKinds = ComputeArgumentRefKinds(parameters)
         // Lower an addressable lvalue receiver for a C# 14 `ref` extension receiver parameter (#6335).
+        // Preserve storage read-only permissions so `let` receivers stay rejected by ValidateRefArguments.
         if !refKinds.IsDefaultOrEmpty &&
             refKinds[0] == RefKind.Ref &&
             !bound.IsDefaultOrEmpty &&
@@ -3171,7 +3172,12 @@ internal partial class ExpressionBinder {
             IsLvalue(bound[0]) {
             bound = bound.SetItem(
                 0,
-                BoundAddressOfExpression(bound[0].Syntax, bound[0], unmanaged: false, isReadOnly: false)
+                BoundAddressOfExpression(
+                    bound[0].Syntax,
+                    bound[0],
+                    unmanaged: false,
+                    isReadOnly: RefCapabilities.IsReadOnlyStorage(bound[0])
+                )
             )
         }
         overloads.ValidateRefArguments(bound, refKinds, methodName, ce.Location, parameters)

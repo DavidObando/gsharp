@@ -4620,6 +4620,7 @@ internal partial class ExpressionBinder {
         }
         let rectangular RectangularArrayTypeSymbol? = GetRectangularArrayTypeForBinding(target.Type)
         // ADR-0187 / issue #4350: a multi-parameter user indexer write.
+        var deferredClrOutcome = ClrIndexerResolutionOutcome.NoneFound
         if rectangular == nil &&
             TryBindMultiIndexUserAssignment(
             target,
@@ -4629,7 +4630,9 @@ internal partial class ExpressionBinder {
                 let _ = conversions.BindConversion(valueSyntax, elementType)
             },
             diagnosticLocation,
-            requiresRead: false
+            requiresRead: false,
+            &deferredClrOutcome,
+            deferNoneApplicable: true
         ) is {} userIndexAssignment {
             return userIndexAssignment
         }
@@ -4648,13 +4651,15 @@ internal partial class ExpressionBinder {
                 boundValueOverride: nil,
                 diagnosticLocation,
                 RefCapabilities.IsReadOnlyValueReference(target),
-                receiverCapabilitySource: target,
+                capturedReceiverAddress: nil,
                 out var extMultiWrite,
                 out _
             ) {
                 return extMultiWrite
             }
-            Diagnostics.ReportTypeNotIndexable(diagnosticLocation, target.Type)
+            if !ReportClrIndexerResolutionFailure(deferredClrOutcome, diagnosticLocation) {
+                Diagnostics.ReportTypeNotIndexable(diagnosticLocation, target.Type)
+            }
             return BoundErrorExpression(nil)
         }
         if indexSyntaxes.Count != rectangular.Rank {
@@ -4704,6 +4709,7 @@ internal partial class ExpressionBinder {
             }
             let rectangular RectangularArrayTypeSymbol? = GetRectangularArrayTypeForBinding(target.Type)
             // ADR-0187 / issue #4350: a multi-parameter user indexer write.
+            var deferredMemberClrOutcome = ClrIndexerResolutionOutcome.NoneFound
             if rectangular == nil &&
                 TryBindMultiIndexUserAssignment(
                 target,
@@ -4716,7 +4722,9 @@ internal partial class ExpressionBinder {
                     let _ = conversions.BindConversion(syntax.Value, elementType)
                 },
                 syntax.Target.Target.Location,
-                requiresRead: false
+                requiresRead: false,
+                &deferredMemberClrOutcome,
+                deferNoneApplicable: true
             ) is {} userIndexAssignment {
                 return userIndexAssignment
             }
@@ -4735,13 +4743,15 @@ internal partial class ExpressionBinder {
                     boundValueOverride: nil,
                     syntax.Target.Target.Location,
                     RefCapabilities.IsReadOnlyValueReference(target),
-                    receiverCapabilitySource: target,
+                    capturedReceiverAddress: nil,
                     out var extMemberMultiWrite,
                     out _
                 ) {
                     return extMemberMultiWrite
                 }
-                Diagnostics.ReportTypeNotIndexable(syntax.Target.Target.Location, target.Type)
+                if !ReportClrIndexerResolutionFailure(deferredMemberClrOutcome, syntax.Target.Target.Location) {
+                    Diagnostics.ReportTypeNotIndexable(syntax.Target.Target.Location, target.Type)
+                }
                 return BoundErrorExpression(syntax)
             }
             if syntax.Target.Indices.Count != rectangular.Rank {
@@ -5886,6 +5896,7 @@ internal partial class ExpressionBinder {
         // indexer reads and writes the same selected indexer, evaluating the
         // receiver and each index argument once; a postfix `t[a, b]++`
         // yields the element's previous value.
+        var deferredCompoundClrOutcome = ClrIndexerResolutionOutcome.NoneFound
         if rectangular == nil && SyntaxFacts.TryGetCompoundAssignmentBaseOperator(
             syntax.OperatorToken.Kind,
             out var userBaseOperator
@@ -5926,7 +5937,9 @@ internal partial class ExpressionBinder {
                 },
                 syntax.Target.Target.Location,
                 requiresRead: true,
-                syntax.ReturnsPreviousValue
+                &deferredCompoundClrOutcome,
+                syntax.ReturnsPreviousValue,
+                deferNoneApplicable: true
             )
             if userAssignment != nil {
                 return userAssignment
@@ -5942,7 +5955,9 @@ internal partial class ExpressionBinder {
             }
         }
         if rectangular == nil {
-            Diagnostics.ReportTypeNotIndexable(syntax.Target.Target.Location, target.Type)
+            if !ReportClrIndexerResolutionFailure(deferredCompoundClrOutcome, syntax.Target.Target.Location) {
+                Diagnostics.ReportTypeNotIndexable(syntax.Target.Target.Location, target.Type)
+            }
             return BoundErrorExpression(syntax)
         }
         if syntax.Target.Indices.Count != rectangular.Rank {

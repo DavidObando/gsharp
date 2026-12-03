@@ -796,10 +796,21 @@ partial class SemanticModel {
     private func ImportedExtensionPropertySymbol(receiver TypeSymbol, extProperty ImportedExtensionProperty) Symbol {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let primaryAccessor = extProperty.Getter ?? extProperty.Setter
+        // Extension-block type parameters lower to method type parameters on the implementation accessors (#6335).
+        let methodTypeArgs = if primaryAccessor is {} accessor && accessor.IsGenericMethodDefinition {
+            InferExtensionAccessorTypeArgs(receiver, accessor)
+        } else {
+            default(ImmutableArray[TypeSymbol?])
+        }
         let propType = if extProperty.Getter is {} getter {
-            MemberLookup.GetClrMethodReturnTypeSymbol(receiver, getter)
+            MemberLookup.GetClrMethodReturnTypeSymbol(receiver, getter, methodTypeArgs)
         } else if extProperty.Setter is {} setter && setter.GetParameters().Length >= 2 {
-            MemberLookup.GetClrMethodParameterTypeSymbol(receiver, setter, setter.GetParameters().Length - 1)
+            MemberLookup.GetClrMethodParameterTypeSymbol(
+                receiver,
+                setter,
+                setter.GetParameters().Length - 1,
+                methodTypeArgs
+            )
         } else {
             TypeSymbol.Error
         }
@@ -845,6 +856,25 @@ partial class SemanticModel {
         symbol.ImportedMember = extProperty.SkeletonProperty
         symbol.AnchorContainingType(declaringType)
         return symbol
+    }
+
+    private func InferExtensionAccessorTypeArgs(receiver TypeSymbol, openAccessor MethodInfo) ImmutableArray[
+        TypeSymbol?
+    ] {
+        let paramCount = openAccessor.GetParameters().Length
+        if paramCount == 0 {
+            return default(ImmutableArray[TypeSymbol?])
+        }
+        let probe = ImmutableArray.CreateBuilder[TypeSymbol?](paramCount)
+        probe.Add(receiver)
+        for var i = 1; i < paramCount; i++ {
+            probe.Add(nil)
+        }
+        let inferred = MemberLookup.InferSymbolicMethodTypeArguments(openAccessor, probe.MoveToImmutable())
+        if inferred.Length == 0 {
+            return default(ImmutableArray[TypeSymbol?])
+        }
+        return ImmutableArray.CreateRange(inferred)
     }
 
     /// Returns the candidates the call or the member name at [`node`](paramref) resolved among, from the

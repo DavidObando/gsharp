@@ -625,8 +625,11 @@ internal partial class ExpressionBinder {
         bindValueForRecovery(TypeSymbol) -> void,
         location TextLocation,
         requiresRead bool,
-        returnsPreviousValue bool = false
+        ref deferredClrOutcome ClrIndexerResolutionOutcome,
+        returnsPreviousValue bool = false,
+        deferNoneApplicable bool = false
     ) BoundExpression? {
+        deferredClrOutcome = ClrIndexerResolutionOutcome.NoneFound
         var target = target
         // #6229: a later indexer of an incomplete type in the target's hierarchy can be better.
         if indexSyntaxes.Count > 0 && indexSyntaxes[0].Parent is {} indexNode {
@@ -643,7 +646,9 @@ internal partial class ExpressionBinder {
                 location,
                 requiresRead,
                 returnsPreviousValue,
-                default(ImmutableArray[BoundExpression])
+                default(ImmutableArray[BoundExpression]),
+                &deferredClrOutcome,
+                deferNoneApplicable
             )
         }
         if target.Type is not(StructSymbol or InterfaceSymbol) {
@@ -680,7 +685,9 @@ internal partial class ExpressionBinder {
                     location,
                     requiresRead,
                     returnsPreviousValue,
-                    preBound
+                    preBound,
+                    &deferredClrOutcome,
+                    deferNoneApplicable
                 )
             } else {
                 default(BoundErrorExpression?)
@@ -1076,8 +1083,11 @@ internal partial class ExpressionBinder {
         location TextLocation,
         requiresRead bool,
         returnsPreviousValue bool,
-        preBoundArguments ImmutableArray[BoundExpression]
+        preBoundArguments ImmutableArray[BoundExpression],
+        ref deferredOutcome ClrIndexerResolutionOutcome,
+        deferNoneApplicable bool = false
     ) BoundExpression? {
+        deferredOutcome = ClrIndexerResolutionOutcome.NoneFound
         let boundArgs = if !preBoundArguments.IsDefault {
             preBoundArguments
         } else {
@@ -1130,6 +1140,10 @@ internal partial class ExpressionBinder {
                 }
                 bindValueForRecovery(protElementType)
                 return BoundErrorExpression(nil)
+            }
+            if deferNoneApplicable && outcome == ClrIndexerResolutionOutcome.NoneApplicable {
+                deferredOutcome = outcome
+                return default(BoundErrorExpression?)
             }
             return if ReportClrIndexerResolutionFailure(outcome, location) {
                 BoundErrorExpression(nil)

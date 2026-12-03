@@ -152,6 +152,33 @@ func Inspect(b Box) {
                 members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "NullableLabel")
             )
             Assert.IsType[NullableTypeSymbol](nullableLabel.Type)
+
+            // Generic extension-block properties must substitute method type parameters from the receiver (#6335).
+            Assert.True(resolver.TryResolveType("System.Collections.Generic.List`1", out var openListClr))
+            let strClr = resolver.GetCoreType("System.String")
+            let intClr = resolver.GetCoreType("System.Int32")
+            let listOfString = ImportedTypeSymbol.GetConstructed(
+                openListClr.MakeGenericType([]Type{strClr}),
+                openListClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+            )
+            let stringListMembers = model.LookupMembers(offset, listOfString)
+            let firstOrNullString = Assert.Single(
+                stringListMembers.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "FirstOrNull")
+            )
+            let nullableStr = Assert.IsType[NullableTypeSymbol](firstOrNullString.Type)
+            Assert.Equal(TypeSymbol.String, nullableStr.UnderlyingType)
+
+            let listOfInt = ImportedTypeSymbol.GetConstructed(
+                openListClr.MakeGenericType([]Type{intClr}),
+                openListClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+            )
+            let intListMembers = model.LookupMembers(offset, listOfInt)
+            let firstOrNullInt = Assert.Single(
+                intListMembers.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "FirstOrNull")
+            )
+            Assert.Equal(TypeSymbol.Int32, firstOrNullInt.Type)
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -278,6 +305,7 @@ public static class BasicExtensions
     extension<T>(List<T> list) where T : notnull
     {
         public bool IsEmpty => list.Count == 0;
+        public T? FirstOrNull => list.Count > 0 ? list[0] : default;
         public T this[string tag]
         {
             get => list[int.Parse(tag)];

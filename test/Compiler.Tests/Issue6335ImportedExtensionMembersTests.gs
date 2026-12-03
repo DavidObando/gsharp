@@ -284,6 +284,121 @@ Console.WriteLine(empty.Count)
     }
 
     @Fact
+    func ReviewRegressions_RefCompoundCaptureStaticGenericsWriteOnlyAndMultiArgList_ExecuteAndVerify() {
+        const body = `
+// Finding 2: ref-receiver extension indexer on array element evaluates index expression once.
+let pts = []Point{ Point{ X: 1, Y: 2 }, Point{ X: 10, Y: 20 } }
+var pickCalls = 0
+let nextPt = func() int32 {
+    pickCalls++
+    return 0
+}
+pts[nextPt()][0] = 7
+Console.WriteLine(pickCalls)
+Console.WriteLine(pts[0].X)
+pts[nextPt()][0] += 3
+Console.WriteLine(pickCalls)
+Console.WriteLine(pts[0].X)
+
+// Finding 3 & 9: explicit method type args on non-generic block and inferred method type args on generic block.
+Console.WriteLine(Box.Pick(0))
+Console.WriteLine(Box.Pick[string](0))
+Console.WriteLine(List[int32].Echo("inferred-u"))
+Console.WriteLine(List[int32].Echo[string]("explicit-u"))
+Console.WriteLine(List[string].ClassOnlyStatic)
+
+// Finding 4: more-specific write-only indexer beats less-specific read/write object indexer.
+let wb = WriteOnlyOverloadBox()
+wb["specific"] = 42
+Console.WriteLine(wb.Log)
+wb[123] = 99
+Console.WriteLine(wb.Log)
+Console.WriteLine(wb[cast[object](123)])
+
+// Finding 5: satisfied class-constrained generic write-only property and indexer succeed.
+let strs = List[string]()
+strs.ClassWriteOnly = "added-prop"
+strs[cast[int64](0)] = "added-idx"
+Console.WriteLine(strs.Count)
+Console.WriteLine(strs[0])
+Console.WriteLine(strs[1])
+
+// Finding 6: mutating variable receiver inside RHS does not retarget simple or compound property write.
+let boxA = Box()
+boxA.Value = 10
+let boxB = Box()
+boxB.Value = 200
+var target = boxA
+let swapAndReturn = func(v int32) int32 {
+    target = boxB
+    return v
+}
+target.MutableValue = swapAndReturn(77)
+Console.WriteLine(boxA.Value)
+Console.WriteLine(boxB.Value)
+
+target = boxA
+target.MutableValue += swapAndReturn(5)
+Console.WriteLine(boxA.Value)
+Console.WriteLine(boxB.Value)
+
+// Finding 7: multi-arg extension indexer write and compound write on List<T> (inapplicable 1-arg instance indexer).
+let pairList = List[string]()
+pairList.Add("a")
+pairList.Add("b")
+pairList[0, 1] = "Z"
+Console.WriteLine(pairList[1])
+pairList[0, 1] += "!"
+Console.WriteLine(pairList[1])
+
+// Finding 8: compound and postfix assignment on writable ref-returning extension property and multi-arg indexer.
+let rb = Box()
+rb.Items[0] = 50
+rb.RefFirst += 5
+let oldRefProp = rb.RefFirst++
+Console.WriteLine(oldRefProp)
+Console.WriteLine(rb.Items[0])
+
+rb.Items[6] = 100
+rb[1, 2, true] += 10
+let oldRefIdx = rb[1, 2, true]++
+Console.WriteLine(oldRefIdx)
+Console.WriteLine(rb.Items[6])
+`
+        RunAndExpect(
+            "review-regressions",
+            body,
+            []string{
+                "1",
+                "7",
+                "2",
+                "10",
+                "non-generic",
+                "String",
+                "inferred-u",
+                "explicit-u",
+                "555",
+                "string:specific=42",
+                "object:123=99",
+                "99",
+                "2",
+                "added-prop",
+                "added-idx",
+                "77",
+                "200",
+                "82",
+                "200",
+                "Z",
+                "Z!",
+                "55",
+                "56",
+                "110",
+                "111"
+            }
+        )
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -494,6 +609,20 @@ Console.WriteLine(b[0])`, "GS0116"}
 Console.WriteLine(xs.MaxOrNew)`, "GS0158"}
             yield []object{"nullable-property-return-enforced", true, `let b = Box()
 Console.WriteLine(b.NullableLabel.Length)`, "GS0158"}
+            yield []object{"ref-extension-method-on-readonly-let-struct", true, `let ro = Point{ X: 2, Y: 3 }
+ro.Bump(5)`, "GS9009"}
+            yield []object{"write-only-string-indexer-wins-over-object-on-read", true, `let wb = WriteOnlyOverloadBox()
+Console.WriteLine(wb["specific"])`, "GS0116"}
+            yield []object{
+                "static-generic-constraint-violation-class",
+                true,
+                `Console.WriteLine(List[int32].ClassOnlyStatic)`,
+                "GS0158"
+            }
+            yield []object{"writeonly-generic-property-constraint-violation", true, `let nums = List[int32]()
+nums.ClassWriteOnly = 5`, "GS0158"}
+            yield []object{"writeonly-generic-indexer-constraint-violation", true, `let nums = List[int32]()
+nums[cast[int64](0)] = 5`, "GS0267"}
         }
 
         private const Preamble string = `package App6335
@@ -521,6 +650,12 @@ public class OwnMemberBox
 {
     public string Shadowed => "instance-prop";
     public string this[int i] => "instance-idx";
+}
+
+public class WriteOnlyOverloadBox
+{
+    public string Log { get; set; } = "";
+    public int LastValue { get; set; }
 }
 
 public class ComparableWidget : IComparable<ComparableWidget>
@@ -569,6 +704,22 @@ public static class BasicExtensions
         }
         public static int DefaultSeed => 42;
         public static int StaticAdder(int a, int c) => a + c;
+        public static string Pick(int x) => "non-generic";
+        public static string Pick<T>(int x) => typeof(T).Name;
+        public ref int this[int row, int col, bool byRef] => ref b.Items[row * 4 + col];
+    }
+
+    extension(WriteOnlyOverloadBox wb)
+    {
+        public int this[object key]
+        {
+            get => wb.LastValue;
+            set { wb.LastValue = value; wb.Log = "object:" + key + "=" + value; }
+        }
+        public int this[string key]
+        {
+            set { wb.LastValue = value; wb.Log = "string:" + key + "=" + value; }
+        }
     }
 
     extension(Box? b)
@@ -599,7 +750,20 @@ public static class BasicExtensions
             get => list[int.Parse(tag)];
             set => list[int.Parse(tag)] = value;
         }
+        public T this[int baseIdx, int offset]
+        {
+            get => list[baseIdx + offset];
+            set => list[baseIdx + offset] = value;
+        }
         public static List<T> EmptyList => new List<T>();
+        public static U Echo<U>(U value) => value;
+    }
+
+    extension<T>(List<T> xs) where T : class
+    {
+        public static int ClassOnlyStatic => 555;
+        public T ClassWriteOnly { set => xs.Add(value); }
+        public T this[long tag] { set => xs.Add(value); }
     }
 
     extension<T>(List<T> xs) where T : class, IComparable<T>, new()
@@ -620,6 +784,11 @@ public static class BasicExtensions
         {
             get => p.X;
             set => p.X = value;
+        }
+        public int this[int axis]
+        {
+            get => axis == 0 ? p.X : p.Y;
+            set { if (axis == 0) p.X = value; else p.Y = value; }
         }
         public void Bump(int dx) { p.X += dx; }
     }

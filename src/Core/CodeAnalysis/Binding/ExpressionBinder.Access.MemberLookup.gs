@@ -3235,7 +3235,26 @@ internal partial class ExpressionBinder {
             throw InvalidOperationException("Failed to declare synthesized index-assignment target local '$tempName'.")
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        statements.Add(BoundVariableDeclaration(outerSyntax, tempVar, boundReceiver))
+        var capturedRefReceiver BoundExpression? = nil
+        var tempInitializer = boundReceiver
+        // Capture a writable value-type lvalue address once when a ref-receiver extension indexer may bind (#6335).
+        if !Binder.IsReferenceTypeForConstraint(boundReceiver.Type) &&
+            IsLvalue(boundReceiver) &&
+            !RefCapabilities.IsReadOnlyStorage(boundReceiver) && HasRefReceiverExtensionIndexer(boundReceiver.Type) {
+            let refAddr = BoundAddressOfExpression(
+                boundReceiver.Syntax,
+                boundReceiver,
+                unmanaged: false,
+                isReadOnly: false
+            )
+            let refLocalName = "<idxRef${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
+            let refLocal = LocalVariableSymbol(refLocalName, isReadOnly: true, refAddr.Type)
+            $scope.TryDeclareVariable(refLocal)
+            statements.Add(BoundVariableDeclaration(outerSyntax, refLocal, refAddr))
+            capturedRefReceiver = BoundVariableExpression(nil, refLocal)
+            tempInitializer = BoundDereferenceExpression(nil, capturedRefReceiver)
+        }
+        statements.Add(BoundVariableDeclaration(outerSyntax, tempVar, tempInitializer))
         ApplySubExpressionNarrowingEffects(remainingChain, boundReceiver)
         var assignment BoundExpression
         var previousDeclaration BoundVariableDeclaration? = nil
@@ -3258,8 +3277,12 @@ internal partial class ExpressionBinder {
                 let indexLocal = DeclareRangeTemp("index", boundSystemIndex.Type, boundSystemIndex, statements)
                 sharedIndex = BoundVariableExpression(nil, indexLocal)
             }
-            let tempRef = BoundVariableExpression(nil, tempVar)
-            var indexRead = BindIndexAgainstTarget(tempRef, indexSyntax, diagnosticLocation, sharedIndex)
+            let readTarget BoundExpression = if capturedRefReceiver != nil {
+                cast[BoundExpression](BoundDereferenceExpression(nil, capturedRefReceiver))
+            } else {
+                BoundVariableExpression(nil, tempVar)
+            }
+            var indexRead = BindIndexAgainstTarget(readTarget, indexSyntax, diagnosticLocation, sharedIndex)
             if indexRead is BoundErrorExpression {
                 if compoundRhsSyntax != nil {
                     let _ = BindExpression(compoundRhsSyntax)
@@ -3302,7 +3325,7 @@ internal partial class ExpressionBinder {
                 indexRequiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(boundIndex)
                 let indexLocal = DeclareRangeTemp("index", boundIndex.Type, boundIndex, statements)
                 sharedIndex = BoundVariableExpression(nil, indexLocal)
-                indexRead = BindIndexAgainstTarget(tempRef, indexSyntax, diagnosticLocation, sharedIndex)
+                indexRead = BindIndexAgainstTarget(readTarget, indexSyntax, diagnosticLocation, sharedIndex)
                 if indexRead is BoundErrorExpression {
                     return indexRead
                 }
@@ -3418,7 +3441,8 @@ internal partial class ExpressionBinder {
                         diagnosticLocation,
                         sharedIndex,
                         boundReceiver,
-                        sharedCountedOffset
+                        sharedCountedOffset,
+                        capturedRefReceiver
                     )
                     if previousValue != nil {
                         statements.Add(BoundExpressionStatement(outerSyntax, writeBack))
@@ -3512,7 +3536,8 @@ internal partial class ExpressionBinder {
                     diagnosticLocation,
                     sharedIndex,
                     boundReceiver,
-                    sharedCountedOffset
+                    sharedCountedOffset,
+                    capturedRefReceiver
                 )
             }
         } else if boundValueOverride != nil {
@@ -3521,7 +3546,8 @@ internal partial class ExpressionBinder {
                 indexSyntax,
                 boundValueOverride,
                 diagnosticLocation,
-                receiverCapabilitySource: boundReceiver
+                receiverCapabilitySource: boundReceiver,
+                capturedReceiverAddress: capturedRefReceiver
             )
         } else {
             if valueSyntax is not{} resolvedValueSyntax {
@@ -3532,7 +3558,8 @@ internal partial class ExpressionBinder {
                 indexSyntax,
                 resolvedValueSyntax,
                 diagnosticLocation,
-                boundReceiver
+                boundReceiver,
+                capturedRefReceiver
             )
         }
         if assignment is BoundErrorExpression {
@@ -3685,7 +3712,8 @@ internal partial class ExpressionBinder {
         indexSyntax ExpressionSyntax,
         valueSyntax ExpressionSyntax,
         diagnosticLocation TextLocation,
-        receiverCapabilitySource BoundExpression? = nil
+        receiverCapabilitySource BoundExpression? = nil,
+        capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
         return BindIndexedAssignmentToVariableCore(
             variable,
@@ -3693,7 +3721,8 @@ internal partial class ExpressionBinder {
             valueSyntax,
             boundValueOverride: nil,
             diagnosticLocation,
-            receiverCapabilitySource: receiverCapabilitySource
+            receiverCapabilitySource: receiverCapabilitySource,
+            capturedReceiverAddress: capturedReceiverAddress
         )
     }
 
@@ -3704,7 +3733,8 @@ internal partial class ExpressionBinder {
         diagnosticLocation TextLocation,
         boundIndexOverride BoundExpression? = nil,
         receiverCapabilitySource BoundExpression? = nil,
-        boundCountedOffsetOverride BoundExpression? = nil
+        boundCountedOffsetOverride BoundExpression? = nil,
+        capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
         return BindIndexedAssignmentToVariableCore(
             variable,
@@ -3714,7 +3744,8 @@ internal partial class ExpressionBinder {
             diagnosticLocation,
             boundIndexOverride,
             receiverCapabilitySource,
-            boundCountedOffsetOverride
+            boundCountedOffsetOverride,
+            capturedReceiverAddress
         )
     }
 
@@ -3726,7 +3757,8 @@ internal partial class ExpressionBinder {
         diagnosticLocation TextLocation,
         boundIndexOverride BoundExpression? = nil,
         receiverCapabilitySource BoundExpression? = nil,
-        boundCountedOffsetOverride BoundExpression? = nil
+        boundCountedOffsetOverride BoundExpression? = nil,
+        capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
         // Issue #2488: direct indexed writes bypass the ordinary name-expression
         // read binder, so explicitly reuse its narrowed receiver construction.
@@ -4350,7 +4382,7 @@ internal partial class ExpressionBinder {
             boundValueOverride,
             diagnosticLocation,
             isReadOnlyReceiver,
-            receiverCapabilitySource,
+            capturedReceiverAddress,
             out var importedExtIndexerWrite,
             out _
         ) {
