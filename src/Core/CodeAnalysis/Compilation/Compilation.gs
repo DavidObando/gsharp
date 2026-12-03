@@ -2202,7 +2202,7 @@ open class Compilation : IDisposable {
             // so the hoisted `<>4__this` receiver never reaches a non-virtual base
             // call (ilverify ThisMismatch).
             using let baseCallPhase = CompilationMeasurements.BeginPhase("lowering.base-calls")
-            program = BaseCallForwarderRewriter.Rewrite(program)
+            program = BaseCallForwarderRewriter.Rewrite(program, runtimeAsyncCapabilities)
             baseCallPhase?.Dispose()
             using let asyncPhase = CompilationMeasurements.BeginPhase("lowering.async")
             let asyncRewriteResult = AsyncStateMachineRewriter.Rewrite(program, references, runtimeAsyncCapabilities)

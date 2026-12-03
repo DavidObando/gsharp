@@ -26,6 +26,7 @@ import System.Reflection.Metadata.Ecma335
 /// statement/expression dispatch, and small shared helpers).
 internal partial class MethodBodyEmitter {
     private func IsHeapPromotedFixedBufferVariable(variable VariableSymbol) bool -> this.asyncFieldMap != nil ||
+        this.isRuntimeAsync ||
         this.iteratorEmitCtx != nil ||
         this.enclosingClosure?.CaptureFields.ContainsKey(variable) == true ||
         object.ReferenceEquals(variable, this.structThisParameter)
