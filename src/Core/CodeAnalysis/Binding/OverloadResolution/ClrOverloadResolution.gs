@@ -8343,9 +8343,21 @@ internal shared class ClrOverloadResolution {
                 // first and only fall through to the CLR comparison when it has
                 // no closed answer.
                 let rawConstraint = constraint
-                let deferredToReceiverAwareValidation = !typeParams.Any((tp Type) -> tp.DeclaringMethod == nil) &&
-                    OpenMethodConstraintMentionsDeclaringTypeParameter(param, c)
-                if deferredToReceiverAwareValidation {
+                // Issue #6296: defer a single type-bound obligation when it
+                // mentions a generic parameter whose binding is absent from
+                // `typeParams` — either a sibling method parameter during a
+                // partial single-parameter probe (`SatisfiesSingleGenericParameterConstraints`)
+                // or an erased/open declaring-type parameter before receiver-aware
+                // validation. Keep already-closed non-erased declaring owners
+                // (e.g. `StringHost : Host<string>`) enforced immediately.
+                if (
+                    rawConstraint.ContainsGenericParameters &&
+                        !HasAllMentionedGenericParameters(rawConstraint, typeParams)
+                ) ||
+                    (
+                    !typeParams.Any((tp Type) -> tp.DeclaringMethod == nil) &&
+                        OpenMethodConstraintMentionsErasedDeclaringTypeParameter(param, c)
+                ) {
                     continue
                 }
                 try {
@@ -8618,6 +8630,59 @@ internal shared class ClrOverloadResolution {
         }
     }
 
+    /// Issue #6296: returns `true` only when the open method constraint
+    /// mentions a declaring-type parameter AND the reflected declaring type
+    /// still carries an open or erased (`object`) argument that requires
+    /// receiver-aware validation. Already-closed concrete declaring owners
+    /// (such as `StringHost : Host<string>`) return `false` so their closed
+    /// constraints are never deferred.
+    private func OpenMethodConstraintMentionsErasedDeclaringTypeParameter(param Type, constraintIndex int32) bool {
+        if !OpenMethodConstraintMentionsDeclaringTypeParameter(param, constraintIndex) {
+            return false
+        }
+        try {
+            if param.DeclaringMethod is not MethodInfo declaringMethod ||
+                declaringMethod.DeclaringType is not{IsGenericType: true} declaringType {
+                return false
+            }
+            if declaringType.ContainsGenericParameters {
+                return true
+            }
+            for argument in declaringType.GetGenericArguments() {
+                if argument.IsSameAs(typeof(object)) {
+                    return true
+                }
+            }
+            return false
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
+    private func HasAllMentionedGenericParameters(type Type?, typeParams[]Type) bool {
+        if type == nil {
+            return true
+        }
+        try {
+            if type.IsGenericParameter {
+                return IndexOfGenericParameter(typeParams, type) >= 0
+            }
+            if type.HasElementType {
+                return HasAllMentionedGenericParameters(type.GetElementType(), typeParams)
+            }
+            if type.IsGenericType {
+                for argument in type.GetGenericArguments() {
+                    if !HasAllMentionedGenericParameters(argument, typeParams) {
+                        return false
+                    }
+                }
+            }
+            return true
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
     private func OpenMethodConstraintMentionsDeclaringTypeParameter(param Type, constraintIndex int32) bool {
         try {
             if param.DeclaringMethod is not MethodInfo declaringMethod ||
@@ -8785,9 +8850,21 @@ internal shared class ClrOverloadResolution {
                 }
                 let openDef = param.DeclaringType ?? (param.DeclaringMethod as MethodInfo)?.DeclaringType
                 let openMethod = param.DeclaringMethod as MethodInfo
-                let typeArgBuilder = ImmutableArray.CreateBuilder[TypeSymbol]()
-                let methodArgBuilder = ImmutableArray.CreateBuilder[TypeSymbol?]()
+                let declaringArity = if openDef is {IsGenericType: true} genericDef {
+                    genericDef.GetGenericArguments().Length
+                } else {
+                    0
+                }
+                let methodArity = if openMethod is {IsGenericMethod: true} genericMethod {
+                    genericMethod.GetGenericArguments().Length
+                } else {
+                    0
+                }
+                let declaringArgs = [declaringArity]TypeSymbol?
+                let methodArgs = [methodArity]TypeSymbol?
+                var anyDeclaringBound = false
                 for var p = 0; p < typeParams.Length; p++ {
+                    let tp = typeParams[p]
                     let sym TypeSymbol = if !typeArgSymbols.IsDefaultOrEmpty &&
                         p < typeArgSymbols.Length &&
                         typeArgSymbols[p] is {} s {
@@ -8795,14 +8872,29 @@ internal shared class ClrOverloadResolution {
                     } else {
                         TypeSymbol.FromClrTypeWithoutNullability(typeArgs[p], NullabilityFreeReason.TypeStructure)
                     }
-                    if typeParams[p].DeclaringMethod != nil {
-                        methodArgBuilder.Add(sym)
-                    } else {
-                        typeArgBuilder.Add(sym)
+                    let pos = tp.GenericParameterPosition
+                    if tp.DeclaringMethod != nil {
+                        if uint32(pos) < uint32(methodArgs.Length) {
+                            methodArgs[pos] = sym
+                        }
+                    } else if uint32(pos) < uint32(declaringArgs.Length) {
+                        declaringArgs[pos] = sym
+                        anyDeclaringBound = true
                     }
                 }
-                let declaringTypeArgs = typeArgBuilder.ToImmutable()
-                let methodTypeArgs = methodArgBuilder.ToImmutable()
+                let declaringTypeArgs = if anyDeclaringBound {
+                    let builder = ImmutableArray.CreateBuilder[TypeSymbol](declaringArity)
+                    for var i = 0; i < declaringArity; i++ {
+                        if declaringArgs[i] is not{} bound {
+                            return nil
+                        }
+                        builder.Add(bound)
+                    }
+                    builder.MoveToImmutable()
+                } else {
+                    ImmutableArray[TypeSymbol].Empty
+                }
+                let methodTypeArgs = ImmutableArray.Create(methodArgs)
                 project = (layout Type) -> MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
                     layout,
                     openDef,
@@ -9402,7 +9494,12 @@ internal shared class ClrOverloadResolution {
                 for relationship in MemberLookup.GetClrRelationshipTypeSymbols(current) {
                     TryEnqueue(relationship)
                 }
-            } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
+                ex is System.IO.InvalidDataException ||
+                ex is System.IO.IOException ||
+                ex is BadImageFormatException ||
+                ex is NotSupportedException {
+                ClrNullability.RecordMetadataReadFailure()
                 hasIncomplete = true
             }
         }

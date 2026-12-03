@@ -696,6 +696,74 @@ internal partial class ExpressionBinder {
     /// `Comparer<!TResult>` TypeSpec. Returns `false`
     /// (deferring to the ordinary erased path) when the symbolic open method or a
     /// parameter projection cannot be recovered.
+    private func TryGetStaticDeclaringOwnerArguments(
+        classSymbol ImportedClassSymbol,
+        method MethodInfo,
+        @NotNullWhen(true) out openDeclaringType Type?,
+        out receiverArgs ImmutableArray[TypeSymbol]
+    ) bool {
+        openDeclaringType = nil
+        receiverArgs = default(ImmutableArray[TypeSymbol])
+        if (classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver) is {
+            OpenDefinition: {} symOpen,
+            TypeArguments: {IsDefaultOrEmpty: false} symArgs
+        } {
+            openDeclaringType = symOpen
+            receiverArgs = symArgs
+            return true
+        }
+        if method.DeclaringType is not{IsGenericType: true, ContainsGenericParameters: false} closedDeclaring {
+            return false
+        }
+        let targetOpen = closedDeclaring.GetGenericTypeDefinition()
+        let root = TypeSymbol.FromClrTypeWithoutNullability(classSymbol.ClassType, NullabilityFreeReason.TypeStructure)
+        let pending = Queue[TypeSymbol]()
+        let visited = List[TypeSymbol]()
+        pending.Enqueue(root)
+        visited.Add(root)
+        while pending.Count > 0 {
+            let current = pending.Dequeue()
+            let stripped = PlatformTypeSymbol.StripTopLevel(current)
+            let currentClr = stripped.ClrType
+            if currentClr is {IsGenericType: true} genericClr {
+                let currentOpen = if genericClr.IsGenericTypeDefinition {
+                    genericClr
+                } else {
+                    genericClr.GetGenericTypeDefinition()
+                }
+                if ClrTypeUtilities.AreSame(currentOpen, targetOpen) {
+                    let args = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(stripped)
+                    if !args.IsDefaultOrEmpty {
+                        openDeclaringType = targetOpen
+                        receiverArgs = args
+                        return true
+                    }
+                }
+            }
+            try {
+                for relationship in MemberLookup.GetClrRelationshipTypeSymbols(current) {
+                    if !visited.Any(
+                        (seen TypeSymbol) -> GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Binding
+                            .Binder
+                            .SameConstraintType(seen, relationship)
+                    ) {
+                        visited.Add(relationship)
+                        pending.Enqueue(relationship)
+                    }
+                }
+            } catch (ex Exception) when ex is System.IO.InvalidDataException ||
+                ex is System.IO.IOException ||
+                ex is BadImageFormatException ||
+                ex is NotSupportedException {
+                ClrNullability.RecordMetadataReadFailure()
+            }
+        }
+        return false
+    }
+
     private func TryBindSymbolicImportedStaticCall(
         ce CallExpressionSyntax,
         classSymbol ImportedClassSymbol,
@@ -2541,13 +2609,16 @@ internal partial class ExpressionBinder {
                     AsNullableElements(typeArgSymbols)
                 }
                 // Issue #6296: when the receiver carries symbolic declaring-type
-                // arguments, enforce method generic constraints against the real
-                // receiver arguments before binding or falling back to the erased
-                // static path.
-                if (classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver) is {
-                    OpenDefinition: {} symbolicStaticOpenDef,
-                    TypeArguments: {IsDefaultOrEmpty: false} symbolicStaticReceiverArgs
-                } &&
+                // arguments or inherits a closed generic declaring owner
+                // (e.g. `ObjectHost : Host<object>`), enforce method generic
+                // constraints against the declaring owner's real arguments
+                // before binding or falling back to the erased static path.
+                if TryGetStaticDeclaringOwnerArguments(
+                    classSymbol,
+                    staticFn.Method,
+                    out var symbolicStaticOpenDef,
+                    out var symbolicStaticReceiverArgs
+                ) &&
                     !ClrOverloadResolution.SatisfiesMethodConstraintsWithReceiver(
                     symbolicStaticOpenDef,
                     symbolicStaticReceiverArgs,

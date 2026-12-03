@@ -1091,6 +1091,217 @@ func Bad[V IList[string], W V](items W) {
         }
     }
 
+    @Fact
+    func NonGenericDerivedStaticAndInstanceHost_EnforcesInheritedClosedConstraint() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_derived_host_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let producerHashBefore = Sha256Hex(libPath)
+
+            let references = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToList()
+            references.Add(MetadataReference.CreateFromFile(libPath))
+            let goodCs = CSharpCompilation.Create(
+                "GoodNativeDerivedHost",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(NativeDerivedHostGoodSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            Assert.True(goodCs.Emit(Path.Combine(tempDir, "GoodNativeDerivedHost.dll")).Success)
+
+            let badCs = CSharpCompilation.Create(
+                "BadNativeDerivedHost",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(NativeDerivedHostBadSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let csErrors = badCs
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                .ToList()
+            Assert.NotEmpty(csErrors)
+            Assert.Contains(csErrors, (d Diagnostic) -> d.Id == "CS0311")
+
+            let goodPath = Path.Combine(tempDir, "GoodDerivedHost.dll")
+            let goodLog = Compile(tempDir, "GoodDerivedHost.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+Console.WriteLine(StringHost.Need[List[string]]())
+let sh = StringHost()
+Console.WriteLine(sh.NeedInstance[List[string]]())
+Console.WriteLine(ObjectHost.Need[List[object]]())
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "Valid StringHost/ObjectHost calls must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exit, output) = RunDotnet(goodPath)
+            Assert.True(exit == 0, "GoodDerivedHost must run cleanly. Exit $exit:\n$output")
+            Assert.Equal([]string{"List`1", "List`1", "List`1"}, SplitLines(output))
+
+            let badStrPath = Path.Combine(tempDir, "BadStringHost.dll")
+            let badStrLog = Compile(tempDir, "BadStringHost.gs", `import System.Collections.Generic
+import ForwardingControl
+
+func Bad() string -> StringHost.Need[List[int32]]()
+`, badStrPath, "/target:library", "/reference:" + libPath)
+            Assert.False(File.Exists(badStrPath), "StringHost.Need[List[int32]]() must be rejected. Log:\n$badStrLog")
+            Assert.DoesNotContain("GS9998", badStrLog, StringComparison.Ordinal)
+            Assert.True(
+                badStrLog.Contains(
+                    "BadStringHost.gs(4,33,4,52): error GS0159: Cannot find function Need.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for StringHost.Need[List[int32]](). Log:\n$badStrLog"
+            )
+
+            let badObjPath = Path.Combine(tempDir, "BadObjectHost.dll")
+            let badObjLog = Compile(tempDir, "BadObjectHost.gs", `import System.Collections.Generic
+import ForwardingControl
+
+func Bad() string -> ObjectHost.Need[List[int32]]()
+`, badObjPath, "/target:library", "/reference:" + libPath)
+            Assert.False(File.Exists(badObjPath), "ObjectHost.Need[List[int32]]() must be rejected. Log:\n$badObjLog")
+            Assert.DoesNotContain("GS9998", badObjLog, StringComparison.Ordinal)
+            Assert.True(
+                badObjLog.Contains(
+                    "BadObjectHost.gs(4,33,4,52): error GS0159: Cannot find function Need.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for ObjectHost.Need[List[int32]](). Log:\n$badObjLog"
+            )
+            Assert.Equal(producerHashBefore, Sha256Hex(libPath))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ExtensionMethodPartialConstraintProbe_SecondTypeParameter_InfersAndValidatesCorrectly() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6296_ext_partial_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let producerHashBefore = Sha256Hex(libPath)
+
+            let references = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToList()
+            references.Add(MetadataReference.CreateFromFile(libPath))
+            let goodCs = CSharpCompilation.Create(
+                "GoodNativeExt",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(NativeExtGoodSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            Assert.True(goodCs.Emit(Path.Combine(tempDir, "GoodNativeExt.dll")).Success)
+
+            let badCs = CSharpCompilation.Create(
+                "BadNativeExt",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(NativeExtBadSource)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let csErrors = badCs
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                .ToList()
+            Assert.NotEmpty(csErrors)
+            Assert.Contains(csErrors, (d Diagnostic) -> d.Id == "CS0311")
+
+            let goodPath = Path.Combine(tempDir, "GoodExtPartial.dll")
+            let goodLog = Compile(tempDir, "GoodExtPartial.gs", `package P
+import System
+import System.Collections.Generic
+import ForwardingControl
+
+class Items : List[string] {
+}
+
+let xs = Items()
+Console.WriteLine(xs.Ext("hi"))
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", goodLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0159", goodLog, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(goodPath),
+                "Extension method Ext<T, U>(this U, T) on Items : List[string] must compile. Log:\n$goodLog"
+            )
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exit, output) = RunDotnet(goodPath)
+            Assert.True(exit == 0, "GoodExtPartial must run cleanly. Exit $exit:\n$output")
+            Assert.Equal([]string{"hi"}, SplitLines(output))
+
+            // Method-group lookup on `Items` exercises `SatisfiesSingleGenericParameterConstraints`
+            // with only `[U]` bound (position 1); it must NOT reject `Ext` as missing (`GS0158`).
+            let mgPath = Path.Combine(tempDir, "ExtMethodGroupLookup.dll")
+            let mgLog = Compile(tempDir, "ExtMethodGroupLookup.gs", `import System
+import System.Collections.Generic
+import ForwardingControl
+
+class Items : List[string] {
+}
+
+func Probe(xs Items) Func[string, string] -> xs.Ext
+`, mgPath, "/target:library", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", mgLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS0158", mgLog, StringComparison.Ordinal)
+
+            let badPath = Path.Combine(tempDir, "BadExtPartial.dll")
+            let badLog = Compile(tempDir, "BadExtPartial.gs", `import System.Collections.Generic
+import ForwardingControl
+
+class Items : List[string] {
+}
+
+func Bad(xs Items) int32 -> xs.Ext(42)
+`, badPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badPath),
+                "Items.Ext(42) must be rejected because Items does not implement IList<int>. Log:\n$badLog"
+            )
+            Assert.DoesNotContain("GS9998", badLog, StringComparison.Ordinal)
+            Assert.True(
+                badLog.Contains(
+                    "BadExtPartial.gs(7,32,7,39): error GS0159: Cannot find function Ext.",
+                    StringComparison.Ordinal
+                ),
+                "Expected exact GS0159 span for Items.Ext(42). Log:\n$badLog"
+            )
+
+            let badMgPath = Path.Combine(tempDir, "BadExtMethodGroup.dll")
+            let badMgLog = Compile(tempDir, "BadExtMethodGroup.gs", `import System
+import System.Collections.Generic
+import ForwardingControl
+
+class Items : List[string] {
+}
+
+func Bad(xs Items) Func[int32, int32] -> xs.Ext
+`, badMgPath, "/target:library", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badMgPath),
+                "Items.Ext method group as func(int32) int32 must be rejected. Log:\n$badMgLog"
+            )
+            Assert.DoesNotContain("GS9998", badMgLog, StringComparison.Ordinal)
+            Assert.Equal(producerHashBefore, Sha256Hex(libPath))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 60_000
 
@@ -1123,6 +1334,15 @@ public class Host<T>
     public static string Need<U>() where U : IList<T> => typeof(U).Name;
     public string NeedInstance<U>() where U : IList<T> => typeof(U).Name;
     public static string NeedBase<U>() where U : Box<T> => typeof(U).Name;
+}
+
+public class StringHost : Host<string> { }
+
+public class ObjectHost : Host<object> { }
+
+public static class ListExt
+{
+    public static T Ext<T, U>(this U items, T value) where U : IList<T> => value;
 }
 
 public static class Api
@@ -1265,6 +1485,46 @@ public class B { }
 public static class BadHostUse
 {
     public static string Call() => Host<A>.Need<List<B>>();
+}
+`
+
+        private const NativeDerivedHostGoodSource string = `using System.Collections.Generic;
+using ForwardingControl;
+
+public static class GoodDerivedUse
+{
+    public static string Call() => StringHost.Need<List<string>>();
+}
+`
+
+        private const NativeDerivedHostBadSource string = `using System.Collections.Generic;
+using ForwardingControl;
+
+public static class BadDerivedUse
+{
+    public static string Call() => StringHost.Need<List<int>>();
+}
+`
+
+        private const NativeExtGoodSource string = `using System.Collections.Generic;
+using ForwardingControl;
+
+public class Items : List<string> { }
+
+public static class GoodExtUse
+{
+    public static string Call() => new Items().Ext("hi");
+}
+`
+
+        private const NativeExtBadSource string = `using System.Collections.Generic;
+using ForwardingControl;
+
+public class Items : List<string> { }
+
+public static class BadExtUse
+{
+    public static int Call() => new Items().Ext(42);
 }
 `
 
