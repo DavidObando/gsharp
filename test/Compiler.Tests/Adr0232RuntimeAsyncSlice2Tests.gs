@@ -1056,6 +1056,162 @@ public class PdbHost {
         Assert.Equal(defaultPdbBytes, File.ReadAllBytes(Path.ChangeExtension(explicitOffLib, ".pdb")))
     }
 
+    @Fact
+    func NonRuntimeAsync_RefReturnInsideFixed_KeepsByRefReturnSlot_AndExecutesCleanly() {
+        using let work = Workspace()
+        let source = `package Probe.Slice2.RefFixed
+
+import System
+
+unsafe func PickSlot(arr []int32) ref int32 {
+    fixed ptr *int32 = arr {
+        if *ptr >= 0 {
+            return ref arr[1]
+        }
+    }
+    return ref arr[0]
+}
+
+public func Main() int32 {
+    let arr = []int32{10, 20, 30}
+    var ref slot = PickSlot(arr)
+    slot = 99
+    Console.WriteLine("${arr[0]},${arr[1]},${arr[2]}")
+    return 0
+}`
+        let appPath = work.CompileApp("Probe.Slice2.RefFixed.dll", "RefFixed.gs", source, runtimeAsync: false)
+        // Verify strictly that only unsafe-pointer rules trigger and NO StackUnexpected/Return type mismatch occurs.
+        IlVerifier.Verify(
+            appPath,
+            Array.Empty[string](),
+            ignoredErrorCodes: []string{"UnmanagedPointer", "StackByRef"},
+            ignoredErrorScope: "PickSlot"
+        )
+        Assert.Equal("10,99,30" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
+    }
+
+    @Fact
+    func MixedCatchHandlers_SynchronousCatchThrowsOrRethrowsAlongsideAwaitedSibling_RunsLiftedFinallyAndPropagates() {
+        using let work = Workspace()
+        let source = `package Probe.Slice2.MixedCatch
+
+import System
+import System.Text
+import System.Threading.Tasks
+
+async func ThrowFromSyncCatchAsync(log StringBuilder, doRethrow bool) int32 {
+    try {
+        await Task.Yield()
+        throw ArgumentException("orig-arg")
+    } catch (ex ArgumentException) {
+        log.Append("sync-catch:" + ex.Message + ";")
+        if doRethrow {
+            rethrow
+        }
+        throw InvalidOperationException("from-sync-catch")
+    } catch (ex FormatException) {
+        await Task.Yield()
+        log.Append("async-catch:" + ex.Message + ";")
+        return 1
+    } finally {
+        log.Append("lifted-fin;")
+    }
+}
+
+public async func Main() int32 {
+    let log = StringBuilder()
+    var msg1 = ""
+    try {
+        await ThrowFromSyncCatchAsync(log, false)
+    } catch (ex InvalidOperationException) {
+        msg1 = ex.Message
+    }
+    var msg2 = ""
+    try {
+        await ThrowFromSyncCatchAsync(log, true)
+    } catch (ex ArgumentException) {
+        msg2 = ex.Message
+    }
+    Console.WriteLine("$msg1|$msg2|" + log.ToString())
+    return 0
+}`
+        let appPath = work.CompileApp("Probe.Slice2.MixedCatch.dll", "MixedCatch.gs", source, runtimeAsync: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "ThrowFromSyncCatchAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
+        Assert.Empty(StateMachineTypeNames(appPath))
+        IlVerifier.Verify(
+            appPath,
+            Array.Empty[string](),
+            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
+            ignoredErrorScope: "ThrowFromSyncCatchAsync|\\.Main$"
+        )
+        Assert.Equal(
+            "from-sync-catch|orig-arg|sync-catch:orig-arg;lifted-fin;sync-catch:orig-arg;lifted-fin;" +
+                Environment.NewLine,
+            work.Run(appPath, expectedExitCode: 0)
+        )
+    }
+
+    @Fact
+    func RuntimeAsyncBaseCallWithAwaitedArgument_PreservesThisReceiverWithoutForwarder_IlVerifiesAndExecutesOnNet11() {
+        using let work = Workspace()
+        let source = `package Probe.Slice2.BaseAwaitedArg
+
+import System
+import System.Threading.Tasks
+
+open class BaseCalc {
+    public open async func ComputeAsync(a int32, b int32) int32 {
+        await Task.Yield()
+        return a * 10 + b
+    }
+}
+
+class DerivedCalc : BaseCalc {
+    private async func GetArgumentAsync(seed int32) int32 {
+        await Task.Yield()
+        return seed + 3
+    }
+
+    public override async func ComputeAsync(a int32, b int32) int32 {
+        return await base.ComputeAsync(await this.GetArgumentAsync(a), await this.GetArgumentAsync(b))
+    }
+}
+
+public async func Main() int32 {
+    let calc BaseCalc = DerivedCalc{}
+    let result = await calc.ComputeAsync(2, 4)
+    Console.WriteLine(result)
+    return 0
+}`
+        let appPath = work.CompileApp(
+            "Probe.Slice2.BaseAwaitedArg.dll",
+            "BaseAwaitedArg.gs",
+            source,
+            runtimeAsync: true
+        )
+        AssertHasRuntimeAsyncFlag(appPath, "BaseCalc", "ComputeAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "DerivedCalc", "GetArgumentAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "DerivedCalc", "ComputeAsync", expected: true)
+        AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
+        Assert.Empty(StateMachineTypeNames(appPath))
+
+        // Direct base call with awaited arguments must not synthesize a <>n__ forwarder
+        // and must preserve `ldarg.0` so ILVerify passes with zero ThisMismatch errors.
+        let derivedMethods = MethodNamesOfType(appPath, "DerivedCalc")
+        Assert.DoesNotContain(derivedMethods, (name string) -> name.StartsWith("<>n__", StringComparison.Ordinal))
+
+        IlVerifier.Verify(
+            appPath,
+            Array.Empty[string](),
+            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
+            ignoredErrorScope: "ComputeAsync|GetArgumentAsync|\\.Main$"
+        )
+
+        // (2 + 3) * 10 + (4 + 3) = 57
+        Assert.Equal("57" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
+    }
+
     private class Workspace : IDisposable {
         internal let Root string = Directory.CreateTempSubdirectory("gs_adr0232_s2_").FullName
 

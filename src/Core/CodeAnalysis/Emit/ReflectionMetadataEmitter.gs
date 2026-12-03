@@ -4506,7 +4506,7 @@ internal class ReflectionMetadataEmitter {
             MethodBodyPlanner.CollectConstValues(body, this.constValues)
             if TryGetFixedReturnType(body, out var fixedReturnType, includeProtectedTryRegions: isRuntimeAsync) {
                 this.hasFixedReturns = true
-                let effectiveReturnType = if function != nil && function.Type != TypeSymbol.Void {
+                let effectiveReturnType = if isRuntimeAsync && function != nil && function.Type != TypeSymbol.Void {
                     function.Type
                 } else {
                     fixedReturnType

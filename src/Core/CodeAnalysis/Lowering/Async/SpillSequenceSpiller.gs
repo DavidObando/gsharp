@@ -1004,14 +1004,14 @@ shared class SpillSequenceSpiller {
                     )
                 }
                 case clrEventSub is BoundClrEventSubscriptionExpression {
-                    if clrEventSub.Receiver == nil {
+                    if clrEventSub.Receiver == nil || clrEventSub.IsNonVirtualBaseCall {
                         return SpillOneOperand(
                             clrEventSub,
                             clrEventSub.Handler,
                             func (handler BoundExpression) BoundExpression {
                                 return BoundClrEventSubscriptionExpression(
                                     nil,
-                                    receiver: nil,
+                                    receiver: clrEventSub.Receiver,
                                     clrEventSub.Event,
                                     handler,
                                     clrEventSub.IsAdd,
@@ -1041,14 +1041,14 @@ shared class SpillSequenceSpiller {
                     )
                 }
                 case eventSub is BoundEventSubscriptionExpression {
-                    if eventSub.Receiver == nil {
+                    if eventSub.Receiver == nil || eventSub.IsNonVirtualBaseCall {
                         return SpillOneOperand(
                             eventSub,
                             eventSub.Handler,
                             func (handler BoundExpression) BoundExpression {
                                 return BoundEventSubscriptionExpression(
                                     nil,
-                                    receiver: nil,
+                                    receiver: eventSub.Receiver,
                                     eventSub.StructType,
                                     eventSub.Event,
                                     handler,
@@ -1659,7 +1659,11 @@ shared class SpillSequenceSpiller {
         /// (cref:SpillBaseInterfaceCall), (cref:SpillBaseClassCall)):
         /// spill the receiver if it (or any argument) contains an await, then
         /// spill the argument list itself.
-        private func SpillReceiverAndArguments(receiver BoundExpression, arguments ImmutableArray[BoundExpression])(
+        private func SpillReceiverAndArguments(
+            receiver BoundExpression,
+            arguments ImmutableArray[BoundExpression],
+            preserveReceiver bool = false
+        )(
             Locals ImmutableArray[LocalVariableSymbol],
             SideEffects ImmutableArray[BoundStatement],
             Receiver BoundExpression,
@@ -1682,7 +1686,7 @@ shared class SpillSequenceSpiller {
                 sideEffects.AddRange(spilledReceiver.SideEffects)
                 receiver = spilledReceiver.Value
             }
-            if argsHaveAwait && !CanDeferAcrossLift(receiver) {
+            if argsHaveAwait && !preserveReceiver && !CanDeferAcrossLift(receiver) {
                 receiver = StoreOperand(receiver, locals, sideEffects)
             }
             let (argLocals, argSideEffects, args) = SpillArgumentList(arguments)
@@ -1692,7 +1696,11 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillImportedInstanceCall(call BoundImportedInstanceCallExpression) BoundSpillSequenceExpression {
-            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(call.Receiver, call.Arguments)
+            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(
+                call.Receiver,
+                call.Arguments,
+                preserveReceiver: call.IsNonVirtualBaseCall
+            )
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(call)
             }
@@ -1730,7 +1738,12 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillBaseInterfaceCall(call BoundBaseInterfaceCallExpression) BoundSpillSequenceExpression {
-            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(call.Receiver, call.Arguments)
+            // Preserve the canonical `this` receiver so non-virtual base calls emit `ldarg.0` directly.
+            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(
+                call.Receiver,
+                call.Arguments,
+                preserveReceiver: true
+            )
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(call)
             }
@@ -1748,7 +1761,12 @@ shared class SpillSequenceSpiller {
         }
 
         private func SpillBaseClassCall(call BoundBaseClassCallExpression) BoundSpillSequenceExpression {
-            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(call.Receiver, call.Arguments)
+            // Preserve the canonical `this` receiver so non-virtual base calls emit `ldarg.0` directly.
+            let (locals, sideEffects, receiver, args) = SpillReceiverAndArguments(
+                call.Receiver,
+                call.Arguments,
+                preserveReceiver: true
+            )
             if locals.IsEmpty && sideEffects.IsEmpty {
                 return Trivial(call)
             }

@@ -408,6 +408,43 @@ shared class AsyncExceptionHandlerRewriter {
                     let liftedBody = LiftRethrows(caught, clause)
                     let funneledLiftedBody = funneler.FunnelWithLabels(liftedBody, LabelCollector.Collect(liftedBody))
                     liftedCatchHandlers.Add((caught, funneledLiftedBody, captureLocal))
+                } else if preserveFinallyAcrossSuspension {
+                    // Wrap synchronous catch bodies so an exception or rethrow raised inside a
+                    // synchronous catch is captured into pendingExLocal before the lifted finally runs.
+                    let syncClause = EnsureCatchVariable(rawClause)
+                    let syncCaught = Invariant.Required(
+                        syncClause.Variable,
+                        "EnsureCatchVariable guarantees a bound catch variable",
+                        expression: "syncClause.Variable"
+                    )
+                    let syncBody = LiftRethrows(syncCaught, syncClause)
+                    let funneledCatchBody = funneler.FunnelWithLabels(syncBody, LabelCollector.Collect(syncBody))
+                    let syncCatchEx = LocalVariableSymbol(
+                        "<>ex_sync_catch_${localOrdinal++}",
+                        isReadOnly: false,
+                        exceptionType
+                    )
+                    let captureSyncEx = BoundExpressionStatement(
+                        nil,
+                        BoundAssignmentExpression(nil, pendingExLocal, BoundVariableExpression(nil, syncCatchEx))
+                    )
+                    let guardedSyncBody = BoundTryStatement(
+                        nil,
+                        funneledCatchBody,
+                        ImmutableArray.Create(
+                            BoundCatchClause(
+                                exceptionType,
+                                syncCatchEx,
+                                BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](captureSyncEx))
+                            )
+                        ),
+                        finallyBlock: nil
+                    )
+                    innerClauses.Add(
+                        syncClause.WithBody(
+                            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](guardedSyncBody))
+                        )
+                    )
                 } else {
                     let funneledCatchBody = funneler.FunnelWithLabels(
                         rawClause.Body,
