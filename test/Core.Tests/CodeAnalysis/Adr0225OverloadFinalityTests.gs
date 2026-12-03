@@ -1998,6 +1998,21 @@ class Math {
         "",
         "\nclass MemberNotNullAttribute(m string) : System.Attribute {\n}\n"
     )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Maker {\n    func Get(x int32 = 1) int32 -> x\n}\n\nfunc Use(m Maker) {\n    let bad bool = m.Get()\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Holder {\n    var Count int32\n}\n\nfunc Use(h Holder?) {\n    let x = h?.Count\n    let bad bool = x.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Maker {\n    func Make() int32 -> 1\n}\n\nfunc Use(m Maker) {\n    let f () -> string = m.Make\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
     func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
         prefix string,
         closer string,
@@ -2389,6 +2404,30 @@ class Math {
         "package P\n\nimport System.Text\n\nstruct Box[T] {\n    var Value string\n    var Sb T\n}\n\nfunc Use(b Box[StringBuilder]?) {\n    let ok bool = b.Value.Sb.Length\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Maker {\n    func Get(x bool = Math.PI) bool -> x\n    func Get(x object = nil, rest ...object) int32 -> 0\n}\n\nfunc Use(m Maker) {\n    let bad bool = m.Get()\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Item {\n    var Value string\n    var Sb StringBuilder\n}\n\nclass Holder {\n    var Item Item\n}\n\nfunc Use(h Holder?) {\n    let x = h?.Item\n    let bad bool = x.Value.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Item {\n    var Value string\n    var Sb StringBuilder\n}\n\nclass Inner {\n    var Item Item\n}\n\nclass Holder {\n    var Inner Inner = Inner()\n}\n\nfunc Use(h Holder?) {\n    let x = h?.Inner.Item\n    let bad bool = x.Value.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass System {\n}\n\nclass Box : Exception {\n}\n\nclass Maker {\n    func Make() Box -> Box()\n}\n\nfunc Use(m Maker) {\n    let f () -> System.IDisposable = m.Make\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception : System.IDisposable {\n    func Dispose() {\n    }\n}\n",
         "later-type"
     )
     func AdversarialLaterTypeRegressions_StayFutureDependent(

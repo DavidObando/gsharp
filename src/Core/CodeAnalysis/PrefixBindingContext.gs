@@ -2472,7 +2472,12 @@ internal shared class PrefixBindingContext {
             if leftShape.Kind == LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
-            return ResolveMemberChain(leftShape, accessor.RightPart, statement, context, depth, visited)
+            let resultShape = ResolveMemberChain(leftShape, accessor.RightPart, statement, context, depth, visited)
+            return if accessor.IsNullConditional {
+                ApplyNullableWrapper(resultShape)
+            } else {
+                resultShape
+            }
         }
         if expr is CallExpressionSyntax call {
             if call.Identifier.ValueText == "cast" &&
@@ -3003,7 +3008,12 @@ internal shared class PrefixBindingContext {
             if midShape.Kind == LaterTypeKind.Dependent {
                 return LaterTypeShape.Dependent
             }
-            return ResolveMemberChain(midShape, nested.RightPart, statement, context, depth, visited)
+            let resultShape = ResolveMemberChain(midShape, nested.RightPart, statement, context, depth, visited)
+            return if nested.IsNullConditional {
+                ApplyNullableWrapper(resultShape)
+            } else {
+                resultShape
+            }
         }
         if rightPart is NameExpressionSyntax memberName {
             if receiverShape.Kind == LaterTypeKind.SourceStruct &&
@@ -3314,6 +3324,13 @@ internal shared class PrefixBindingContext {
                     if paramShape.Kind != LaterTypeKind.Keyword {
                         return LaterTypeShape.Dependent
                     }
+                    // An optional parameter's default expression determines whether the default is
+                    // available during overload resolution (`HasExplicitDefaultValue`); non-literal
+                    // defaults (such as `Math.PI`) can flip validity under a later hiding type (#6247).
+                    if param.DefaultValue is {} defaultValue &&
+                        !IsPureConstantExpression(defaultValue, context.ActiveCode) {
+                        return LaterTypeShape.Dependent
+                    }
                 }
                 let retShape = if method.Type is {} retType {
                     ResolveTypeClause(retType, ownerTypeParams, typeArgMap, owner, declPkg, context.Index, depth - 1)
@@ -3328,6 +3345,12 @@ internal shared class PrefixBindingContext {
                 // `async`/`suspend` methods wrap their declared return type in `Task[T]`/`ValueTask[T]`;
                 // do not expose an unwrapped `SourceStruct` as the direct call result (#6247).
                 if (method.IsAsync || method.IsSuspend) && retShape.Kind != LaterTypeKind.Keyword {
+                    return LaterTypeShape.Dependent
+                }
+                // A non-invoked method group (`isCall == false`) converts via delegate/function variance
+                // rather than producing a value of its return type; require a keyword return type so
+                // nominal reference variance on a source return type cannot flip under a later base (#6247).
+                if !isCall && retShape.Kind != LaterTypeKind.Keyword {
                     return LaterTypeShape.Dependent
                 }
                 if agreedShape == nil {
@@ -4595,15 +4618,22 @@ internal shared class PrefixBindingContext {
                 LaterTypeShape.Dependent
             }
         }
-        if clause.IsNullable &&
-            simple.Kind == LaterTypeKind.SourceStruct &&
-            simple.StructDecl is {} nullableStruct &&
-            !nullableStruct.IsClass {
-            // A nullable value struct `S?` wraps `S` in `System.Nullable[S]` (exposing `.Value` -> `S`
-            // and `.HasValue` -> `bool`), not `S`'s own members (#6247).
-            return LaterTypeShape.Dependent
+        if clause.IsNullable {
+            return ApplyNullableWrapper(simple)
         }
         return simple
+    }
+
+    // Preserves nullability wrapper semantics across both explicit `T?` type clauses and null-conditional
+    // lifted results (`a?.b`, `a?.b.c`): a nullable value struct `S?` wraps `S` in `System.Nullable[S]`
+    // (exposing `.Value` -> `S` and `.HasValue` -> `bool`) rather than `S`'s own members (#6247).
+    private func ApplyNullableWrapper(shape LaterTypeShape) LaterTypeShape {
+        if shape.Kind == LaterTypeKind.SourceStruct &&
+            shape.StructDecl is {} nullableStruct &&
+            !nullableStruct.IsClass {
+            return LaterTypeShape.Dependent
+        }
+        return shape
     }
 
     // Resolves a dotted type clause (`System.Text.StringBuilder` or `Outer.Inner`) (#6247).
@@ -4752,7 +4782,7 @@ internal shared class PrefixBindingContext {
             }
         }
         for arg in annotation.Arguments {
-            if !IsPureConstantAnnotationArgument(arg, index.ActiveCode) {
+            if !IsPureConstantExpression(arg, index.ActiveCode) {
                 return false
             }
         }
@@ -4802,7 +4832,7 @@ internal shared class PrefixBindingContext {
         return true
     }
 
-    private func IsPureConstantAnnotationArgument(expr ExpressionSyntax, activeCode ConditionalCompilationMap) bool {
+    internal func IsPureConstantExpression(expr ExpressionSyntax, activeCode ConditionalCompilationMap) bool {
         if !activeCode.IsActive(expr) {
             return true
         }
@@ -4810,10 +4840,10 @@ internal shared class PrefixBindingContext {
             return true
         }
         if expr is ParenthesizedExpressionSyntax paren {
-            return IsPureConstantAnnotationArgument(paren.Expression, activeCode)
+            return IsPureConstantExpression(paren.Expression, activeCode)
         }
         if expr is NamedArgumentExpressionSyntax named {
-            return IsPureConstantAnnotationArgument(named.Expression, activeCode)
+            return IsPureConstantExpression(named.Expression, activeCode)
         }
         if expr is UnaryExpressionSyntax unary {
             let kind = unary.OperatorToken.Kind
@@ -4821,7 +4851,7 @@ internal shared class PrefixBindingContext {
                 kind == SyntaxKind.MinusToken ||
                 kind == SyntaxKind.BangToken ||
                 kind == SyntaxKind.TildeToken {
-                return IsPureConstantAnnotationArgument(unary.Operand, activeCode)
+                return IsPureConstantExpression(unary.Operand, activeCode)
             }
         }
         return false
@@ -6361,7 +6391,13 @@ internal sealed class LaterTypeIndex {
             for param in function.Parameters {
                 if HasActiveAnnotation(param.Annotations, activeCode) ||
                     param.Type is not{} paramType ||
-                    !PrefixBindingContext.IsPlainKeywordTypeClause(paramType) {
+                    !PrefixBindingContext.IsPlainKeywordTypeClause(paramType) ||
+                    (
+                    param.DefaultValue is {} defaultValue && !PrefixBindingContext.IsPureConstantExpression(
+                        defaultValue,
+                        activeCode
+                    )
+                ) {
                     return false
                 }
             }
