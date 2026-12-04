@@ -2682,11 +2682,19 @@ internal class LambdaBinder {
             // Issue #502 / #320: a user-defined async result type has no CLR
             // Type yet, so close Task<T> over an object placeholder for
             // reflection/member lookup while preserving the symbolic result
-            // type for emit-time metadata encoding.
-            let erasedTask = symbolicTaskOpen.MakeGenericType(
-                Scope.References!!.MapClrTypeToReferences(typeof(object))!!
+            // type for emit-time metadata encoding. Keep the real CLR type when
+            // symbolic projection is only needed for reference nullability so
+            // CLR delegate overload resolution still sees Task<T>/ValueTask<T>.
+            let projectedArgClr Type? = if !TypeSymbol.ContainsTypeParameter(element) &&
+                !TypeSymbol.ContainsSameCompilationUserType(element) && element.ClrType is {} directClr {
+                resolveClrTypeForGenericArg(element) ?? Scope.References!!.MapClrTypeToReferences(directClr)
+            } else {
+                default(Type?)
+            }
+            let closedTask = symbolicTaskOpen.MakeGenericType(
+                projectedArgClr ?? Scope.References!!.MapClrTypeToReferences(typeof(object))!!
             )
-            return ImportedTypeSymbol.GetConstructed(erasedTask, symbolicTaskOpen, ImmutableArray.Create(element))
+            return ImportedTypeSymbol.GetConstructed(closedTask, symbolicTaskOpen, ImmutableArray.Create(element))
         }
         let clr Type? = element.ClrType
         if clr == nil {

@@ -1945,20 +1945,7 @@ abstract class BoundTreeRewriter {
         if source == node.Source {
             return node
         }
-        return if node.Function != nil {
-            BoundClrConversionCallExpression(nil, source, node.Function, node.FunctionOwnerType, node.Type)
-        } else {
-            BoundClrConversionCallExpression(
-                nil,
-                source,
-                Invariant.Required(
-                    node.Method,
-                    "an imported conversion carries a CLR method",
-                    expression: "node.Method"
-                ),
-                node.Type
-            )
-        }
+        return node.WithSource(source)
     }
 
     /// Rewrites a CLR indexer read.

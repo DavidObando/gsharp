@@ -5437,12 +5437,17 @@ internal partial class ExpressionBinder {
                 targetType == TypeSymbol.Error {
                 continue
             }
-            // An open target keeps the unconverted `!0` slot. Issue #4321: a source
-            // operator that waived the inner-nullability container rejection still runs.
+            // An open target keeps the unconverted `!0` slot. Issue #4321 / #6311: a source
+            // operator targeting a constructed open container still runs.
             if TypeSymbol.ContainsTypeParameter(targetType) {
                 if conversions.TryApplyContainerWaivingOperator(argument, targetType, out var waived) {
                     builder ??= arguments.ToBuilder()
                     builder[i] = waived
+                } else if targetType.StripTopLevelReferenceNullability() is not TypeParameterSymbol &&
+                    !Conversion.Classify(sourceType, targetType).IsImplicit &&
+                    conversions.TryApplyUserDefinedImplicitArgumentConversion(argument, targetType, out var udc) {
+                    builder ??= arguments.ToBuilder()
+                    builder[i] = udc
                 }
                 continue
             }
