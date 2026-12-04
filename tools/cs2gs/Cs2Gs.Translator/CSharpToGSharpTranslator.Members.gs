@@ -2211,7 +2211,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func TranslateConversionOperator(node ConversionOperatorDeclarationSyntax)(
-            Member GMember,
+            Member GMember?,
             IsStatic bool
         ) {
             // gsc issue #1017: `public static implicit operator T(U x)` →
@@ -2223,6 +2223,17 @@ partial class CSharpToGSharpTranslator {
                 "implicit"
             } else {
                 "explicit"
+            }
+            // Issue #6376: G# has no checked conversion operator declaration form.
+            // Check only the declaration header keyword so ordinary conversions
+            // with `checked` bodies still translate.
+            if node.CheckedKeyword.IsKind(SyntaxKind.CheckedKeyword) {
+                this.context.ReportUnsupported(
+                    node,
+                    "user-defined '$kindKeyword operator checked' declaration has no G# declaration form (issue #6376).",
+                    CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId
+                )
+                return (nil, false)
             }
             let symbol IMethodSymbol? = this.context.GetDeclaredSymbol(node) as IMethodSymbol
             let parameters = this.MapParameters(symbol, node.ParameterList, skipFirst: false)
