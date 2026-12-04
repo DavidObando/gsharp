@@ -3681,9 +3681,7 @@ partial class CSharpToGSharpTranslator {
             for entry in flow.Destinations {
                 seedDestinations[entry.Key] = HashSet[string](entry.Value, System.StringComparer.Ordinal)
             }
-            var solvePass = 0
             while true {
-                solvePass++
                 // The positions only grow, and each storage has finitely many, so this
                 // reaches a fixed point. The result does not depend on the edge order.
                 var changed = true
@@ -3885,12 +3883,9 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                 }
-                if solvePass >= 8 || !this.DetectMixedDelegateCallerConflicts(
-                    flow,
-                    delegateEdges,
-                    frozenDelegates,
-                    compilation
-                ) {
+                // The frozen-symbol set grows strictly monotonically over a finite set of
+                // delegate symbols, so iterating until convergence always terminates.
+                if !this.DetectMixedDelegateCallerConflicts(flow, delegateEdges, frozenDelegates, compilation) {
                     break
                 }
                 this.PropagateFrozenDelegatesBackward(flow, delegateEdges, frozenDelegates, compilation)
@@ -3911,6 +3906,14 @@ partial class CSharpToGSharpTranslator {
                 if this.SpellsNullablePosition(site, siteModel, flow) {
                     spellsNullablePosition = true
                     break
+                }
+            }
+            if !spellsNullablePosition {
+                for dep in this.GetDependencyCompilations(compilation) {
+                    if this.ObliviousContainerFlowStateFor(dep).HasNullable {
+                        spellsNullablePosition = true
+                        break
+                    }
                 }
             }
             flow.FrozenDelegates = nil
@@ -4070,9 +4073,12 @@ partial class CSharpToGSharpTranslator {
             compilation Compilation
         ) string? {
             if !SymbolEqualityComparer.Default.Equals(sym.ContainingAssembly, compilation.Assembly) {
+                if DelegateReturnAlreadyNullable(symType, nil) {
+                    return nil
+                }
                 if this.TryResolveDependencySymbol(compilation, sym, out var dep, out var depSym) {
                     let depPos = DeclaredPositions(this.ObliviousContainerFlowStateFor(dep!!), depSym)
-                    if depPos != nil && depPos.Count > 0 {
+                    if DelegateReturnAlreadyNullable(symType, depPos) {
                         return nil
                     }
                     return "upstream oblivious declaration in '${dep!!.AssemblyName}' cannot be rewritten by downstream callers"
@@ -4097,9 +4103,13 @@ partial class CSharpToGSharpTranslator {
                     }
                     if !SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, compilation.Assembly) {
                         if GroupStorage(member, ordinal) is {} extStorage {
+                            let extType ITypeSymbol? = StorageType(extStorage)
+                            if extType != nil && DelegateReturnAlreadyNullable(extType, nil) {
+                                continue
+                            }
                             if this.TryResolveDependencySymbol(compilation, extStorage, out var dep, out var depSym) {
                                 let depPos = DeclaredPositions(this.ObliviousContainerFlowStateFor(dep!!), depSym)
-                                if depPos == nil || depPos.Count == 0 {
+                                if extType == nil || !DelegateReturnAlreadyNullable(extType, depPos) {
                                     return "unmodifiable member '${extStorage.ToDisplayString()}' in upstream '${dep!!.AssemblyName}'"
                                 }
                             } else {
@@ -4328,21 +4338,34 @@ partial class CSharpToGSharpTranslator {
                 if !srcIsFixedNonNull {
                     continue
                 }
+                let destType ITypeSymbol? = StorageType(destSym)
                 let srcPositions = this.ObliviousPositionsOf(unwrapped, model, flow)
                 var missingPosition = false
                 for pos in destPositions {
-                    if srcPositions == nil || !srcPositions.Nullable.Contains(pos) {
-                        missingPosition = true
-                        break
+                    if srcPositions != nil && srcPositions.Nullable.Contains(pos) {
+                        continue
                     }
+                    if destType != nil &&
+                        DelegatePositionIsCompatible(
+                        destType,
+                        pos,
+                        srcIsNullable: false,
+                        destIsNullable: true,
+                        isMethodGroup: isMethodGroup
+                    ) {
+                        continue
+                    }
+                    missingPosition = true
+                    break
                 }
                 if missingPosition {
                     let reason = "mixed caller/subscriber passes a fixed non-null delegate incompatible with promotion"
-                    frozen[destSym] = reason
-                    if destKey != nil {
-                        frozen[destKey] = reason
+                    if frozen.TryAdd(destSym, reason) {
+                        foundConflict = true
                     }
-                    foundConflict = true
+                    if destKey != nil && frozen.TryAdd(destKey, reason) {
+                        foundConflict = true
+                    }
                 }
             }
             return foundConflict
@@ -4362,7 +4385,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 let destSym = UnreducedDefinition(dest)
                 let destType ITypeSymbol? = StorageType(destSym)
-                if destType?.TypeKind != TypeKind.Delegate {
+                if destType == nil || destType.TypeKind != TypeKind.Delegate {
                     continue
                 }
                 let destEffective = HashSet[string](System.StringComparer.Ordinal)
@@ -4372,7 +4395,15 @@ partial class CSharpToGSharpTranslator {
                 CollectAnnotatedPositions(destType, "", destEffective)
                 var hasUncoveredPosition = false
                 for pos in srcPositions.Nullable {
-                    if pos != "" && !destEffective.Contains(pos) && IsReferencePosition(destType!!, pos) {
+                    if pos != "" && !destEffective.Contains(pos) &&
+                        IsReferencePosition(destType, pos) &&
+                        !DelegatePositionIsCompatible(
+                        destType,
+                        pos,
+                        srcIsNullable: true,
+                        destIsNullable: false,
+                        isMethodGroup: false
+                    ) {
                         hasUncoveredPosition = true
                         break
                     }
@@ -6127,16 +6158,140 @@ partial class CSharpToGSharpTranslator {
                     if position != "" &&
                         IsPromotablePosition(destinationType, position, includeOblivious: true) &&
                         (
-                        !isDelegate || PositionType(destinationType, position)?.NullableAnnotation == Microsoft
-                            .CodeAnalysis
-                            .NullableAnnotation
-                            .None
+                        !isDelegate ||
+                            (
+                            PositionType(destinationType, position)?.NullableAnnotation == Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .None &&
+                                DelegatePositionVariance(destinationType, position) != VarianceKind.In
+                        )
                     ) &&
                         MetadataGroupMembersAdmitPosition(flow, destination, position) {
                         declared.Add(position)
                     }
                 }
                 return declared.Count > 0 && AddPositions(flow.Destinations, destination, declared)
+            }
+
+            // Effective variance of [`position`](paramref) within a delegate type:
+            // `Out` for covariant return slots, `In` for contravariant input slots,
+            // and `None` for invariant positions (such as `Task<T>` inside `Func<Task<T>>`).
+            private func DelegatePositionVariance(delegateType ITypeSymbol, position string) VarianceKind {
+                if delegateType is not INamedTypeSymbol{TypeKind: TypeKind.Delegate} named || position.Length == 0 {
+                    return VarianceKind.None
+                }
+                let dot = position.IndexOf('.')
+                let head = if dot < 0 {
+                    position
+                } else {
+                    position.Substring(0, dot)
+                }
+                let rest = if dot < 0 {
+                    ""
+                } else {
+                    position.Substring(dot + 1)
+                }
+                let index = int32.Parse(head, System.Globalization.CultureInfo.InvariantCulture)
+                let flatParams = FlatTypeArguments(named.OriginalDefinition)
+                let flatArgs = FlatTypeArguments(named)
+                if index < 0 ||
+                    index >= flatParams.Count ||
+                    index >= flatArgs.Count ||
+                    flatParams[index] is not ITypeParameterSymbol tp {
+                    return VarianceKind.None
+                }
+                if rest.Length == 0 {
+                    return tp.Variance
+                }
+                if tp.Variance != VarianceKind.None && PositionIsStrictlyCovariantToRoot(flatArgs[index], rest) {
+                    return tp.Variance
+                }
+                return VarianceKind.None
+            }
+
+            // Whether [`position`](paramref) is the direct return slot of a delegate
+            // (e.g. `TResult` in `Func<TResult>`), where a non-null method group return
+            // widens safely to a nullable return.
+            private func DelegateReturnPositionIsDirectCovariant(delegateType ITypeSymbol, position string) bool {
+                if position.IndexOf('.') >= 0 ||
+                    delegateType is not INamedTypeSymbol{TypeKind: TypeKind.Delegate} named ||
+                    named.OriginalDefinition.DelegateInvokeMethod is not{} invokeDef ||
+                    invokeDef.ReturnsVoid ||
+                    invokeDef.ReturnType is not ITypeParameterSymbol returnTp {
+                    return false
+                }
+                let index = int32.Parse(position, System.Globalization.CultureInfo.InvariantCulture)
+                let flatParams = FlatTypeArguments(named.OriginalDefinition)
+                return index >= 0 && index < flatParams.Count && SymbolEqualityComparer.Default.Equals(
+                    flatParams[index],
+                    returnTp
+                )
+            }
+
+            // Variance-aware compatibility for one nested position when passing a
+            // delegate value or method group into a delegate destination.
+            private func DelegatePositionIsCompatible(
+                destType ITypeSymbol,
+                position string,
+                srcIsNullable bool,
+                destIsNullable bool,
+                isMethodGroup bool
+            ) bool {
+                if srcIsNullable == destIsNullable {
+                    return true
+                }
+                let variance = DelegatePositionVariance(destType, position)
+                if srcIsNullable && !destIsNullable {
+                    return variance == VarianceKind.In
+                }
+                return variance == VarianceKind.Out ||
+                    (isMethodGroup && DelegateReturnPositionIsDirectCovariant(destType, position))
+            }
+
+            // Whether a delegate destination already admits nullable returns (either via
+            // explicit annotation or via a finalized upstream dependency promotion), so
+            // it imposes no non-null return restriction on values flowing into it.
+            private func DelegateReturnAlreadyNullable(
+                delegateType ITypeSymbol,
+                promotedPositions HashSet[string]?
+            ) bool {
+                if delegateType is not INamedTypeSymbol{TypeKind: TypeKind.Delegate} named ||
+                    named.DelegateInvokeMethod is not{} invoke ||
+                    invoke.ReturnsVoid {
+                    return true
+                }
+                let returnLeaf ITypeSymbol = if IsGenericTaskLike(invoke.ReturnType) {
+                    (invoke.ReturnType as INamedTypeSymbol)!!.TypeArguments[0]
+                } else {
+                    invoke.ReturnType
+                }
+                if !returnLeaf.IsReferenceType ||
+                    returnLeaf.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return true
+                }
+                if promotedPositions == nil ||
+                    promotedPositions.Count == 0 ||
+                    named.OriginalDefinition.DelegateInvokeMethod is not{} invokeDef ||
+                    !MentionsTypeParameter(invokeDef.ReturnType) {
+                    return false
+                }
+                let bindings = TypeParameterMap()
+                let posSet = ObliviousPositionSet()
+                posSet.Nullable.UnionWith(promotedPositions)
+                let flatParams = FlatTypeArguments(named.OriginalDefinition)
+                for var i = 0; i < flatParams.Count; i++ {
+                    if flatParams[i] is ITypeParameterSymbol tp {
+                        bindings[tp] = Subtree(posSet, IndexPosition(i))
+                    }
+                }
+                let retPos = ObliviousPositionSet()
+                Substitute(invokeDef.ReturnType, bindings, "", retPos)
+                return if IsGenericTaskLike(invoke.ReturnType) {
+                    retPos.Nullable.Contains("0")
+                } else {
+                    retPos.Nullable.Contains("")
+                }
             }
 
             // A metadata declaration in an override or interface-implementation group

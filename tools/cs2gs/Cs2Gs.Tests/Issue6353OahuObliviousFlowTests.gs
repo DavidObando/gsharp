@@ -863,6 +863,254 @@ namespace Corpus.Issue6353LocalFunctions
         AssertBinds(localFnRendered)
     }
 
+    @Fact
+    func ReviewRound1Regressions_LongChainConvergence_ReadOnlyConsumer_NullableExternalSink_AndDelegateVariance() {
+        // 1. 10-field chain of Func<Task<string>> with a fixed non-null method group on f0:
+        // must converge past 8 passes and report Unsupported across the whole chain.
+        let chainDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353LongChain
+{
+    public class Chain
+    {
+#nullable enable
+        private static Task<string> FixedNonNull() => Task.FromResult("ok");
+#nullable disable
+
+        private Func<Task<string>> f0;
+        private Func<Task<string>> f1;
+        private Func<Task<string>> f2;
+        private Func<Task<string>> f3;
+        private Func<Task<string>> f4;
+        private Func<Task<string>> f5;
+        private Func<Task<string>> f6;
+        private Func<Task<string>> f7;
+        private Func<Task<string>> f8;
+        private Func<Task<string>> f9;
+
+        public void Wire()
+        {
+            f0 = FixedNonNull;
+            f0 = async () => { await Task.Yield(); return null; };
+            f1 = f0; f1 = async () => { await Task.Yield(); return null; };
+            f2 = f1; f2 = async () => { await Task.Yield(); return null; };
+            f3 = f2; f3 = async () => { await Task.Yield(); return null; };
+            f4 = f3; f4 = async () => { await Task.Yield(); return null; };
+            f5 = f4; f5 = async () => { await Task.Yield(); return null; };
+            f6 = f5; f6 = async () => { await Task.Yield(); return null; };
+            f7 = f6; f7 = async () => { await Task.Yield(); return null; };
+            f8 = f7; f8 = async () => { await Task.Yield(); return null; };
+            f9 = f8; f9 = async () => { await Task.Yield(); return null; };
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            chainDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "'f9'",
+                StringComparison.Ordinal
+            ) == true
+        )
+
+        // 2. Read-only consumer with NO local nullable writes reading a dependency's promoted
+        // container must still assert element dereferences and preserve anonymous DTO element types.
+        let providerSource = `using System.Collections.Generic;
+using System.Linq;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract System.Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace ReadOnlyDepData6353
+{
+    using Microsoft.EntityFrameworkCore;
+
+    public class Author { public string Name { get; set; } }
+    public class Book { public virtual ICollection<Author> Authors { get; } = new List<Author>(); }
+    public class BooksDbContext : DbContext { public DbSet<Book> Books { get; set; } public DbSet<Author> Authors { get; set; } }
+}
+`
+        let midSource = `#nullable enable
+using System;
+using System.Linq;
+using ReadOnlyDepData6353;
+
+namespace ReadOnlyDepMid6353
+{
+    public sealed record LibraryItem
+    {
+        public string[] Authors { get; init; } = Array.Empty<string>();
+    }
+
+    public static class Builder
+    {
+        public static LibraryItem Map(Book book) => new LibraryItem
+        {
+            Authors = book.Authors.Select(a => a.Name).ToArray(),
+        };
+    }
+}
+`
+        let readerSource = `#nullable enable
+using ReadOnlyDepMid6353;
+
+namespace ReadOnlyConsumer6353
+{
+    public static class Reader
+    {
+        public static int FirstLength(LibraryItem item) => item.Authors[0].Length;
+
+        public static object ToDto(LibraryItem item) => new { authors = item.Authors };
+    }
+}
+`
+        let depData = LoadProject(providerSource, "ReadOnlyDepData6353", NullableContextOptions.Disable, nil)
+        let depDataRef = EmitPeReference(depData)
+        let depMid = LoadProject(
+            midSource,
+            "ReadOnlyDepMid6353",
+            NullableContextOptions.Enable,
+            []MetadataReference{depDataRef}
+        )
+        let depMidRef = EmitPeReference(depMid)
+        let readerProject = LoadProject(
+            readerSource,
+            "ReadOnlyConsumer6353",
+            NullableContextOptions.Enable,
+            []MetadataReference{depDataRef, depMidRef}
+        )
+        let readerDoc = Assert.Single(readerProject.Documents)
+        let readerCtx = TranslationContext(
+            readerProject.Compilation,
+            readerDoc.SemanticModel,
+            readerDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{depData.Compilation, depMid.Compilation, readerProject.Compilation}
+        )
+        let readerGs = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(readerDoc, readerCtx))
+        Assert.DoesNotContain(
+            readerCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.Contains("item.Authors[0]!!.Length", readerGs, StringComparison.Ordinal)
+        Assert.Contains("authors []string?", readerGs, StringComparison.Ordinal)
+
+        // 3. Passing an oblivious Func<Task<string>> field initialized with a null-returning lambda
+        // to external Register(Func<Task<string?>>) must promote cleanly with 0 Unsupported.
+        let externalNullableSinkSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace ExternalNullableSink6353
+{
+    public static class Registry
+    {
+        public static void Register(Func<Task<string?>> callback) { _ = callback; }
+    }
+}
+`
+        let callerSource = `using System;
+using System.Threading.Tasks;
+using ExternalNullableSink6353;
+
+namespace CallerNullableSink6353
+{
+    public class Host
+    {
+        private Func<Task<string>> _cb;
+
+        public void Drive()
+        {
+            _cb = async () =>
+            {
+                await Task.Yield();
+                return null;
+            };
+            Registry.Register(_cb);
+        }
+    }
+}
+`
+        let extSinkProj = LoadProject(
+            externalNullableSinkSource,
+            "ExternalNullableSink6353",
+            NullableContextOptions.Enable,
+            nil
+        )
+        let extSinkRef = EmitPeReference(extSinkProj)
+        let callerProj = LoadProject(
+            callerSource,
+            "CallerNullableSink6353",
+            NullableContextOptions.Disable,
+            []MetadataReference{extSinkRef}
+        )
+        let callerDoc = Assert.Single(callerProj.Documents)
+        let callerCtx = TranslationContext(callerProj.Compilation, callerDoc.SemanticModel, callerDoc.FilePath)
+        let callerGs = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(callerDoc, callerCtx))
+        Assert.DoesNotContain(
+            callerCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.Contains("async () -> string?", callerGs, StringComparison.Ordinal)
+
+        // 4. Direct covariant delegate return: Run(Func<string> cb) with Run(Fixed) and Run(() => null)
+        // widens cleanly to () -> string? and binds, while invariant Task<string> still conflicts.
+        let covariantRendered = Render(`using System;
+
+namespace Corpus.Issue6353CovariantReturn
+{
+    public class Host
+    {
+#nullable enable
+        public static string Fixed() => "ok";
+#nullable disable
+
+        public string Run(Func<string> cb) => cb();
+
+        public void Drive()
+        {
+            _ = Run(Fixed);
+            _ = Run(() => null);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Run(cb () -> string?)", covariantRendered, StringComparison.Ordinal)
+        AssertBinds(covariantRendered)
+
+        // 5. Contravariant delegate input under #nullable enable: Action<string?> -> Action<string>
+        // is valid contravariance and must report 0 Unsupported and bind cleanly.
+        let contravariantRendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6353ContravariantInput
+{
+    public static class Sample
+    {
+        public static void Accept(Action<string> cb) => cb("ok");
+
+        public static void Drive()
+        {
+            Action<string?> handler = s => { _ = s; };
+            Accept(handler);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains("func Accept(cb (string) -> void)", contravariantRendered, StringComparison.Ordinal)
+        AssertBinds(contravariantRendered)
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()
