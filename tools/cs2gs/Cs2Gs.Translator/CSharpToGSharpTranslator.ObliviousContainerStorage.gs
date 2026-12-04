@@ -144,6 +144,7 @@ internal class ObliviousContainerFlow {
         this.Inferred = Dictionary[ISymbol, ObliviousPositionSet](SymbolEqualityComparer.Default)
         this.LambdaParameters = Dictionary[SyntaxNode, HashSet[string]]()
         this.NullableAwaitedReturns = HashSet[ISymbol](SymbolEqualityComparer.Default)
+        this.PromotedInferredArrayLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
     }
 
     // Storage whose declaration spells its recorded positions nullable.
@@ -154,6 +155,13 @@ internal class ObliviousContainerFlow {
     // Async Task<T> methods whose awaited return receives a promoted nullable
     // value (not merely a platform type) through container flow.
     prop NullableAwaitedReturns HashSet[ISymbol] {
+        get;
+    }
+
+    // Inferred `var` array locals seeded into Destinations solely by
+    // SeedAnnotatedArrayStoragePromotion so redundant explicit type clauses are
+    // omitted when their initializer already synthesizes the promoted element type.
+    prop PromotedInferredArrayLocals HashSet[ISymbol] {
         get;
     }
 
@@ -4567,6 +4575,13 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
+            let inferredArrayLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            for (destination, _, _, prefix, kind) in edges {
+                if kind == 1 && prefix == "" && destination is ILocalSymbol inferredLocal {
+                    inferredArrayLocals.Add(inferredLocal.OriginalDefinition)
+                }
+            }
+
             // Step 3: For each connected component reachable from `seeds`, promote all nodes
             // in the component iff NO node in the component is blocked.
             let visited = HashSet[ISymbol](SymbolEqualityComparer.Default)
@@ -4601,7 +4616,11 @@ partial class CSharpToGSharpTranslator {
                 }
                 if !componentBlocked {
                     for item in component {
+                        let existed = flow.Destinations.ContainsKey(item)
                         AddPositions(flow.Destinations, item, HashSet[string](System.StringComparer.Ordinal){"0"})
+                        if !existed && inferredArrayLocals.Contains(item.OriginalDefinition) {
+                            flow.PromotedInferredArrayLocals.Add(item.OriginalDefinition)
+                        }
                     }
                 }
             }

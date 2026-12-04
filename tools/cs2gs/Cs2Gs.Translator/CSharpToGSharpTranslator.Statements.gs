@@ -336,6 +336,11 @@ partial class CSharpToGSharpTranslator {
                     !(
                     Unparenthesize(declarator.Initializer!!.Value) is ArrayCreationExpressionSyntax &&
                         !this.InferredLocalDeclarationIsNullable(containerLocal)
+                ) &&
+                    !this.InferredArrayInitializerAlreadyCarriesPromotedElement(
+                    containerLocal,
+                    declarator.Initializer!!.Value,
+                    initializer
                 ) {
                     // Issue #5537: an inferred local that is also assigned an imported
                     // oblivious container states the nullable positions of its storage.
@@ -7713,6 +7718,37 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             return false
+        }
+
+        private func InferredArrayInitializerAlreadyCarriesPromotedElement(
+            local ILocalSymbol,
+            initializerSyntax ExpressionSyntax,
+            translatedInitializer GExpression?
+        ) bool {
+            let unwrapped = Unparenthesize(initializerSyntax)
+            if unwrapped == nil ||
+                IsNullOrDefaultLiteral(unwrapped) ||
+                IsNullOrSuppressedNull(unwrapped) ||
+                InitializerHasDirectNullBranch(unwrapped) ||
+                this.InferredLocalDeclarationIsNullable(local) {
+                return false
+            }
+            if local.Type is not IArrayTypeSymbol{Rank: 1} {
+                return false
+            }
+            let flow = this.ObliviousContainerFlowState()
+            if !flow.PromotedInferredArrayLocals.Contains(local.OriginalDefinition) {
+                return false
+            }
+            let positions = this.ObliviousContainerPositions(local)
+            if positions == nil || positions.Count != 1 || !positions.Contains("0") {
+                return false
+            }
+            let initType = this.context.GetTypeInfo(initializerSyntax).Type
+            if initType == nil || !SymbolEqualityComparer.Default.Equals(initType, local.Type) {
+                return false
+            }
+            return this.TranslatedArrayAlreadyHasNullableElement(initializerSyntax, translatedInitializer)
         }
 
         private func TranslatedArrayAlreadyHasNullableElement(
