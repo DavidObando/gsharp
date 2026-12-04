@@ -30,11 +30,13 @@ internal shared class UnionTypeMetadata {
 
     internal class ReflectionUnionCreationMember(
         member MethodBase,
+        declaringType Type,
         parameter ParameterInfo,
         isInParameter bool,
         parameterTypeKey string
     ) {
         internal prop Member MethodBase -> member
+        internal prop DeclaringType Type -> declaringType
         internal prop Parameter ParameterInfo -> parameter
         internal prop IsInParameter bool -> isInParameter
         internal prop ParameterTypeKey string -> parameterTypeKey
@@ -42,11 +44,13 @@ internal shared class UnionTypeMetadata {
 
     internal class ReflectionUnionTryGetMethod(
         method MethodInfo,
+        declaringType Type,
         declaringInterface Type?,
         outParameter ParameterInfo,
         outPointeeTypeKey string
     ) {
         internal prop Method MethodInfo -> method
+        internal prop DeclaringType Type -> declaringType
         internal prop DeclaringInterface Type? -> declaringInterface
         internal prop OutParameter ParameterInfo -> outParameter
         internal prop OutPointeeTypeKey string -> outPointeeTypeKey
@@ -59,8 +63,10 @@ internal shared class UnionTypeMetadata {
         usesMemberProvider bool,
         memberProviderDefinition Type?,
         valueGetter MethodInfo?,
+        valueGetterDeclaringType Type?,
         valueGetterDeclaringInterface Type?,
         hasValueGetter MethodInfo?,
+        hasValueGetterDeclaringType Type?,
         hasValueGetterDeclaringInterface Type?,
         creationMembers ImmutableArray[ReflectionUnionCreationMember],
         tryGetValueMethods ImmutableArray[ReflectionUnionTryGetMethod]
@@ -71,8 +77,10 @@ internal shared class UnionTypeMetadata {
         internal prop UsesMemberProvider bool -> usesMemberProvider
         internal prop MemberProviderDefinition Type? -> memberProviderDefinition
         internal prop ValueGetter MethodInfo? -> valueGetter
+        internal prop ValueGetterDeclaringType Type? -> valueGetterDeclaringType
         internal prop ValueGetterDeclaringInterface Type? -> valueGetterDeclaringInterface
         internal prop HasValueGetter MethodInfo? -> hasValueGetter
+        internal prop HasValueGetterDeclaringType Type? -> hasValueGetterDeclaringType
         internal prop HasValueGetterDeclaringInterface Type? -> hasValueGetterDeclaringInterface
         internal prop CreationMembers ImmutableArray[ReflectionUnionCreationMember] -> creationMembers
         internal prop TryGetValueMethods ImmutableArray[ReflectionUnionTryGetMethod] -> tryGetValueMethods
@@ -161,8 +169,10 @@ internal shared class UnionTypeMetadata {
         usesMemberProvider: false,
         memberProviderDefinition: nil,
         valueGetter: nil,
+        valueGetterDeclaringType: nil,
         valueGetterDeclaringInterface: nil,
         hasValueGetter: nil,
+        hasValueGetterDeclaringType: nil,
         hasValueGetterDeclaringInterface: nil,
         ImmutableArray[ReflectionUnionCreationMember].Empty,
         ImmutableArray[ReflectionUnionTryGetMethod].Empty
@@ -249,6 +259,7 @@ internal shared class UnionTypeMetadata {
                 definingType,
                 ValuePropertyName,
                 expectBool: false,
+                out var resolvedValueDeclaringType,
                 out var resolvedValueIface
             )
             if resolvedValueGetter == nil {
@@ -266,6 +277,7 @@ internal shared class UnionTypeMetadata {
                 definingType,
                 HasValuePropertyName,
                 expectBool: true,
+                out var hasValueDeclaringType,
                 out var hasValueIface
             )
             let tryGetMethods = CollectReflectionTryGetValueMethods(definingType)
@@ -276,8 +288,10 @@ internal shared class UnionTypeMetadata {
                 usesMemberProvider,
                 providerDef,
                 resolvedValueGetter,
+                resolvedValueDeclaringType,
                 resolvedValueIface,
                 hasValueGetter,
+                hasValueDeclaringType,
                 hasValueIface,
                 creations,
                 tryGetMethods
@@ -349,8 +363,10 @@ internal shared class UnionTypeMetadata {
         definingType Type,
         propertyName string,
         expectBool bool,
+        out declaringType Type?,
         out declaringIface Type?
     ) MethodInfo? {
+        declaringType = nil
         declaringIface = nil
         let flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
         if definingType.IsInterface {
@@ -365,14 +381,21 @@ internal shared class UnionTypeMetadata {
                 } else {
                     current
                 }
+                let currentArgs = if current.IsGenericType && !current.IsGenericTypeDefinition {
+                    current.GetGenericArguments()
+                } else {
+                    Type.EmptyTypes
+                }
                 if TryGetReflectionPropertyGetterOnType(currentDef, propertyName, expectBool, flags) is {} getter {
-                    declaringIface = currentDef
+                    declaringType = current
+                    declaringIface = current
                     return getter
                 }
                 for parent in currentDef.GetInterfaces() {
-                    let key = MetadataTypeKeys.Of(parent)
+                    let substParent = SubstituteReflectionTypeInUnionContext(parent, currentArgs)
+                    let key = MetadataTypeKeys.Of(substParent)
                     if visited.Add(key) {
-                        queue.Enqueue(parent)
+                        queue.Enqueue(substParent)
                     }
                 }
             }
@@ -385,10 +408,20 @@ internal shared class UnionTypeMetadata {
             } else {
                 current
             }
+            let currentArgs = if current.IsGenericType && !current.IsGenericTypeDefinition {
+                current.GetGenericArguments()
+            } else {
+                Type.EmptyTypes
+            }
             if TryGetReflectionPropertyGetterOnType(currentDef, propertyName, expectBool, flags) is {} getter {
+                declaringType = current
                 return getter
             }
-            current = currentDef.BaseType
+            current = if currentDef.BaseType is {} rawBase {
+                SubstituteReflectionTypeInUnionContext(rawBase, currentArgs)
+            } else {
+                nil
+            }
         }
         return nil
     }
@@ -449,7 +482,7 @@ internal shared class UnionTypeMetadata {
                 }
             )
             if seen.Add(dedupKey) {
-                collected.Add(ReflectionUnionCreationMember(ctor, param, isIn, key))
+                collected.Add(ReflectionUnionCreationMember(ctor, definition, param, isIn, key))
             }
         }
         SortReflectionCreationMembers(collected)
@@ -478,6 +511,11 @@ internal shared class UnionTypeMetadata {
             } else {
                 current
             }
+            let currentArgs = if current.IsGenericType && !current.IsGenericTypeDefinition {
+                current.GetGenericArguments()
+            } else {
+                Type.EmptyTypes
+            }
             for method in currentDef.GetMethods(flags) {
                 if method.Name != CreateMethodName ||
                     !method.IsPublic ||
@@ -487,7 +525,8 @@ internal shared class UnionTypeMetadata {
                     IsBadReflectionMember(method) {
                     continue
                 }
-                if !IsReflectionIdentityToUnionDefinition(method.ReturnType, unionDef, unionArity) {
+                let substReturn = SubstituteReflectionTypeInUnionContext(method.ReturnType, currentArgs)
+                if !IsReflectionIdentityToUnionDefinition(substReturn, unionDef, unionArity) {
                     continue
                 }
                 let parameters = method.GetParameters()
@@ -498,7 +537,8 @@ internal shared class UnionTypeMetadata {
                 if !IsValidReflectionUnionCreationParameter(param, out var isIn, out var pointeeType) {
                     continue
                 }
-                let key = MetadataTypeKeys.Of(pointeeType)
+                let substPointee = SubstituteReflectionTypeInUnionContext(pointeeType, currentArgs)
+                let key = MetadataTypeKeys.Of(substPointee)
                 let dedupKey = key +
                     "|" +
                     (
@@ -509,13 +549,14 @@ internal shared class UnionTypeMetadata {
                     }
                 )
                 if seen.Add(dedupKey) {
-                    collected.Add(ReflectionUnionCreationMember(method, param, isIn, key))
+                    collected.Add(ReflectionUnionCreationMember(method, current, param, isIn, key))
                 }
             }
             for parent in currentDef.GetInterfaces() {
-                let pKey = MetadataTypeKeys.Of(parent)
+                let substParent = SubstituteReflectionTypeInUnionContext(parent, currentArgs)
+                let pKey = MetadataTypeKeys.Of(substParent)
                 if visited.Add(pKey) {
-                    queue.Enqueue(parent)
+                    queue.Enqueue(substParent)
                 }
             }
         }
@@ -539,11 +580,25 @@ internal shared class UnionTypeMetadata {
                 } else {
                     current
                 }
-                AddReflectionTryGetValueMethodsFromOwner(currentDef, currentDef, flags, seen, collected)
+                let currentArgs = if current.IsGenericType && !current.IsGenericTypeDefinition {
+                    current.GetGenericArguments()
+                } else {
+                    Type.EmptyTypes
+                }
+                AddReflectionTryGetValueMethodsFromOwner(
+                    currentDef,
+                    current,
+                    current,
+                    currentArgs,
+                    flags,
+                    seen,
+                    collected
+                )
                 for parent in currentDef.GetInterfaces() {
-                    let pKey = MetadataTypeKeys.Of(parent)
+                    let substParent = SubstituteReflectionTypeInUnionContext(parent, currentArgs)
+                    let pKey = MetadataTypeKeys.Of(substParent)
                     if visited.Add(pKey) {
-                        queue.Enqueue(parent)
+                        queue.Enqueue(substParent)
                     }
                 }
             }
@@ -555,8 +610,17 @@ internal shared class UnionTypeMetadata {
                 } else {
                     current
                 }
-                AddReflectionTryGetValueMethodsFromOwner(currentDef, nil, flags, seen, collected)
-                current = currentDef.BaseType
+                let currentArgs = if current.IsGenericType && !current.IsGenericTypeDefinition {
+                    current.GetGenericArguments()
+                } else {
+                    Type.EmptyTypes
+                }
+                AddReflectionTryGetValueMethodsFromOwner(currentDef, current, nil, currentArgs, flags, seen, collected)
+                current = if currentDef.BaseType is {} rawBase {
+                    SubstituteReflectionTypeInUnionContext(rawBase, currentArgs)
+                } else {
+                    nil
+                }
             }
         }
         collected.Sort(
@@ -569,13 +633,15 @@ internal shared class UnionTypeMetadata {
     }
 
     private func AddReflectionTryGetValueMethodsFromOwner(
-        owner Type,
+        ownerDef Type,
+        constructedOwner Type,
         declaringIface Type?,
+        ownerArgs[]Type,
         flags BindingFlags,
         seen HashSet[string],
         collected List[ReflectionUnionTryGetMethod]
     ) {
-        for method in owner.GetMethods(flags) {
+        for method in ownerDef.GetMethods(flags) {
             if method.Name != TryGetValueMethodName ||
                 !method.IsPublic ||
                 method.IsStatic ||
@@ -598,11 +664,65 @@ internal shared class UnionTypeMetadata {
             if param.ParameterType.GetElementType() is not{} pointeeType {
                 continue
             }
-            let key = MetadataTypeKeys.Of(pointeeType)
+            let substPointee = SubstituteReflectionTypeInUnionContext(pointeeType, ownerArgs)
+            let key = MetadataTypeKeys.Of(substPointee)
             if seen.Add(key) {
-                collected.Add(ReflectionUnionTryGetMethod(method, declaringIface, param, key))
+                collected.Add(ReflectionUnionTryGetMethod(method, constructedOwner, declaringIface, param, key))
             }
         }
+    }
+
+    private func SubstituteReflectionTypeInUnionContext(type Type, ownerArgs[]Type) Type {
+        if ownerArgs.Length == 0 {
+            return type
+        }
+        if type.IsGenericParameter && type.DeclaringMethod == nil {
+            let pos = type.GenericParameterPosition
+            return if pos >= 0 && pos < ownerArgs.Length {
+                ownerArgs[pos]
+            } else {
+                type
+            }
+        }
+        if type.IsByRef {
+            return SubstituteReflectionTypeInUnionContext(type.GetElementType()!!, ownerArgs).MakeByRefType()
+        }
+        if type.IsPointer {
+            return SubstituteReflectionTypeInUnionContext(type.GetElementType()!!, ownerArgs).MakePointerType()
+        }
+        if type.IsArray {
+            let elem = SubstituteReflectionTypeInUnionContext(type.GetElementType()!!, ownerArgs)
+            return if type.IsSZArray {
+                elem.MakeArrayType()
+            } else {
+                elem.MakeArrayType(type.GetArrayRank())
+            }
+        }
+        if type.IsGenericType {
+            let def = if type.IsGenericTypeDefinition {
+                type
+            } else {
+                type.GetGenericTypeDefinition()
+            }
+            let rawArgs = type.GetGenericArguments()
+            let mapped = [rawArgs.Length]Type
+            var changed = false
+            for var i = 0; i < rawArgs.Length; i++ {
+                mapped[i] = SubstituteReflectionTypeInUnionContext(rawArgs[i], ownerArgs)
+                if !object.ReferenceEquals(mapped[i], rawArgs[i]) {
+                    changed = true
+                }
+            }
+            if !changed {
+                return type
+            }
+            try {
+                return def.MakeGenericType(mapped)
+            } catch (Exception) {
+                return type
+            }
+        }
+        return type
     }
 
     private func IsValidReflectionUnionCreationParameter(
@@ -949,12 +1069,12 @@ internal shared class UnionTypeMetadata {
         let collected = List[MetadataUnionCreationMember]()
         let seen = HashSet[string](StringComparer.Ordinal)
         let unionArity = unionDef.GenericParameters.Length
-        let queue = Queue[MetadataTypeSymbol]()
-        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-        queue.Enqueue(providerDef)
-        visited.Add(providerDef)
+        let queue = Queue[(Owner MetadataTypeSymbol, TypeArgs ImmutableArray[TypeSymbol])]()
+        let visited = HashSet[string](StringComparer.Ordinal)
+        queue.Enqueue((providerDef, ImmutableArray[TypeSymbol].Empty))
+        visited.Add(MetadataTypeKeys.Of(providerDef))
         while queue.Count > 0 {
-            let current = queue.Dequeue()
+            let (current, currentArgs) = queue.Dequeue()
             for method in current.Methods {
                 if method.Name != CreateMethodName ||
                     !IsMetadataPublicStaticMethod(method) ||
@@ -966,7 +1086,8 @@ internal shared class UnionTypeMetadata {
                 if sig.Parameters.Length != 1 {
                     continue
                 }
-                if !IsMetadataIdentityToUnionDefinition(sig.ReturnType, unionDef, unionArity) {
+                let substReturn = SubstituteMetadataType(sig.ReturnType, currentArgs)
+                if !IsMetadataIdentityToUnionDefinition(substReturn, unionDef, unionArity) {
                     continue
                 }
                 if !IsValidMetadataUnionCreationParameter(
@@ -977,7 +1098,8 @@ internal shared class UnionTypeMetadata {
                 ) {
                     continue
                 }
-                let key = MetadataTypeKeys.Of(pointeeType)
+                let substPointee = SubstituteMetadataType(pointeeType, currentArgs)
+                let key = MetadataTypeKeys.Of(substPointee)
                 let dedupKey = key +
                     "|" +
                     (
@@ -991,9 +1113,9 @@ internal shared class UnionTypeMetadata {
                     collected.Add(MetadataUnionCreationMember(method, isIn, key))
                 }
             }
-            for parent in GetDirectMetadataInterfaces(current) {
-                if visited.Add(parent) {
-                    queue.Enqueue(parent)
+            for (parentDef, parentArgs, parentKey) in GetDirectMetadataInterfacesWithArgs(current, currentArgs) {
+                if visited.Add(parentKey) {
+                    queue.Enqueue((parentDef, parentArgs))
                 }
             }
         }
@@ -1007,29 +1129,39 @@ internal shared class UnionTypeMetadata {
         let collected = List[MetadataUnionTryGetMethod]()
         let seen = HashSet[string](StringComparer.Ordinal)
         if definingType.IsInterface {
-            let queue = Queue[MetadataTypeSymbol]()
-            let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-            queue.Enqueue(definingType)
-            visited.Add(definingType)
+            let queue = Queue[(Owner MetadataTypeSymbol, TypeArgs ImmutableArray[TypeSymbol])]()
+            let visited = HashSet[string](StringComparer.Ordinal)
+            queue.Enqueue((definingType, ImmutableArray[TypeSymbol].Empty))
+            visited.Add(MetadataTypeKeys.Of(definingType))
             while queue.Count > 0 {
-                let current = queue.Dequeue()
-                AddMetadataTryGetValueMethodsFromOwner(current, current, seen, collected)
-                for parent in GetDirectMetadataInterfaces(current) {
-                    if visited.Add(parent) {
-                        queue.Enqueue(parent)
+                let (current, currentArgs) = queue.Dequeue()
+                AddMetadataTryGetValueMethodsFromOwner(current, current, currentArgs, seen, collected)
+                for (parentDef, parentArgs, parentKey) in GetDirectMetadataInterfacesWithArgs(current, currentArgs) {
+                    if visited.Add(parentKey) {
+                        queue.Enqueue((parentDef, parentArgs))
                     }
                 }
             }
         } else {
             var current MetadataTypeSymbol? = definingType
-            let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-            while current is {} currentSym && visited.Add(currentSym) {
+            var currentArgs = ImmutableArray[TypeSymbol].Empty
+            let visited = HashSet[string](StringComparer.Ordinal)
+            while current is {} currentSym {
+                let visitKey = if currentArgs.IsDefaultOrEmpty {
+                    MetadataTypeKeys.Of(currentSym)
+                } else {
+                    MetadataTypeKeys.Of(ConstructedMetadataTypeSymbol(currentSym, currentArgs))
+                }
+                if !visited.Add(visitKey) {
+                    break
+                }
                 if currentSym.FullName == "System.Object" || currentSym.FullName == "System.ValueType" {
                     break
                 }
-                AddMetadataTryGetValueMethodsFromOwner(currentSym, nil, seen, collected)
-                if currentSym.BaseDefinition is {} resolvedBase && resolvedBase.IsResolved {
-                    current = currentSym.Module.Set.GetTypeSymbol(resolvedBase)
+                AddMetadataTryGetValueMethodsFromOwner(currentSym, nil, currentArgs, seen, collected)
+                if TryGetDirectMetadataBaseWithArgs(currentSym, currentArgs, out var baseDef, out var baseArgs) {
+                    current = baseDef
+                    currentArgs = baseArgs
                 } else {
                     current = nil
                 }
@@ -1047,6 +1179,7 @@ internal shared class UnionTypeMetadata {
     private func AddMetadataTryGetValueMethodsFromOwner(
         owner MetadataTypeSymbol,
         declaringIface MetadataTypeSymbol?,
+        ownerArgs ImmutableArray[TypeSymbol],
         seen HashSet[string],
         collected List[MetadataUnionTryGetMethod]
     ) {
@@ -1068,11 +1201,138 @@ internal shared class UnionTypeMetadata {
             if unwrappedType is not ByRefTypeSymbol byRef || !isOut || isIn {
                 continue
             }
-            let key = MetadataTypeKeys.Of(byRef.PointeeType)
+            let substPointee = SubstituteMetadataType(byRef.PointeeType, ownerArgs)
+            let key = MetadataTypeKeys.Of(substPointee)
             if seen.Add(key) {
                 collected.Add(MetadataUnionTryGetMethod(method, declaringIface, key))
             }
         }
+    }
+
+    private func GetDirectMetadataInterfacesWithArgs(
+        type MetadataTypeSymbol,
+        ownerArgs ImmutableArray[TypeSymbol]
+    ) List[(Def MetadataTypeSymbol, Args ImmutableArray[TypeSymbol], Key string)] {
+        let result = List[(Def MetadataTypeSymbol, Args ImmutableArray[TypeSymbol], Key string)]()
+        let reader = type.Module.Reader
+        let contextArgs = if ownerArgs.IsDefaultOrEmpty {
+            MetadataTypeParameters.CastUp(type.TypeParameters)
+        } else {
+            ownerArgs
+        }
+        let context = MetadataGenericContext(contextArgs, ImmutableArray[TypeSymbol].Empty)
+        for implHandle in reader.GetTypeDefinition(type.Handle).GetInterfaceImplementations() {
+            let impl = reader.GetInterfaceImplementation(implHandle)
+            let decoded = UnwrapMetadataModifiers(type.Module.Decoder.Decode(impl.Interface, context))
+            if decoded is ConstructedMetadataTypeSymbol constructed {
+                result.Add((constructed.Definition, constructed.TypeArguments, MetadataTypeKeys.Of(decoded)))
+            } else if decoded is MetadataTypeSymbol sym {
+                result.Add((sym, ImmutableArray[TypeSymbol].Empty, MetadataTypeKeys.Of(decoded)))
+            }
+        }
+        return result
+    }
+
+    private func TryGetDirectMetadataBaseWithArgs(
+        type MetadataTypeSymbol,
+        ownerArgs ImmutableArray[TypeSymbol],
+        out baseDef MetadataTypeSymbol?,
+        out baseArgs ImmutableArray[TypeSymbol]
+    ) bool {
+        baseDef = nil
+        baseArgs = ImmutableArray[TypeSymbol].Empty
+        let baseHandle = type.Module.Reader.GetTypeDefinition(type.Handle).BaseType
+        if baseHandle.IsNil {
+            return false
+        }
+        let contextArgs = if ownerArgs.IsDefaultOrEmpty {
+            MetadataTypeParameters.CastUp(type.TypeParameters)
+        } else {
+            ownerArgs
+        }
+        let context = MetadataGenericContext(contextArgs, ImmutableArray[TypeSymbol].Empty)
+        let decoded = UnwrapMetadataModifiers(type.Module.Decoder.Decode(baseHandle, context))
+        if decoded is ConstructedMetadataTypeSymbol constructed {
+            baseDef = constructed.Definition
+            baseArgs = constructed.TypeArguments
+            return true
+        }
+        if decoded is MetadataTypeSymbol sym {
+            baseDef = sym
+            return true
+        }
+        return false
+    }
+
+    private func SubstituteMetadataType(type TypeSymbol, ownerArgs ImmutableArray[TypeSymbol]) TypeSymbol {
+        let unwrapped = UnwrapMetadataModifiers(type)
+        if ownerArgs.IsDefaultOrEmpty {
+            return unwrapped
+        }
+        if unwrapped is TypeParameterSymbol tp && !tp.IsMethodTypeParameter {
+            return if tp.Ordinal >= 0 && tp.Ordinal < ownerArgs.Length {
+                ownerArgs[tp.Ordinal]
+            } else {
+                unwrapped
+            }
+        }
+        if unwrapped is NullableTypeSymbol nullable {
+            let inner = SubstituteMetadataType(nullable.UnderlyingType, ownerArgs)
+            return if object.ReferenceEquals(inner, nullable.UnderlyingType) {
+                unwrapped
+            } else {
+                NullableTypeSymbol.Get(inner)
+            }
+        }
+        if unwrapped is ConstructedMetadataTypeSymbol constructed {
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
+            var changed = false
+            for arg in constructed.TypeArguments {
+                let mapped = SubstituteMetadataType(arg, ownerArgs)
+                if !object.ReferenceEquals(mapped, arg) {
+                    changed = true
+                }
+                builder.Add(mapped)
+            }
+            return if changed {
+                ConstructedMetadataTypeSymbol(constructed.Definition, builder.MoveToImmutable())
+            } else {
+                unwrapped
+            }
+        }
+        if unwrapped is MetadataArrayTypeSymbol array {
+            let elem = SubstituteMetadataType(array.ElementType, ownerArgs)
+            return if object.ReferenceEquals(elem, array.ElementType) {
+                unwrapped
+            } else {
+                MetadataArrayTypeSymbol(elem, array.IsVector)
+            }
+        }
+        if unwrapped is RectangularArrayTypeSymbol rect {
+            let elem = SubstituteMetadataType(rect.ElementType, ownerArgs)
+            return if object.ReferenceEquals(elem, rect.ElementType) {
+                unwrapped
+            } else {
+                RectangularArrayTypeSymbol.Get(elem, rect.Rank)
+            }
+        }
+        if unwrapped is PointerTypeSymbol ptr {
+            let pointee = SubstituteMetadataType(ptr.PointeeType, ownerArgs)
+            return if object.ReferenceEquals(pointee, ptr.PointeeType) {
+                unwrapped
+            } else {
+                PointerTypeSymbol.Get(pointee)
+            }
+        }
+        if unwrapped is ByRefTypeSymbol byRef {
+            let pointee = SubstituteMetadataType(byRef.PointeeType, ownerArgs)
+            return if object.ReferenceEquals(pointee, byRef.PointeeType) {
+                unwrapped
+            } else {
+                ByRefTypeSymbol.Get(pointee)
+            }
+        }
+        return unwrapped
     }
 
     private func IsValidMetadataUnionCreationParameter(

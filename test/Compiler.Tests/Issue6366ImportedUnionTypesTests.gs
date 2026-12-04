@@ -477,6 +477,119 @@ Console.WriteLine(DescribeAsync(Cat("AsyncMilo")).GetAwaiter().GetResult())
         )
     }
 
+    @Fact
+    func ImportedCSharp15Unions_ReviewFindingsAll6EdgeCases_Verified() {
+        using let env = UnionInteropEnv("cs15-round1-fixes")
+        let csLib = env.CompileCSharp15(UnionFixtureSource, "UnionFixture6366")
+
+        // Finding 2: a union accessor can mutate external state and must invalidate narrowed mutable globals/closures (GS0158).
+        // Positive control: a pure `is int32` over a non-union keeps `globalText` narrowed.
+        let (narrowOkCode, narrowOkOut) = env.TryCompileGSharpNet11(`var globalText string? = "ok"
+func CheckOk(u int32) int32 {
+    if globalText != nil && u is int32 {
+        return globalText.Length
+    }
+    return 0
+}
+let _ = CheckOk(1)
+`, "finding2-narrowing-ok", executable: true, []string{csLib})
+        Assert.True(narrowOkCode == 0, narrowOkOut)
+
+        // With an imported union, `u is int32` calls TryGetValue/Value which can clear `globalText`.
+        let (narrowCode, narrowOut) = env.TryCompileGSharpNet11(`import UnionFixture6366
+var globalText string? = "ok"
+func Check(u CountingUnion) int32 {
+    if globalText != nil && u is int32 {
+        return globalText.Length
+    }
+    return 0
+}
+let _ = Check(1)
+`, "finding2-narrowing-fail", executable: true, []string{csLib})
+        Assert.NotEqual(0, narrowCode)
+        Assert.Contains("GS0158", narrowOut, StringComparison.Ordinal)
+
+        // Finding 3: mutually recursive unions RecA(RecB) / RecB(RecA) must not stack-overflow on unrelated int32.
+        let (recCode, recOut) = env.TryCompileGSharpNet11(`import UnionFixture6366
+func BadCall() string {
+    return UnionApi.TakeRecA(42)
+}
+`, "finding3-recursive-fail", executable: false, []string{csLib})
+        Assert.NotEqual(0, recCode)
+        Assert.Contains("GS0", recOut, StringComparison.Ordinal)
+
+        // Findings 1, 4, 5, 6: capture boxing, TryGetValue(out int?), inherited generic base/provider, async == operator.
+        let program = env.CompileGSharpNet11(`import System
+import System.Threading.Tasks
+import UnionFixture6366
+
+struct LocalTag(id int32) {
+    prop Id int32 -> id
+}
+
+func TestCaptureBoxing(p Pet) string {
+    var expected = "Mittens"
+    let mutate = func () { expected = "Mittens" }
+    mutate()
+    let matched = p is Cat { Name: expected }
+    return matched.ToString()
+}
+
+func TestNullableOutTryGet(u NullableOutTryGetUnion) string {
+    return switch u {
+        case x is int32: "int:" + x.ToString()
+        case s is string: "str:" + s
+        case nil: "nil"
+    }
+}
+
+async func TestAsyncEqualityOrder() Task[string] {
+    OrderLog.Clear()
+    let hit = LoggedEqUnion(CustomEq(10)) is == await GetEqAsync(10)
+    let log1 = OrderLog.Read()
+    OrderLog.Clear()
+    let miss = LoggedEqUnion("other") is == await GetEqAsync(10)
+    let log2 = OrderLog.Read()
+    return hit.ToString() + ":" + log1 + "|" + miss.ToString() + ":" + log2
+}
+
+async func GetEqAsync(v int32) Task[CustomEq] {
+    await Task.Yield()
+    OrderLog.Add("rhs")
+    return CustomEq(v)
+}
+
+// Finding 1: capture-boxed variable in union property pattern.
+Console.WriteLine("f1:" + TestCaptureBoxing(Cat("Mittens")) + ":" + TestCaptureBoxing(Cat("Other")))
+
+// Finding 4: TryGetValue(out int?) falls back to Value cleanly on int32 pattern (ILVerify clean).
+let nuInt NullableOutTryGetUnion = 42
+let nuStr NullableOutTryGetUnion = "hi"
+let nuEmpty = default(NullableOutTryGetUnion)
+Console.WriteLine("f4:" + TestNullableOutTryGet(nuInt) + ":" + TestNullableOutTryGet(nuStr) + ":" + TestNullableOutTryGet(nuEmpty))
+
+// Finding 5: inherited generic IUnionMembers : IFactoryBase<U, int> and U : GenericTryGetBase<string>.
+let ipInt InheritedProviderUnion = 55
+let ipStr InheritedProviderUnion = "prov"
+Console.WriteLine("f5p:" + (switch ipInt { case n is int32: n.ToString()  case s is string: s }) + ":" + (switch ipStr { case n is int32: n.ToString()  case s is string: s }))
+
+let itStr InheritedTryGetUnion = "hello"
+let itInt InheritedTryGetUnion = 9
+Console.WriteLine("f5b:" + (switch itStr { case s is string: s  case n is int32: n.ToString() }) + ":" + (switch itInt { case s is string: s  case n is int32: n.ToString() }))
+
+let gitBox GenericInheritedTryGet[LocalTag] = LocalTag(77)
+Console.WriteLine("f5g:" + (switch gitBox { case t is LocalTag: t.Id.ToString()  case s is string: s }))
+
+// Finding 6: async == pattern preserves overloaded operator == and evaluates union accessor before RHS.
+Console.WriteLine("f6:" + TestAsyncEqualityOrder().GetAwaiter().GetResult())
+`, "consumer-round1-fixes", executable: true, []string{csLib})
+        IlVerifier.Verify(program, []string{csLib})
+        Assert.Equal(
+            "f1:True:False\nf4:int:42:str:hi:nil\nf5p:55:prov\nf5b:hello:9\nf5g:77\nf6:True:accessor,rhs,op_eq|False:accessor\n",
+            env.RunExecutable(program)
+        )
+    }
+
     private const UnionFixtureSource string = `#nullable enable
 using System;
 using System.Runtime.CompilerServices;
@@ -652,6 +765,104 @@ namespace UnionFixture6366 {
 
         public static string Overloaded(Cat c) => "exact-cat";
         public static string Overloaded(Pet p) => "union-pet";
+        public static string TakeRecA(RecA a) => a.Value?.ToString() ?? "null";
+    }
+
+    [Union]
+    public class RecA {
+        public RecA(RecB b) => Value = b;
+        public object? Value { get; }
+    }
+
+    [Union]
+    public class RecB {
+        public RecB(RecA a) => Value = a;
+        public object? Value { get; }
+    }
+
+    [Union]
+    public struct NullableOutTryGetUnion {
+        private readonly object? _value;
+        public NullableOutTryGetUnion(int? value) => _value = value;
+        public NullableOutTryGetUnion(string value) => _value = value;
+        public object? Value => _value;
+        public bool HasValue => _value != null;
+        public bool TryGetValue(out int? value) {
+            if (_value is int i) { value = i; return true; }
+            value = null;
+            return false;
+        }
+    }
+
+    public interface IGenericProviderFactory<TUnion, TCase> {
+        public static TUnion Create(TCase value) => (TUnion)Activator.CreateInstance(typeof(TUnion), value)!;
+        public object? Value { get; }
+    }
+
+    [Union]
+    public class InheritedProviderUnion : InheritedProviderUnion.IUnionMembers {
+        private readonly object? _value;
+        public InheritedProviderUnion(int value) => _value = value;
+        private InheritedProviderUnion(object? value) => _value = value;
+        public interface IUnionMembers : IGenericProviderFactory<InheritedProviderUnion, int> {
+            public static InheritedProviderUnion Create(string value) => new InheritedProviderUnion(value);
+        }
+        object? IGenericProviderFactory<InheritedProviderUnion, int>.Value => _value;
+    }
+
+    public class GenericTryGetBase<T> {
+        protected object? _value;
+        public object? Value => _value;
+        public bool HasValue => _value != null;
+        public bool TryGetValue(out T value) {
+            if (_value is T typed) { value = typed; return true; }
+            value = default!;
+            return false;
+        }
+    }
+
+    [Union]
+    public class InheritedTryGetUnion : GenericTryGetBase<string> {
+        public InheritedTryGetUnion(string s) { _value = s; }
+        public InheritedTryGetUnion(int i) { _value = i; }
+    }
+
+    [Union]
+    public class GenericInheritedTryGet<T> : GenericTryGetBase<T> {
+        public GenericInheritedTryGet(T value) { _value = value; }
+        public GenericInheritedTryGet(string s) { _value = s; }
+    }
+
+    public static class OrderLog {
+        private static readonly System.Collections.Generic.List<string> _items = new();
+        public static void Clear() => _items.Clear();
+        public static void Add(string item) => _items.Add(item);
+        public static string Read() => string.Join(",", _items);
+    }
+
+    public readonly struct CustomEq {
+        public int Code { get; }
+        public CustomEq(int code) => Code = code;
+        public static bool operator ==(CustomEq a, CustomEq b) {
+            OrderLog.Add("op_eq");
+            return a.Code == b.Code;
+        }
+        public static bool operator !=(CustomEq a, CustomEq b) => !(a == b);
+        public override bool Equals(object? obj) => obj is CustomEq other && Code == other.Code;
+        public override int GetHashCode() => Code;
+    }
+
+    [Union]
+    public struct LoggedEqUnion {
+        private readonly object? _value;
+        public LoggedEqUnion(CustomEq eq) => _value = eq;
+        public LoggedEqUnion(string s) => _value = s;
+        public object? Value {
+            get {
+                OrderLog.Add("accessor");
+                return _value;
+            }
+        }
     }
 }
 `

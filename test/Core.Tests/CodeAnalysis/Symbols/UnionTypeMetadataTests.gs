@@ -84,6 +84,39 @@ namespace UnionMeta6366 {
         object? IUnionMembers.Value => _value;
     }
 
+    public interface IFactoryBase<TUnion, TCase> {
+        public static TUnion Create(TCase value) => (TUnion)Activator.CreateInstance(typeof(TUnion), value)!;
+        public object? Value { get; }
+    }
+
+    [Union]
+    public class InheritedProviderUnion : InheritedProviderUnion.IUnionMembers {
+        private readonly object? _value;
+        public InheritedProviderUnion(int value) => _value = value;
+        private InheritedProviderUnion(object? value) => _value = value;
+        public interface IUnionMembers : IFactoryBase<InheritedProviderUnion, int> {
+            public static InheritedProviderUnion Create(string value) => new InheritedProviderUnion(value);
+        }
+        object? IFactoryBase<InheritedProviderUnion, int>.Value => _value;
+    }
+
+    public class GenericTryGetBase<T> {
+        protected object? _value;
+        public object? Value => _value;
+        public bool HasValue => _value != null;
+        public bool TryGetValue(out T value) {
+            if (_value is T typed) { value = typed; return true; }
+            value = default!;
+            return false;
+        }
+    }
+
+    [Union]
+    public class InheritedTryGetUnion : GenericTryGetBase<string> {
+        public InheritedTryGetUnion(string s) { _value = s; }
+        public InheritedTryGetUnion(int i) { _value = i; }
+    }
+
     public struct OnlyIUnion : IUnion {
         public OnlyIUnion(Cat c) => Value = c;
         public OnlyIUnion(Dog d) => Value = d;
@@ -166,6 +199,24 @@ namespace UnionMeta6366 {
             hasValue: false,
             expectedCases: []string{"!0", "System.Runtime!System.Exception"},
             expectedTryGets: Array.Empty[string]()
+        )
+        AssertUnionPair(
+            resolver,
+            imageSet,
+            "UnionMeta6366.InheritedProviderUnion",
+            usesProvider: true,
+            hasValue: false,
+            expectedCases: []string{"System.Int32", "System.String"},
+            expectedTryGets: Array.Empty[string]()
+        )
+        AssertUnionPair(
+            resolver,
+            imageSet,
+            "UnionMeta6366.InheritedTryGetUnion",
+            usesProvider: false,
+            hasValue: true,
+            expectedCases: []string{"System.Int32", "System.String"},
+            expectedTryGets: []string{"System.String"}
         )
 
         for invalidName in[]string{

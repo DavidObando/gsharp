@@ -832,8 +832,10 @@ internal partial class MethodBodyEmitter {
 
     // Invokes the union access method (`get_HasValue`, `TryGetValue`, or `get_Value`) on the receiver on stack.
     private func EmitUnionAccessMethodCall(unwrap UnionPatternUnwrapPlan, pushExtraArg(() -> void)?) {
-        let containingType = unwrap.DeclaringInterfaceType ?? unwrap.UnionType
-        let methodHandle = this.outer.memberRefs.GetMethodEntityHandle(unwrap.AccessMethod, containingType)
+        let methodHandle = this
+            .outer
+            .memberRefs
+            .GetMethodEntityHandle(unwrap.AccessMethod, unwrap.DeclaringContainerType)
         if pushExtraArg != nil {
             pushExtraArg()
         }
