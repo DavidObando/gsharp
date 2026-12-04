@@ -188,8 +188,17 @@ func Inspect(b Box) {
                 members.OfType[ImportedFunctionSymbol]().Where((f ImportedFunctionSymbol) -> f.Name == "StaticAdder")
             )
             Assert.Equal(TypeSymbol.Int32, staticAdder.Type)
-            Assert.Single(model.LookupMembers(offset, boxSymbol, "DefaultSeed").OfType[PropertySymbol]())
-            Assert.Single(model.LookupMembers(offset, boxSymbol, "StaticAdder").OfType[ImportedFunctionSymbol]())
+            let defaultSeedByName = Assert.Single(
+                model.LookupMembers(offset, boxSymbol, "DefaultSeed").OfType[PropertySymbol]()
+            )
+            let staticAdderByName = Assert.Single(
+                model.LookupMembers(offset, boxSymbol, "StaticAdder").OfType[ImportedFunctionSymbol]()
+            )
+
+            // Round-14 Finding 1: repeated LookupMembers and GetSymbolInfo queries must intern symbols so
+            // SymbolEqualityComparer.Default correlates properties, static methods, and indexers.
+            Assert.True(SymbolEqualityComparer.Default.Equals(defaultSeed, defaultSeedByName))
+            Assert.True(SymbolEqualityComparer.Default.Equals(staticAdder, staticAdderByName))
 
             // Finding 3: GetSymbolInfo on `b.Doubled` and the `Doubled` token must return PropertySymbol, not get_Doubled.
             let doubledToken = tree.Root.FindToken(offset)!!
@@ -201,6 +210,8 @@ func Inspect(b Box) {
             let exprSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(accessorExpr).Symbol)
             Assert.Equal("Doubled", exprSym.Name)
             Assert.Equal(TypeSymbol.Int32, exprSym.Type)
+            Assert.True(SymbolEqualityComparer.Default.Equals(doubled, tokenSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(doubled, exprSym))
             let mutableOffset = source.IndexOf("b.MutableValue", StringComparison.Ordinal) + 2
             let mutableToken = tree.Root.FindToken(mutableOffset)!!
             let mutableSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(mutableToken).Symbol)
@@ -277,6 +288,9 @@ func Inspect(b Box) {
             let blockRefWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(blockRefWriteNode!!).Symbol)
             Assert.Equal(TypeSymbol.Int32, blockRefWriteSym.Type)
             Assert.Equal(RefKind.Ref, blockRefWriteSym.ReturnRefKind)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refIdxReadSym, refIdxWriteSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(refIdxReadSym, blockRefReadSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(refIdxReadSym, blockRefWriteSym))
 
             let nullableLabel = Assert.Single(
                 members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "NullableLabel")
@@ -312,6 +326,14 @@ func Inspect(b Box) {
                 )
             )
             Assert.Equal(TypeSymbol.String, defaultElemMethod.Type)
+            let emptyListByName = Assert.Single(
+                model.LookupMembers(offset, listOfString, "EmptyList").OfType[PropertySymbol]()
+            )
+            let defaultElemByName = Assert.Single(
+                model.LookupMembers(offset, listOfString, "DefaultElem").OfType[ImportedFunctionSymbol]()
+            )
+            Assert.True(SymbolEqualityComparer.Default.Equals(emptyListProp, emptyListByName))
+            Assert.True(SymbolEqualityComparer.Default.Equals(defaultElemMethod, defaultElemByName))
             Assert.DoesNotContain(stringListMembers, (m Symbol) -> m.Name == "DefaultSeed" || m.Name == "StaticAdder")
 
             let listOfInt = ImportedTypeSymbol.GetConstructed(

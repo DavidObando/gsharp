@@ -817,6 +817,81 @@ partial class SemanticModel {
         }
     }
 
+    private data class ImportedExtensionSymbolKey(
+        Declaration MemberInfo,
+        Receiver TypeSymbol,
+        TypeArguments ImmutableArray[TypeSymbol?]
+    ) { }
+
+    private class ImportedExtensionSymbolKeyComparer : IEqualityComparer[ImportedExtensionSymbolKey] {
+        shared {
+            let Instance ImportedExtensionSymbolKeyComparer = ImportedExtensionSymbolKeyComparer()
+        }
+
+        func Equals(left ImportedExtensionSymbolKey?, right ImportedExtensionSymbolKey?) bool {
+            if object.ReferenceEquals(left, right) {
+                return true
+            }
+            if left == nil || right == nil {
+                return false
+            }
+            if !object.Equals(left.Declaration, right.Declaration) || !left.Receiver.Equals(right.Receiver) {
+                return false
+            }
+            let leftLen = if left.TypeArguments.IsDefault {
+                0
+            } else {
+                left.TypeArguments.Length
+            }
+            let rightLen = if right.TypeArguments.IsDefault {
+                0
+            } else {
+                right.TypeArguments.Length
+            }
+            if leftLen != rightLen {
+                return false
+            }
+            for var i = 0; i < leftLen; i++ {
+                let l = left.TypeArguments[i]
+                let r = right.TypeArguments[i]
+                if l == nil {
+                    if r != nil {
+                        return false
+                    }
+                } else if !l.Equals(r) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        func GetHashCode(key ImportedExtensionSymbolKey) int32 {
+            var hash = HashCode()
+            hash.Add(key.Declaration)
+            hash.Add(key.Receiver)
+            if !key.TypeArguments.IsDefault {
+                hash.Add(key.TypeArguments.Length)
+                for arg in key.TypeArguments {
+                    hash.Add(arg)
+                }
+            } else {
+                hash.Add(0)
+            }
+            return hash.ToHashCode()
+        }
+    }
+
+    private let importedExtensionSymbols ConcurrentDictionary[ImportedExtensionSymbolKey, Symbol] =
+    ConcurrentDictionary[ImportedExtensionSymbolKey, Symbol](ImportedExtensionSymbolKeyComparer.Instance)
+
+    private func NormalizeExtensionSymbolTypeArgs(typeArgs ImmutableArray[TypeSymbol?]) ImmutableArray[
+        TypeSymbol?
+    ] -> if typeArgs.IsDefaultOrEmpty {
+        ImmutableArray[TypeSymbol?].Empty
+    } else {
+        typeArgs
+    }
+
     private func ImportedStaticExtensionMethodSymbol(
         receiver TypeSymbol,
         method MethodInfo,
@@ -824,18 +899,36 @@ partial class SemanticModel {
         symbolicMethodTypeArgs ImmutableArray[TypeSymbol?]
     ) Symbol {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
-        let declaringType = ImportedTypeSymbol.GetWithoutNullability(holderType, NullabilityFreeReason.TypeStructure)
-        let mergedTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(method, symbolicMethodTypeArgs)
-        let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(receiver, method, mergedTypeArgs)
-        let function = ImportedFunctionSymbol(
-            method.Name,
-            ImportedClassSymbol(holderType, declaration: nil),
-            method,
-            declaration: nil,
-            returnTypeOverride: returnType
-        ){.SignatureReceiverType: receiver, .SignatureMethodTypeArguments: mergedTypeArgs}
-        function.AnchorContainingType(declaringType)
-        return function
+        let normalizedReceiver = UnwrapNullability(receiver)
+        let declaration MethodInfo = if method.IsGenericMethod && !method.IsGenericMethodDefinition {
+            method.GetGenericMethodDefinition()
+        } else {
+            method
+        }
+        let mergedTypeArgs = NormalizeExtensionSymbolTypeArgs(
+            MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(method, symbolicMethodTypeArgs)
+        )
+        let key = ImportedExtensionSymbolKey(declaration, normalizedReceiver, mergedTypeArgs)
+        return importedExtensionSymbols.GetOrAdd(
+            key,
+            (_ ImportedExtensionSymbolKey) -> {
+                using let createScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+                let declaringType = ImportedTypeSymbol.GetWithoutNullability(
+                    holderType,
+                    NullabilityFreeReason.TypeStructure
+                )
+                let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(normalizedReceiver, method, mergedTypeArgs)
+                let function = ImportedFunctionSymbol(
+                    method.Name,
+                    ImportedClassSymbol(holderType, declaration: nil),
+                    method,
+                    declaration: nil,
+                    returnTypeOverride: returnType
+                ){.SignatureReceiverType: normalizedReceiver, .SignatureMethodTypeArguments: mergedTypeArgs}
+                function.AnchorContainingType(declaringType)
+                return cast[Symbol](function)
+            }
+        )
     }
 
     private func ImportedExtensionPropertySymbol(
@@ -844,72 +937,82 @@ partial class SemanticModel {
         explicitMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
     ) Symbol {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let normalizedReceiver = UnwrapNullability(receiver)
         let primaryAccessor = extProperty.Getter ?? extProperty.Setter
         // Extension-block type parameters lower to method type parameters on the implementation accessors (#6335).
-        let methodTypeArgs = if !explicitMethodTypeArgs.IsDefaultOrEmpty {
-            explicitMethodTypeArgs
-        } else if primaryAccessor is {} accessor && accessor.IsGenericMethodDefinition {
-            InferExtensionAccessorTypeArgs(receiver, accessor)
-        } else {
-            default(ImmutableArray[TypeSymbol?])
-        }
-        let propType = if extProperty.Getter is {} getter {
-            MemberLookup.GetClrMethodReturnTypeSymbol(receiver, getter, methodTypeArgs)
-        } else if extProperty.Setter is {} setter && setter.GetParameters()
-            .Length >= (
-            if extProperty.IsStatic {
-                1
+        let methodTypeArgs = NormalizeExtensionSymbolTypeArgs(
+            if !explicitMethodTypeArgs.IsDefaultOrEmpty {
+                explicitMethodTypeArgs
+            } else if primaryAccessor is {} accessor && accessor.IsGenericMethodDefinition {
+                InferExtensionAccessorTypeArgs(normalizedReceiver, accessor)
             } else {
-                2
+                default(ImmutableArray[TypeSymbol?])
             }
-        ) {
-            MemberLookup.GetClrMethodParameterTypeSymbol(
-                receiver,
-                setter,
-                setter.GetParameters().Length - 1,
-                methodTypeArgs
-            )
-        } else {
-            TypeSymbol.Error
-        }
-        let declaringType = ImportedTypeSymbol.GetWithoutNullability(
-            extProperty.HolderType,
-            NullabilityFreeReason.TypeStructure
         )
-        let getterAccessibility = if extProperty.Getter is {} g {
-            ClrAccessibility(g.Attributes)
-        } else {
-            default(Accessibility?)
-        }
-        let setterAccessibility = if extProperty.Setter is {} s {
-            ClrAccessibility(s.Attributes)
-        } else {
-            default(Accessibility?)
-        }
-        let symbol = PropertySymbol(
-            extProperty.Name,
-            if propType is ByRefTypeSymbol byRef {
-                byRef.PointeeType
-            } else {
-                propType
-            },
-            ClrAccessibility(extProperty.SkeletonProperty.GetAccessors(true)),
-            hasGetter: extProperty.Getter != nil,
-            hasSetter: extProperty.Setter != nil,
-            isAutoProperty: false,
-            isVirtual: false,
-            isOverride: false,
-            isStatic: extProperty.IsStatic,
-            isInitOnly: false,
-            getterAccessibility: getterAccessibility,
-            setterAccessibility: setterAccessibility
+        let key = ImportedExtensionSymbolKey(extProperty.SkeletonProperty, normalizedReceiver, methodTypeArgs)
+        return importedExtensionSymbols.GetOrAdd(
+            key,
+            (_ ImportedExtensionSymbolKey) -> {
+                using let createScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+                let propType = if extProperty.Getter is {} getter {
+                    MemberLookup.GetClrMethodReturnTypeSymbol(normalizedReceiver, getter, methodTypeArgs)
+                } else if extProperty.Setter is {} setter && setter.GetParameters()
+                    .Length >= (
+                    if extProperty.IsStatic {
+                        1
+                    } else {
+                        2
+                    }
+                ) {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(
+                        normalizedReceiver,
+                        setter,
+                        setter.GetParameters().Length - 1,
+                        methodTypeArgs
+                    )
+                } else {
+                    TypeSymbol.Error
+                }
+                let declaringType = ImportedTypeSymbol.GetWithoutNullability(
+                    extProperty.HolderType,
+                    NullabilityFreeReason.TypeStructure
+                )
+                let getterAccessibility = if extProperty.Getter is {} g {
+                    ClrAccessibility(g.Attributes)
+                } else {
+                    default(Accessibility?)
+                }
+                let setterAccessibility = if extProperty.Setter is {} s {
+                    ClrAccessibility(s.Attributes)
+                } else {
+                    default(Accessibility?)
+                }
+                let symbol = PropertySymbol(
+                    extProperty.Name,
+                    if propType is ByRefTypeSymbol byRef {
+                        byRef.PointeeType
+                    } else {
+                        propType
+                    },
+                    ClrAccessibility(extProperty.SkeletonProperty.GetAccessors(true)),
+                    hasGetter: extProperty.Getter != nil,
+                    hasSetter: extProperty.Setter != nil,
+                    isAutoProperty: false,
+                    isVirtual: false,
+                    isOverride: false,
+                    isStatic: extProperty.IsStatic,
+                    isInitOnly: false,
+                    getterAccessibility: getterAccessibility,
+                    setterAccessibility: setterAccessibility
+                )
+                if extProperty.Getter is {} refGetter {
+                    symbol.ReturnRefKind = RefCapabilities.GetReturnRefKind(refGetter)
+                }
+                symbol.ImportedMember = extProperty.SkeletonProperty
+                symbol.AnchorContainingType(declaringType)
+                return cast[Symbol](symbol)
+            }
         )
-        if extProperty.Getter is {} refGetter {
-            symbol.ReturnRefKind = RefCapabilities.GetReturnRefKind(refGetter)
-        }
-        symbol.ImportedMember = extProperty.SkeletonProperty
-        symbol.AnchorContainingType(declaringType)
-        return symbol
     }
 
     private func ImportedExtensionIndexerSymbol(
@@ -918,77 +1021,92 @@ partial class SemanticModel {
         explicitMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
     ) Symbol {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let normalizedReceiver = UnwrapNullability(receiver)
         let primaryAccessor = extIndexer.Getter ?? extIndexer.Setter
-        let methodTypeArgs = if !explicitMethodTypeArgs.IsDefaultOrEmpty {
-            explicitMethodTypeArgs
-        } else if primaryAccessor is {} accessor && accessor.IsGenericMethodDefinition {
-            InferExtensionAccessorTypeArgs(receiver, accessor)
-        } else {
-            default(ImmutableArray[TypeSymbol?])
-        }
-        let propType = if extIndexer.Getter is {} getter {
-            MemberLookup.GetClrMethodReturnTypeSymbol(receiver, getter, methodTypeArgs)
-        } else if extIndexer.Setter is {} setter && setter.GetParameters().Length >= 2 {
-            MemberLookup.GetClrMethodParameterTypeSymbol(
-                receiver,
-                setter,
-                setter.GetParameters().Length - 1,
-                methodTypeArgs
-            )
-        } else {
-            TypeSymbol.Error
-        }
-        let paramBuilder = ImmutableArray.CreateBuilder[ParameterSymbol](extIndexer.IndexParameterCount)
-        if primaryAccessor is {} accessor {
-            let accessorParams = accessor.GetParameters()
-            for var k = 0; k < extIndexer.IndexParameterCount && (1 + k) < accessorParams.Length; k++ {
-                let pInfo = accessorParams[1 + k]
-                var pType = MemberLookup.GetClrMethodParameterTypeSymbol(receiver, accessor, 1 + k, methodTypeArgs)
-                if pType is ByRefTypeSymbol byRef && pInfo.ParameterType.IsByRef {
-                    pType = byRef.PointeeType
-                }
-                paramBuilder.Add(RefCapabilities.CreateParameterSymbol(pInfo, pType, pInfo.Name ?? "index"))
-            }
-        }
-        let declaringType = ImportedTypeSymbol.GetWithoutNullability(
-            extIndexer.HolderType,
-            NullabilityFreeReason.TypeStructure
-        )
-        let getterAccessibility = if extIndexer.Getter is {} g {
-            ClrAccessibility(g.Attributes)
-        } else {
-            default(Accessibility?)
-        }
-        let setterAccessibility = if extIndexer.Setter is {} s {
-            ClrAccessibility(s.Attributes)
-        } else {
-            default(Accessibility?)
-        }
-        let rawSymbol = PropertySymbol(
-            extIndexer.Name,
-            if propType is ByRefTypeSymbol byRef {
-                byRef.PointeeType
+        let methodTypeArgs = NormalizeExtensionSymbolTypeArgs(
+            if !explicitMethodTypeArgs.IsDefaultOrEmpty {
+                explicitMethodTypeArgs
+            } else if primaryAccessor is {} accessor && accessor.IsGenericMethodDefinition {
+                InferExtensionAccessorTypeArgs(normalizedReceiver, accessor)
             } else {
-                propType
-            },
-            ClrAccessibility(extIndexer.SkeletonProperty.GetAccessors(true)),
-            hasGetter: extIndexer.Getter != nil,
-            hasSetter: extIndexer.Setter != nil,
-            isAutoProperty: false,
-            isVirtual: false,
-            isOverride: false,
-            isStatic: false,
-            isInitOnly: false,
-            getterAccessibility: getterAccessibility,
-            setterAccessibility: setterAccessibility
+                default(ImmutableArray[TypeSymbol?])
+            }
         )
-        let symbol = rawSymbol.WithSignature(rawSymbol.Type, paramBuilder.MoveToImmutable())
-        if extIndexer.Getter is {} refGetter {
-            symbol.ReturnRefKind = RefCapabilities.GetReturnRefKind(refGetter)
-        }
-        symbol.ImportedMember = extIndexer.SkeletonProperty
-        symbol.AnchorContainingType(declaringType)
-        return symbol
+        let key = ImportedExtensionSymbolKey(extIndexer.SkeletonProperty, normalizedReceiver, methodTypeArgs)
+        return importedExtensionSymbols.GetOrAdd(
+            key,
+            (_ ImportedExtensionSymbolKey) -> {
+                using let createScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+                let propType = if extIndexer.Getter is {} getter {
+                    MemberLookup.GetClrMethodReturnTypeSymbol(normalizedReceiver, getter, methodTypeArgs)
+                } else if extIndexer.Setter is {} setter && setter.GetParameters().Length >= 2 {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(
+                        normalizedReceiver,
+                        setter,
+                        setter.GetParameters().Length - 1,
+                        methodTypeArgs
+                    )
+                } else {
+                    TypeSymbol.Error
+                }
+                let paramBuilder = ImmutableArray.CreateBuilder[ParameterSymbol](extIndexer.IndexParameterCount)
+                if primaryAccessor is {} accessor {
+                    let accessorParams = accessor.GetParameters()
+                    for var k = 0; k < extIndexer.IndexParameterCount && (1 + k) < accessorParams.Length; k++ {
+                        let pInfo = accessorParams[1 + k]
+                        var pType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                            normalizedReceiver,
+                            accessor,
+                            1 + k,
+                            methodTypeArgs
+                        )
+                        if pType is ByRefTypeSymbol byRef && pInfo.ParameterType.IsByRef {
+                            pType = byRef.PointeeType
+                        }
+                        paramBuilder.Add(RefCapabilities.CreateParameterSymbol(pInfo, pType, pInfo.Name ?? "index"))
+                    }
+                }
+                let declaringType = ImportedTypeSymbol.GetWithoutNullability(
+                    extIndexer.HolderType,
+                    NullabilityFreeReason.TypeStructure
+                )
+                let getterAccessibility = if extIndexer.Getter is {} g {
+                    ClrAccessibility(g.Attributes)
+                } else {
+                    default(Accessibility?)
+                }
+                let setterAccessibility = if extIndexer.Setter is {} s {
+                    ClrAccessibility(s.Attributes)
+                } else {
+                    default(Accessibility?)
+                }
+                let rawSymbol = PropertySymbol(
+                    extIndexer.Name,
+                    if propType is ByRefTypeSymbol byRef {
+                        byRef.PointeeType
+                    } else {
+                        propType
+                    },
+                    ClrAccessibility(extIndexer.SkeletonProperty.GetAccessors(true)),
+                    hasGetter: extIndexer.Getter != nil,
+                    hasSetter: extIndexer.Setter != nil,
+                    isAutoProperty: false,
+                    isVirtual: false,
+                    isOverride: false,
+                    isStatic: false,
+                    isInitOnly: false,
+                    getterAccessibility: getterAccessibility,
+                    setterAccessibility: setterAccessibility
+                )
+                let symbol = rawSymbol.WithSignature(rawSymbol.Type, paramBuilder.MoveToImmutable())
+                if extIndexer.Getter is {} refGetter {
+                    symbol.ReturnRefKind = RefCapabilities.GetReturnRefKind(refGetter)
+                }
+                symbol.ImportedMember = extIndexer.SkeletonProperty
+                symbol.AnchorContainingType(declaringType)
+                return cast[Symbol](symbol)
+            }
+        )
     }
 
     private func InferExtensionAccessorTypeArgs(receiver TypeSymbol, openAccessor MethodInfo) ImmutableArray[
