@@ -38,6 +38,8 @@ internal class FixedArrayAbi {
 
     internal prop Owner Assembly -> empty.Assembly
 
+    internal func IsCanonicalDefinition(type Type) bool -> type == empty || type == leaf || type == branch
+
     internal func Encode(element Type, length int32) Type {
         CheckElement(element)
         if IsCandidate(element) {

@@ -483,6 +483,305 @@ public class Claim { }
     }
 
     @Theory
+    @InlineData(true, false, "version")
+    @InlineData(true, true, "version")
+    @InlineData(true, false, "layout")
+    @InlineData(true, true, "layout")
+    @InlineData(true, false, "identical")
+    @InlineData(false, false, "version")
+    func ConflictingCanonicalOwnersFailClosedWhileIdenticalCopiesUnify(
+        marked bool,
+        conflictingFirst bool,
+        kind string
+    ) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let validDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "valid-owner")).FullName
+        let secondDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "second-owner")).FullName
+        let validOwner = Path.Combine(validDir, "Gsharp.Runtime.Values.dll")
+        File.Copy(typeof(Slice[_]).Assembly.Location, validOwner)
+        let secondOwner = Path.Combine(secondDir, "Gsharp.Runtime.Values.dll")
+        if kind == "identical" {
+            File.Copy(validOwner, secondOwner)
+        } else {
+            let expectedVersion = FixedArrayAbi.ExpectedOwnerVersion
+            let otherVersion = if kind == "version" {
+                Version(expectedVersion.Major, expectedVersion.Minor + 1, 0, 0)
+            } else {
+                expectedVersion
+            }
+            let layout = if kind == "layout" {
+                "LayoutKind.Auto"
+            } else {
+                "LayoutKind.Sequential"
+            }
+            let built = CompileClient(fixture, `
+using System.Reflection;
+using System.Runtime.InteropServices;
+[assembly: AssemblyVersion("` + otherVersion.ToString() + `")]
+[assembly: AssemblyMetadata("GSharp.FixedArrayAbi", "1")]
+namespace Gsharp.Values.FixedArrays.V1 {
+    [StructLayout(` + layout + `)] public struct Empty<T> { }
+    [StructLayout(` + layout + `)] public struct Leaf<T> { public T Item; }
+    [StructLayout(` + layout + `)] public struct Branch<T,L,R> where L:struct where R:struct { public L Left; public R Right; }
+}
+`, "Gsharp.Runtime.Values")
+            File.Move(built, secondOwner)
+        }
+        let claim = fixture.CompileCSharp(`
+using System.Reflection;
+` + (
+                if marked {
+                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                } else {
+                    ""
+                }
+            ) + `
+public class Claim { }
+`, "Claim")
+        let first = if conflictingFirst {
+            secondOwner
+        } else {
+            validOwner
+        }
+        let second = if conflictingFirst {
+            validOwner
+        } else {
+            secondOwner
+        }
+        let (code, diagnostics) = fixture.TryCompile(
+            "package DuplicateOwner\nfunc Main() { }\n",
+            "duplicate-owner",
+            true,
+            "/reference:" + first,
+            "/reference:" + second,
+            "/reference:" + claim
+        )
+        if marked && kind != "identical" {
+            Assert.NotEqual(0, code)
+            Assert.Contains("duplicate-owner.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
+        } else {
+            Assert.True(code == 0, diagnostics)
+        }
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func MissingCanonicalOwnerReportsSourceDiagnostic(marked bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contract = CompileClient(fixture, `
+using System.Reflection;
+` + (
+                if marked {
+                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                } else {
+                    ""
+                }
+            ) + `
+public class MissingOwnerClaim { }
+`, "MissingOwnerClaim")
+        let loaded = EmittedFixture.Load(contract)
+        let hostWithoutValues = AppDomain
+            .CurrentDomain
+            .GetAssemblies()
+            .Where(
+            (assembly Assembly) -> !assembly.IsDynamic && !object.ReferenceEquals(assembly, loaded) &&
+                assembly.GetName().Name != NativeSliceTypes.AssemblyName
+        )
+            .Append(loaded)
+            .ToImmutableArray()
+        using let resolver = ReferenceResolver.WithRuntimeReferences(nil, hostWithoutValues)
+        let compilation = GSharp
+            .Core
+            .CodeAnalysis
+            .Compilation
+            .Compilation(
+            resolver,
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Syntax
+                .SyntaxTree
+                .Parse(SourceText.From("package MissingOwnerConsumer\nfunc Main() { }\n"))
+        )
+        using let image = MemoryStream()
+        let result = compilation.Emit(image)
+        if marked {
+            Assert.False(result.Success)
+            let diagnostic = Assert.Single(
+                result.Diagnostics,
+                (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
+            )
+            Assert.Equal(0, diagnostic.Location.Span.Start)
+            Assert.Contains(
+                "one canonical fixed-array ABI owner is required",
+                diagnostic.Message,
+                StringComparison.Ordinal
+            )
+        } else {
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+        }
+    }
+
+    @Theory
+    @InlineData(true, "valid", false)
+    @InlineData(true, "valid", true)
+    @InlineData(true, "canonical-branch", false)
+    @InlineData(true, "canonical-branch", true)
+    @InlineData(true, "split", false)
+    @InlineData(true, "split", true)
+    @InlineData(true, "nullable", false)
+    @InlineData(true, "nullable", true)
+    @InlineData(true, "nested-nullable", false)
+    @InlineData(true, "nested-nullable", true)
+    @InlineData(true, "lookalike", false)
+    @InlineData(true, "lookalike", true)
+    @InlineData(true, "missing-target", false)
+    @InlineData(true, "missing-target", true)
+    @InlineData(false, "split", false)
+    @InlineData(false, "split", true)
+    func MarkedReexportedTypesAreValidatedCompletely(marked bool, scenario string, referenceAssembly bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let referenceDirectory = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ref")).FullName
+        let marker = if marked {
+            "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+        } else {
+            ""
+        }
+        let facadeReference = Path.Combine(referenceDirectory, "ReexportFacade.dll")
+        if scenario == "canonical-branch" {
+            let facade = fixture.CompileCSharpWithReference(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Gsharp.Values.FixedArrays.V1;
+` + marker + `
+[assembly: TypeForwardedTo(typeof(Empty<>))]
+[assembly: TypeForwardedTo(typeof(Leaf<>))]
+[assembly: TypeForwardedTo(typeof(Branch<,,>))]
+`, "ReexportFacade", facadeReference)
+            let imported = if referenceAssembly {
+                facadeReference
+            } else {
+                facade
+            }
+            let (code, diagnostics) = fixture.TryCompile(
+                "package ReexportConsumer\nfunc Main() { }\n",
+                "reexport-canonical",
+                true,
+                "/reference:" + imported
+            )
+            Assert.True(code == 0, diagnostics)
+            IlVerifier.Verify(facade)
+            IlVerifier.Verify(facadeReference)
+            return
+        }
+        if scenario == "lookalike" {
+            let lookalikeRef = Path.Combine(referenceDirectory, "LookalikeTarget.dll")
+            let lookalikeTarget = CompileClientWithReference(fixture, `
+namespace Gsharp.Values.FixedArrays.V1 {
+    public struct Leaf<T> { public T Item; }
+}
+`, "LookalikeTarget", lookalikeRef)
+            let facade = CompileClientWithReference(fixture, `
+using System.Reflection;
+using System.Runtime.CompilerServices;
+` + marker + `
+[assembly: TypeForwardedTo(typeof(Gsharp.Values.FixedArrays.V1.Leaf<>))]
+`, "ReexportFacade", facadeReference, lookalikeTarget)
+            let importedFacade = if referenceAssembly {
+                facadeReference
+            } else {
+                facade
+            }
+            let importedTarget = if referenceAssembly {
+                lookalikeRef
+            } else {
+                lookalikeTarget
+            }
+            let (code, diagnostics) = fixture.TryCompile(
+                "package ReexportLookalikeConsumer\nfunc Main() { }\n",
+                "reexport-lookalike",
+                true,
+                "/reference:" + importedFacade,
+                "/reference:" + importedTarget
+            )
+            Assert.NotEqual(0, code)
+            Assert.Contains("reexport-lookalike.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
+            return
+        }
+        let targetSource = switch scenario {
+            case "valid": `
+using Gsharp.Values.FixedArrays.V1;
+public static class ForwardedApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`
+            case "split": `
+using Gsharp.Values.FixedArrays.V1;
+public static class ForwardedApi {
+    public static Branch<int,Empty<int>,Branch<int,Leaf<int>,Leaf<int>>> Value;
+}
+`
+            case "nullable": `
+using Gsharp.Values.FixedArrays.V1;
+public static class ForwardedApi {
+    public static Branch<string,Leaf<string?>,Leaf<string?>> Value;
+}
+`
+            case "nested-nullable": `
+using Gsharp.Values.FixedArrays.V1;
+public class ForwardedApi {
+    public static class Nested {
+        public static Branch<string,Leaf<string?>,Leaf<string?>> Value;
+    }
+}
+`
+            default: `
+public static class ForwardedApi { }
+`
+        }
+        let targetRef = Path.Combine(referenceDirectory, "ReexportTarget.dll")
+        let target = fixture.CompileCSharpWithReference(targetSource, "ReexportTarget", targetRef)
+        let facade = fixture.CompileCSharpWithReference(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+` + marker + `
+[assembly: TypeForwardedTo(typeof(ForwardedApi))]
+`, "ReexportFacade", facadeReference, target)
+        let importedFacade = if referenceAssembly {
+            facadeReference
+        } else {
+            facade
+        }
+        let importedTarget = if referenceAssembly {
+            targetRef
+        } else {
+            target
+        }
+        let references = if scenario == "missing-target" {
+            []string{"/reference:" + importedFacade}
+        } else {
+            []string{"/reference:" + importedFacade, "/reference:" + importedTarget}
+        }
+        let (code, diagnostics) = fixture.TryCompile(
+            "package ReexportConsumer\nfunc Main() { }\n",
+            "reexport-consumer",
+            true,
+            references
+        )
+        if marked && scenario != "valid" {
+            Assert.NotEqual(0, code)
+            Assert.Contains("reexport-consumer.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
+        } else {
+            Assert.True(code == 0, diagnostics)
+            IlVerifier.Verify(target)
+            IlVerifier.Verify(targetRef)
+            IlVerifier.Verify(facade, []string{target})
+            IlVerifier.Verify(facadeReference, []string{targetRef})
+        }
+    }
+
+    @Theory
     @InlineData(false)
     @InlineData(true)
     func ForeignReexportPreservesSubstitutedNullabilityAndValueFields(referenceAssembly bool) {
@@ -1609,6 +1908,8 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
 
         override func GetExportedTypes()[]Type -> []Type{UnreadableAnnotationType(assembly.GetType("Api")!!, this)}
 
+        override func GetForwardedTypes()[]Type -> assembly.GetForwardedTypes()
+
         override func GetType(name string, throwOnError bool, ignoreCase bool) Type? -> assembly.GetType(
             name,
             throwOnError,
@@ -1838,6 +2139,14 @@ public static class FixedClient {
             source string,
             name string,
             references ...string
+        ) string -> CompileClientWithReference(fixture, source, name, nil, references)
+
+        private func CompileClientWithReference(
+            fixture NativeSliceLanguageTests.Fixture,
+            source string,
+            name string,
+            reference string?,
+            references ...string
         ) string {
             let paths = ReferenceResolver
                 .HostTrustedPlatformAssemblyPaths()
@@ -1855,8 +2164,19 @@ public static class FixedClient {
                 )
             )
             let path = Path.Combine(fixture.Directory, name + ".dll")
-            let result = compilation.Emit(path)
-            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            if reference != nil {
+                using let implementation = File.Create(path)
+                using let refStream = File.Create(reference)
+                let result = compilation.Emit(
+                    implementation,
+                    metadataPEStream: refStream,
+                    options: Microsoft.CodeAnalysis.Emit.EmitOptions(includePrivateMembers: false)
+                )
+                Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            } else {
+                let result = compilation.Emit(path)
+                Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            }
             return path
         }
     }

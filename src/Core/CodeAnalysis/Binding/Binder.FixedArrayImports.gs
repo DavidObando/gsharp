@@ -25,6 +25,9 @@ partial class Binder {
                 if capability != FixedArrayAbi.Revision {
                     throw InvalidDataException("unsupported fixed-array capability revision")
                 }
+                if references.HasConflictingExplicitReference(NativeSliceTypes.AssemblyName) {
+                    throw InvalidDataException("conflicting canonical fixed-array ABI owners")
+                }
                 let owners = references
                     .Assemblies
                     .Where((item Assembly) -> item.GetName().Name == NativeSliceTypes.AssemblyName)
@@ -36,6 +39,7 @@ partial class Binder {
                 ValidateFixedArraySignatures(assembly, abi)
             } catch (error Exception) when error is InvalidDataException ||
                 error is TypeLoadException ||
+                error is ReflectionTypeLoadException ||
                 error is FileNotFoundException ||
                 error is FileLoadException ||
                 error is BadImageFormatException ||
@@ -49,12 +53,41 @@ partial class Binder {
     shared {
         private func ValidateFixedArraySignatures(assembly Assembly, abi FixedArrayAbi) {
             let mark = ClrNullability.MarkMetadataReadFailures()
-            for type in assembly.GetExportedTypes().OrderBy((item Type) -> item.FullName, StringComparer.Ordinal) {
+            for type in CollectExportedAndForwardedTypes(assembly) {
+                if abi.IsCanonicalDefinition(type) {
+                    continue
+                }
                 let receiver = TypeSymbol.FromClrTypeWithoutNullability(type, NullabilityFreeReason.ResolvedTypeName)
                 ValidateFixedArrayRelationships(receiver, abi)
             }
             if ClrNullability.MetadataReadFailedSince(mark) {
                 throw InvalidDataException("fixed-array annotations could not be read")
+            }
+        }
+
+        private func CollectExportedAndForwardedTypes(assembly Assembly)[]Type {
+            let collected = HashSet[Type]()
+            for type in assembly.GetExportedTypes() {
+                collected.Add(type)
+            }
+            for forwarded in assembly.GetForwardedTypes() {
+                AddForwardedWithNested(forwarded, collected, 0)
+            }
+            return collected
+                .OrderBy((item Type) -> item.FullName, StringComparer.Ordinal)
+                .ThenBy((item Type) -> item.Assembly.FullName, StringComparer.Ordinal)
+                .ToArray()
+        }
+
+        private func AddForwardedWithNested(type Type, collected HashSet[Type], depth int32) {
+            if depth >= 256 {
+                throw InvalidDataException("fixed-array forwarded type hierarchy exceeds the metadata complexity limit")
+            }
+            if !collected.Add(type) {
+                return
+            }
+            for nested in type.GetNestedTypes(BindingFlags.Public) {
+                AddForwardedWithNested(nested, collected, depth + 1)
             }
         }
 

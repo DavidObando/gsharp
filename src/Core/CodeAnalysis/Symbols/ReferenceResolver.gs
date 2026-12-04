@@ -60,6 +60,7 @@ class ReferenceResolver : IDisposable {
     private let missingTransitiveReferences ImmutableArray[string]
     private let hostFallbackAssemblyNames ImmutableHashSet[string]
     private let explicitReferenceAssemblies ImmutableHashSet[Assembly]
+    private let conflictingExplicitReferenceNames ImmutableHashSet[string]
     private let resolveCache ConcurrentDictionary[string, Type] = ConcurrentDictionary[string, Type](
         StringComparer.Ordinal
     )
@@ -144,6 +145,9 @@ class ReferenceResolver : IDisposable {
         return prior
     }
 
+    internal func HasConflictingExplicitReference(simpleName string) bool ->
+    conflictingExplicitReferenceNames.Contains(simpleName)
+
     /// Gets or sets the simple name of the assembly currently being compiled.
     /// When populated, imported-member lookup may honor
     /// `InternalsVisibleTo` friendship on referenced assemblies.
@@ -181,7 +185,8 @@ class ReferenceResolver : IDisposable {
         runtimeContext AssemblyLoadContext? = nil,
         typeNameIndex Lazy[ReferenceTypeNameIndex]? = nil,
         hostFallbackAssemblyNames ImmutableHashSet[string]? = nil,
-        explicitReferenceAssemblies ImmutableHashSet[Assembly]? = nil
+        explicitReferenceAssemblies ImmutableHashSet[Assembly]? = nil,
+        conflictingExplicitReferenceNames ImmutableHashSet[string]? = nil
     ) {
         this.assemblies = assemblies
         this.ownAssemblies = ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, assemblies)
@@ -193,6 +198,9 @@ class ReferenceResolver : IDisposable {
         )
         this.explicitReferenceAssemblies = explicitReferenceAssemblies ?? ImmutableHashSet.Create[Assembly](
             ReferenceEqualityComparer.Instance
+        )
+        this.conflictingExplicitReferenceNames = conflictingExplicitReferenceNames ?? ImmutableHashSet.Create[string](
+            StringComparer.OrdinalIgnoreCase
         )
         this.typeNameIndex = typeNameIndex ?? CreateTypeNameIndex(assemblies)
         this.namespaceIndex = Lazy[ImmutableHashSet[string]](
@@ -1347,46 +1355,63 @@ class ReferenceResolver : IDisposable {
             StringComparer.OrdinalIgnoreCase
         )
         private let assemblyNamesByPath Dictionary[string, string] = Dictionary[string, string](StringComparer.Ordinal)
+        private let conflictingExplicitNames HashSet[string] = HashSet[string](StringComparer.OrdinalIgnoreCase)
         private let unresolved HashSet[string] = HashSet[string](StringComparer.OrdinalIgnoreCase)
         private let gate object = SystemObject()
 
-        init(paths IEnumerable[string], sharedPaths IEnumerable[string]) {
-            let shared = sharedPaths.Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal)
+        init(explicitPaths IEnumerable[string], hostPaths IEnumerable[string]) {
+            let shared = hostPaths.Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal)
             // Read each assembly into memory so no file handles are held open.
             // This prevents MSBuild CopyRefAssembly from being blocked (#853).
-            for path in paths {
-                let fullPath = Path.GetFullPath(path)
-                if !assemblyNamesByPath.ContainsKey(fullPath) {
-                    try {
-                        let bytes = if shared.Contains(fullPath) {
-                            SharedHostAssemblyBytes.GetOrAdd(fullPath, ReadAssemblyBytes)
-                        } else {
-                            GetOrReadSharedReferenceBytes(fullPath)
-                        }
-                        using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
-                        if !pe.HasMetadata {
-                            continue
-                        }
-                        let reader = pe.GetMetadataReader()
-                        if !reader.IsAssembly {
-                            continue
-                        }
-                        let simpleName = reader.GetString(reader.GetAssemblyDefinition().Name)
-                        assemblyNamesByPath[fullPath] = simpleName
-                        // Keep the first supplied image for each name, before host fallback images.
-                        if !assemblyBytes.ContainsKey(simpleName) {
-                            assemblyBytes[simpleName] = bytes
-                            assemblyPaths[simpleName] = fullPath
-                        }
-                    } catch (ex Exception) when ex is IOException ||
-                        ex is UnauthorizedAccessException ||
-                        ex is BadImageFormatException {
-                        // Skip files that can't be read.
-
-                    }
-                }
+            for path in explicitPaths {
+                RegisterPath(path, shared, isExplicit: true)
+            }
+            for path in hostPaths {
+                RegisterPath(path, shared, isExplicit: false)
             }
         }
+
+        private func RegisterPath(path string, shared HashSet[string], isExplicit bool) {
+            let fullPath = Path.GetFullPath(path)
+            if assemblyNamesByPath.ContainsKey(fullPath) {
+                return
+            }
+            try {
+                let bytes = if shared.Contains(fullPath) {
+                    SharedHostAssemblyBytes.GetOrAdd(fullPath, ReadAssemblyBytes)
+                } else {
+                    GetOrReadSharedReferenceBytes(fullPath)
+                }
+                using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
+                if !pe.HasMetadata {
+                    return
+                }
+                let reader = pe.GetMetadataReader()
+                if !reader.IsAssembly {
+                    return
+                }
+                let simpleName = reader.GetString(reader.GetAssemblyDefinition().Name)
+                assemblyNamesByPath[fullPath] = simpleName
+                // Keep the first supplied image for each name, before host fallback images.
+                if assemblyBytes.TryGetValue(simpleName, out var existing) {
+                    if isExplicit && !existing.AsSpan().SequenceEqual(bytes) {
+                        conflictingExplicitNames.Add(simpleName)
+                    }
+                } else {
+                    assemblyBytes[simpleName] = bytes
+                    assemblyPaths[simpleName] = fullPath
+                }
+            } catch (ex Exception) when ex is IOException ||
+                ex is UnauthorizedAccessException ||
+                ex is BadImageFormatException {
+                // Skip files that can't be read.
+
+            }
+        }
+
+        prop ConflictingExplicitNames ImmutableHashSet[string] -> conflictingExplicitNames.ToImmutableHashSet(
+            StringComparer.OrdinalIgnoreCase
+        )
 
         func TryGetOriginalPath(simpleName string, @NotNullWhen(true) out path string?) bool {
             if !string.IsNullOrEmpty(simpleName) {
@@ -2547,7 +2572,7 @@ class ReferenceResolver : IDisposable {
             // not enumerate (typical when a user DLL pulls in extra BCL pieces).
             let resolverPaths = List[string](paths)
             resolverPaths.AddRange(hostPaths)
-            let resolver = FallbackMetadataAssemblyResolver(resolverPaths, hostPaths)
+            let resolver = FallbackMetadataAssemblyResolver(paths, hostPaths)
             let userAssemblyNames = paths
                 .Select(resolver.GetAssemblyNameFromPath)
                 .OfType[string]()
@@ -2624,7 +2649,8 @@ class ReferenceResolver : IDisposable {
                 hostFallbackAssemblyNames: fallbackHostPaths
                     .Select(resolver.GetAssemblyNameFromPath)
                     .OfType[string]()
-                    .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase)
+                    .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase),
+                conflictingExplicitReferenceNames: resolver.ConflictingExplicitNames
             )
             AttachImageSet(created, resolver, resolverPaths)
             return created
