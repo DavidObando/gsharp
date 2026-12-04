@@ -560,11 +560,13 @@ partial class Adr0186PlatformTypeBindingTests {
     /// exactly the kind of decision that needs a witness.
     @Fact
     func Section3_APlatformArgument_Prefers_The_NonNull_Overload() {
-        const overloads = `func G(s string) string {
+        // Distinct CLR signatures via optional trailing parameters (#4971 rejects
+        // same-signature `G(string)` / `G(string?)` declarations with GS0264).
+        const overloads = `func G(s string, tag int32 = 0) string {
     return "non-null"
 }
 
-func G(s string?) string {
+func G(s string?, tag string = "") string {
     return "nilable"
 }`
         using let world = World()
