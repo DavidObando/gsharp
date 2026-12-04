@@ -390,8 +390,8 @@ Console.WriteLine(item.Second.Item2)
         )
         let overloadSource = `package MixedNullableTupleWidening
 import System
-func Pick(pair (string, int64)) string -> "non-null"
-func Pick(pair (string?, int64)) string -> "nullable"
+func Pick(pair (string, int64), tag int32 = 0) string -> "non-null"
+func Pick(pair (string?, int64), tag string = "") string -> "nullable"
 var text string? = nil
 let pair (string?, int32) = (text, 7)
 Console.WriteLine(Pick(pair))

@@ -4172,6 +4172,10 @@ partial class BoundScope {
         }
 
         private func SigTypesEquivalent(x TypeSymbol?, y TypeSymbol?, fx FunctionSymbol, fy FunctionSymbol) bool {
+            // Issue #4971: strip reference nullability (`T?`, `T!`, and metadata
+            // wrappers) because CLR signatures erase it; keep value `Nullable<T>`.
+            var x = x?.StripToBareShape()
+            var y = y?.StripToBareShape()
             if object.ReferenceEquals(x, y) {
                 return true
             }
@@ -4185,17 +4189,6 @@ partial class BoundScope {
                 let xi = SigIndexOfTypeParameter(fx, xtp)
                 let yi = SigIndexOfTypeParameter(fy, ytp)
                 return xi >= 0 && xi == yi
-            }
-            if x is NullabilityAnnotatedTypeSymbol || y is NullabilityAnnotatedTypeSymbol {
-                return x is NullabilityAnnotatedTypeSymbol ax &&
-                    y is NullabilityAnnotatedTypeSymbol ay &&
-                    ax.NullableFlags.SequenceEqual(ay.NullableFlags) &&
-                    SigTypesEquivalent(ax.BaseType, ay.BaseType, fx, fy)
-            }
-            if x is PlatformTypeSymbol || y is PlatformTypeSymbol {
-                return x is PlatformTypeSymbol px &&
-                    y is PlatformTypeSymbol py &&
-                    SigTypesEquivalent(px.UnderlyingType, py.UnderlyingType, fx, fy)
             }
             if x is NullableTypeSymbol || y is NullableTypeSymbol {
                 return x is NullableTypeSymbol nx &&
