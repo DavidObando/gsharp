@@ -151,126 +151,35 @@ internal shared class RefCapabilities {
         out receiver BoundExpression?,
         out byRefArguments ImmutableArray[BoundExpression],
         out byValueByRefLikeArguments ImmutableArray[BoundExpression]
-    ) bool {
-        switch expression {
-            case BoundCallExpression{IsConditionalElided: false} call when call.Function.ReturnRefKind != RefKind.None {
-                receiver = nil
-                SelectEscapeArguments(
-                    call.Function.Parameters,
-                    call.Arguments,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            case uic is BoundUserInstanceCallExpression when uic.Method.ReturnRefKind != RefKind.None {
-                receiver = uic.Receiver
-                SelectEscapeArguments(
-                    uic.Method.Parameters,
-                    uic.Arguments,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            case BoundPropertyAccessExpression{NarrowedType: nil} prop when prop
-                .Property
-                .ReturnRefKind != RefKind
-                .None {
-                receiver = prop.Receiver
-                byRefArguments = ImmutableArray[BoundExpression].Empty
-                byValueByRefLikeArguments = ImmutableArray[BoundExpression].Empty
-                return true
-            }
-            case baseInterface is BoundBaseInterfaceCallExpression when baseInterface
-                .Method
-                .ReturnRefKind != RefKind
-                .None {
-                receiver = baseInterface.Receiver
-                SelectEscapeArguments(
-                    baseInterface.Method.Parameters,
-                    baseInterface.Arguments,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            case BoundBaseClassCallExpression{Method: {} method} baseClass when method.ReturnRefKind != RefKind.None {
-                receiver = baseClass.Receiver
-                SelectEscapeArguments(
-                    method.Parameters,
-                    baseClass.Arguments,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            case BoundConstrainedStaticCallExpression{
-                InterfaceMethod: {} method
-            } constrained when method.ReturnRefKind != RefKind
-                .None {
-                receiver = nil
-                SelectEscapeArguments(
-                    method.Parameters,
-                    constrained.Arguments,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            case BoundConstrainedStaticCallExpression{ClrMethod: {} method} constrained when GetReturnRefKind(
-                method
-            ) != RefKind
-                .None {
-                receiver = nil
-                SelectEscapeArguments(
-                    ImportParameters(method.GetParameters()),
-                    constrained.Arguments,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            case imported is BoundImportedCallExpression when GetReturnRefKind(imported.Function.Method) != RefKind
-                .None {
-                receiver = nil
-                SelectEscapeArguments(
-                    ImportParameters(imported.Function.Method.GetParameters()),
-                    imported.Arguments,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            case imported is BoundImportedInstanceCallExpression when GetReturnRefKind(imported.Method) != RefKind
-                .None {
-                receiver = imported.Receiver
-                SelectEscapeArguments(
-                    ImportParameters(imported.Method.GetParameters()),
-                    imported.Arguments,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            case imported is BoundClrStaticCallExpression when GetReturnRefKind(imported.Method) != RefKind.None {
-                receiver = nil
-                SelectEscapeArguments(
-                    ImportParameters(imported.Method.GetParameters()),
-                    imported.Arguments,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            default {
-                receiver = nil
-                byRefArguments = ImmutableArray[BoundExpression].Empty
-                byValueByRefLikeArguments = ImmutableArray[BoundExpression].Empty
-                return false
-            }
-        }
-    }
+    ) bool -> TryGetRefReturnEscapeSources(
+        expression,
+        out receiver,
+        out _,
+        out byRefArguments,
+        out byValueByRefLikeArguments,
+        out _
+    )
+
+    /// Decomposes any ref-returning call, property, or CLR indexer into its receiver,
+    /// readonly-member status, and escape-contributing arguments (receiver + `ref`/`in`/`out`
+    /// + by-value byref-like arguments + unmanaged-pointer flag).
+    internal func TryGetRefReturnEscapeSources(
+        expression BoundExpression,
+        out receiver BoundExpression?,
+        out isReadOnlyMember bool,
+        out byRefArguments ImmutableArray[BoundExpression],
+        out byValueByRefLikeArguments ImmutableArray[BoundExpression],
+        out hasUnsafePointerArgument bool
+    ) bool -> TryGetMemberEscapeSources(
+        expression,
+        requireRefReturn: true,
+        requireUpdatedImportedRules: false,
+        out receiver,
+        out isReadOnlyMember,
+        out byRefArguments,
+        out byValueByRefLikeArguments,
+        out hasUnsafePointerArgument
+    )
 
     /// Decomposes a call, property, indexer, conversion, or constructor that produces a
     /// by-ref-like value into the inputs that can supply its encapsulated referent.
@@ -283,6 +192,26 @@ internal shared class RefCapabilities {
         out byRefArguments ImmutableArray[BoundExpression],
         out byValueByRefLikeArguments ImmutableArray[BoundExpression],
         out hasUnsafePointerArgument bool
+    ) bool -> TryGetMemberEscapeSources(
+        expression,
+        requireRefReturn: false,
+        requireUpdatedImportedRules: true,
+        out receiver,
+        out isReadOnlyMember,
+        out byRefArguments,
+        out byValueByRefLikeArguments,
+        out hasUnsafePointerArgument
+    )
+
+    private func TryGetMemberEscapeSources(
+        expression BoundExpression,
+        requireRefReturn bool,
+        requireUpdatedImportedRules bool,
+        out receiver BoundExpression?,
+        out isReadOnlyMember bool,
+        out byRefArguments ImmutableArray[BoundExpression],
+        out byValueByRefLikeArguments ImmutableArray[BoundExpression],
+        out hasUnsafePointerArgument bool
     ) bool {
         receiver = nil
         isReadOnlyMember = false
@@ -290,7 +219,8 @@ internal shared class RefCapabilities {
         byValueByRefLikeArguments = ImmutableArray[BoundExpression].Empty
         hasUnsafePointerArgument = false
         switch expression {
-            case BoundCallExpression{IsConditionalElided: false} call {
+            case BoundCallExpression{IsConditionalElided: false} call when !requireRefReturn ||
+                call.Function.ReturnRefKind != RefKind.None {
                 hasUnsafePointerArgument = HasPointerArgument(call.Arguments)
                 SelectEscapeArguments(
                     call.Function.Parameters,
@@ -300,7 +230,8 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case uic is BoundUserInstanceCallExpression {
+            case uic is BoundUserInstanceCallExpression when !requireRefReturn ||
+                uic.Method.ReturnRefKind != RefKind.None {
                 receiver = uic.Receiver
                 hasUnsafePointerArgument = HasPointerArgument(uic.Arguments)
                 SelectEscapeArguments(
@@ -311,11 +242,13 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case BoundPropertyAccessExpression{NarrowedType: nil} prop {
+            case BoundPropertyAccessExpression{NarrowedType: nil} prop when !requireRefReturn ||
+                prop.Property.ReturnRefKind != RefKind.None {
                 receiver = prop.Receiver
                 return true
             }
-            case baseInterface is BoundBaseInterfaceCallExpression {
+            case baseInterface is BoundBaseInterfaceCallExpression when !requireRefReturn ||
+                baseInterface.Method.ReturnRefKind != RefKind.None {
                 receiver = baseInterface.Receiver
                 hasUnsafePointerArgument = HasPointerArgument(baseInterface.Arguments)
                 SelectEscapeArguments(
@@ -326,7 +259,8 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case BoundBaseClassCallExpression{Method: {} method} baseClass {
+            case BoundBaseClassCallExpression{Method: {} method} baseClass when !requireRefReturn ||
+                method.ReturnRefKind != RefKind.None {
                 receiver = baseClass.Receiver
                 hasUnsafePointerArgument = HasPointerArgument(baseClass.Arguments)
                 SelectEscapeArguments(
@@ -337,11 +271,13 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case BoundBaseClassCallExpression{Property: not nil} baseClass {
+            case BoundBaseClassCallExpression{Property: {} property} baseClass when !requireRefReturn ||
+                property.ReturnRefKind != RefKind.None {
                 receiver = baseClass.Receiver
                 return true
             }
-            case BoundConstrainedStaticCallExpression{InterfaceMethod: {} method} constrained {
+            case BoundConstrainedStaticCallExpression{InterfaceMethod: {} method} constrained when !requireRefReturn ||
+                method.ReturnRefKind != RefKind.None {
                 hasUnsafePointerArgument = HasPointerArgument(constrained.Arguments)
                 SelectEscapeArguments(
                     method.Parameters,
@@ -351,9 +287,10 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case BoundConstrainedStaticCallExpression{ClrMethod: {} method} constrained when UsesUpdatedEscapeRules(
-                method
-            ) {
+            case BoundConstrainedStaticCallExpression{ClrMethod: {} method} constrained when(
+                !requireRefReturn || GetReturnRefKind(method) != RefKind.None
+            ) &&
+                (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(method)) {
                 hasUnsafePointerArgument = HasPointerArgument(constrained.Arguments)
                 SelectEscapeArguments(
                     ImportParameters(method.GetParameters()),
@@ -363,7 +300,10 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case imported is BoundImportedCallExpression when UsesUpdatedEscapeRules(imported.Function.Method) {
+            case imported is BoundImportedCallExpression when(
+                !requireRefReturn || GetReturnRefKind(imported.Function.Method) != RefKind.None
+            ) &&
+                (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(imported.Function.Method)) {
                 hasUnsafePointerArgument = HasPointerArgument(imported.Arguments)
                 SelectEscapeArguments(
                     ImportParameters(imported.Function.Method.GetParameters()),
@@ -373,7 +313,10 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case imported is BoundImportedInstanceCallExpression when UsesUpdatedEscapeRules(imported.Method) {
+            case imported is BoundImportedInstanceCallExpression when(
+                !requireRefReturn || GetReturnRefKind(imported.Method) != RefKind.None
+            ) &&
+                (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(imported.Method)) {
                 receiver = imported.Receiver
                 isReadOnlyMember = IsReadOnlyMethod(imported.Method)
                 hasUnsafePointerArgument = HasPointerArgument(imported.Arguments)
@@ -385,7 +328,10 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case imported is BoundClrStaticCallExpression when UsesUpdatedEscapeRules(imported.Method) {
+            case imported is BoundClrStaticCallExpression when(
+                !requireRefReturn || GetReturnRefKind(imported.Method) != RefKind.None
+            ) &&
+                (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(imported.Method)) {
                 hasUnsafePointerArgument = HasPointerArgument(imported.Arguments)
                 SelectEscapeArguments(
                     ImportParameters(imported.Method.GetParameters()),
@@ -395,16 +341,18 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case BoundClrPropertyAccessExpression{
-                Member: PropertyInfo property
-            } access when property.GetMethod is {} getter &&
-                UsesUpdatedEscapeRules(getter) {
+            case BoundClrPropertyAccessExpression{Member: PropertyInfo property} access when property.GetGetMethod(
+                nonPublic: true
+            ) is {} getter &&
+                (!requireRefReturn || GetReturnRefKind(property) != RefKind.None) &&
+                (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(getter)) {
                 receiver = access.Receiver
                 isReadOnlyMember = IsReadOnlyMethod(getter)
                 return true
             }
-            case index is BoundClrIndexExpression when index.Indexer.GetMethod is {} getter &&
-                UsesUpdatedEscapeRules(getter) {
+            case index is BoundClrIndexExpression when index.Indexer.GetGetMethod(nonPublic: true) is {} getter &&
+                (!requireRefReturn || GetReturnRefKind(index.Indexer) != RefKind.None) &&
+                (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(getter)) {
                 receiver = index.Target
                 isReadOnlyMember = IsReadOnlyMethod(getter)
                 hasUnsafePointerArgument = HasPointerArgument(index.Arguments)
@@ -416,7 +364,8 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case conversion is BoundClrConversionCallExpression when conversion.Function is {} function {
+            case conversion is BoundClrConversionCallExpression when !requireRefReturn &&
+                conversion.Function is {} function {
                 hasUnsafePointerArgument = conversion.Source.Type is PointerTypeSymbol
                 SelectEscapeArguments(
                     function.Parameters,
@@ -426,8 +375,9 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case conversion is BoundClrConversionCallExpression when conversion.Method is {} method &&
-                UsesUpdatedEscapeRules(method) {
+            case conversion is BoundClrConversionCallExpression when !requireRefReturn &&
+                conversion.Method is {} method &&
+                (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(method)) {
                 hasUnsafePointerArgument = conversion.Source.Type is PointerTypeSymbol
                 SelectEscapeArguments(
                     ImportParameters(method.GetParameters()),
@@ -437,13 +387,14 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case ctor is BoundConstructorCallExpression {
+            case ctor is BoundConstructorCallExpression when !requireRefReturn {
                 hasUnsafePointerArgument = HasPointerArgument(ctor.Arguments)
                 let parameters = ctor.SelectedConstructor?.Parameters ?? ctor.StructType.PrimaryConstructorParameters
                 SelectEscapeArguments(parameters, ctor.Arguments, out byRefArguments, out byValueByRefLikeArguments)
                 return true
             }
-            case clrCtor is BoundClrConstructorCallExpression when UsesUpdatedEscapeRules(clrCtor.Constructor) {
+            case clrCtor is BoundClrConstructorCallExpression when !requireRefReturn &&
+                (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(clrCtor.Constructor)) {
                 hasUnsafePointerArgument = HasPointerArgument(clrCtor.Arguments)
                 SelectEscapeArguments(
                     ImportParameters(clrCtor.Constructor.GetParameters()),
@@ -491,15 +442,13 @@ internal shared class RefCapabilities {
                 access.ConstrainedReceiverTypeParameter == nil &&
                 access.ConstrainedInterfaceType == nil &&
                 IsConcreteValueType(receiver.Type) &&
-                property.GetMethod is {} getter &&
-                UsesUpdatedEscapeRules(getter) {
+                property.GetGetMethod(nonPublic: true) is {} getter && UsesUpdatedEscapeRules(getter) {
                 return HasUnscopedRef(getter)
             }
             case index is BoundClrIndexExpression when index.ConstrainedReceiverTypeParameter == nil &&
                 index.ConstrainedInterfaceType == nil &&
                 IsConcreteValueType(receiver.Type) &&
-                index.Indexer.GetMethod is {} getter &&
-                UsesUpdatedEscapeRules(getter) {
+                index.Indexer.GetGetMethod(nonPublic: true) is {} getter && UsesUpdatedEscapeRules(getter) {
                 return IsUnscopedRefIndexerGetter(index.Indexer)
             }
             default {
@@ -609,6 +558,67 @@ internal shared class RefCapabilities {
         !Binder.IsReferenceTypeForConstraint(receiver.Type) &&
         !isReadOnlyMember &&
         !RequiresReadOnlyReceiverDefensiveCopy(receiver, isReadOnlyMember)
+
+    /// Returns whether [`type`](paramref) can store a retargetable by-ref-like referent
+    /// (e.g. a `ReadOnlySpan<T>` field or an imported `ref struct` whose private fields are
+    /// opaque). A native `ref struct` whose instance fields and auto-properties hold only
+    /// heap references, arrays, or non-byref-like primitives cannot retarget a stack referent.
+    internal func CanHoldRetargetableReferent(type TypeSymbol?) bool -> CanHoldRetargetableReferent(type, visited: nil)
+
+    private func CanHoldRetargetableReferent(type TypeSymbol?, visited HashSet[StructSymbol]?) bool {
+        if type == nil {
+            return true
+        }
+        let bare = type.StripToBareShape()
+        if bare is ByRefTypeSymbol || bare is PointerTypeSymbol || bare is TypeParameterSymbol {
+            return true
+        }
+        if bare is StructSymbol s {
+            if s.IsClass {
+                return false
+            }
+            let seen = visited ?? HashSet[StructSymbol](ReferenceEqualityComparer.Instance)
+            if !seen.Add(s) {
+                return false
+            }
+            try {
+                for field in s.Fields {
+                    if field.IsStatic {
+                        continue
+                    }
+                    let fieldType = s.SubstituteMemberType(field.Type)
+                    if TypeSymbol.IsByRefLike(fieldType) ||
+                        fieldType is ByRefTypeSymbol ||
+                        fieldType is PointerTypeSymbol ||
+                        fieldType is TypeParameterSymbol ||
+                        (
+                        !Binder.IsReferenceTypeForConstraint(fieldType) && CanHoldRetargetableReferent(fieldType, seen)
+                    ) {
+                        return true
+                    }
+                }
+                for propSym in s.Properties {
+                    if propSym.IsStatic || !propSym.IsAutoProperty {
+                        continue
+                    }
+                    let propType = s.SubstituteMemberType(propSym.Type)
+                    if TypeSymbol.IsByRefLike(propType) ||
+                        propType is ByRefTypeSymbol ||
+                        propType is PointerTypeSymbol ||
+                        propType is TypeParameterSymbol ||
+                        (
+                        !Binder.IsReferenceTypeForConstraint(propType) && CanHoldRetargetableReferent(propType, seen)
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            } finally {
+                seen.Remove(s)
+            }
+        }
+        return TypeSymbol.IsByRefLike(bare)
+    }
 
     /// Returns whether [`type`](paramref) is an imported `readonly struct`.
     internal func IsReadOnlyType(type TypeSymbol?) bool -> type?.StripToBareShape().ClrType is {} clrType &&
@@ -1063,16 +1073,36 @@ internal shared class RefCapabilities {
         out byRefArguments ImmutableArray[BoundExpression],
         out byValueByRefLikeArguments ImmutableArray[BoundExpression]
     ) {
-        if parameters.IsDefaultOrEmpty || arguments.IsDefaultOrEmpty {
+        if arguments.IsDefaultOrEmpty {
             byRefArguments = ImmutableArray[BoundExpression].Empty
             byValueByRefLikeArguments = ImmutableArray[BoundExpression].Empty
             return
         }
         let refBuilder = ImmutableArray.CreateBuilder[BoundExpression]()
         let byValueBuilder = ImmutableArray.CreateBuilder[BoundExpression]()
-        let count = Math.Min(parameters.Length, arguments.Length)
-        for var i = 0; i < count; i++ {
-            let parameter = parameters[i]
+        let parameterCount = if parameters.IsDefault {
+            0
+        } else {
+            parameters.Length
+        }
+        let offset = if parameterCount == arguments.Length + 1 && parameters[0].IsReceiverParameter {
+            1
+        } else {
+            0
+        }
+        for var i = 0; i < arguments.Length; i++ {
+            let paramIndex = i + offset
+            if paramIndex >= parameterCount {
+                if arguments[i] is BoundAddressOfExpression unpairedAddr {
+                    refBuilder.Add(unpairedAddr.Operand)
+                } else if arguments[i].Type is ByRefTypeSymbol {
+                    refBuilder.Add(arguments[i])
+                } else if TypeSymbol.IsByRefLike(arguments[i].Type) {
+                    byValueBuilder.Add(arguments[i])
+                }
+                continue
+            }
+            let parameter = parameters[paramIndex]
             if parameter.GetEffectiveRefScope() == ParameterRefScope.FunctionLocal {
                 continue
             }

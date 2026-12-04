@@ -2420,8 +2420,9 @@ internal partial class StatementBinder {
         expr,
         function,
         callerSafeLocals: nil,
-        poisonedLocals: nil,
+        collector: nil,
         definiteReads: nil,
+        excludingSelfNode: nil,
         visited: nil
     )
 
@@ -2429,8 +2430,9 @@ internal partial class StatementBinder {
         expr,
         function,
         callerSafeLocals: nil,
-        poisonedLocals: nil,
+        collector: nil,
         definiteReads: nil,
+        excludingSelfNode: nil,
         visited: nil
     )
 
@@ -2446,9 +2448,70 @@ internal partial class StatementBinder {
         internal let PoisonedLocals HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol](
             ReferenceEqualityComparer.Instance
         )
+        internal let ReceiverMutationSites Dictionary[LocalVariableSymbol, HashSet[BoundNode]] = Dictionary[
+            LocalVariableSymbol,
+            HashSet[BoundNode]
+        ](ReferenceEqualityComparer.Instance)
         private let declaredLocals HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol](
             ReferenceEqualityComparer.Instance
         )
+        private var loopDepth int32
+        private var hasUserGotoOrLabel bool
+
+        internal func IsPoisoned(local LocalVariableSymbol, excludingSelfNode BoundNode? = nil) bool {
+            if PoisonedLocals.Contains(local) {
+                return true
+            }
+            if !ReceiverMutationSites.TryGetValue(local, out var sites) || sites.Count == 0 {
+                return false
+            }
+            if hasUserGotoOrLabel || excludingSelfNode == nil {
+                return true
+            }
+            for site in sites {
+                if !object.ReferenceEquals(site, excludingSelfNode) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        override func VisitStatement(node BoundStatement?) {
+            if node is BoundGotoStatement && node.Syntax is GotoStatementSyntax {
+                hasUserGotoOrLabel = true
+            } else if node is BoundLabelStatement && node.Syntax is LabeledStatementSyntax {
+                hasUserGotoOrLabel = true
+            }
+            base.VisitStatement(node)
+        }
+
+        protected override func VisitForInfiniteStatement(node BoundForInfiniteStatement) {
+            loopDepth++
+            try {
+                base.VisitForInfiniteStatement(node)
+            } finally {
+                loopDepth--
+            }
+        }
+
+        protected override func VisitForEllipsisStatement(node BoundForEllipsisStatement) {
+            loopDepth++
+            try {
+                base.VisitForEllipsisStatement(node)
+            } finally {
+                loopDepth--
+            }
+        }
+
+        protected override func VisitForRangeStatement(node BoundForRangeStatement) {
+            CheckReceiverMutation(node.Collection, RefCapabilities.IsReadOnlyType(node.Collection.Type), site: nil)
+            loopDepth++
+            try {
+                base.VisitForRangeStatement(node)
+            } finally {
+                loopDepth--
+            }
+        }
 
         protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
             if node.Variable is LocalVariableSymbol local &&
@@ -2562,64 +2625,61 @@ internal partial class StatementBinder {
         }
 
         protected override func VisitUserInstanceCallExpression(node BoundUserInstanceCallExpression) {
-            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false, site: node)
             base.VisitUserInstanceCallExpression(node)
         }
 
         protected override func VisitImportedInstanceCallExpression(node BoundImportedInstanceCallExpression) {
             // Never gate mutation detection on RefSafetyRulesAttribute(11): legacy-module
             // methods can mutate a value-type receiver even without updated escape metadata.
-            CheckReceiverMutation(node.Receiver, RefCapabilities.IsReadOnlyMethod(node.Method))
+            CheckReceiverMutation(node.Receiver, RefCapabilities.IsReadOnlyMethod(node.Method), site: node)
             base.VisitImportedInstanceCallExpression(node)
         }
 
         protected override func VisitPropertyAccessExpression(node BoundPropertyAccessExpression) {
-            CheckReceiverMutation(node.Receiver, isReadOnlyMember: node.Property.IsAutoProperty)
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: node.Property.IsAutoProperty, site: node)
             base.VisitPropertyAccessExpression(node)
         }
 
         protected override func VisitClrPropertyAccessExpression(node BoundClrPropertyAccessExpression) {
             if node.Member is PropertyInfo property {
-                let isReadOnlyGetter = property.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter)
-                CheckReceiverMutation(node.Receiver, isReadOnlyGetter)
+                let isReadOnlyGetter = property.GetGetMethod(nonPublic: true) is {} getter &&
+                    RefCapabilities.IsReadOnlyMethod(getter)
+                CheckReceiverMutation(node.Receiver, isReadOnlyGetter, site: node)
             }
             base.VisitClrPropertyAccessExpression(node)
         }
 
         protected override func VisitClrIndexExpression(node BoundClrIndexExpression) {
-            let isReadOnlyGetter = node.Indexer.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter)
-            CheckReceiverMutation(node.Target, isReadOnlyGetter)
+            let isReadOnlyGetter = node.Indexer.GetGetMethod(nonPublic: true) is {} getter &&
+                RefCapabilities.IsReadOnlyMethod(getter)
+            CheckReceiverMutation(node.Target, isReadOnlyGetter, site: node)
             base.VisitClrIndexExpression(node)
         }
 
         protected override func VisitBaseClassCallExpression(node BoundBaseClassCallExpression) {
-            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false, site: node)
             base.VisitBaseClassCallExpression(node)
         }
 
         protected override func VisitBaseInterfaceCallExpression(node BoundBaseInterfaceCallExpression) {
-            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false, site: node)
             base.VisitBaseInterfaceCallExpression(node)
         }
 
         protected override func VisitEventSubscriptionExpression(node BoundEventSubscriptionExpression) {
-            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false, site: nil)
             base.VisitEventSubscriptionExpression(node)
         }
 
         protected override func VisitClrEventSubscriptionExpression(node BoundClrEventSubscriptionExpression) {
-            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false, site: nil)
             base.VisitClrEventSubscriptionExpression(node)
-        }
-
-        protected override func VisitForRangeStatement(node BoundForRangeStatement) {
-            CheckReceiverMutation(node.Collection, RefCapabilities.IsReadOnlyType(node.Collection.Type))
-            base.VisitForRangeStatement(node)
         }
 
         protected override func VisitIsExpression(node BoundIsExpression) {
             if PatternReadsMemberOrElement(node.Pattern) {
-                CheckReceiverMutation(node.Expression, RefCapabilities.IsReadOnlyType(node.Expression.Type))
+                CheckReceiverMutation(node.Expression, RefCapabilities.IsReadOnlyType(node.Expression.Type), site: nil)
             }
             base.VisitIsExpression(node)
         }
@@ -2627,7 +2687,11 @@ internal partial class StatementBinder {
         protected override func VisitPatternSwitchStatement(node BoundPatternSwitchStatement) {
             for arm in node.Arms {
                 if PatternReadsMemberOrElement(arm.Pattern) {
-                    CheckReceiverMutation(node.Discriminant, RefCapabilities.IsReadOnlyType(node.Discriminant.Type))
+                    CheckReceiverMutation(
+                        node.Discriminant,
+                        RefCapabilities.IsReadOnlyType(node.Discriminant.Type),
+                        site: nil
+                    )
                     break
                 }
             }
@@ -2637,7 +2701,11 @@ internal partial class StatementBinder {
         protected override func VisitSwitchExpression(node BoundSwitchExpression) {
             for arm in node.Arms {
                 if PatternReadsMemberOrElement(arm.Pattern) {
-                    CheckReceiverMutation(node.Discriminant, RefCapabilities.IsReadOnlyType(node.Discriminant.Type))
+                    CheckReceiverMutation(
+                        node.Discriminant,
+                        RefCapabilities.IsReadOnlyType(node.Discriminant.Type),
+                        site: nil
+                    )
                     break
                 }
             }
@@ -2668,9 +2736,15 @@ internal partial class StatementBinder {
             base.VisitReturnStatement(node)
         }
 
-        private func CheckReceiverMutation(receiver BoundExpression?, isReadOnlyMember bool) {
-            if receiver != nil && RefCapabilities.ReceiverMayBeMutatedByMemberAccess(receiver, isReadOnlyMember) {
-                PoisonValueTypeRoot(receiver)
+        private func CheckReceiverMutation(receiver BoundExpression?, isReadOnlyMember bool, site BoundNode?) {
+            if receiver != nil && RefCapabilities.ReceiverMayBeMutatedByMemberAccess(receiver, isReadOnlyMember) &&
+                RefCapabilities.CanHoldRetargetableReferent(receiver.Type) {
+                let recordSite = if loopDepth > 0 {
+                    default(BoundNode?)
+                } else {
+                    site
+                }
+                PoisonValueTypeRoot(receiver, site: recordSite)
             }
         }
 
@@ -2690,17 +2764,33 @@ internal partial class StatementBinder {
             writes.Add(expression)
         }
 
-        private func PoisonVariable(variable VariableSymbol) {
+        private func RecordPoison(local LocalVariableSymbol, site BoundNode?) {
+            if site == nil {
+                PoisonedLocals.Add(local)
+                return
+            }
+            if !ReceiverMutationSites.TryGetValue(local, out var sites) {
+                sites = HashSet[BoundNode](ReferenceEqualityComparer.Instance)
+                ReceiverMutationSites[local] = sites
+            }
+            sites.Add(site)
+        }
+
+        private func PoisonVariable(variable VariableSymbol, site BoundNode? = nil) {
             if variable is LocalVariableSymbol local {
                 if local.RefKind != RefKind.None && local.ManagedReferenceOrigin is {} origin {
-                    PoisonValueTypeRoot(origin)
+                    PoisonValueTypeRoot(origin, site: site)
                 } else if TypeSymbol.IsByRefLike(local.Type) {
-                    PoisonedLocals.Add(local)
+                    RecordPoison(local, site)
                 }
             }
         }
 
-        private func PoisonValueTypeRoot(expression BoundExpression, visited HashSet[LocalVariableSymbol]? = nil) {
+        private func PoisonValueTypeRoot(
+            expression BoundExpression,
+            site BoundNode? = nil,
+            visited HashSet[LocalVariableSymbol]? = nil
+        ) {
             switch expression {
                 case v is BoundVariableExpression {
                     if v.Variable is LocalVariableSymbol local {
@@ -2708,45 +2798,45 @@ internal partial class StatementBinder {
                             let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
                             if seen.Add(local) {
                                 try {
-                                    PoisonValueTypeRoot(origin, seen)
+                                    PoisonValueTypeRoot(origin, site, seen)
                                 } finally {
                                     seen.Remove(local)
                                 }
                             }
                         } else if TypeSymbol.IsByRefLike(local.Type) {
-                            PoisonedLocals.Add(local)
+                            RecordPoison(local, site)
                         }
                     }
                 }
                 case fa is BoundFieldAccessExpression when fa.Receiver != nil && !Binder.IsReferenceTypeForConstraint(
                     fa.Receiver.Type
                 ) {
-                    PoisonValueTypeRoot(fa.Receiver, visited)
+                    PoisonValueTypeRoot(fa.Receiver, site, visited)
                 }
                 case clrField is BoundClrPropertyAccessExpression when clrField.Member is FieldInfo &&
                     clrField.Receiver != nil &&
                     !Binder.IsReferenceTypeForConstraint(clrField.Receiver.Type) {
-                    PoisonValueTypeRoot(clrField.Receiver, visited)
+                    PoisonValueTypeRoot(clrField.Receiver, site, visited)
                 }
                 case tuple is BoundTupleElementAccessExpression {
-                    PoisonValueTypeRoot(tuple.Receiver, visited)
+                    PoisonValueTypeRoot(tuple.Receiver, site, visited)
                 }
                 case block is BoundBlockExpression {
-                    PoisonValueTypeRoot(block.Expression, visited)
+                    PoisonValueTypeRoot(block.Expression, site, visited)
                 }
                 case addr is BoundAddressOfExpression {
-                    PoisonValueTypeRoot(addr.Operand, visited)
+                    PoisonValueTypeRoot(addr.Operand, site, visited)
                 }
                 case deref is BoundDereferenceExpression {
-                    PoisonValueTypeRoot(deref.Operand, visited)
+                    PoisonValueTypeRoot(deref.Operand, site, visited)
                 }
                 case condAddr is BoundConditionalAddressExpression {
-                    PoisonValueTypeRoot(condAddr.WhenTrueOperand, visited)
-                    PoisonValueTypeRoot(condAddr.WhenFalseOperand, visited)
+                    PoisonValueTypeRoot(condAddr.WhenTrueOperand, site, visited)
+                    PoisonValueTypeRoot(condAddr.WhenFalseOperand, site, visited)
                 }
                 case conditional is BoundConditionalExpression {
-                    PoisonValueTypeRoot(conditional.WhenTrue, visited)
-                    PoisonValueTypeRoot(conditional.WhenFalse, visited)
+                    PoisonValueTypeRoot(conditional.WhenTrue, site, visited)
+                    PoisonValueTypeRoot(conditional.WhenFalse, site, visited)
                 }
             }
         }
@@ -3070,27 +3160,18 @@ internal partial class StatementBinder {
                     return IsDefensivelyCopiedReceiverForwarding(conditional.WhenTrueOperand) ||
                         IsDefensivelyCopiedReceiverForwarding(conditional.WhenFalseOperand)
                 }
-                case clrIndex is BoundClrIndexExpression when !TypeSymbol.IsByRefLike(clrIndex.Target.Type) ||
-                    RefCapabilities.IsUnscopedRefIndexerGetter(clrIndex.Indexer) {
-                    return !Binder.IsReferenceTypeForConstraint(clrIndex.Target.Type) &&
-                        RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
-                        clrIndex.Target,
-                        clrIndex.Indexer.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter)
-                    )
-                }
                 default {
                     // ADR-0187: a copy matters only when the member may return a
                     // reference into its receiver at all (@UnscopedRef, or a
                     // receiver shape that cannot prove it does not).
-                    let isReadOnlyMember = switch expr {
-                        case imported is BoundImportedInstanceCallExpression: RefCapabilities.IsReadOnlyMethod(
-                            imported.Method
-                        )
-                        case access is BoundClrPropertyAccessExpression when access.Member is PropertyInfo prop &&
-                            prop.GetMethod is {} getter: RefCapabilities.IsReadOnlyMethod(getter)
-                        default: false
-                    }
-                    return RefCapabilities.TryGetRefReturnEscapeSources(expr, out var receiver, out _, out _) &&
+                    return RefCapabilities.TryGetRefReturnEscapeSources(
+                        expr,
+                        out var receiver,
+                        out var isReadOnlyMember,
+                        out _,
+                        out _,
+                        out _
+                    ) &&
                         receiver != nil &&
                         !Binder.IsReferenceTypeForConstraint(receiver.Type) &&
                         RefCapabilities.ReceiverContributesRefScope(expr, receiver) &&
@@ -3130,7 +3211,7 @@ internal partial class StatementBinder {
                     target,
                     function,
                     callerSafeLocals,
-                    collector.PoisonedLocals,
+                    collector,
                     definiteReads,
                     visited: nil
                 ) {
@@ -3156,10 +3237,7 @@ internal partial class StatementBinder {
         ) HashSet[LocalVariableSymbol] {
             let callerSafe = HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
             for local in collector.EligibleLocals {
-                if !collector.PoisonedLocals.Contains(local) && collector.LocalWrites.TryGetValue(
-                    local,
-                    out var writes
-                ) &&
+                if !collector.IsPoisoned(local) && collector.LocalWrites.TryGetValue(local, out var writes) &&
                     writes.Count > 0 {
                     callerSafe.Add(local)
                 }
@@ -3180,7 +3258,7 @@ internal partial class StatementBinder {
                             write,
                             function,
                             callerSafe,
-                            collector.PoisonedLocals,
+                            collector,
                             definiteReads,
                             visited: nil
                         ) {
@@ -3201,9 +3279,10 @@ internal partial class StatementBinder {
             expr BoundExpression,
             function FunctionSymbol?,
             callerSafeLocals HashSet[LocalVariableSymbol]?,
-            poisonedLocals HashSet[LocalVariableSymbol]?,
+            collector RefReturnEscapeCollector?,
             definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
-            visited HashSet[LocalVariableSymbol]?
+            visited HashSet[LocalVariableSymbol]?,
+            excludingSelfNode BoundNode? = nil
         ) bool {
             switch expr {
                 case v is BoundVariableExpression {
@@ -3237,7 +3316,7 @@ internal partial class StatementBinder {
                                     origin,
                                     function,
                                     callerSafeLocals,
-                                    poisonedLocals,
+                                    collector,
                                     definiteReads,
                                     seen
                                 )
@@ -3254,7 +3333,7 @@ internal partial class StatementBinder {
                         tuple.Receiver,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
@@ -3270,7 +3349,7 @@ internal partial class StatementBinder {
                         fa.Receiver,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
@@ -3284,39 +3363,17 @@ internal partial class StatementBinder {
                         field.Receiver,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
                 }
-                case clrIndex is BoundClrIndexExpression {
-                    if NativeSliceTypes.TryGetElement(clrIndex.Target.Type, out _, out _) {
-                        return false
-                    }
-                    if IsDefensivelyCopiedReceiverForwarding(clrIndex) {
-                        return true
-                    }
-                    return if TypeSymbol.IsByRefLike(clrIndex.Target.Type) &&
-                        !RefCapabilities.IsUnscopedRefIndexerGetter(clrIndex.Indexer) {
-                        HasFunctionLocalReferentScope(
-                            clrIndex.Target,
-                            function,
-                            callerSafeLocals,
-                            poisonedLocals,
-                            definiteReads,
-                            visited
-                        )
-                    } else {
-                        !Binder.IsReferenceTypeForConstraint(clrIndex.Target.Type) &&
-                            HasFunctionLocalRefScope(
-                            clrIndex.Target,
-                            function,
-                            callerSafeLocals,
-                            poisonedLocals,
-                            definiteReads,
-                            visited
-                        )
-                    }
+                case clrIndex is BoundClrIndexExpression when NativeSliceTypes.TryGetElement(
+                    clrIndex.Target.Type,
+                    out _,
+                    out _
+                ) {
+                    return false
                 }
                 case call is BoundImportedInstanceCallExpression when ManagedReferenceOrigins.IsHandleBorrow(call) {
                     return ManagedReferenceOrigins.IsScopedHandle(call.Receiver)
@@ -3329,7 +3386,7 @@ internal partial class StatementBinder {
                             deref.Operand,
                             function,
                             callerSafeLocals,
-                            poisonedLocals,
+                            collector,
                             definiteReads,
                             visited
                         )
@@ -3340,7 +3397,7 @@ internal partial class StatementBinder {
                         block.Expression,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
@@ -3350,7 +3407,7 @@ internal partial class StatementBinder {
                         condAddr.WhenTrueOperand,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     ) ||
@@ -3358,7 +3415,7 @@ internal partial class StatementBinder {
                         condAddr.WhenFalseOperand,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
@@ -3368,7 +3425,7 @@ internal partial class StatementBinder {
                         conditional.WhenTrue,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     ) ||
@@ -3376,7 +3433,7 @@ internal partial class StatementBinder {
                         conditional.WhenFalse,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
@@ -3385,10 +3442,12 @@ internal partial class StatementBinder {
                     if RefCapabilities.TryGetRefReturnEscapeSources(
                         expr,
                         out var callReceiver,
+                        out _,
                         out var byRefArguments,
-                        out var byValueByRefLikeArguments
+                        out var byValueByRefLikeArguments,
+                        out var hasUnsafePointerArgument
                     ) {
-                        if IsDefensivelyCopiedReceiverForwarding(expr) {
+                        if hasUnsafePointerArgument || IsDefensivelyCopiedReceiverForwarding(expr) {
                             return true
                         }
                         if callReceiver != nil && !Binder.IsReferenceTypeForConstraint(callReceiver.Type) {
@@ -3397,7 +3456,7 @@ internal partial class StatementBinder {
                                     callReceiver,
                                     function,
                                     callerSafeLocals,
-                                    poisonedLocals,
+                                    collector,
                                     definiteReads,
                                     visited
                                 ) {
@@ -3408,9 +3467,10 @@ internal partial class StatementBinder {
                                 callReceiver,
                                 function,
                                 callerSafeLocals,
-                                poisonedLocals,
+                                collector,
                                 definiteReads,
-                                visited
+                                visited,
+                                excludingSelfNode: expr
                             ) {
                                 return true
                             }
@@ -3420,7 +3480,7 @@ internal partial class StatementBinder {
                                 argument,
                                 function,
                                 callerSafeLocals,
-                                poisonedLocals,
+                                collector,
                                 definiteReads,
                                 visited
                             ) {
@@ -3432,7 +3492,7 @@ internal partial class StatementBinder {
                                 argument,
                                 function,
                                 callerSafeLocals,
-                                poisonedLocals,
+                                collector,
                                 definiteReads,
                                 visited
                             ) {
@@ -3455,9 +3515,10 @@ internal partial class StatementBinder {
             expr BoundExpression,
             function FunctionSymbol?,
             callerSafeLocals HashSet[LocalVariableSymbol]?,
-            poisonedLocals HashSet[LocalVariableSymbol]?,
+            collector RefReturnEscapeCollector?,
             definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
-            visited HashSet[LocalVariableSymbol]?
+            visited HashSet[LocalVariableSymbol]?,
+            excludingSelfNode BoundNode? = nil
         ) bool {
             switch expr {
                 case BoundUtf8StringExpression {
@@ -3466,7 +3527,7 @@ internal partial class StatementBinder {
                 case v is BoundVariableExpression {
                     if v.Variable is ParameterSymbol p {
                         return p.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal ||
-                            (poisonedLocals != nil && poisonedLocals.Contains(p))
+                            (collector != nil && collector.IsPoisoned(p, excludingSelfNode))
                     }
                     if v.Variable is GlobalVariableSymbol {
                         return false
@@ -3489,9 +3550,10 @@ internal partial class StatementBinder {
                                         origin,
                                         function,
                                         callerSafeLocals,
-                                        poisonedLocals,
+                                        collector,
                                         definiteReads,
-                                        seen
+                                        seen,
+                                        excludingSelfNode
                                     )
                                 } finally {
                                     seen.Remove(local)
@@ -3509,7 +3571,7 @@ internal partial class StatementBinder {
                         conv.Expression,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
@@ -3519,7 +3581,7 @@ internal partial class StatementBinder {
                         block.Expression,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
@@ -3529,7 +3591,7 @@ internal partial class StatementBinder {
                         condAddr.WhenTrueOperand,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     ) ||
@@ -3537,7 +3599,7 @@ internal partial class StatementBinder {
                         condAddr.WhenFalseOperand,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
@@ -3547,7 +3609,7 @@ internal partial class StatementBinder {
                         conditional.WhenTrue,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     ) ||
@@ -3555,7 +3617,7 @@ internal partial class StatementBinder {
                         conditional.WhenFalse,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
@@ -3569,7 +3631,7 @@ internal partial class StatementBinder {
                             arm.Result,
                             function,
                             callerSafeLocals,
-                            poisonedLocals,
+                            collector,
                             definiteReads,
                             visited
                         ) {
@@ -3587,7 +3649,7 @@ internal partial class StatementBinder {
                             receiver,
                             function,
                             callerSafeLocals,
-                            poisonedLocals,
+                            collector,
                             definiteReads,
                             visited
                         )
@@ -3596,7 +3658,7 @@ internal partial class StatementBinder {
                             receiver,
                             function,
                             callerSafeLocals,
-                            poisonedLocals,
+                            collector,
                             definiteReads,
                             visited
                         )
@@ -3611,7 +3673,7 @@ internal partial class StatementBinder {
                             receiver,
                             function,
                             callerSafeLocals,
-                            poisonedLocals,
+                            collector,
                             definiteReads,
                             visited
                         )
@@ -3620,7 +3682,7 @@ internal partial class StatementBinder {
                             receiver,
                             function,
                             callerSafeLocals,
-                            poisonedLocals,
+                            collector,
                             definiteReads,
                             visited
                         )
@@ -3634,7 +3696,7 @@ internal partial class StatementBinder {
                             deref.Operand,
                             function,
                             callerSafeLocals,
-                            poisonedLocals,
+                            collector,
                             definiteReads,
                             visited
                         )
@@ -3645,7 +3707,7 @@ internal partial class StatementBinder {
                         lit,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     )
@@ -3673,7 +3735,7 @@ internal partial class StatementBinder {
                                     callReceiver,
                                     function,
                                     callerSafeLocals,
-                                    poisonedLocals,
+                                    collector,
                                     definiteReads,
                                     visited
                                 ) {
@@ -3685,9 +3747,10 @@ internal partial class StatementBinder {
                                     callReceiver,
                                     function,
                                     callerSafeLocals,
-                                    poisonedLocals,
+                                    collector,
                                     definiteReads,
-                                    visited
+                                    visited,
+                                    excludingSelfNode: expr
                                 ) {
                                     return true
                                 }
@@ -3699,7 +3762,7 @@ internal partial class StatementBinder {
                                 argument,
                                 function,
                                 callerSafeLocals,
-                                poisonedLocals,
+                                collector,
                                 definiteReads,
                                 visited
                             ) ||
@@ -3709,7 +3772,7 @@ internal partial class StatementBinder {
                                     argument,
                                     function,
                                     callerSafeLocals,
-                                    poisonedLocals,
+                                    collector,
                                     definiteReads,
                                     visited
                                 )
@@ -3723,7 +3786,7 @@ internal partial class StatementBinder {
                                 argument,
                                 function,
                                 callerSafeLocals,
-                                poisonedLocals,
+                                collector,
                                 definiteReads,
                                 visited
                             ) {
@@ -3746,7 +3809,7 @@ internal partial class StatementBinder {
             lit BoundStructLiteralExpression,
             function FunctionSymbol?,
             callerSafeLocals HashSet[LocalVariableSymbol]?,
-            poisonedLocals HashSet[LocalVariableSymbol]?,
+            collector RefReturnEscapeCollector?,
             definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
             visited HashSet[LocalVariableSymbol]?
         ) bool {
@@ -3756,7 +3819,7 @@ internal partial class StatementBinder {
                     copySource,
                     function,
                     callerSafeLocals,
-                    poisonedLocals,
+                    collector,
                     definiteReads,
                     visited
                 ) {
@@ -3771,7 +3834,7 @@ internal partial class StatementBinder {
                         init.Value,
                         function,
                         callerSafeLocals,
-                        poisonedLocals,
+                        collector,
                         definiteReads,
                         visited
                     ) {

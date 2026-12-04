@@ -1691,7 +1691,17 @@ internal class LambdaBinder {
             hasInvalidGoto = FinalizeNestedFrameLabels()
             Diagnostics.PopPremiseIf(labelsPushed)
             if placeholder.ReturnRefKind != RefKind.None {
-                StatementBinder.ValidateRefReturnEscapes(boundBody, lowered: nil, placeholder, Diagnostics)
+                let wrappedBody = BoundBlockStatement(
+                    nil,
+                    ImmutableArray.Create[BoundStatement](BoundExpressionStatement(nil, boundBody))
+                )
+                let loweredForEscape = BodyFacts.LowerLambdaBody(wrappedBody)
+                StatementBinder.ValidateRefReturnEscapes(
+                    boundBody,
+                    loweredForEscape.PreEmitAnalysisBody ?? loweredForEscape,
+                    placeholder,
+                    Diagnostics
+                )
             }
         } finally {
             bodyDiagnostics.PopCallFrame(bodyFramePushed)

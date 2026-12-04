@@ -577,6 +577,17 @@ func ViaDefensivelyCopiedAlias() ref readonly byte {
     return ref holder.Data[0]
 }
 
+ref struct HeapBackedHolder {
+    var Values []byte
+    func Touch() { }
+    func At(index int32) ref readonly byte { return ref Values[index] }
+}
+
+func ViaHeapBackedParamAfterCall(holder HeapBackedHolder) ref readonly byte {
+    holder.Touch()
+    return ref holder.At(0)
+}
+
 func NextOffset(ref calls int32) int32 {
     calls++
     return 1
@@ -623,6 +634,7 @@ func Main() {
     Console.WriteLine(int32(ViaConditionalIn(true)))
     Console.WriteLine(int32(ViaConditionalIn(false)))
     Console.WriteLine(int32(ViaDefensivelyCopiedAlias()))
+    Console.WriteLine(int32(ViaHeapBackedParamAfterCall(HeapBackedHolder{Values: []byte{68}})))
     var calls = 0
     let ref readonly once = ViaOnceEval(ref calls)
     Console.WriteLine(int32(once))
@@ -650,7 +662,7 @@ func Main() {
 }`, "Utf8CallerSafePropagation", true)
         IlVerifier.Verify(assembly)
         Assert.Equal(
-            "65\n66\n67\n67\n90\n66\n65\n67\n65\n69\n65\n67\n67\n65\n66\n66\n66\n66\n66\n66\n65\n65\n65\n66\n1\nTrue\nTrue\nTrue\n0\nTrue\nTrue\n",
+            "65\n66\n67\n67\n90\n66\n65\n67\n65\n69\n65\n67\n67\n65\n66\n66\n66\n66\n66\n66\n65\n65\n65\n68\n66\n1\nTrue\nTrue\nTrue\n0\nTrue\nTrue\n",
             fixture.Run(assembly)
         )
     }
@@ -924,9 +936,121 @@ func Bad() ref readonly byte {
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "Utf8RefReject.dll")))
     }
 
-    @Fact
-    func ImportedCallsEnforceRefSafetyRulesAndUnscopedRefBoundaries() {
+    @Theory
+    @InlineData("ZeroInputImport", `import Utf8ImportContracts
+func Bad() ref readonly byte { return ref Updated.MakeSpan()[0] }`)
+    @InlineData("ScopedIgnoredImport", `import Utf8ImportContracts
+func Bad() ref readonly byte { return ref Updated.IgnoreScoped(u8"A")[0] }`)
+    @InlineData("UnscopedRefLocalImport", `import Utf8ImportContracts
+func Bad() ref readonly byte {
+    let holder = UnscopedHolder(byte(65))
+    return ref holder.SelfSpan()[0]
+}`)
+    @InlineData("UnscopedRefInImport", `import Utf8ImportContracts
+func Bad(in holder UnscopedHolder) ref readonly byte {
+    return ref holder.SelfSpan()[0]
+}`)
+    @InlineData("LegacySliceImport", `import Utf8Legacy
+func Bad() ref readonly byte { return ref Legacy.SliceTail(u8"AB")[0] }`)
+    @InlineData("MutatingClrIndexerGetter", `import Utf8ImportContracts
+func Bad(scoped other readonly span[byte]) ref readonly byte {
+    let holder = MutableImportHolder(u8"A")
+    let _ = holder[other]
+    return ref holder.Data[0]
+}`)
+    @InlineData("MutatingClrPropertyGetter", `import Utf8ImportContracts
+func Bad() ref readonly byte {
+    let holder = MutableImportHolder(u8"A")
+    let _ = holder.MutatingProp
+    return ref holder.Data[0]
+}`)
+    @InlineData("LegacyVoidMutatorImport", `import Utf8Legacy
+func Bad(holder LegacyMutator, scoped other readonly span[byte]) ref readonly byte {
+    holder.Store(other)
+    return ref holder.Data[0]
+}`)
+    @InlineData("ReadOnlyClrIndexerScopedSpanArg", `import Utf8ImportContracts
+func Bad(scoped other readonly span[byte]) ref readonly byte {
+    let holder = ReadOnlyIndexHolder(u8"A")
+    return ref holder[other]
+}`)
+    @InlineData("ReadOnlyClrIndexerLocalInArg", `import Utf8ImportContracts
+func Bad() ref readonly byte {
+    let local byte = 65
+    let holder = ReadOnlyIndexHolder(u8"A")
+    return ref holder[local, 0]
+}`)
+    @InlineData("ClassClrIndexerScopedSpanArg", `import Utf8ImportContracts
+func Bad(holder RefIndexerClass, scoped other readonly span[byte]) ref readonly byte {
+    return ref holder[other]
+}`)
+    func ImportedCallsEnforceRefSafetyRulesAndUnscopedRefBoundaries(caseName string, source string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
+        let (updated, legacyPath) = CompileImportedUtf8Contracts(fixture)
+        let name = "Utf8ImportReject_" + caseName
+        let (code, output) = fixture.TryCompile(
+            "package " + name + "\n" + source,
+            name,
+            false,
+            "/r:" + updated,
+            "/r:" + legacyPath
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0254:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, name + ".dll")))
+    }
+
+    @Fact
+    func ImportedCallsAllowVerifiedCallerSafeOrigins() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (updated, _) = CompileImportedUtf8Contracts(fixture)
+        let allowed = fixture.Compile(`package Utf8ImportAllowed
+import System
+import System.Runtime.CompilerServices
+import Utf8ImportContracts
+func ViaImported() ref readonly byte { return ref Updated.DropFirst(u8"AB")[0] }
+func ViaReadOnlyGetter() ref readonly byte {
+    let holder = MutableImportHolder(u8"A")
+    let _ = holder.ReadOnlyLen
+    return ref holder.Data[0]
+}
+func ViaDefCopyIndexer() ref readonly byte {
+    let holder = MutableImportHolder(u8"A")
+    let ref readonly ro = holder
+    let _ = ro[u8"Z"]
+    return ref holder.Data[0]
+}
+func ViaReadOnlyIndexerLiteralArg() ref readonly byte {
+    let holder = ReadOnlyIndexHolder(u8"A")
+    return ref holder[u8"B"]
+}
+func ViaReadOnlyIndexerScopedIgnored(scoped other readonly span[byte]) ref readonly byte {
+    let holder = ReadOnlyIndexHolder(u8"A")
+    return ref holder[other, 0]
+}
+func Main() {
+    let ref readonly fromLiteralArg = ViaReadOnlyIndexerLiteralArg()
+    let ref readonly fromScopedIgnored = ViaReadOnlyIndexerScopedIgnored(u8"Z")
+    GC.Collect()
+    GC.WaitForPendingFinalizers()
+    GC.Collect()
+    Console.WriteLine(int32(ViaImported()))
+    Console.WriteLine(int32(ViaReadOnlyGetter()))
+    Console.WriteLine(int32(ViaDefCopyIndexer()))
+    Console.WriteLine(int32(fromLiteralArg))
+    Console.WriteLine(int32(fromScopedIgnored))
+    Console.WriteLine(Unsafe.AreSame(u8"B"[0], fromLiteralArg))
+    Console.WriteLine(Unsafe.AreSame(u8"A"[0], fromScopedIgnored))
+}`, "Utf8ImportAllowed", true, "/r:" + updated)
+        IlVerifier.Verify(allowed, []string{updated})
+        Assert.Equal("66\n65\n65\n66\n65\nTrue\nTrue\n", fixture.Run(allowed))
+    }
+
+    private func CompileImportedUtf8Contracts(fixture NativeSliceLanguageTests.Fixture)(
+        UpdatedPath string,
+        LegacyPath string
+    ) {
         let updated = fixture.CompileCSharp(`using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
@@ -966,6 +1090,19 @@ namespace Utf8ImportContracts {
 
         public readonly int ReadOnlyLen => Data.Length;
     }
+
+    public readonly ref struct ReadOnlyIndexHolder {
+        private readonly ReadOnlySpan<byte> _data;
+        public ReadOnlyIndexHolder(ReadOnlySpan<byte> data) => _data = data;
+
+        public readonly ref readonly byte this[ReadOnlySpan<byte> other] => ref other[0];
+        public readonly ref readonly byte this[scoped ReadOnlySpan<byte> ignored, int index] => ref _data[index];
+        public readonly ref readonly byte this[in byte value, int unused] => ref value;
+    }
+
+    public sealed class RefIndexerClass {
+        public ref readonly byte this[ReadOnlySpan<byte> other] => ref other[0];
+    }
 }`, "Utf8UpdatedContracts")
         let legacyPath = Path.Combine(fixture.Directory, "Utf8LegacyContracts.dll")
         let legacyReferences = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
@@ -988,70 +1125,7 @@ namespace Utf8Legacy {
     }
 }`, legacyParse)}, legacyReferences, CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)).Emit(legacyPath)
         Assert.True(legacyEmit.Success, string.Join(Environment.NewLine, legacyEmit.Diagnostics))
-
-        let rejectedCases = []string{`import Utf8ImportContracts
-func Bad() ref readonly byte { return ref Updated.MakeSpan()[0] }`, `import Utf8ImportContracts
-func Bad() ref readonly byte { return ref Updated.IgnoreScoped(u8"A")[0] }`, `import Utf8ImportContracts
-func Bad() ref readonly byte {
-    let holder = UnscopedHolder(byte(65))
-    return ref holder.SelfSpan()[0]
-}`, `import Utf8ImportContracts
-func Bad(in holder UnscopedHolder) ref readonly byte {
-    return ref holder.SelfSpan()[0]
-}`, `import Utf8Legacy
-func Bad() ref readonly byte { return ref Legacy.SliceTail(u8"AB")[0] }`, `import Utf8ImportContracts
-func Bad(scoped other readonly span[byte]) ref readonly byte {
-    let holder = MutableImportHolder(u8"A")
-    let _ = holder[other]
-    return ref holder.Data[0]
-}`, `import Utf8ImportContracts
-func Bad() ref readonly byte {
-    let holder = MutableImportHolder(u8"A")
-    let _ = holder.MutatingProp
-    return ref holder.Data[0]
-}`, `import Utf8Legacy
-func Bad(holder LegacyMutator, scoped other readonly span[byte]) ref readonly byte {
-    holder.Store(other)
-    return ref holder.Data[0]
-}`}
-        Assert.NotEmpty(rejectedCases)
-        for var i = 0; i < rejectedCases.Length; i++ {
-            let name = "Utf8ImportReject" + i.ToString()
-            let (code, output) = fixture.TryCompile(
-                "package " + name + "\n" + rejectedCases[i],
-                name,
-                false,
-                "/r:" + updated,
-                "/r:" + legacyPath
-            )
-            Assert.NotEqual(0, code)
-            Assert.Contains("error GS0254:", output, StringComparison.Ordinal)
-            Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
-            Assert.False(File.Exists(Path.Combine(fixture.Directory, name + ".dll")))
-        }
-
-        let allowed = fixture.Compile(`package Utf8ImportAllowed
-import System
-import Utf8ImportContracts
-func ViaImported() ref readonly byte { return ref Updated.DropFirst(u8"AB")[0] }
-func ViaReadOnlyGetter() ref readonly byte {
-    let holder = MutableImportHolder(u8"A")
-    let _ = holder.ReadOnlyLen
-    return ref holder.Data[0]
-}
-func ViaDefCopyIndexer() ref readonly byte {
-    let holder = MutableImportHolder(u8"A")
-    let ref readonly ro = holder
-    let _ = ro[u8"Z"]
-    return ref holder.Data[0]
-}
-func Main() {
-    Console.WriteLine(int32(ViaImported()))
-    Console.WriteLine(int32(ViaReadOnlyGetter()))
-    Console.WriteLine(int32(ViaDefCopyIndexer()))
-}`, "Utf8ImportAllowed", true, "/r:" + updated)
-        IlVerifier.Verify(allowed, []string{updated})
-        Assert.Equal("66\n65\n65\n", fixture.Run(allowed))
+        return (updated, legacyPath)
     }
 
     @Fact

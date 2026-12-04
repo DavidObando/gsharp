@@ -422,7 +422,7 @@ internal shared class DefiniteAssignmentAnalyzer {
                 isFunctionBody: true
             )
             return ReadInitializationState(tracked.DefinitelyAssignedReads, tracked.UnassignedReads)
-        } catch {
+        } catch (ex Exception) when !(ex is OperationCanceledException || ex is OutOfMemoryException) {
             return empty
         }
     }

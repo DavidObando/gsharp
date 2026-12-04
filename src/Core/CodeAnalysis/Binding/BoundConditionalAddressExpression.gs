@@ -22,14 +22,31 @@ class BoundConditionalAddressExpression : BoundExpression {
     /// @param whenTrueOperand The lvalue operand for the true branch (its address is taken at emit).
     /// @param whenFalseOperand The lvalue operand for the false branch (its address is taken at emit).
     /// @param pointeeType The common pointee type of the two branches.
+    convenience init(
+        syntax SyntaxNode?,
+        condition BoundExpression,
+        whenTrueOperand BoundExpression,
+        whenFalseOperand BoundExpression,
+        pointeeType TypeSymbol
+    ) {
+        init(syntax, condition, whenTrueOperand, whenFalseOperand, pointeeType, isReadOnly: false)
+    }
+
+    /// Initializes a new instance of the (cref:BoundConditionalAddressExpression) class with
+    /// explicit readonly capability.
+    /// @param syntax The originating syntax.
+    /// @param condition The condition expression (bound to type `bool`).
+    /// @param whenTrueOperand The lvalue operand for the true branch (its address is taken at emit).
+    /// @param whenFalseOperand The lvalue operand for the false branch (its address is taken at emit).
+    /// @param pointeeType The common pointee type of the two branches.
     /// @param isReadOnly When `true`, the conditional address is read-only (`in`), not writable (`ref`/`out`/`&`).
-    init(
+    internal init(
         syntax SyntaxNode?,
         condition BoundExpression,
         whenTrueOperand BoundExpression,
         whenFalseOperand BoundExpression,
         pointeeType TypeSymbol,
-        isReadOnly bool = false
+        isReadOnly bool
     ) : base(syntax) {
         Condition = condition
         WhenTrueOperand = whenTrueOperand
@@ -72,7 +89,7 @@ class BoundConditionalAddressExpression : BoundExpression {
     }
 
     /// Gets a value indicating whether this conditional address is read-only (`in`).
-    prop IsReadOnly bool {
+    internal prop IsReadOnly bool {
         get;
     }
 }
