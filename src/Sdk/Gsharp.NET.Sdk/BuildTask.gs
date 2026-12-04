@@ -145,6 +145,19 @@ open class BuildTask : Task, ICancelableTask {
         }
     }
 
+    /// Gets or sets the roots of the targeting packs that MSBuild resolved, forwarded to gsc via
+    /// /targetingpack: (ADR-0208, #6365). gsc takes framework effect trust from these packs.
+    private var _targetingPacks[]ITaskItem = Array.Empty[ITaskItem]()!!
+
+    prop TargetingPacks[]ITaskItem {
+        get {
+            return _targetingPacks
+        }
+        set {
+            _targetingPacks = value
+        }
+    }
+
     /// Gets or sets the managed resources to embed.
     private var _resources[]ITaskItem = Array.Empty[ITaskItem]()!!
 
@@ -323,6 +336,15 @@ open class BuildTask : Task, ICancelableTask {
         }
         for r in this.References {
             args.Add(QuoteIfNeeded("/r:${r.ItemSpec}"))
+        }
+        // Sorted and distinct for a deterministic rsp.
+        for pack in this
+            .TargetingPacks
+            .Select((item ITaskItem) -> item.ItemSpec)
+            .Where((path string) -> !string.IsNullOrWhiteSpace(path))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy((path string) -> path, StringComparer.Ordinal) {
+            args.Add(QuoteIfNeeded("/targetingpack:$pack"))
         }
         for analyzer in this.GsAnalyzers {
             args.Add(QuoteIfNeeded("/gsanalyzer:${analyzer.ItemSpec}"))

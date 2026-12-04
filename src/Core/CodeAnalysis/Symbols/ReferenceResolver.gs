@@ -243,6 +243,45 @@ class ReferenceResolver : IDisposable {
 
     private class NotFoundSentinel { }
 
+    /// ADR-0208, #6365: the effect-trust images of the targeting packs that the build resolved.
+    /// @remarks Each pack root must contain `data/FrameworkList.xml`. Only the assemblies that the manifest
+    /// lists contribute fingerprints. A pack with an unreadable manifest contributes no trust. The images
+    /// are fingerprinted on first use, so a build that asks no effect question reads no pack image.
+    internal class TargetingPackEffectImages {
+        private let images Lazy[Dictionary[string, HashSet[string]]]
+
+        /// Creates the effect-trust images of [`packRoots`](paramref).
+        /// @param packRoots The targeting-pack roots, for example `Microsoft.NETCore.App.Ref/10.0.15`.
+        init(packRoots IEnumerable[string]) {
+            let roots = packRoots
+                .Where((root string) -> !string.IsNullOrWhiteSpace(root))
+                .Select((root string) -> Path.GetFullPath(root))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy((root string) -> root, StringComparer.Ordinal)
+                .ToArray()
+            images = Lazy[Dictionary[string, HashSet[string]]](
+                () -> {
+                    let supported = HashSet[string](StringComparer.Ordinal)
+                    let directories = List[string]()
+                    for root in roots {
+                        ReferenceResolver.AddTrustedEffectReferencePack(root, supported, directories)
+                    }
+                    let result = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
+                    ReferenceResolver.AddTrustedEffectImageHashes(directories, supported, result)
+                    return result
+                }
+            )
+        }
+
+        /// Returns whether a manifest-listed pack image has [`identity`](paramref) and
+        /// [`fingerprint`](paramref).
+        /// @param identity The full assembly identity.
+        /// @param fingerprint The SHA-256 image fingerprint, as upper-case hexadecimal.
+        /// @returns `true` when the pack lists an image with that identity and fingerprint.
+        func Contains(identity string, fingerprint string) bool ->
+        images.Value.TryGetValue(identity, out var hashes) && hashes.Contains(fingerprint)
+    }
+
     private class DriverReferenceLoadContext : AssemblyLoadContext {
         private let directories HashSet[string] = HashSet[string](StringComparer.OrdinalIgnoreCase)
 
@@ -1349,8 +1388,14 @@ class ReferenceResolver : IDisposable {
         private let assemblyNamesByPath Dictionary[string, string] = Dictionary[string, string](StringComparer.Ordinal)
         private let unresolved HashSet[string] = HashSet[string](StringComparer.OrdinalIgnoreCase)
         private let gate object = SystemObject()
+        private let targetingPack TargetingPackEffectImages?
 
-        init(paths IEnumerable[string], sharedPaths IEnumerable[string]) {
+        init(
+            paths IEnumerable[string],
+            sharedPaths IEnumerable[string],
+            targetingPack TargetingPackEffectImages? = nil
+        ) {
+            this.targetingPack = targetingPack
             let shared = sharedPaths.Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal)
             // Read each assembly into memory so no file handles are held open.
             // This prevents MSBuild CopyRefAssembly from being blocked (#853).
@@ -1412,13 +1457,13 @@ class ReferenceResolver : IDisposable {
             let bytes = GetImageFromPath(path)
             if bytes != nil {
                 asm = context.LoadFromByteArray(bytes)
-                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, GetImage)
+                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, GetImage, targetingPack)
                 originalPath = assemblyPaths[assemblyNamesByPath[Path.GetFullPath(path)]]
             } else {
                 // Fallback: read from disk without holding file locks (#853, #6323).
                 let buffer = GetOrReadSharedReferenceBytes(Path.GetFullPath(path))
                 asm = context.LoadFromByteArray(buffer)
-                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, buffer, GetImage)
+                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, buffer, GetImage, targetingPack)
             }
             ReferenceResolver.RegisterAssemblyOriginalPath(asm, originalPath)
             return asm
@@ -1472,7 +1517,7 @@ class ReferenceResolver : IDisposable {
             if !string.IsNullOrEmpty(simpleName) && assemblyBytes.TryGetValue(simpleName, out var bytes) {
                 try {
                     let asm = context.LoadFromByteArray(bytes)
-                    ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, GetImage)
+                    ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, GetImage, targetingPack)
                     if assemblyPaths.TryGetValue(simpleName, out var originalPath) {
                         ReferenceResolver.RegisterAssemblyOriginalPath(asm, originalPath)
                     }
@@ -1696,8 +1741,12 @@ class ReferenceResolver : IDisposable {
         private func RegisterAssemblyContentFingerprint(
             assembly Assembly,
             bytes[]uint8,
-            imageOf Func[string, ([]uint8)?]
+            imageOf Func[string, ([]uint8)?],
+            targetingPack TargetingPackEffectImages? = nil
         ) {
+            if targetingPack != nil {
+                TargetingPackEffectTrust.AddOrUpdate(assembly, targetingPack)
+            }
             AssemblyImages.AddOrUpdate(assembly, bytes)
             AssemblyImageLookups.AddOrUpdate(assembly, imageOf)
             AssemblyContentFingerprints.GetValue(
@@ -2060,6 +2109,12 @@ class ReferenceResolver : IDisposable {
                 return true
             }
             let name = assembly.GetName()
+            // ADR-0208, #6365: a resolver that has the build's targeting pack decides trust from that pack only.
+            // The result then does not depend on the reference packs that the compiler host has installed.
+            if TargetingPackEffectTrust.TryGetValue(assembly, out var targetingPack) {
+                return AssemblyContentFingerprints.TryGetValue(assembly, out var packFingerprint) &&
+                    targetingPack.Contains(name.FullName, packFingerprint.Value)
+            }
             if !TrustedEffectImages.Value.TryGetValue(name.FullName, out var hashes) {
                 return false
             }
@@ -2089,6 +2144,10 @@ class ReferenceResolver : IDisposable {
 
         private let TrustedEffectImages Lazy[Dictionary[string, HashSet[string]]] =
         Lazy[Dictionary[string, HashSet[string]]](BuildTrustedEffectImages)
+
+        // ADR-0208, #6365: the targeting pack of the resolver that loaded each assembly.
+        private let TargetingPackEffectTrust ConditionalWeakTable[Assembly, TargetingPackEffectImages] =
+        ConditionalWeakTable[Assembly, TargetingPackEffectImages]()
 
         internal func AddTrustedEffectReferencePack(
             version string,
@@ -2137,6 +2196,20 @@ class ReferenceResolver : IDisposable {
                 let pack = Path.Combine(dotnetRoot, "packs", "Microsoft.NETCore.App.Ref")
                 DiscoverTrustedEffectReferencePacks(pack, supported, directories)
             }
+            AddTrustedEffectImageHashes(directories, supported, result)
+            return result
+        }
+
+        /// Adds the SHA-256 image fingerprint of each assembly in [`directories`](paramref) whose simple name
+        /// is in [`supported`](paramref) to [`result`](paramref), keyed by assembly identity.
+        /// @param directories The folders to search, in order.
+        /// @param supported The simple names that a framework manifest lists.
+        /// @param result The fingerprints by assembly identity.
+        internal func AddTrustedEffectImageHashes(
+            directories IReadOnlyList[string],
+            supported IReadOnlySet[string],
+            result Dictionary[string, HashSet[string]]
+        ) {
             for directory in directories {
                 var paths[]string
                 try {
@@ -2167,7 +2240,6 @@ class ReferenceResolver : IDisposable {
                     ) { }
                 }
             }
-            return result
         }
 
         internal func DiscoverTrustedEffectReferencePacks(
@@ -2280,6 +2352,19 @@ class ReferenceResolver : IDisposable {
         /// @returns A resolver including the supplied references.
         func WithReferences(referencePaths IEnumerable[string]?) ReferenceResolver ->
         WithReferences(referencePaths, GetHostTrustedPlatformAssemblies())
+
+        /// Gets a resolver like (cref:WithReferences), whose effect trust comes from the build's targeting packs.
+        /// @remarks ADR-0208, #6365: the assemblies that this resolver loads are trusted for framework
+        /// effect models only when a pack in [`targetingPacks`](paramref) lists an image with the same
+        /// identity and bytes. The reference packs that the compiler host has installed do not apply.
+        /// When [`targetingPacks`](paramref) is empty, the result is the same as (cref:WithReferences).
+        /// @param referencePaths Paths to additional assemblies to load.
+        /// @param targetingPacks The roots of the targeting packs that the build resolved.
+        /// @returns A resolver including the supplied references.
+        internal func WithTargetingPackReferences(
+            referencePaths IEnumerable[string]?,
+            targetingPacks IEnumerable[string]
+        ) ReferenceResolver -> WithReferences(referencePaths, GetHostTrustedPlatformAssemblies(), targetingPacks)
 
         /// Gets a resolver over a .NET reference pack and the bundled G# runtime assemblies (ADR-0223 D3).
         /// @remarks The result does not depend on the assemblies that the host process has loaded. The
@@ -2525,7 +2610,8 @@ class ReferenceResolver : IDisposable {
 
         internal func WithReferences(
             referencePaths IEnumerable[string]?,
-            hostPaths IReadOnlyList[string]
+            hostPaths IReadOnlyList[string],
+            targetingPacks IEnumerable[string]? = nil
         ) ReferenceResolver {
             if referencePaths == nil {
                 return Default()
@@ -2547,7 +2633,16 @@ class ReferenceResolver : IDisposable {
             // not enumerate (typical when a user DLL pulls in extra BCL pieces).
             let resolverPaths = List[string](paths)
             resolverPaths.AddRange(hostPaths)
-            let resolver = FallbackMetadataAssemblyResolver(resolverPaths, hostPaths)
+            let packs = targetingPacks?.ToArray() ?? Array.Empty[string]()
+            let resolver = FallbackMetadataAssemblyResolver(
+                resolverPaths,
+                hostPaths,
+                if packs.Length > 0 {
+                    TargetingPackEffectImages(packs)
+                } else {
+                    default(TargetingPackEffectImages?)
+                }
+            )
             let userAssemblyNames = paths
                 .Select(resolver.GetAssemblyNameFromPath)
                 .OfType[string]()
