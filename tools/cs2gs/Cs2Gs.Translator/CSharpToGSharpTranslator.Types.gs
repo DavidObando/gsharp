@@ -407,7 +407,10 @@ partial class CSharpToGSharpTranslator {
             bodyExpression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translatedBody GExpression?
         ) bool {
-            if !this.IsExpressionTreeLambda(lambda) || TranslatedExpressionIsStaticallyNonNull(translatedBody) {
+            if !this.IsExpressionTreeLambda(lambda) || this.GSharpExpressionIsStaticallyNonNull(
+                bodyExpression,
+                translatedBody
+            ) {
                 return false
             }
             let bodyUnwrapped = Unparenthesize(bodyExpression)

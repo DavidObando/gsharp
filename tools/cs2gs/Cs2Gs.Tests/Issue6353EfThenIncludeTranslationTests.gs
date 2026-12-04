@@ -325,6 +325,19 @@ namespace Corpus.Issue6353NonNull
             books
                 .Include(b => b.Count)
                 .ThenInclude(c => c.HasValue);
+
+        public static IQueryable<Book> NarrowedCapturedCollectionChain(
+            IQueryable<Book> books,
+            ICollection<Ladder>? ladders)
+        {
+            if (ladders == null)
+            {
+                return books;
+            }
+            return books
+                .Include(b => ladders)
+                .ThenInclude(l => l.Rungs);
+        }
     }
 }
 `
@@ -362,6 +375,7 @@ namespace Corpus.Issue6353FrozenOblivious
 
         Assert.DoesNotContain("b.Ladders!!", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("b.Count!!", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("ladders!!", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("l.Rungs!!", printed, StringComparison.Ordinal)
 
         let frozenProject = LoadProject(
