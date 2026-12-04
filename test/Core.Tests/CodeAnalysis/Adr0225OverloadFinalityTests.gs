@@ -5,6 +5,7 @@
 package GSharp.Core.Tests.CodeAnalysis
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -2842,6 +2843,176 @@ class Math {
             kwPatRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171")
         )
         Assert.Equal(DiagnosticFinality.Final, kwPatDiag.Finality)
+
+        // 6. Explicit empty `Submission.DefaultPackageName = ""` remains distinct from `"Default"`:
+        //    `partial class Box { var Sb string }` in explicit `package Default` must NOT merge with
+        //    unpackaged `partial class Box { var Sb StringBuilder }` (whose `GS0155` disappears when
+        //    unpackaged `class StringBuilder { prop Length bool }` is appended), and custom non-empty
+        //    `Submission.DefaultPackageName = "CustomPkg"` aligns with `package CustomPkg`.
+        let emptyDefT1 = SyntaxTree.Parse(
+            SourceText.From("package Default\n\npartial class Box {\n    var Sb string = \"\"\n}\n", "t1_default.gs")
+        )
+        const emptyT2Prefix = "import System.Text\n\npartial class Box {\n    var Sb StringBuilder = StringBuilder()\n\n    func Use() {\n        let bad bool = this.Sb.Length\n        let done = 0\n"
+        const emptyT2Closer = "    }\n}\n"
+        const emptyT2Suffix = "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+        let emptyT2 = SyntaxTree.Parse(SourceText.From(emptyT2Prefix, "t2_empty.gs"))
+        let emptyComp = Compilation(emptyDefT1, emptyT2){
+            Submission = SubmissionBindingOptions(){DefaultPackageName = ""}
+        }
+        let emptyRes = emptyComp.BindPrefix(emptyT2, emptyT2Prefix.Length, options)
+        AssertFutureDependent(emptyRes, "GS0155", "later-type")
+        let emptyWitnessComp = Compilation(
+            emptyDefT1,
+            SyntaxTree.Parse(SourceText.From(emptyT2Prefix + emptyT2Suffix, "t2_empty.gs"))
+        ){Submission = SubmissionBindingOptions(){DefaultPackageName = ""}}
+        Assert.Empty(emptyWitnessComp.GetDiagnostics())
+        let emptyCompleteT2 = SyntaxTree.Parse(SourceText.From(emptyT2Prefix + emptyT2Closer, "t2_empty.gs"))
+        let emptyCompleteComp = Compilation(emptyDefT1, emptyCompleteT2){
+            Submission = SubmissionBindingOptions(){DefaultPackageName = ""}
+        }
+        let emptyBody = emptyCompleteT2
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let emptyCuts = emptyBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        emptyCuts.Add(emptyT2Prefix.Length)
+        emptyCuts.Add(emptyCuts[0])
+        var emptyPrev PrefixBindResult? = nil
+        for cut in emptyCuts {
+            let scratch = emptyCompleteComp.BindPrefix(emptyCompleteT2, cut, options)
+            let chained = emptyCompleteComp.BindPrefix(emptyCompleteT2, cut, options, emptyPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            emptyPrev = chained
+        }
+
+        // Positive empty-override control: closed unpackaged `Box` stays `Final` despite distinct `package Default` `Box`.
+        let distinctDefT1 = SyntaxTree.Parse(
+            SourceText.From("package Default\n\nclass Box {\n    var Count bool\n}\n", "p1_default.gs")
+        )
+        const distinctT2Prefix = "class Box {\n    var Count int32\n}\n\nfunc Use(b Box) {\n    let bad bool = b.Count\n    let done = 0\n"
+        let distinctT2 = SyntaxTree.Parse(SourceText.From(distinctT2Prefix, "p2_empty.gs"))
+        let distinctRes = Compilation(distinctDefT1, distinctT2){
+            Submission = SubmissionBindingOptions(){DefaultPackageName = ""}
+        }.BindPrefix(distinctT2, distinctT2Prefix.Length, options)
+        let distinctDiag = Assert.Single(
+            distinctRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, distinctDiag.Finality)
+
+        // Positive custom non-empty override control: `"CustomPkg"` aligns with explicit `package CustomPkg`.
+        let customT1 = SyntaxTree.Parse(
+            SourceText.From("package CustomPkg\n\nclass Box {\n    var Count int32\n}\n", "c1.gs")
+        )
+        const customT2Prefix = "func Use(b Box) {\n    let bad bool = b.Count\n    let done = 0\n"
+        let customT2 = SyntaxTree.Parse(SourceText.From(customT2Prefix, "c2.gs"))
+        let customRes = Compilation(customT1, customT2){
+            Submission = SubmissionBindingOptions(){DefaultPackageName = "CustomPkg"}
+        }.BindPrefix(customT2, customT2Prefix.Length, options)
+        let customDiag = Assert.Single(
+            customRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, customDiag.Finality)
+    }
+
+    /// #6247: active source prefixes of qualified names (such as `System.Text : P.Parent` where `P.Parent`
+    /// is partial) stay `later-type`, and switch patterns follow value-before-type lookup precedence
+    /// (`PatternBinder.BindTypeOrConstantPattern`) before accepting keyword type interpretations.
+    @Fact
+    func ActiveSourcePrefixesAndSwitchPatternValuePriority_StayFutureDependent() {
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+
+        // 1. Two-tree active source prefix `System.Text : P.Parent` with partial `P.Parent`:
+        //    appending nested `StringBuilder` to `P.Parent` redirects `System.Text.StringBuilder`
+        //    and removes `GS0155` on `let b bool = sb.Length`.
+        const h1Tree1Prefix = "package P\n\nimport System.Text\n\nclass System {\n}\n\npartial open class Parent {\n}\n\nfunc Use(sb System.Text.StringBuilder) {\n    let b bool = sb.Length\n    let done = 0\n"
+        const h1Tree1Closer = "}\n"
+        const h1Tree1Suffix = "}\n\npartial open class Parent {\n    class StringBuilder {\n        prop Length bool -> false\n    }\n}\n"
+        const h1Tree2 = "package System\n\nclass Text : P.Parent {\n}\n"
+        let h1T1 = SyntaxTree.Parse(SourceText.From(h1Tree1Prefix, "tree1.gs"))
+        let h1T2 = SyntaxTree.Parse(SourceText.From(h1Tree2, "tree2.gs"))
+        let h1Res = Compilation(h1T1, h1T2).BindPrefix(h1T1, h1Tree1Prefix.Length, options)
+        AssertFutureDependent(h1Res, "GS0155", "later-type")
+        Assert.Empty(
+            Compilation(
+                SyntaxTree.Parse(SourceText.From(h1Tree1Prefix + h1Tree1Suffix, "tree1.gs")),
+                h1T2
+            ).GetDiagnostics()
+        )
+        let h1Complete = SyntaxTree.Parse(SourceText.From(h1Tree1Prefix + h1Tree1Closer, "tree1.gs"))
+        let h1Comp = Compilation(h1Complete, h1T2)
+        let h1Body = h1Complete
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let h1Cuts = h1Body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        h1Cuts.Add(h1Tree1Prefix.Length)
+        h1Cuts.Add(h1Cuts[0])
+        var h1Prev PrefixBindResult? = nil
+        for cut in h1Cuts {
+            let scratch = h1Comp.BindPrefix(h1Complete, cut, options)
+            let chained = h1Comp.BindPrefix(h1Complete, cut, options, h1Prev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            h1Prev = chained
+        }
+
+        // 2. Positive Family 4 control: without `System.Text` source prefix, blocked `class System {}` keeps `Final`.
+        let h1PosRes = Compilation(h1T1).BindPrefix(h1T1, h1Tree1Prefix.Length, options)
+        let h1PosDiag = Assert.Single(
+            h1PosRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h1PosDiag.Finality)
+
+        // 3. Switch pattern value-before-type (`const string = Math.PI`, `case string:`):
+        //    `GS0171` disappears when `class Math { shared { const PI bool = true } }` is appended.
+        const h2Prefix = "package P\n\nimport System\n\nfunc Use() {\n    const string = Math.PI\n    let v = switch true {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        const h2Closer = "}\n"
+        const h2Suffix = "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n"
+        let h2Tree = SyntaxTree.Parse(SourceText.From(h2Prefix, "h2.gs"))
+        let h2Res = Compilation(h2Tree).BindPrefix(h2Tree, h2Prefix.Length, options)
+        AssertFutureDependent(h2Res, "GS0171", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(h2Prefix + h2Suffix, "h2.gs"))).GetDiagnostics())
+        let h2Complete = SyntaxTree.Parse(SourceText.From(h2Prefix + h2Closer, "h2.gs"))
+        let h2Comp = Compilation(h2Complete)
+        let h2Body = h2Complete
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let h2Cuts = h2Body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        h2Cuts.Add(h2Prefix.Length)
+        h2Cuts.Add(h2Cuts[0])
+        var h2Prev PrefixBindResult? = nil
+        for cut in h2Cuts {
+            let scratch = h2Comp.BindPrefix(h2Complete, cut, options)
+            let chained = h2Comp.BindPrefix(h2Complete, cut, options, h2Prev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            h2Prev = chained
+        }
+
+        // 4. Positive switch controls: pure-keyword `const c = 1` (`GS0171` stays `Final`) and unshadowed
+        //    `case string:` type pattern on `object` (`GS0155` stays `Final`).
+        const h2PosConst = "package P\n\nfunc Use() {\n    const c = 1\n    let v = switch true {\n        case c: 1\n        default: 0\n    }\n    let done = 0\n"
+        let h2PosConstRes = BindNothing(h2PosConst, []string{"}\n", "}\n\nclass Int32 {\n}\n"})
+        let h2PosConstDiag = Assert.Single(
+            h2PosConstRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h2PosConstDiag.Finality)
+
+        const h2PosType = "package P\n\nfunc Use(x object) {\n    let v bool = switch x {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        let h2PosTypeRes = BindNothing(h2PosType, []string{"}\n", "}\n\nclass String {\n}\n"})
+        let h2PosTypeDiags = h2PosTypeRes
+            .Diagnostics
+            .Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+            .ToList()
+        Assert.NotEmpty(h2PosTypeDiags)
+        for d in h2PosTypeDiags {
+            Assert.Equal(DiagnosticFinality.Final, d.Finality)
+        }
     }
 
     @Fact

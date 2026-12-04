@@ -193,17 +193,11 @@ internal sealed class PrefixCut {
     /// @param activeCode The activity map of the prefix compilation.
     /// @returns The cached index.
     internal func GetLaterTypeIndex(activeCode ConditionalCompilationMap) LaterTypeIndex {
-        let defaultPackage string = if DefaultPackageName is {} configured && configured.Length > 0 {
-            configured
-        } else {
-            "Default"
-        }
+        let defaultPackage string = DefaultPackageName ?? "Default"
         lock provisionalGate {
-            if object.ReferenceEquals(laterTypeIndexActivity, activeCode) && string.Equals(
-                laterTypeIndexDefaultPackage,
-                defaultPackage,
-                StringComparison.Ordinal
-            ) &&
+            if object.ReferenceEquals(laterTypeIndexActivity, activeCode) &&
+                laterTypeIndexDefaultPackage != nil &&
+                string.Equals(laterTypeIndexDefaultPackage, defaultPackage, StringComparison.Ordinal) &&
                 laterTypeIndex is {} known {
                 return known
             }
@@ -2330,6 +2324,17 @@ internal shared class PrefixBindingContext {
                 depth
             ).Kind != LaterTypeKind.Dependent
         }
+        if node is PatternSyntax pattern {
+            return PatternIsIndependent(
+                pattern,
+                statement,
+                context,
+                depth,
+                visited,
+                requireKeywordTypes: true,
+                preferTypeNames: false
+            )
+        }
         for child in node.GetChildren() {
             if !context.ActiveCode.IsActive(child) {
                 continue
@@ -2784,7 +2789,15 @@ internal shared class PrefixBindingContext {
                 if !context.ActiveCode.IsActive(arm) {
                     continue
                 }
-                if !PatternIsIndependent(arm.Value, statement, context, depth, visited, requireKeywordTypes: true) {
+                if !PatternIsIndependent(
+                    arm.Value,
+                    statement,
+                    context,
+                    depth,
+                    visited,
+                    requireKeywordTypes: true,
+                    preferTypeNames: false
+                ) {
                     return LaterTypeShape.Dependent
                 }
                 if arm.Guard is {} armGuard && ResolveExpressionShape(
@@ -2809,7 +2822,15 @@ internal shared class PrefixBindingContext {
             LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
-            if !PatternIsIndependent(isExpr.Pattern, statement, context, depth, visited, requireKeywordTypes: true) {
+            if !PatternIsIndependent(
+                isExpr.Pattern,
+                statement,
+                context,
+                depth,
+                visited,
+                requireKeywordTypes: true,
+                preferTypeNames: true
+            ) {
                 return LaterTypeShape.Dependent
             }
             return LaterTypeShape.Keyword
@@ -2920,7 +2941,15 @@ internal shared class PrefixBindingContext {
                     return LaterTypeShape.Dependent
                 }
             } else if child is PatternSyntax pattern {
-                if !PatternIsIndependent(pattern, statement, context, depth, visited, requireKeywordTypes: true) {
+                if !PatternIsIndependent(
+                    pattern,
+                    statement,
+                    context,
+                    depth,
+                    visited,
+                    requireKeywordTypes: true,
+                    preferTypeNames: false
+                ) {
                     return LaterTypeShape.Dependent
                 }
             } else {
@@ -2936,7 +2965,8 @@ internal shared class PrefixBindingContext {
         context LaterTypeContext,
         depth int32,
         visited HashSet[object],
-        requireKeywordTypes bool
+        requireKeywordTypes bool,
+        preferTypeNames bool
     ) bool {
         if pattern == nil {
             return true
@@ -2945,17 +2975,87 @@ internal shared class PrefixBindingContext {
             return true
         }
         if pattern is NotPatternSyntax notPattern {
-            return PatternIsIndependent(notPattern.Pattern, statement, context, depth, visited, requireKeywordTypes)
+            return PatternIsIndependent(
+                notPattern.Pattern,
+                statement,
+                context,
+                depth,
+                visited,
+                requireKeywordTypes,
+                preferTypeNames
+            )
         }
         if pattern is BinaryPatternSyntax binPattern {
-            return PatternIsIndependent(binPattern.Left, statement, context, depth, visited, requireKeywordTypes) &&
-                PatternIsIndependent(binPattern.Right, statement, context, depth, visited, requireKeywordTypes)
+            return PatternIsIndependent(
+                binPattern.Left,
+                statement,
+                context,
+                depth,
+                visited,
+                requireKeywordTypes,
+                preferTypeNames
+            ) &&
+                PatternIsIndependent(
+                binPattern.Right,
+                statement,
+                context,
+                depth,
+                visited,
+                requireKeywordTypes,
+                preferTypeNames
+            )
         }
         if pattern is ParenthesizedPatternSyntax parenPattern {
-            return PatternIsIndependent(parenPattern.Pattern, statement, context, depth, visited, requireKeywordTypes)
+            return PatternIsIndependent(
+                parenPattern.Pattern,
+                statement,
+                context,
+                depth,
+                visited,
+                requireKeywordTypes,
+                preferTypeNames
+            )
         }
         if pattern is TypeOrConstantPatternSyntax toc {
-            let typeShape = ResolveTypeClause(
+            if toc.PropertyPattern != nil {
+                return false
+            }
+            // Match `PatternBinder.BindTypeOrConstantPattern`: `is` resolves types before values
+            // (`preferTypeNames == true`), whereas switch patterns resolve values before types (#6247).
+            if preferTypeNames {
+                let typeShape = ResolveTypeClause(
+                    toc.CandidateType,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                )
+                let typeOk = if requireKeywordTypes {
+                    typeShape.Kind == LaterTypeKind.Keyword
+                } else {
+                    typeShape.Kind != LaterTypeKind.Dependent
+                }
+                if typeOk {
+                    return true
+                }
+                return ResolveExpressionShape(toc.Expression, statement, context, depth, visited).Kind ==
+                LaterTypeKind.Keyword
+            }
+            if ResolveExpressionShape(
+                toc.Expression,
+                statement,
+                context,
+                depth,
+                visited
+            ).Kind == LaterTypeKind.Keyword {
+                return true
+            }
+            if PatternExpressionMayResolveAsValue(toc.Expression, statement, context) {
+                return false
+            }
+            let fallbackTypeShape = ResolveTypeClause(
                 toc.CandidateType,
                 context.TypeParameters,
                 nil,
@@ -2964,25 +3064,11 @@ internal shared class PrefixBindingContext {
                 context.Index,
                 depth
             )
-            let typeOk = if requireKeywordTypes {
-                typeShape.Kind == LaterTypeKind.Keyword
+            return if requireKeywordTypes {
+                fallbackTypeShape.Kind == LaterTypeKind.Keyword
             } else {
-                typeShape.Kind != LaterTypeKind.Dependent
+                fallbackTypeShape.Kind != LaterTypeKind.Dependent
             }
-            if typeOk {
-                return toc.PropertyPattern == nil
-            }
-            if toc.PropertyPattern == nil && ResolveExpressionShape(
-                toc.Expression,
-                statement,
-                context,
-                depth,
-                visited
-            ).Kind ==
-            LaterTypeKind.Keyword {
-                return true
-            }
-            return false
         }
         if pattern is TypeClauseSyntax clause {
             let shape = ResolveTypeClause(
@@ -3015,11 +3101,102 @@ internal shared class PrefixBindingContext {
                 }
                 continue
             }
-            if !PatternIsIndependent(child, statement, context, depth, visited, requireKeywordTypes) {
+            if !PatternIsIndependent(child, statement, context, depth, visited, requireKeywordTypes, preferTypeNames) {
                 return false
             }
         }
         return true
+    }
+
+    // Whether [`expr`](paramref) can resolve as an in-scope value binding (local/const/parameter,
+    // top-level global, or enclosing-type member) when a switch pattern checks values before types (#6247).
+    private func PatternExpressionMayResolveAsValue(
+        expr ExpressionSyntax,
+        statement StatementSyntax,
+        context LaterTypeContext
+    ) bool {
+        if expr is not NameExpressionSyntax nameExpr {
+            return true
+        }
+        let name = nameExpr.IdentifierToken.ValueText
+        if string.IsNullOrEmpty(name) {
+            return true
+        }
+        let readPosition = nameExpr.Span.Start
+        let selfDeclared = HashSet[string](StringComparer.Ordinal)
+        let selfPubEnds = Dictionary[string, int32](StringComparer.Ordinal)
+        CollectHeaderNames(
+            statement,
+            statement,
+            false,
+            selfDeclared,
+            declared: true,
+            activeCode: context.ActiveCode,
+            publicationEnds: selfPubEnds
+        )
+        if selfPubEnds.TryGetValue(name, out var selfPubEnd) &&
+            selfPubEnd <= readPosition &&
+            !IsPlainAssignmentStatement(statement, name) {
+            return true
+        }
+        for candidate in CollectEarlierStatements(statement, context) {
+            let encloses = candidate.Span.Start <= statement.Span.Start && statement.Span.End <= candidate.Span.End
+            let declared = HashSet[string](StringComparer.Ordinal)
+            let candPubEnds = Dictionary[string, int32](StringComparer.Ordinal)
+            CollectHeaderNames(
+                candidate,
+                candidate,
+                false,
+                declared,
+                declared: true,
+                activeCode: context.ActiveCode,
+                publicationEnds: candPubEnds
+            )
+            let declaresAtRead = declared.Contains(name) &&
+                (!encloses || (candPubEnds.TryGetValue(name, out var candPubEnd) && candPubEnd <= readPosition))
+            if !declaresAtRead || IsPlainAssignmentStatement(candidate, name) {
+                continue
+            }
+            if encloses || DeclarationPersistsAfterStatement(candidate, name, context.ActiveCode, out _) {
+                return true
+            }
+        }
+        if context.Function is {} function {
+            for parameter in function.Parameters {
+                if parameter.Identifier?.ValueText == name {
+                    return true
+                }
+            }
+            if function.Receiver is {} receiver && receiver.Identifier?.ValueText == name {
+                return true
+            }
+        }
+        if context.Index.AnyTreeDeclaresGlobal(name) {
+            return true
+        }
+        for var cursor SyntaxNode? = context.EnclosingType; cursor != nil; cursor = context.Tree.GetParent(cursor!!) {
+            if cursor is StructDeclarationSyntax structDecl {
+                if context.Index.GetStructParts(structDecl) is not{} parts {
+                    return true
+                }
+                for part in parts {
+                    if IsIncompleteType(part, context.Cut) || part.HasBaseType {
+                        return true
+                    }
+                    for field in part.Fields {
+                        if context.ActiveCode.IsActive(field) && field.Identifier.ValueText == name {
+                            return true
+                        }
+                    }
+                    for propDecl in part.Properties {
+                        if context.ActiveCode.IsActive(propDecl) && propDecl.Identifier.ValueText == name {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
     }
 
     // Walks a right-associative accessor chain `left.right` on [`receiverShape`](paramref).
@@ -4751,10 +4928,7 @@ internal shared class PrefixBindingContext {
         if index.HasImportAlias(tree, headName) {
             return false
         }
-        if index.QualifiedSourceTypeNames.Contains(fullName) {
-            return false
-        }
-        if index.DottedNameCanResolveInPackageOrSource(tree, packageName, headName, tailSegments, fullName) {
+        if index.DottedNameCanResolveInPackageOrSource(tree, packageName, headName, tailSegments) {
             return false
         }
         if typeParams.TryGetValue(headName, out var headTp) && IsTypeParameterIndependent(headTp, index, depth - 1) {
@@ -5924,27 +6098,51 @@ internal sealed class LaterTypeIndex {
     ) &&
         aliases.Contains(name)
 
-    // Whether the written dotted name or any import-prefixed expansion can resolve to an active source
-    // type or falls under the prefix tree's package namespace (#6247).
+    // Whether the written dotted name, any sub-package prefix under `packageName`, or any import-prefixed
+    // expansion matches an active source type prefix or falls under the prefix tree's package namespace (#6247).
     internal func DottedNameCanResolveInPackageOrSource(
         tree SyntaxTree,
         packageName string,
         headName string,
-        tailSegments ImmutableArray[string],
-        fullName string
+        tailSegments ImmutableArray[string]
     ) bool {
+        if MatchesAnySourceTypePrefix(headName, tailSegments, includeFirstPrefix: true) {
+            return true
+        }
+        if !string.IsNullOrEmpty(packageName) &&
+            MatchesAnySourceTypePrefix(packageName + "." + headName, tailSegments, includeFirstPrefix: false) {
+            return true
+        }
         if PackageMatchesDottedNamespace(packageName, headName, tailSegments) {
             return true
         }
         if importTargetsByTree.TryGetValue(tree, out var targets) {
             for target in targets {
-                let expandedFull = target + "." + fullName
-                if QualifiedSourceTypeNames.Contains(expandedFull) {
+                let expandedHead = target + "." + headName
+                if MatchesAnySourceTypePrefix(expandedHead, tailSegments, includeFirstPrefix: true) {
                     return true
                 }
-                if PackageMatchesDottedNamespace(packageName, target + "." + headName, tailSegments) {
+                if PackageMatchesDottedNamespace(packageName, expandedHead, tailSegments) {
                     return true
                 }
+            }
+        }
+        return false
+    }
+
+    private func MatchesAnySourceTypePrefix(
+        firstPrefix string,
+        tailSegments ImmutableArray[string],
+        includeFirstPrefix bool
+    ) bool {
+        var prefix = firstPrefix
+        if includeFirstPrefix && QualifiedSourceTypeNames.Contains(prefix) {
+            return true
+        }
+        for seg in tailSegments {
+            prefix = prefix + "." + seg
+            if QualifiedSourceTypeNames.Contains(prefix) {
+                return true
             }
         }
         return false
@@ -6116,6 +6314,15 @@ internal sealed class LaterTypeIndex {
         return false
     }
 
+    internal func AnyTreeDeclaresGlobal(name string) bool {
+        for entry in globalsByTree {
+            if entry.Value.Contains(name) {
+                return true
+            }
+        }
+        return false
+    }
+
     // Whether [`headName`](paramref) in [`packageName`](paramref) is already declared as a single,
     // closed, non-partial top-level class, struct, interface, or enum whose nested types do not match
     // [`tailSegments`](paramref), so a later `class Head { ... }` is rejected as duplicate GS0102 (#6247).
@@ -6270,13 +6477,9 @@ internal sealed class LaterTypeIndex {
         internal func Build(
             trees List[SyntaxTree],
             activeCode ConditionalCompilationMap,
-            defaultPackageName string = "Default"
+            defaultPackageName string? = nil
         ) LaterTypeIndex {
-            let effectiveDefaultPackage = if string.IsNullOrEmpty(defaultPackageName) {
-                "Default"
-            } else {
-                defaultPackageName
-            }
+            let effectiveDefaultPackage = defaultPackageName ?? "Default"
             let receiverNames = HashSet[string](StringComparer.Ordinal)
             let unsafeOperators = HashSet[string](StringComparer.Ordinal)
             let allOperators = HashSet[string](StringComparer.Ordinal)
