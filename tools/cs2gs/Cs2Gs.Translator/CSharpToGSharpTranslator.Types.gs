@@ -97,9 +97,12 @@ partial class CSharpToGSharpTranslator {
             }
             if exactTargetInvoke != nil &&
                 exactReturnType != nil &&
-                !exactReturnType.IsNullable &&
                 this.ExactLambdaReturnNeedsImportedObliviousNullablePromotion(lambda, exactTargetInvoke, isAsync) {
-                exactReturnType = MakeNullable(exactReturnType)
+                exactReturnType = PromoteLogicalLambdaReturnToNullable(
+                    exactReturnType,
+                    exactTargetInvoke.ReturnType,
+                    isAsync
+                )
             }
             // Explicit ValueTask envelopes must preserve the nullable result
             // already accepted by the generic selector flow proof.
@@ -420,6 +423,34 @@ partial class CSharpToGSharpTranslator {
                 return this.PromoteTaskEnvelopeReturnIfTainted(mapped, taskLike.TypeArguments[0], symbol)
             }
             return this.PromoteReturnIfTainted(mapped, symbol)
+        }
+
+        private func PromoteLogicalLambdaReturnToNullable(
+            mappedReturn GTypeReference,
+            clrReturnType ITypeSymbol,
+            isAsync bool
+        ) GTypeReference? {
+            let envelopeRetained = isAsync &&
+                clrReturnType is INamedTypeSymbol{TypeArguments: {Length: 1}} envelope &&
+                IsTaskLikeEnvelope(envelope) &&
+                !(envelope.Name == "Task" && !IsTaskLikeEnvelope(envelope.TypeArguments[0]))
+            if envelopeRetained && mappedReturn is NamedTypeReference{TypeArguments: {Count: 1}} named {
+                let inner = named.TypeArguments[0]
+                return if inner.IsNullable {
+                    cast[GTypeReference?](mappedReturn)
+                } else {
+                    cast[GTypeReference?](
+                        NamedTypeReference(named.Name, []GTypeReference{MakeNullable(inner) ?? inner}){
+                            IsNullable = named.IsNullable
+                        }
+                    )
+                }
+            }
+            return if mappedReturn.IsNullable {
+                cast[GTypeReference?](mappedReturn)
+            } else {
+                MakeNullable(mappedReturn)
+            }
         }
 
         private func ExactLambdaReturnNeedsImportedObliviousNullablePromotion(
