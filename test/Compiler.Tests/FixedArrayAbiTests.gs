@@ -1359,6 +1359,342 @@ using System.Runtime.CompilerServices;
     }
 
     @Theory
+    @InlineData("downgrade-loaded")
+    @InlineData("downgrade-probed")
+    @InlineData("rollforward-valid")
+    func RuntimeResolverRejectsIncompatibleVersionDowngradeAndAllowsRollForward(scenario string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let v1Dir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ver-v1")).FullName
+        let v2Dir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ver-v2")).FullName
+        let v3Dir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ver-v3")).FullName
+        let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ver-probe")).FullName
+        let v1Path = Path.Combine(v1Dir, "DowngradeTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("1.0.0.0")]
+public static class DowngradeApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, "DowngradeTarget"), v1Path)
+        let v2Path = Path.Combine(v2Dir, "DowngradeTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("2.0.0.0")]
+public static class DowngradeApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, "DowngradeTarget"), v2Path)
+        let v3Path = Path.Combine(v3Dir, "DowngradeTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("3.0.0.0")]
+public static class DowngradeApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, "DowngradeTarget"), v3Path)
+        let facadePath = Path.Combine(probeDir, "DowngradeFacade.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(DowngradeApi))]
+`, "DowngradeFacade", v2Path), facadePath)
+        if scenario == "downgrade-probed" {
+            File.Copy(v1Path, Path.Combine(probeDir, "DowngradeTarget.dll"))
+            using let resolver = ReferenceResolver.WithRuntimeReferences(
+                []string{facadePath},
+                ReferenceResolver.CaptureHostAssemblies()
+            )
+            let compilation = GSharp
+                .Core
+                .CodeAnalysis
+                .Compilation
+                .Compilation(
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package DowngradeProbedConsumer\nfunc Main() { }\n"))
+            )
+            using let image = MemoryStream()
+            let result = compilation.Emit(image)
+            Assert.False(result.Success)
+            let diagnostic = Assert.Single(
+                result.Diagnostics,
+                (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
+            )
+            Assert.Equal(0, diagnostic.Location.Span.Start)
+            Assert.Contains("unresolved", diagnostic.Message, StringComparison.Ordinal)
+            return
+        }
+        let hostAlc = AssemblyLoadContext("downgrade-host-alc", isCollectible: true)
+        try {
+            let loadedHost = hostAlc.LoadFromAssemblyPath(
+                if scenario == "rollforward-valid" {
+                    v3Path
+                } else {
+                    v1Path
+                }
+            )
+            let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(loadedHost).ToImmutableArray()
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{facadePath}, snapshot)
+            let compilation = GSharp
+                .Core
+                .CodeAnalysis
+                .Compilation
+                .Compilation(
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package DowngradeLoadedConsumer\nfunc Main() { }\n"))
+            )
+            using let image = MemoryStream()
+            let result = compilation.Emit(image)
+            if scenario == "rollforward-valid" {
+                Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            } else {
+                Assert.False(result.Success)
+                let diagnostic = Assert.Single(
+                    result.Diagnostics,
+                    (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
+                )
+                Assert.Equal(0, diagnostic.Location.Span.Start)
+                Assert.Contains("unresolved", diagnostic.Message, StringComparison.Ordinal)
+            }
+        } finally {
+            hostAlc.Unload()
+        }
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func RuntimeResolverTwoHopHostReuseTracksHostTargetContext(hostTargetMalformed bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "ReuseTarget_" + tag
+        let middleName = "ReuseMiddle_" + tag
+        let anchorName = "ReuseAnchor_" + tag
+        let outerName = "ReuseOuter_" + tag
+        let hostDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "host-reuse")).FullName
+        let driverDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "driver-reuse")).FullName
+        let hostShape = if hostTargetMalformed {
+            "Branch<int,Empty<int>,Leaf<int>>"
+        } else {
+            "Branch<string?,Leaf<string?>,Leaf<string?>>"
+        }
+        let driverShape = if hostTargetMalformed {
+            "Branch<string?,Leaf<string?>,Leaf<string?>>"
+        } else {
+            "Branch<int,Empty<int>,Leaf<int>>"
+        }
+        let hostTargetPath = Path.Combine(hostDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("1.0.0.0")]
+public static class ReuseApi {
+    public static ` + hostShape + ` Value;
+}
+`, targetName), hostTargetPath)
+        let hostMiddlePath = Path.Combine(hostDir, middleName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: TypeForwardedTo(typeof(ReuseApi))]
+`, middleName, hostTargetPath), hostMiddlePath)
+        let anchorPath = Path.Combine(hostDir, anchorName + ".dll")
+        File.Move(fixture.CompileCSharp("public static class ReuseAnchor { }", anchorName), anchorPath)
+        let driverTargetPath = Path.Combine(driverDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("1.0.0.0")]
+public static class ReuseApi {
+    public static ` + driverShape + ` Value;
+}
+`, targetName), driverTargetPath)
+        // Outer forwards explicitly to Middle (not short-circuited to Target).
+        let outerPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(driverDir, outerName + ".dll"),
+            outerName,
+            middleName,
+            "",
+            "ReuseApi",
+            marked: true
+        )
+        // Load HostTarget, HostMiddle, and Anchor into Default ALC so DriverReferenceLoadContext
+        // reuses Anchor and Middle from Default ALC when probing hostDir.
+        let loadedHostTarget = AssemblyLoadContext.Default.LoadFromAssemblyPath(hostTargetPath)
+        let loadedHostMiddle = AssemblyLoadContext.Default.LoadFromAssemblyPath(hostMiddlePath)
+        let loadedAnchor = AssemblyLoadContext.Default.LoadFromAssemblyPath(anchorPath)
+        Assert.NotNull(loadedHostTarget)
+        Assert.NotNull(loadedHostMiddle)
+        Assert.NotNull(loadedAnchor)
+        let snapshot = ReferenceResolver.CaptureHostAssemblies()
+        using let resolver = ReferenceResolver.WithRuntimeReferences(
+            []string{outerPath, driverTargetPath, anchorPath},
+            snapshot
+        )
+        let compilation = GSharp
+            .Core
+            .CodeAnalysis
+            .Compilation
+            .Compilation(
+            resolver,
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Syntax
+                .SyntaxTree
+                .Parse(SourceText.From("package HostReuseConsumer\nfunc Main() { }\n"))
+        )
+        using let image = MemoryStream()
+        let result = compilation.Emit(image)
+        if hostTargetMalformed {
+            Assert.False(result.Success)
+            let diagnostic = Assert.Single(
+                result.Diagnostics,
+                (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
+            )
+            Assert.Equal(0, diagnostic.Location.Span.Start)
+            Assert.Contains("noncanonical", diagnostic.Message, StringComparison.Ordinal)
+        } else {
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+        }
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func CyclicNestedTypeDefinitionFailsClosedWhenMarkedAndStaysSafeWhenUnmarked(marked bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = if marked {
+            "MarkedCyclicNested5236"
+        } else {
+            "UnmarkedCyclicNested5236"
+        }
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitCyclicNestedTypeAssembly(dllPath, asmName, marked)
+        let sourcePath = Path.Combine(fixture.Directory, "cyclic-nested-consumer.gs")
+        let outputPath = Path.Combine(fixture.Directory, "cyclic-nested-consumer.dll")
+        File.WriteAllText(sourcePath, "package CyclicNestedConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + dllPath, sourcePath}
+        )
+        if marked {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+            Assert.Contains("complexity limit", output, StringComparison.Ordinal)
+        } else {
+            Assert.True(exitCode == 0, output)
+        }
+    }
+
+    private func EmitCyclicNestedTypeAssembly(outputPath string, assemblyName string, marked bool) {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let assemblyHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        if marked {
+            let metadataAttrRef = metadata.AddTypeReference(
+                runtimeRef,
+                metadata.GetOrAddString("System.Reflection"),
+                metadata.GetOrAddString("AssemblyMetadataAttribute")
+            )
+            let ctorSig = BlobBuilder()
+            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                2,
+                (ret ReturnTypeEncoder) -> ret.Void(),
+                (parameters ParametersEncoder) -> {
+                    parameters.AddParameter().Type().String()
+                    parameters.AddParameter().Type().String()
+                }
+            )
+            let ctorRef = metadata.AddMemberReference(
+                metadataAttrRef,
+                metadata.GetOrAddString(".ctor"),
+                metadata.GetOrAddBlob(ctorSig)
+            )
+            let attrBlob = BlobBuilder()
+            attrBlob.WriteUInt16(1)
+            attrBlob.WriteSerializedString("GSharp.FixedArrays")
+            attrBlob.WriteSerializedString("1")
+            attrBlob.WriteUInt16(0)
+            metadata.AddCustomAttribute(assemblyHandle, ctorRef, metadata.GetOrAddBlob(attrBlob))
+        }
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let nodeA = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("CycleA"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let nodeB = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("CycleB"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddNestedType(nodeA, nodeB)
+        metadata.AddNestedType(nodeB, nodeA)
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        File.WriteAllBytes(outputPath, peBlob.ToArray())
+    }
+
+    @Theory
     @InlineData(true, "valid", false)
     @InlineData(true, "valid", true)
     @InlineData(true, "canonical-branch", false)

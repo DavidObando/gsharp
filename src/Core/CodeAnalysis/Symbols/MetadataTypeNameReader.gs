@@ -45,14 +45,35 @@ internal shared class MetadataTypeNameReader {
         defined List[string],
         forwarded List[KeyValuePair[string, string]],
         publicNested Dictionary[string, List[string]]
+    ) bool -> TryReadNames(image, defined, forwarded, publicNested, out _)
+
+    /// Reads the defined and forwarded type names of [`image`](paramref), distinguishing
+    /// a valid image whose names need reflection escaping (`malformed == false`) from
+    /// malformed metadata (`malformed == true`, such as a cyclic `NestedClass` table) so
+    /// callers never fall back to unbounded reflection on malformed metadata.
+    func TryReadNames(
+        image[]uint8,
+        defined List[string],
+        forwarded List[KeyValuePair[string, string]],
+        publicNested Dictionary[string, List[string]],
+        out malformed bool
     ) bool {
+        malformed = false
         try {
             using let peReader = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image))
             if !peReader.HasMetadata {
+                malformed = true
+                ClearPartialResults(defined, forwarded, publicNested, nil)
                 return false
             }
-            return ReadCore(peReader.GetMetadataReader(), defined, forwarded, publicNested, nil, false)
+            if ReadCore(peReader.GetMetadataReader(), defined, forwarded, publicNested, nil, false) {
+                return true
+            }
+            ClearPartialResults(defined, forwarded, publicNested, nil)
+            return false
         } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            malformed = true
+            ClearPartialResults(defined, forwarded, publicNested, nil)
             return false
         }
     }
@@ -74,7 +95,27 @@ internal shared class MetadataTypeNameReader {
         publicNested Dictionary[string, List[string]],
         definedHandles List[TypeDefinitionHandle]
     ) {
-        ReadCore(reader, defined, forwarded, publicNested, definedHandles, true)
+        try {
+            if !ReadCore(reader, defined, forwarded, publicNested, definedHandles, true) {
+                ClearPartialResults(defined, forwarded, publicNested, definedHandles)
+                throw BadImageFormatException("Metadata type names could not be read.")
+            }
+        } catch (Exception) {
+            ClearPartialResults(defined, forwarded, publicNested, definedHandles)
+            rethrow
+        }
+    }
+
+    private func ClearPartialResults(
+        defined List[string],
+        forwarded List[KeyValuePair[string, string]],
+        publicNested Dictionary[string, List[string]],
+        definedHandles List[TypeDefinitionHandle]?
+    ) {
+        defined.Clear()
+        forwarded.Clear()
+        publicNested.Clear()
+        definedHandles?.Clear()
     }
 
     /// Spells an identifier as reflection spells it in a full name.
@@ -249,7 +290,7 @@ internal shared class MetadataTypeNameReader {
                 break
             }
             if !visiting.Add(current) {
-                return nil
+                throw BadImageFormatException("Cyclic nested type definition.")
             }
             let definition = reader.GetTypeDefinition(current)
             let typeName = Identifier(reader.GetString(definition.Name), spellEscaped)

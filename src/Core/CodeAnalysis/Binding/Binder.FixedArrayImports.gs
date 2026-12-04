@@ -257,6 +257,7 @@ partial class Binder {
                 )
             }
             let reader = pe.GetMetadataReader()
+            ValidateDefinedTypeNestingDepth(reader)
             let parsed = ParsedForwarderTargetMetadata()
             for handle in reader.TypeDefinitions {
                 if MetadataTokens.GetRowNumber(handle) == 1 {
@@ -315,7 +316,7 @@ partial class Binder {
                     )
                 }
                 if !visited.Add(currentHandle) {
-                    continue
+                    throw BadImageFormatException("cyclic fixed-array nested type definition")
                 }
                 destination.Add((target, currentName))
                 if targetMeta.PublicNestedChildren.TryGetValue(currentHandle, out var children) {
