@@ -12,6 +12,8 @@ import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.IO
+import System.Linq
 import Xunit
 
 /// ADR-0063: tests for user-defined method overloading and optional parameters
@@ -268,6 +270,180 @@ f = (x decimal = -0.00m) -> x
 f()
 `)
         AssertHasDiagnosticId(signMismatch.Diagnostics, "GS0155")
+    }
+
+    @Fact
+    func Issue4971_OriginalRepro_RejectsDeclarationWithGS0264AndNoLateGS0266() {
+        const source = `import System
+func pickS(x string) string -> "string"
+func pickS(x string?) string -> "string?"
+func direct(v string) string -> pickS(v)
+func coalesce(s string?) string -> pickS(s ?? "x")
+func nullable(v string?) string -> pickS(v)
+Console.WriteLine(nullable("a"))
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "repro4971.gs"))
+        let compilation = Compilation(tree)
+        using let stream = MemoryStream()
+        let emitResult = compilation.Emit(stream)
+        Assert.False(emitResult.Success)
+        Assert.Equal(0, stream.Length)
+        let dup = Assert.Single(emitResult.Diagnostics, (d Diagnostic) -> d.Id == "GS0264")
+        Assert.Equal(2, dup.Location.StartLine)
+        Assert.Equal(5, dup.Location.StartCharacter)
+        Assert.Equal(2, dup.Location.EndLine)
+        Assert.Equal(10, dup.Location.EndCharacter)
+        Assert.DoesNotContain(emitResult.Diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+    }
+
+    @Fact
+    func Issue4971_DeclarationOnlyReferenceNullabilityDuplicates_ReportExactSpansAndEmitNoImage() {
+        const source = `package P
+import System.Collections.Generic
+
+func freeDup(x string) string -> x
+func freeDup(x string?) string -> x ?? ""
+
+func obliviousDup(x string) string -> x
+@Oblivious func obliviousDup(x string) string -> x
+
+func listDup(xs List[string]) int32 -> xs.Count
+func listDup(xs List[string?]) int32 -> xs.Count
+
+func sliceDup(xs []string) int32 -> xs.Length
+func sliceDup(xs []string?) int32 -> xs.Length
+func sliceDup(xs []?string) int32 -> xs?.Length ?? 0
+
+func tupleDup(pair (string, int32)) int32 -> pair.Item2
+func tupleDup(pair (string?, int32)) int32 -> pair.Item2
+
+func genericDup[T class](x T) int32 -> 1
+func genericDup[U class](x U?) int32 -> 2
+
+func (s string) extDup() int32 -> s.Length
+func (s string?) extDup() int32 -> s?.Length ?? 0
+
+class Host(seed string) {
+    init(seed string?) { }
+    init(a string, b int32) { }
+    init(a string?, b int32) { }
+    func inst(x string) int32 -> 1
+    func inst(x string?) int32 -> 2
+    shared {
+        func stat(x string) int32 -> 1
+        func stat(x string?) int32 -> 2
+    }
+}
+
+interface IContract {
+    func iface(x string) int32;
+    func iface(x string?) int32;
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "decls4971.gs"))
+        let compilation = Compilation(tree){IsLibrary = true}
+        using let stream = MemoryStream()
+        let emitResult = compilation.Emit(stream)
+        Assert.False(emitResult.Success)
+        Assert.Equal(0, stream.Length)
+
+        let dupPrimary = Assert.Single(emitResult.Diagnostics, (d Diagnostic) -> d.Id == "GS0284")
+        Assert.Equal(26, dupPrimary.Location.StartLine)
+        Assert.Equal(4, dupPrimary.Location.StartCharacter)
+        Assert.Equal(26, dupPrimary.Location.EndLine)
+        Assert.Equal(8, dupPrimary.Location.EndCharacter)
+
+        let actualLines = emitResult
+            .Diagnostics
+            .Where((d Diagnostic) -> d.Id == "GS0264")
+            .Select(
+            (d Diagnostic) -> (
+                d.Location.StartLine + 1,
+                d.Location.StartCharacter + 1,
+                d.Location.EndLine + 1,
+                d.Location.EndCharacter + 1
+            )
+        )
+            .OrderBy((span(int32, int32, int32, int32)) -> span)
+            .ToArray()
+        Assert.Equal(
+            [](int32, int32, int32, int32){
+                (5, 6, 5, 13),
+                (8, 17, 8, 29),
+                (11, 6, 11, 13),
+                (14, 6, 14, 14),
+                (15, 6, 15, 14),
+                (18, 6, 18, 14),
+                (21, 6, 21, 16),
+                (24, 18, 24, 24),
+                (29, 5, 29, 9),
+                (31, 10, 31, 14),
+                (34, 14, 34, 18),
+                (40, 10, 40, 15)
+            },
+            actualLines
+        )
+    }
+
+    @Fact
+    func Issue4971_InvalidCodeRecovery_UnknownParameterType_RejectsWithoutFalseGS0264OrImage() {
+        const source = `package P
+func broken(x MissingType) int32 -> 1
+func broken(x string?) int32 -> 2
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "recovery4971.gs"))
+        let compilation = Compilation(tree){IsLibrary = true}
+        using let stream = MemoryStream()
+        let emitResult = compilation.Emit(stream)
+        Assert.False(emitResult.Success)
+        Assert.Equal(0, stream.Length)
+        Assert.Contains(emitResult.Diagnostics, (d Diagnostic) -> d.IsError)
+        Assert.DoesNotContain(emitResult.Diagnostics, (d Diagnostic) -> d.Id == "GS0264")
+    }
+
+    @Fact
+    func Issue4971_ValueNullableAndStructuralOverloads_RemainDistinctAndExecutable() {
+        const source = `import System
+import System.Collections.Generic
+
+struct Tag { var Value int32 }
+enum Kind { A = 1, B = 2 }
+
+func pickV(x int32) string -> "v"
+func pickV(x int32?) string -> "v?"
+func pickS(x Tag) string -> "s"
+func pickS(x Tag?) string -> "s?"
+func pickE(x Kind) string -> "e"
+func pickE(x Kind?) string -> "e?"
+func pickT(x (string, int32)) string -> "t"
+func pickT(x (string, int32)?) string -> "t?"
+func pickL(xs List[int32]) string -> "l"
+func pickL(xs List[int32?]) string -> "l?"
+func pickArr(xs []int32) string -> "a"
+func pickArr(xs []int32?) string -> "a?"
+func pickGen[T struct](x T) string -> "g"
+func pickGen[U struct](x U?) string -> "g?"
+func pickRef(x string) string -> "val"
+func pickRef(ref x string) string -> "ref"
+func pickRank(xs [,]string) string -> "r2"
+func pickRank(xs [,,]string) string -> "r3"
+func pickArity(x string) string -> "a0"
+func pickArity[T](x string) string -> "a1"
+
+var i int32 = 1
+var inil int32? = nil
+var t Tag = Tag{ Value: 1 }
+var tnil Tag? = nil
+var e Kind = Kind.A
+var enil Kind? = nil
+var tup (string, int32) = ("x", 1)
+var tupNil (string, int32)? = nil
+var s = "ok"
+"${pickV(i)}|${pickV(inil)}|${pickS(t)}|${pickS(tnil)}|${pickE(e)}|${pickE(enil)}|${pickT(tup)}|${pickT(tupNil)}|${pickL(List[int32]())}|${pickL(List[int32?]())}|${pickArr([]int32{})}|${pickArr([]int32?{})}|${pickGen(i)}|${pickGen(inil)}|${pickRef(s)}|${pickRef(&s)}|${pickRank([1, 1]string)}|${pickRank([1, 1, 1]string)}|${pickArity(s)}|${pickArity[int32](s)}"
+`
+        let result = Evaluate(source)
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("v|v?|s|s?|e|e?|t|t?|l|l?|a|a?|g|g?|val|ref|r2|r3|a0|a1", result.Value)
     }
 
     shared {
