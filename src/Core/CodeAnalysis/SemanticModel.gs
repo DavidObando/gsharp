@@ -346,7 +346,8 @@ partial class SemanticModel {
                 if extRefCall != nil &&
                     (
                     extRefCall.Function.AssociatedExtensionProperty != nil ||
-                        extRefCall.Function.AssociatedExtensionIndexer != nil
+                        extRefCall.Function.AssociatedExtensionIndexer != nil ||
+                        extRefCall.Function.IsStaticExtensionMethodCall
                 ) &&
                     ReferencedImportedSymbol(extRefCall) is {} extRefSymbol {
                     return SymbolInfo(extRefSymbol)
@@ -355,7 +356,8 @@ partial class SemanticModel {
             if current is BoundBlockExpression{Expression: BoundImportedCallExpression extBlockCall} &&
                 (
                 extBlockCall.Function.AssociatedExtensionProperty != nil ||
-                    extBlockCall.Function.AssociatedExtensionIndexer != nil
+                    extBlockCall.Function.AssociatedExtensionIndexer != nil ||
+                    extBlockCall.Function.IsStaticExtensionMethodCall
             ) &&
                 ReferencedImportedSymbol(extBlockCall) is {} extBlockSymbol {
                 return SymbolInfo(extBlockSymbol)
@@ -363,7 +365,8 @@ partial class SemanticModel {
             if current is BoundImportedCallExpression importedExtCall &&
                 (
                 importedExtCall.Function.AssociatedExtensionProperty != nil ||
-                    importedExtCall.Function.AssociatedExtensionIndexer != nil
+                    importedExtCall.Function.AssociatedExtensionIndexer != nil ||
+                    importedExtCall.Function.IsStaticExtensionMethodCall
             ) &&
                 ReferencedImportedSymbol(importedExtCall) is {} importedExtSymbol {
                 return SymbolInfo(importedExtSymbol)

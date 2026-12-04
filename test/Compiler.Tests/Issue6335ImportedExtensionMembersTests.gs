@@ -1343,6 +1343,92 @@ func Main() {
     }
 
     @Fact
+    func ReviewRound15Regressions_RefReceiverMethodStorageAndIteratorByRefTemps_ExecuteAndVerify() {
+        let dir = CreateWorkDir("review-round15-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+
+            // Positive execution checks: exact ref long receiver + synchronous iterator with RefFirst += 1 and idxRef += 2 before yield.
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6335R15
+import System
+import System.Collections.Generic
+import ExtDemo6335
+
+func RunIter(b Box) IEnumerable[int32] {
+    b.Items[0] = 10
+    b.RefFirst += 1
+    yield b.Items[0]
+    b[cast[byte](0)] += 2
+    yield b.Items[0]
+}
+
+func Main() {
+    var n int64 = 10
+    n.BumpLong(5)
+    Console.WriteLine(n)
+
+    let b = Box()
+    for item in RunIter(b) {
+        Console.WriteLine(item)
+    }
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Round-15 positive suite must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"15", "11", "13"}, NonEmptyLines(output))
+
+            // Finding 1 negative: mutable int32 receiver must NOT widen to ref long extension method.
+            let widenPath = Path.Combine(dir, "WidenRefLong.dll")
+            const widenSrc = `package WidenRefLong6335
+import ExtDemo6335
+
+func Main() {
+    var x int32 = 10
+    x.BumpLong(5)
+}
+`
+            let widenLog = Compile(dir, "WidenRefLong.gs", widenSrc, widenPath, "/target:exe", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(widenPath),
+                "Mutable int32 receiver must not bind to extension(ref long) method:\n" + widenLog
+            )
+            Assert.Contains("GS0159", ErrorIds(widenLog))
+
+            // Finding 1 nullability warning: Cell[string] calling extension(ref Cell<string?>) method must report GS0612.
+            let warnPath = Path.Combine(dir, "WarnRefNullMethod.dll")
+            const warnSrc = `package WarnRefNullMethod6335
+import ExtDemo6335
+
+func Main() {
+    var c = Cell[string]{ Value: "hi" }
+    c.ClearCellMethod()
+}
+`
+            let warnLog = Compile(
+                dir,
+                "WarnRefNullMethod.gs",
+                warnSrc,
+                warnPath,
+                "/target:exe",
+                "/warnaserror",
+                "/reference:" + libPath
+            )
+            Assert.False(
+                File.Exists(warnPath),
+                "ref Cell<string?> extension method on Cell[string] must report GS0612:\n" + warnLog
+            )
+            Assert.Contains("GS0612", warnLog, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -2031,6 +2117,12 @@ public static class BasicExtensions
     extension(ref Cell<string?> c)
     {
         public int ClearNullable { set => c.Value = null; }
+        public void ClearCellMethod() { c.Value = null; }
+    }
+
+    extension(ref long n)
+    {
+        public void BumpLong(long d) { n += d; }
     }
 
     extension<T>(GenericHolder<T>)

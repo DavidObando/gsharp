@@ -219,6 +219,7 @@ internal partial class ExpressionBinder {
             resolved.Property,
             closedSetter,
             resolved.SymbolicTypeArgs,
+            checkedReceiver.Type,
             preparedReceiver,
             receiverRefKind,
             boundValue,
@@ -1835,7 +1836,8 @@ internal partial class ExpressionBinder {
             refKinds,
             targetType,
             ce,
-            autoDereference: true
+            autoDereference: true,
+            isStaticExtensionMethod: true
         )
         let completed = CompleteImportedSuspendingCall(call, best, ce.Location)
         result = WrapWithHandlerPrelude(completed, prelude, ce)
@@ -3172,6 +3174,7 @@ internal partial class ExpressionBinder {
         property ImportedExtensionProperty,
         closedSetter MethodInfo,
         symbolicTypeArgs ImmutableArray[TypeSymbol?],
+        originalReceiverType TypeSymbol,
         preparedReceiver BoundExpression,
         receiverRefKind RefKind,
         boundValue BoundExpression,
@@ -3186,7 +3189,7 @@ internal partial class ExpressionBinder {
             symbolicTypeArgs,
             ImmutableArray.Create[BoundExpression](preparedReceiver, resultRead),
             ImmutableArray.Create(receiverRefKind, RefKind.None),
-            preparedReceiver.Type,
+            originalReceiverType,
             syntax: nil,
             autoDereference: false,
             associatedProperty: property
@@ -3205,7 +3208,8 @@ internal partial class ExpressionBinder {
         syntax SyntaxNode?,
         autoDereference bool,
         associatedProperty ImportedExtensionProperty? = nil,
-        associatedIndexer ImportedExtensionIndexer? = nil
+        associatedIndexer ImportedExtensionIndexer? = nil,
+        isStaticExtensionMethod bool = false
     ) BoundExpression {
         let importedClass = $scope.CreateImportedClassSymbol(holderType, syntax as ExpressionSyntax)
         let mergedTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(closedMethod, symbolicTypeArgs)
@@ -3221,6 +3225,7 @@ internal partial class ExpressionBinder {
         function.AssociatedExtensionProperty = associatedProperty
         function.AssociatedExtensionIndexer = associatedIndexer
         function.AssociatedExtensionReceiverType = receiverType
+        function.IsStaticExtensionMethodCall = isStaticExtensionMethod
         let call BoundExpression = BoundImportedCallExpression(syntax, function, arguments, refKinds, symbolicTypeArgs)
         return if autoDereference {
             ConversionClassifier.AutoDereferenceRefReturn(call)
@@ -3705,7 +3710,8 @@ internal partial class ExpressionBinder {
     private func MakeExtensionReceiverAndArgumentClassifier(
         receiverType TypeSymbol,
         boundIndices ImmutableArray[BoundExpression],
-        argumentOffset int32
+        argumentOffset int32,
+        explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     )(int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ClrOverloadResolution.ImplicitConversionKind? {
         let baseClassifier = if boundIndices.IsDefaultOrEmpty {
             default(
@@ -3723,7 +3729,8 @@ internal partial class ExpressionBinder {
                 boundIndices,
                 argumentOffset: argumentOffset,
                 nativeConversions: conversions,
-                receiverType: receiverType
+                receiverType: receiverType,
+                explicitMethodTypeArguments: explicitMethodTypeArguments
             )
         }
         return (

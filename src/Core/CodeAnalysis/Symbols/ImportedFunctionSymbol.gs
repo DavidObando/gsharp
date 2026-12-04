@@ -86,6 +86,11 @@ class ImportedFunctionSymbol : Symbol {
         set;
     }
 
+    internal prop IsStaticExtensionMethodCall bool {
+        get;
+        set;
+    }
+
     internal prop SignatureReceiver TypeSymbol? -> SignatureReceiverType ?? ImportedClass.ConstructedReceiver
 
     /// Gets a parameter's declared type at this symbol's constructed receiver.

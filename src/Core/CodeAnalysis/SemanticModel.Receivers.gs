@@ -1080,6 +1080,13 @@ partial class SemanticModel {
             extIdx,
             call.TypeArgumentSymbols
         )
+        case call is BoundImportedCallExpression when call.Function.IsStaticExtensionMethodCall:
+        ImportedStaticExtensionMethodSymbol(
+            call.Function.AssociatedExtensionReceiverType ?? call.Function.SignatureReceiver ?? TypeSymbol.Error,
+            call.Function.Method,
+            call.Function.ImportedClass.ClassType,
+            call.TypeArgumentSymbols
+        )
         case call is BoundCallOperationExpression: call.CalledFunction
         case baseCall is BoundBaseClassCallExpression: baseCall.Method ?? cast[Symbol?](baseCall.Property)
         case property is BoundPropertyReferenceOperationExpression: property.ReferencedProperty
@@ -1259,6 +1266,15 @@ partial class SemanticModel {
                     extCall.Function.SignatureReceiver ??
                     TypeSymbol.Error,
                 extIdx,
+                extCall.TypeArgumentSymbols
+            )
+            case extCall is BoundImportedCallExpression when extCall.Function.IsStaticExtensionMethodCall:
+            ImportedStaticExtensionMethodSymbol(
+                extCall.Function.AssociatedExtensionReceiverType ??
+                    extCall.Function.SignatureReceiver ??
+                    TypeSymbol.Error,
+                extCall.Function.Method,
+                extCall.Function.ImportedClass.ClassType,
                 extCall.TypeArgumentSymbols
             )
             // The callee symbol keeps the call's own return type, which reflection erases.

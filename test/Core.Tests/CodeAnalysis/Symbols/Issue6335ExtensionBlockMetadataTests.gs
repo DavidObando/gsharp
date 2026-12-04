@@ -145,6 +145,7 @@ class Issue6335ExtensionBlockMetadataTests {
             using let resolver = ReferenceResolver.WithRuntimeReferences([]string{assemblyPath})
             const source = `package SemTest6335
 import System
+import System.Collections.Generic
 import ExtMeta6335
 
 func MakeBox() Box -> Box()
@@ -159,7 +160,17 @@ func Inspect(b Box) {
     b[cast[byte](0)] = 42
     let blockRefVal = MakeBox()[cast[byte](0)]
     MakeBox()[cast[byte](0)] = 43
-    Console.WriteLine(v + refVal + blockRefVal)
+    var pt = Point{ X: 1, Y: 2 }
+    let rx = pt.RefX
+    pt.RefX = rx + 1
+    let n int32 = 5
+    let lp = n.LongProp
+    n.LongProp = lp + 1
+    let sum1 = Box.StaticAdder(1, 2)
+    let sum2 = Box.StaticAdder(3, 4)
+    let elem = List[string].DefaultElem()
+    Console.WriteLine(v + refVal + blockRefVal + sum1 + sum2)
+    Console.WriteLine(elem)
 }`
             let tree = SyntaxTree.Parse(SourceText.From(source, "SemTest6335.gs"))
             let compilation = Compilation(resolver, tree)
@@ -336,6 +347,48 @@ func Inspect(b Box) {
             Assert.True(SymbolEqualityComparer.Default.Equals(defaultElemMethod, defaultElemByName))
             Assert.DoesNotContain(stringListMembers, (m Symbol) -> m.Name == "DefaultSeed" || m.Name == "StaticAdder")
 
+            // Round-15 Finding 3: ref receiver and converted by-value receiver share symbol identity across read, write, and LookupMembers.
+            Assert.True(resolver.TryResolveType("ExtMeta6335.Point", out var pointClr))
+            let pointSymbol = ImportedTypeSymbol.GetWithoutNullability(pointClr, NullabilityFreeReason.TypeStructure)
+            let refXLookup = Assert.Single(model.LookupMembers(offset, pointSymbol, "RefX").OfType[PropertySymbol]())
+            let refXReadTok = tree.Root.FindToken(source.IndexOf("pt.RefX", StringComparison.Ordinal) + 3)!!
+            let refXWriteTok = tree.Root.FindToken(source.IndexOf("pt.RefX =", StringComparison.Ordinal) + 3)!!
+            let refXReadSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refXReadTok).Symbol)
+            let refXWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refXWriteTok).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refXLookup, refXReadSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(refXLookup, refXWriteSym))
+
+            let longPropLookup = Assert.Single(
+                model.LookupMembers(offset, TypeSymbol.Int32, "LongProp").OfType[PropertySymbol]()
+            )
+            let longPropReadTok = tree.Root.FindToken(source.IndexOf("n.LongProp", StringComparison.Ordinal) + 2)!!
+            let longPropWriteTok = tree.Root.FindToken(source.IndexOf("n.LongProp =", StringComparison.Ordinal) + 2)!!
+            let longPropReadSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(longPropReadTok).Symbol)
+            let longPropWriteSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(longPropWriteTok).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(longPropLookup, longPropReadSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(longPropLookup, longPropWriteSym))
+
+            // Round-15 Finding 4: GetSymbolInfo on static extension calls correlates with LookupMembers and other call sites.
+            let adder1Tok = tree.Root.FindToken(source.IndexOf("Box.StaticAdder(1, 2)", StringComparison.Ordinal) + 4)!!
+            let adder2Tok = tree.Root.FindToken(source.IndexOf("Box.StaticAdder(3, 4)", StringComparison.Ordinal) + 4)!!
+            let adder1Sym = Assert.IsType[ImportedFunctionSymbol](model.GetSymbolInfo(adder1Tok).Symbol)
+            let adder2Sym = Assert.IsType[ImportedFunctionSymbol](model.GetSymbolInfo(adder2Tok).Symbol)
+            var adder1CallNode SyntaxNode? = adder1Tok.Parent
+            while adder1CallNode != nil && !(adder1CallNode is CallExpressionSyntax) {
+                adder1CallNode = adder1CallNode.Parent
+            }
+            Assert.NotNull(adder1CallNode)
+            let adder1CallSym = Assert.IsType[ImportedFunctionSymbol](model.GetSymbolInfo(adder1CallNode!!).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(staticAdder, adder1Sym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(staticAdder, adder1CallSym))
+            Assert.True(SymbolEqualityComparer.Default.Equals(adder1Sym, adder2Sym))
+
+            let defElemTok = tree.Root.FindToken(
+                source.IndexOf("List[string].DefaultElem()", StringComparison.Ordinal) + 13
+            )!!
+            let defElemCallSym = Assert.IsType[ImportedFunctionSymbol](model.GetSymbolInfo(defElemTok).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(defaultElemMethod, defElemCallSym))
+
             let listOfInt = ImportedTypeSymbol.GetConstructed(
                 openListClr.MakeGenericType([]Type{intClr}),
                 openListClr,
@@ -503,6 +556,20 @@ public static class BasicExtensions
     extension(ref Point p)
     {
         public int Sum => p.X + p.Y;
+        public int RefX
+        {
+            get => p.X;
+            set => p.X = value;
+        }
+    }
+
+    extension(long n)
+    {
+        public int LongProp
+        {
+            get => (int)n;
+            set { }
+        }
     }
 }
 
