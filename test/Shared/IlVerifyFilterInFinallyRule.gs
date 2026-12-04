@@ -622,7 +622,7 @@ internal class IlVerifyFilterInFinallyRule {
             }
         }
 
-        private func DecodeInstruction(il[]uint8, offset int32, limit int32)(
+        internal func DecodeInstruction(il[]uint8, offset int32, limit int32)(
             Decoded bool,
             OpCode OpCode,
             NextOffset int32,

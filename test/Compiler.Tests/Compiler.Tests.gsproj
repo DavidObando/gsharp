@@ -20,6 +20,7 @@
     <Compile Include="..\Core.Tests\CSharpFixture.gs" Link="CSharpFixture.cs" />
     <Compile Include="..\Shared\GoldenFile.gs" Link="GoldenFile.cs" />
     <Compile Include="..\Shared\IlVerifyFilterInFinallyRule.gs" Link="IlVerifyFilterInFinallyRule.cs" />
+    <Compile Include="..\Shared\IlVerifyUnmanagedConstraintRule.gs" Link="IlVerifyUnmanagedConstraintRule.cs" />
     <Compile Include="..\Shared\Issue3081CompositeLiteralCases.gs" Link="Issue3081CompositeLiteralCases.cs" />
     <Compile Include="..\Shared\Issue3785MixedInitializerCases.gs" Link="Issue3785MixedInitializerCases.cs" />
     <Compile Include="..\Shared\Issue6365TargetingPackFixture.gs" Link="Issue6365TargetingPackFixture.cs" />
