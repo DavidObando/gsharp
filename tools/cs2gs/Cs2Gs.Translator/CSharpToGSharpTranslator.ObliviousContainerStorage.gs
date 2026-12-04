@@ -137,6 +137,7 @@ internal class ObliviousSignatureGroups {
 /// Issue #5541: the result of the nested-position flow analysis for one compilation.
 internal class ObliviousContainerFlow {
     private var hasNullable bool = false
+    private var isSealed bool = false
 
     init() {
         this.Destinations = Dictionary[ISymbol, HashSet[string]](SymbolEqualityComparer.Default)
@@ -178,10 +179,14 @@ internal class ObliviousContainerFlow {
     // Whether any storage holds a nullable position, so a read can need `!!`.
     prop HasNullable bool -> this.hasNullable
 
+    // Whether flow collection has finished and cached its result.
+    prop IsSealed bool -> this.isSealed
+
     // Whether the translation states a nullable position, so a read can need `!!`.
     // A construction or an explicit type argument can state one without storage
     // (#5541).
     func Seal(spellsNullablePosition bool) {
+        this.isSealed = true
         this.hasNullable = spellsNullablePosition ||
             this.Destinations.Count > 0 ||
             this.LambdaParameters.Count > 0 ||
@@ -733,7 +738,8 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     effectiveSinkPositions.Add("0")
                 }
-                if activeModel == this.context.SemanticModel &&
+                if activeFlow.IsSealed &&
+                    activeModel == this.context.SemanticModel &&
                     sink is ILocalSymbol localSink &&
                     this.IsFreshLocalArrayPromotedToNullableElement(localSink) {
                     effectiveSinkPositions.Add("0")

@@ -559,17 +559,12 @@ partial class CSharpToGSharpTranslator {
                 DefaultValueExpression(defaultArrayRef),
                 copyTempCall
             )
-            if this.state.PendingSpillPrologue != nil {
-                this.state.PendingSpillPrologue!!.Add(
-                    LocalDeclarationStatement(BindingKind.Let, tempName, initializer: translated)
-                )
-                bridged = guarded
-            } else {
-                bridged = BlockExpression(
-                    []GStatement{LocalDeclarationStatement(BindingKind.Let, tempName, initializer: translated)},
-                    guarded
-                )
-            }
+            // Keep the capture local to this argument so earlier arguments and
+            // enclosing short-circuit conditions preserve C# evaluation order.
+            bridged = BlockExpression(
+                []GStatement{LocalDeclarationStatement(BindingKind.Let, tempName, initializer: translated)},
+                guarded
+            )
             return true
         }
 
@@ -670,7 +665,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 let param = argument.Parameter!!
                 let openParamType = param.OriginalDefinition.Type
-                if !MentionsTypeParameter(openParamType, tp) {
+                if !MentionsUnabsorbedTypeParameter(openParamType, tp, promotedPos) {
                     continue
                 }
                 if param.RefKind != RefKind.None {
@@ -934,6 +929,48 @@ partial class CSharpToGSharpTranslator {
                 default: false
             }
 
+            private func MentionsUnabsorbedTypeParameter(
+                openType ITypeSymbol,
+                tp ITypeParameterSymbol,
+                promotedPos string
+            ) bool {
+                if openType is ITypeParameterSymbol openTp {
+                    if !SymbolEqualityComparer.Default.Equals(openTp, tp) {
+                        return false
+                    }
+                    return !(
+                        promotedPos.Length == 0 &&
+                            openTp.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                            CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(openTp)
+                    )
+                }
+                if openType is IArrayTypeSymbol openArray {
+                    if promotedPos.Length == 0 &&
+                        openArray.ElementType is ITypeParameterSymbol elemTp &&
+                        SymbolEqualityComparer.Default.Equals(elemTp, tp) &&
+                        (
+                        openArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                            elemTp.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                    ) &&
+                        CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(elemTp) {
+                        return false
+                    }
+                    return MentionsUnabsorbedTypeParameter(openArray.ElementType, tp, promotedPos)
+                }
+                if openType is INamedTypeSymbol openNamed {
+                    for arg in FlatTypeArguments(openNamed) {
+                        if MentionsUnabsorbedTypeParameter(arg, tp, promotedPos) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                if openType is IPointerTypeSymbol openPointer {
+                    return MentionsUnabsorbedTypeParameter(openPointer.PointedAtType, tp, promotedPos)
+                }
+                return false
+            }
+
             private func TypeParameterPromotionIsStrictlyCovariantInType(
                 openType ITypeSymbol,
                 tp ITypeParameterSymbol,
@@ -951,10 +988,10 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 if openType is IArrayTypeSymbol openArray {
-                    return !MentionsTypeParameter(openArray.ElementType, tp)
+                    return !MentionsUnabsorbedTypeParameter(openArray, tp, promotedPos)
                 }
                 if openType is INamedTypeSymbol openNamed {
-                    if !MentionsTypeParameter(openNamed, tp) {
+                    if !MentionsUnabsorbedTypeParameter(openNamed, tp, promotedPos) {
                         return true
                     }
                     if openNamed.TypeKind == TypeKind.Interface || openNamed.TypeKind == TypeKind.Delegate {
@@ -962,7 +999,7 @@ partial class CSharpToGSharpTranslator {
                         let formalArgs = FlatTypeArguments(openNamed)
                         let count = Math.Min(formalParams.Count, formalArgs.Count)
                         for var i = 0; i < count; i++ {
-                            if !MentionsTypeParameter(formalArgs[i], tp) {
+                            if !MentionsUnabsorbedTypeParameter(formalArgs[i], tp, promotedPos) {
                                 continue
                             }
                             if formalParams[i] is not ITypeParameterSymbol{Variance: VarianceKind.Out} {
@@ -981,7 +1018,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     return false
                 }
-                return !MentionsTypeParameter(openType, tp)
+                return !MentionsUnabsorbedTypeParameter(openType, tp, promotedPos)
             }
         }
     }

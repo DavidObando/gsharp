@@ -460,6 +460,107 @@ public static class P
         Assert.DoesNotContain("ExtractFromImmutable[string?]", printed, StringComparison.Ordinal)
     }
 
+    @Fact
+    func RuleB_NullableSourceCapture_PreservesArgumentEvaluationOrderAndShortCircuit() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+
+public static class P
+{
+    static readonly List<string> Log = new();
+
+    static string Separator()
+    {
+        Log.Add("sep");
+        return "/";
+    }
+
+    static string[]? FetchNullable(string[]? value)
+    {
+        Log.Add("fetch");
+        return value;
+    }
+
+    static bool Guarded(bool flag, string[]? value) =>
+        flag && string.Join('/', FetchNullable(value)!, 0, 2) != "";
+
+    public static void Main()
+    {
+        var segs = new[] { "src", "app", "index.ts" };
+        var joined = string.Join(Separator(), FetchNullable(segs)!, 0, 2);
+        var skipped = Guarded(false, segs);
+        var executed = Guarded(true, segs);
+        Console.Write($"{joined}|{skipped}|{executed}|{string.Join(",", Log)}");
+    }
+}
+`, verifyAssembly: VerifyStrictIL)
+    }
+
+    @Fact
+    func RuleA_ImplicitArrayContainingDelegateBox_DoesNotReenterFlowCollection() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System;
+
+public sealed class Box
+{
+    public readonly Func<string> Read;
+    public Box(Func<string> read) { Read = read; }
+}
+
+public static class P
+{
+    public static void Main()
+    {
+        var xs = new[] { new Box(() => "x") };
+        Console.Write(xs[0].Read());
+    }
+}
+`, verifyAssembly: VerifyStrictIL)
+    }
+
+    @Fact
+    func RuleD_AbsorbedNullableTypeParameterInInvariantContainer_AllowsReturnSinkPromotion() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+
+public static class P
+{
+    static T[] Make<T>(List<T?> xs) where T : class?
+    {
+        var arr = new T[xs.Count];
+        for (var i = 0; i < xs.Count; i++)
+        {
+            if (xs[i] is { } item)
+            {
+                arr[i] = item;
+            }
+        }
+        return arr;
+    }
+
+    public static void Main()
+    {
+        var input = new List<string?> { "a", null };
+        string?[] result = Make(input);
+        Console.Write($"{result.Length}:{result[0]}:{(result[1] == null ? "nil" : result[1])}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "Make[string?](input)",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL)
+    }
+
     shared {
         private func Translate(source string)(Printed string, Diagnostics IReadOnlyList[TranslationDiagnostic]) {
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})
