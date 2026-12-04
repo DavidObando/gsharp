@@ -319,9 +319,11 @@ internal class PatternBinder {
     ) BoundPattern {
         // Non-nullable CLR values cannot match nil, so `not nil` is a total
         // boolean pattern. Keep switch diagnostics unchanged.
+        // Imported C# 15 struct unions can contain a null `Value`, so `not nil` is not total (#6366).
         if bindingContext == PatternBindingContext.IsExpression && Binder.IsNonNullableValueTypeForConstraint(
             discriminantType
         ) &&
+            !UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) &&
             IsNilPattern(syntax.Pattern) {
             return BoundDiscardPattern(syntax, discriminantType)
         }
@@ -370,6 +372,32 @@ internal class PatternBinder {
             TryGetConstantIntegerLiteralValue(expression, out var literalValue) &&
             ExpressionBinder.TryAdaptIntegerLiteral(literalValue, adaptTarget, out var adaptedValue) {
             expression = BoundLiteralExpression.Adapt(syntax.Expression, adaptedValue, expression)
+        }
+        if UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) {
+            if isNilLiteral(expression) {
+                let nullPlan = UnionTypeOperations.TryCreateNullCheckPlan(discriminantType)
+                return BoundConstantPattern(syntax, discriminantType, expression){UnionUnwrap = nullPlan}
+            }
+            if UnionTypeOperations.TryResolveCaseTypeForConstant(
+                discriminantType,
+                expression,
+                out var matchedCaseType,
+                out var adaptedConstant
+            ) {
+                let caseValue = if Conversion.ClassifyNonStructural(adaptedConstant.Type, matchedCaseType).IsIdentity {
+                    adaptedConstant
+                } else {
+                    conversions.BindConversion(syntax.Expression.Location, adaptedConstant, matchedCaseType)
+                }
+                let valuePlan = UnionTypeOperations.TryCreateValuePatternPlan(discriminantType, matchedCaseType)
+                return BoundConstantPattern(syntax, discriminantType, caseValue){UnionUnwrap = valuePlan}
+            }
+            if expression.Type != TypeSymbol.Error && discriminantType != TypeSymbol.Error {
+                Diagnostics.ReportSwitchCaseTypeMismatch(syntax.Expression.Location, expression.Type, discriminantType)
+            }
+            let unionConstError = BoundErrorExpression(syntax)
+            unionConstError.KeepOperands(expression)
+            return BoundConstantPattern(syntax, discriminantType, unionConstError)
         }
         // A successful type pattern can narrow `object` to a non-nullable
         // reference type before the right side of `and` is bound. Keep
@@ -614,7 +642,10 @@ internal class PatternBinder {
         } else {
             BindPropertyPattern(propertyPattern, targetType, nestedBindingContext, preferTypeNames)
         }
-        return BoundTypePattern(syntax, discriminantType, targetType, variable, hasBinding, boundProperty)
+        let unionPlan = UnionTypeOperations.TryCreateTypePatternPlan(discriminantType, targetType, out _)
+        return BoundTypePattern(syntax, discriminantType, targetType, variable, hasBinding, boundProperty){
+            UnionUnwrap = unionPlan
+        }
     }
 
     /// ADR-0166: `{ ... } name` binds the matched, non-nil input at the
@@ -962,6 +993,36 @@ internal class PatternBinder {
         if operatorKind == SyntaxKind.EqualsEqualsToken || operatorKind == SyntaxKind.BangEqualsToken {
             return BindRelationalEqualityPattern(syntax, discriminantType)
         }
+        if UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) {
+            let probeValue = bindExpression(syntax.Expression)
+            if probeValue.Type != TypeSymbol.Error && UnionTypeOperations.TryResolveCaseTypeForRelational(
+                discriminantType,
+                probeValue,
+                operatorKind,
+                out var matchedCaseType
+            ) {
+                let innerPattern = BindRelationalPattern(syntax, matchedCaseType)
+                if innerPattern is BoundRelationalPattern innerRel {
+                    innerRel.UnionUnwrap = UnionTypeOperations.TryCreateValuePatternPlan(
+                        discriminantType,
+                        matchedCaseType
+                    )
+                    return innerRel
+                }
+            }
+            Diagnostics.ReportRelationalPatternOperatorUndefined(
+                syntax.OperatorToken.Location,
+                operatorKind,
+                discriminantType
+            )
+            let fallbackOp = BoundBinaryOperator.Bind(
+                SyntaxKind.EqualsEqualsToken,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32
+            ) ??
+                throw InvalidOperationException("A relational pattern operator must be available.")
+            return BoundRelationalPattern(syntax, discriminantType, fallbackOp, probeValue)
+        }
         var value = conversions.BindConversion(syntax.Expression, discriminantType, allowExplicit: false)
         var operandType = discriminantType
         // Issue #5681: a value-type `T?` input with a non-nullable value compares the underlying `T` values.
@@ -1010,6 +1071,26 @@ internal class PatternBinder {
         syntax RelationalPatternSyntax,
         discriminantType TypeSymbol
     ) BoundPattern {
+        if UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) {
+            let probeMark = Diagnostics.Count
+            let probeValue = bindExpression(syntax.Expression)
+            if probeValue.Type != TypeSymbol.Error && UnionTypeOperations.TryResolveCaseTypeForRelational(
+                discriminantType,
+                probeValue,
+                syntax.OperatorToken.Kind,
+                out var matchedCaseType
+            ) {
+                let innerPattern = BindRelationalEqualityPattern(syntax, matchedCaseType)
+                if innerPattern is BoundRelationalPattern innerRel {
+                    innerRel.UnionUnwrap = UnionTypeOperations.TryCreateValuePatternPlan(
+                        discriminantType,
+                        matchedCaseType
+                    )
+                    return innerRel
+                }
+            }
+            Diagnostics.TruncateTo(probeMark)
+        }
         var value = if ExpressionBinder.IsTargetDependentExpressionSyntax(syntax.Expression) {
             conversions.BindConversion(syntax.Expression, discriminantType, allowExplicit: false)
         } else {

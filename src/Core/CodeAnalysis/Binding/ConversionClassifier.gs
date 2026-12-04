@@ -1617,6 +1617,48 @@ internal class ConversionClassifier {
             ) {
                 return BoundClrConversionCallExpression(nil, expression, convMethod, type)
             }
+            if UnionTypeOperations.TryResolveUnionConversion(
+                expression.Type,
+                type,
+                expression,
+                out var unionCase,
+                out var unionStatus,
+                out var targetUnionType,
+                out var unionInfo,
+                out var wrapUnionNullable
+            ) &&
+                unionCase != nil &&
+                unionInfo != nil {
+                return UnionTypeOperations.BindUnionConversion(
+                    this,
+                    diagnosticLocation,
+                    expression,
+                    type!!,
+                    unionCase,
+                    targetUnionType,
+                    unionInfo,
+                    wrapUnionNullable
+                )
+            }
+            if unionStatus == UnionConversionStatus.Ambiguous &&
+                expression.Type is {} ambiguousSource &&
+                type is {} ambiguousTarget {
+                if callParameter == nil {
+                    Diagnostics.ReportCannotConvert(diagnosticLocation, ambiguousSource, ambiguousTarget)
+                } else {
+                    ReportCallArgumentConversionFailure(
+                        diagnosticLocation,
+                        callParameter,
+                        ambiguousTarget,
+                        ambiguousSource
+                    )
+                }
+                return if expression is BoundErrorExpression {
+                    expression
+                } else {
+                    BoundErrorExpression.WithFailedOperands(expression)
+                }
+            }
             if expression.Type is {} sourceType &&
                 type is {} targetType &&
                 sourceType != TypeSymbol.Error &&
@@ -1786,6 +1828,29 @@ internal class ConversionClassifier {
                 )
             ) {
                 return BoundClrConversionCallExpression(nil, expression, projectionConvMethod, type)
+            }
+            if UnionTypeOperations.TryResolveUnionConversion(
+                expression.Type,
+                type,
+                expression,
+                out var projectionUnionCase,
+                out _,
+                out var projectionTargetUnionType,
+                out var projectionUnionInfo,
+                out var projectionWrapUnionNullable
+            ) &&
+                projectionUnionCase != nil &&
+                projectionUnionInfo != nil {
+                return UnionTypeOperations.BindUnionConversion(
+                    this,
+                    diagnosticLocation,
+                    expression,
+                    type!!,
+                    projectionUnionCase,
+                    projectionTargetUnionType,
+                    projectionUnionInfo,
+                    projectionWrapUnionNullable
+                )
             }
             // Issue #3218: a nullable annotation over a reference-like target
             // (e.g. an imported method's `System.Uri?` parameter) is
@@ -2888,9 +2953,24 @@ internal class ConversionClassifier {
         ) {
             return true
         }
+        if argument.Type != nil &&
+            argument.Type != TypeSymbol.Error &&
+            TryResolveUserDefinedSymbolConversion(argument.Type, expectedType, allowExplicit: false, out _, out _) {
+            return true
+        }
         return argument.Type != nil &&
             argument.Type != TypeSymbol.Error &&
-            TryResolveUserDefinedSymbolConversion(argument.Type, expectedType, allowExplicit: false, out _, out _)
+            UnionTypeOperations.TryResolveUnionConversion(
+            argument.Type,
+            expectedType,
+            argument,
+            out _,
+            out var unionArgStatus,
+            out _,
+            out _,
+            out _
+        ) &&
+            unionArgStatus == UnionConversionStatus.Unique
     }
 
     private func TryApplyUserDefinedImplicitArgumentConversionCore(
@@ -2979,6 +3059,34 @@ internal class ConversionClassifier {
                 userConvOp,
                 userConvOwner,
                 allowExplicit: false
+            )
+            recordConvertedArgument?(argument, converted)
+            return true
+        }
+        if argument.Type != nil &&
+            expectedType != nil &&
+            argument.Type != TypeSymbol.Error &&
+            UnionTypeOperations.TryResolveUnionConversion(
+            argument.Type,
+            expectedType,
+            argument,
+            out var argUnionCase,
+            out _,
+            out var argTargetUnionType,
+            out var argUnionInfo,
+            out var argWrapNullable
+        ) &&
+            argUnionCase != nil &&
+            argUnionInfo != nil {
+            converted = UnionTypeOperations.BindUnionConversion(
+                this,
+                argument.Syntax?.Location ?? default(TextLocation),
+                argument,
+                expectedType,
+                argUnionCase,
+                argTargetUnionType,
+                argUnionInfo,
+                argWrapNullable
             )
             recordConvertedArgument?(argument, converted)
             return true
@@ -6571,7 +6679,7 @@ internal class ConversionClassifier {
             ) {
                 return true
             }
-            return sourceType?.ClrType != nil &&
+            if sourceType?.ClrType != nil &&
                 targetType?.ClrType != nil &&
                 ClrOperatorResolution.TryResolveConversionForTypes(
                 sourceType,
@@ -6586,7 +6694,10 @@ internal class ConversionClassifier {
                     targetType,
                     method
                 )
-            )
+            ) {
+                return true
+            }
+            return UnionTypeOperations.HasImplicitUnionConversion(sourceType, targetType)
         }
 
         /// ADR-0087 §3 R5 / issue #765: when a method is invoked on a constructed

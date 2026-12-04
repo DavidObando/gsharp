@@ -289,9 +289,83 @@ internal shared class MetadataModelComparison {
                             )
                         )
                     }
+                    let expectedUnion = DescribeUnionType(type)
+                    let actualUnion = DescribeUnionSymbol(symbol)
+                    if expectedUnion != actualUnion {
+                        result.Add(
+                            ModelDisagreement(
+                                "Q2.union-type",
+                                module.Identity.Name + "!" + fullName,
+                                expectedUnion,
+                                actualUnion
+                            )
+                        )
+                    }
                 }
             }
         }
+    }
+
+    private func DescribeUnionType(type Type) string {
+        if !UnionTypeMetadata.TryGetUnionInfo(type, out var info) {
+            return "not-union"
+        }
+        let provider = if info.UsesMemberProvider {
+            "IUnionMembers"
+        } else {
+            "self"
+        }
+        let hasVal = if info.HasValueGetter != nil {
+            "1"
+        } else {
+            "0"
+        }
+        let cases = string.Join(
+            ",",
+            info.CreationMembers.Select(
+                (m UnionTypeMetadata.ReflectionUnionCreationMember) -> if m.IsInParameter {
+                    "in:" + m.ParameterTypeKey
+                } else {
+                    m.ParameterTypeKey
+                }
+            )
+        )
+        let tryGets = string.Join(
+            ",",
+            info.TryGetValueMethods.Select((m UnionTypeMetadata.ReflectionUnionTryGetMethod) -> m.OutPointeeTypeKey)
+        )
+        return "union:" + provider + "|cases=" + cases + "|hasValue=" + hasVal + "|tryGet=" + tryGets
+    }
+
+    private func DescribeUnionSymbol(symbol MetadataTypeSymbol) string {
+        if !UnionTypeMetadata.TryGetUnionInfo(symbol, out var info) {
+            return "not-union"
+        }
+        let provider = if info.UsesMemberProvider {
+            "IUnionMembers"
+        } else {
+            "self"
+        }
+        let hasVal = if info.HasValueProperty {
+            "1"
+        } else {
+            "0"
+        }
+        let cases = string.Join(
+            ",",
+            info.CreationMembers.Select(
+                (m UnionTypeMetadata.MetadataUnionCreationMember) -> if m.IsInParameter {
+                    "in:" + m.ParameterTypeKey
+                } else {
+                    m.ParameterTypeKey
+                }
+            )
+        )
+        let tryGets = string.Join(
+            ",",
+            info.TryGetValueMethods.Select((m UnionTypeMetadata.MetadataUnionTryGetMethod) -> m.OutPointeeTypeKey)
+        )
+        return "union:" + provider + "|cases=" + cases + "|hasValue=" + hasVal + "|tryGet=" + tryGets
     }
 
     private func DescribeClosedType(type Type) string {

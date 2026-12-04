@@ -200,6 +200,50 @@ internal partial class MethodBodyEmitter {
         valueType TypeSymbol,
         failLabel LabelHandle
     ) {
+        if cp.UnionUnwrap is {} unwrap {
+            this.EmitUnionConstantPattern(cp, unwrap, loadValue, valueType, failLabel)
+            return
+        }
+        this.EmitConstantPatternCore(cp, loadValue, valueType, failLabel)
+    }
+
+    private func EmitUnionConstantPattern(
+        cp BoundConstantPattern,
+        unwrap UnionPatternUnwrapPlan,
+        loadValue() -> void,
+        valueType TypeSymbol,
+        failLabel LabelHandle
+    ) {
+        if unwrap.Kind == UnionUnwrapKind.NullCheck {
+            let matchLabel = this.il.DefineLabel()
+            this.EmitUnionReceiverForAccess(unwrap, loadValue, valueType, onNullLabel: matchLabel)
+            this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: nil)
+            // Both `HasValue` (true when non-null) and `Value` (non-null ref when non-null) fail `nil` on brtrue.
+            this.il.Branch(ILOpCode.Brtrue, failLabel)
+            this.il.MarkLabel(matchLabel)
+            return
+        }
+        if unwrap.Kind == UnionUnwrapKind.TryGetValue {
+            let outSlot = this.locals[unwrap.OutLocal!!]
+            this.EmitUnionReceiverForAccess(unwrap, loadValue, valueType, onNullLabel: failLabel)
+            this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
+            this.il.Branch(ILOpCode.Brfalse, failLabel)
+            this.EmitConstantPatternCore(cp, () -> this.il.LoadLocal(outSlot), unwrap.OutValueType!!, failLabel)
+            return
+        }
+        let valueSlot = this.locals[unwrap.ValueLocal!!]
+        this.EmitUnionReceiverForAccess(unwrap, loadValue, valueType, onNullLabel: failLabel)
+        this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: nil)
+        this.il.StoreLocal(valueSlot)
+        this.EmitConstantPatternCore(cp, () -> this.il.LoadLocal(valueSlot), TypeSymbol.Object, failLabel)
+    }
+
+    private func EmitConstantPatternCore(
+        cp BoundConstantPattern,
+        loadValue() -> void,
+        valueType TypeSymbol,
+        failLabel LabelHandle
+    ) {
         // ADR-0208 (#5593): the narrowing effect collector reads the same classification.
         let test = BoundConstantPattern.ClassifyTest(valueType, cp.Value)
         // Special-case `nil`: compare against null reference.
@@ -259,9 +303,20 @@ internal partial class MethodBodyEmitter {
                 this.il.Token(this.outer.memberRefs.GetElementTypeToken(valueType))
             }
             this.EmitExpression(cp.Value)
-            if isValueNullable {
+            if isValueNullable || ReflectionMetadataEmitter.IsValueTypeSymbol(cp.Value.Type) {
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(valueType))
+                this.il.Token(
+                    this
+                        .outer
+                        .memberRefs
+                        .GetElementTypeToken(
+                        if isValueNullable {
+                            valueType
+                        } else {
+                            cp.Value.Type
+                        }
+                    )
+                )
             }
             this.il.Call(this.outer.wellKnown.GetObjectStaticEqualsReference())
             this.il.Branch(ILOpCode.Brfalse, failLabel)
@@ -275,6 +330,64 @@ internal partial class MethodBodyEmitter {
     }
 
     private func EmitTypePattern(
+        tp BoundTypePattern,
+        loadValue() -> void,
+        sourceType TypeSymbol,
+        failLabel LabelHandle
+    ) {
+        if tp.UnionUnwrap is {} unwrap {
+            this.EmitUnionTypePattern(tp, unwrap, loadValue, sourceType, failLabel)
+            return
+        }
+        this.EmitTypePatternCore(tp, loadValue, sourceType, failLabel)
+    }
+
+    private func EmitUnionTypePattern(
+        tp BoundTypePattern,
+        unwrap UnionPatternUnwrapPlan,
+        loadValue() -> void,
+        sourceType TypeSymbol,
+        failLabel LabelHandle
+    ) {
+        if unwrap.Kind == UnionUnwrapKind.TryGetValue {
+            let outSlot = this.locals[unwrap.OutLocal!!]
+            let outType = unwrap.OutValueType!!
+            this.EmitUnionReceiverForAccess(unwrap, loadValue, sourceType, onNullLabel: failLabel)
+            this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
+            this.il.Branch(ILOpCode.Brfalse, failLabel)
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, tp.TargetType) {
+                if !ReflectionMetadataEmitter.IsValueTypeSymbol(outType) {
+                    this.il.LoadLocal(outSlot)
+                    if outType is TypeParameterSymbol {
+                        this.il.OpCode(ILOpCode.Box)
+                        this.il.Token(this.outer.memberRefs.GetElementTypeToken(outType))
+                    }
+                    this.il.Branch(ILOpCode.Brfalse, failLabel)
+                }
+                this.il.LoadLocal(outSlot)
+                this.EmitStoreVariable(tp.Variable)
+                if tp.PropertyPattern is {} propertyPattern {
+                    let variableSlot = this.locals[tp.Variable]
+                    this.EmitPropertyPattern(
+                        propertyPattern,
+                        loadValue: () -> this.il.LoadLocal(variableSlot),
+                        valueType: tp.TargetType,
+                        failLabel
+                    )
+                }
+                return
+            }
+            this.EmitTypePatternCore(tp, () -> this.il.LoadLocal(outSlot), outType, failLabel)
+            return
+        }
+        let valueSlot = this.locals[unwrap.ValueLocal!!]
+        this.EmitUnionReceiverForAccess(unwrap, loadValue, sourceType, onNullLabel: failLabel)
+        this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: nil)
+        this.il.StoreLocal(valueSlot)
+        this.EmitTypePatternCore(tp, () -> this.il.LoadLocal(valueSlot), TypeSymbol.Object, failLabel)
+    }
+
+    private func EmitTypePatternCore(
         tp BoundTypePattern,
         loadValue() -> void,
         sourceType TypeSymbol,
@@ -627,6 +740,123 @@ internal partial class MethodBodyEmitter {
     }
 
     private func EmitRelationalPattern(rp BoundRelationalPattern, loadValue() -> void, failLabel LabelHandle) {
+        if rp.UnionUnwrap is {} unwrap {
+            this.EmitUnionRelationalPattern(rp, unwrap, loadValue, failLabel)
+            return
+        }
+        this.EmitRelationalPatternCore(rp, loadValue, failLabel)
+    }
+
+    private func EmitUnionRelationalPattern(
+        rp BoundRelationalPattern,
+        unwrap UnionPatternUnwrapPlan,
+        loadValue() -> void,
+        failLabel LabelHandle
+    ) {
+        let inputType = unwrap.InputLocal!!.Type
+        if unwrap.Kind == UnionUnwrapKind.TryGetValue {
+            let outSlot = this.locals[unwrap.OutLocal!!]
+            this.EmitUnionReceiverForAccess(unwrap, loadValue, inputType, onNullLabel: failLabel)
+            this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
+            this.il.Branch(ILOpCode.Brfalse, failLabel)
+            this.EmitRelationalPatternCore(rp, () -> this.il.LoadLocal(outSlot), failLabel)
+            return
+        }
+        let valueSlot = this.locals[unwrap.ValueLocal!!]
+        let outSlot = this.locals[unwrap.OutLocal!!]
+        let caseType = unwrap.MatchedCaseType!!
+        this.EmitUnionReceiverForAccess(unwrap, loadValue, inputType, onNullLabel: failLabel)
+        this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: nil)
+        this.il.OpCode(ILOpCode.Isinst)
+        this.il.Token(this.outer.memberRefs.GetElementTypeToken(caseType))
+        this.il.StoreLocal(valueSlot)
+        this.il.LoadLocal(valueSlot)
+        this.il.Branch(ILOpCode.Brfalse, failLabel)
+        this.il.LoadLocal(valueSlot)
+        if ReflectionMetadataEmitter.IsValueTypeSymbol(caseType) || caseType is TypeParameterSymbol {
+            this.il.OpCode(ILOpCode.Unbox_any)
+            this.il.Token(this.outer.memberRefs.GetElementTypeToken(caseType))
+        } else if caseType.ClrType?.IsSameAs(typeof(object)) != true {
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(this.outer.memberRefs.GetElementTypeToken(caseType))
+        }
+        this.il.StoreLocal(outSlot)
+        this.EmitRelationalPatternCore(rp, () -> this.il.LoadLocal(outSlot), failLabel)
+    }
+
+    // Loads the non-null union receiver onto the stack (managed pointer for struct unions, ref for class unions).
+    // Branches to `onNullLabel` if a nullable struct union or class union carrier is null.
+    private func EmitUnionReceiverForAccess(
+        unwrap UnionPatternUnwrapPlan,
+        loadValue() -> void,
+        valueType TypeSymbol,
+        onNullLabel LabelHandle
+    ) {
+        let inputSlot = this.locals[unwrap.InputLocal!!]
+        loadValue()
+        this.il.StoreLocal(inputSlot)
+        if unwrap.IsNullableValueWrapper {
+            var unwrappedInputType = valueType
+            while true {
+                if unwrappedInputType is NullabilityAnnotatedTypeSymbol annotated {
+                    unwrappedInputType = annotated.BaseType
+                    continue
+                }
+                if unwrappedInputType is PlatformTypeSymbol platform {
+                    unwrappedInputType = platform.UnderlyingType
+                    continue
+                }
+                break
+            }
+            let nullableInput = cast[NullableTypeSymbol](unwrappedInputType)
+            let unwrappedSlot = this.locals[unwrap.UnwrappedLocal!!]
+            this.il.LoadLocalAddress(inputSlot)
+            this.il.OpCode(ILOpCode.Call)
+            this.il.Token(this.GetNullableHasValueRef(nullableInput))
+            this.il.Branch(ILOpCode.Brfalse, onNullLabel)
+            this.il.LoadLocalAddress(inputSlot)
+            this.il.OpCode(ILOpCode.Call)
+            this.il.Token(this.GetNullableValueRef(nullableInput))
+            this.il.StoreLocal(unwrappedSlot)
+            this.il.LoadLocalAddress(unwrappedSlot)
+            return
+        }
+        if unwrap.IsReferenceUnion {
+            this.il.LoadLocal(inputSlot)
+            this.il.Branch(ILOpCode.Brfalse, onNullLabel)
+            this.il.LoadLocal(inputSlot)
+            return
+        }
+        this.il.LoadLocalAddress(inputSlot)
+    }
+
+    // Invokes the union access method (`get_HasValue`, `TryGetValue`, or `get_Value`) on the receiver on stack.
+    private func EmitUnionAccessMethodCall(unwrap UnionPatternUnwrapPlan, pushExtraArg(() -> void)?) {
+        let containingType = unwrap.DeclaringInterfaceType ?? unwrap.UnionType
+        let methodHandle = this.outer.memberRefs.GetMethodEntityHandle(unwrap.AccessMethod, containingType)
+        if pushExtraArg != nil {
+            pushExtraArg()
+        }
+        if unwrap.DeclaringInterfaceType != nil {
+            if !unwrap.IsReferenceUnion {
+                this.il.OpCode(ILOpCode.Constrained)
+                this.il.Token(this.outer.memberRefs.GetElementTypeToken(unwrap.UnionType))
+            }
+            this.il.OpCode(ILOpCode.Callvirt)
+            this.il.Token(methodHandle)
+            return
+        }
+        this.il.OpCode(
+            if unwrap.IsReferenceUnion {
+                ILOpCode.Callvirt
+            } else {
+                ILOpCode.Call
+            }
+        )
+        this.il.Token(methodHandle)
+    }
+
+    private func EmitRelationalPatternCore(rp BoundRelationalPattern, loadValue() -> void, failLabel LabelHandle) {
         if rp.Test is {} test {
             // Issue #5688: the test is the binary operation `input op value`. It converts the stored input, evaluates
             // the value, and applies the operator in the order of the expression.

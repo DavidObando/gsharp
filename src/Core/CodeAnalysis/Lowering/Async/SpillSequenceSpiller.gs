@@ -2561,7 +2561,9 @@ shared class SpillSequenceSpiller {
                             conversion.IsChecked
                         ){IsPatternInputConversion = conversion.IsPatternInputConversion}
                         conversion.CopyImplicitConversionTo(convertedValue)
-                        let rebuiltCp = BoundConstantPattern(cp.Syntax, cp.Type, convertedValue)
+                        let rebuiltCp = BoundConstantPattern(cp.Syntax, cp.Type, convertedValue){
+                            UnionUnwrap = cp.UnionUnwrap
+                        }
                         let isMatch = BoundIsExpression(cp.Syntax, input, rebuiltCp)
                         sideEffects.Add(BoundConditionalGotoStatement(cp.Syntax, failLabel, isMatch, jumpIfTrue: false))
                         return
@@ -2569,14 +2571,16 @@ shared class SpillSequenceSpiller {
                     let spilledValue = SpillExpression(cp.Value)
                     locals.AddRange(spilledValue.Locals)
                     sideEffects.AddRange(spilledValue.SideEffects)
-                    let rebuiltConstant = BoundConstantPattern(cp.Syntax, cp.Type, spilledValue.Value)
+                    let rebuiltConstant = BoundConstantPattern(cp.Syntax, cp.Type, spilledValue.Value){
+                        UnionUnwrap = cp.UnionUnwrap
+                    }
                     let isConstantMatch = BoundIsExpression(cp.Syntax, input, rebuiltConstant)
                     sideEffects.Add(
                         BoundConditionalGotoStatement(cp.Syntax, failLabel, isConstantMatch, jumpIfTrue: false)
                     )
                 }
                 case rp is BoundRelationalPattern {
-                    if rp.Test is {} test {
+                    if rp.Test is {} test && rp.UnionUnwrap == nil {
                         let substitutedTest = PatternOperandSubstituter.Replace(test, rp.InputVariable!!, input)
                         let spilledTest = SpillExpression(substitutedTest)
                         locals.AddRange(spilledTest.Locals)
@@ -2589,7 +2593,9 @@ shared class SpillSequenceSpiller {
                     let spilledValue = SpillExpression(rp.Value)
                     locals.AddRange(spilledValue.Locals)
                     sideEffects.AddRange(spilledValue.SideEffects)
-                    let rebuiltRp = BoundRelationalPattern(rp.Syntax, rp.Type, rp.Op, spilledValue.Value)
+                    let rebuiltRp = BoundRelationalPattern(rp.Syntax, rp.Type, rp.Op, spilledValue.Value){
+                        UnionUnwrap = rp.UnionUnwrap
+                    }
                     let isMatch = BoundIsExpression(rp.Syntax, input, rebuiltRp)
                     sideEffects.Add(BoundConditionalGotoStatement(rp.Syntax, failLabel, isMatch, jumpIfTrue: false))
                 }
@@ -2601,7 +2607,7 @@ shared class SpillSequenceSpiller {
                         tp.Variable,
                         hasBinding: true,
                         propertyPattern: nil
-                    )
+                    ){UnionUnwrap = tp.UnionUnwrap}
                     let isTypeMatch = BoundIsExpression(tp.Syntax, input, headPattern)
                     sideEffects.Add(BoundConditionalGotoStatement(tp.Syntax, failLabel, isTypeMatch, jumpIfTrue: false))
                     if tp.PropertyPattern is {} propertyPattern {
@@ -4146,7 +4152,7 @@ shared class SpillSequenceSpiller {
                         tp.Variable,
                         hasBinding: true,
                         tp.PropertyPattern
-                    )
+                    ){UnionUnwrap = tp.UnionUnwrap}
                 }
                 case BoundBinaryPattern{IsConjunction: true} bp:
                 BoundBinaryPattern(
