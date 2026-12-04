@@ -18,6 +18,7 @@ import System.Diagnostics
 import System.IO
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata.Ecma335
 import System.Text
 import Xunit
 
@@ -445,6 +446,14 @@ public static class FnPtrExtensions
     {
         public static unsafe T ApplyManaged(delegate*<T, T> fn, T value) => fn(value);
         public static unsafe T ApplyCdecl(delegate* unmanaged[Cdecl]<T, T> fn, T value) => fn(value);
+        public static unsafe int OverloadRefConv(ref delegate* unmanaged[Cdecl]<T, T> fn) => 1;
+        public static unsafe int OverloadRefConv(ref delegate* unmanaged[Stdcall]<T, T> fn) => 2;
+        public static unsafe int OverloadPtrConv(delegate* unmanaged[Cdecl]<T, T>* fn) => 3;
+        public static unsafe int OverloadPtrConv(delegate* unmanaged[Stdcall]<T, T>* fn) => 4;
+        public static unsafe int OverloadArrConv(delegate* unmanaged[Cdecl]<T, T>[] fns) => 5;
+        public static unsafe int OverloadArrConv(delegate* unmanaged[Stdcall]<T, T>[] fns) => 6;
+        public static unsafe int ApplyIn(delegate*<in T, T> fn) => 7;
+        public static unsafe int ApplyRef(delegate*<ref T, T> fn) => 8;
         public unsafe delegate*<T, T> ManagedFnProp => null;
         public unsafe T this[delegate*<T, T> fn] => xs[0];
     }
@@ -463,18 +472,77 @@ public static class FnPtrExtensions
             let reflMembers = resolver.GetExtensionBlockMembers(holderType)
             Assert.Contains(reflMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "ApplyManaged")
             Assert.Contains(reflMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "ApplyCdecl")
+            Assert.Contains(reflMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "ApplyIn")
+            Assert.Contains(reflMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "ApplyRef")
             Assert.Contains(
                 reflMembers.AllInstanceProperties,
                 (p ImportedExtensionProperty) -> p.Name == "ManagedFnProp"
             )
             Assert.Single(reflMembers.InstanceIndexers)
 
+            // Round-17 Finding 1: overloaded function-pointer signatures differing only by calling convention
+            // under ref/pointer/array wrappers must map to distinct lowered implementation methods in BOTH readers.
+            for overloadName in[]string{"OverloadRefConv", "OverloadPtrConv", "OverloadArrConv"} {
+                let reflTokens = reflMembers
+                    .AllStaticMethods
+                    .Where((m ImportedStaticExtensionMethod) -> m.Name == overloadName)
+                    .Select((m ImportedStaticExtensionMethod) -> m.Implementation.MetadataToken)
+                    .Distinct()
+                    .ToArray()
+                Assert.Equal(2, reflTokens.Length)
+            }
+
             Assert.True(module.TryGetDefinition("ExtFnPtr6335.FnPtrExtensions", out var holderHandle))
             let holderSymbol = module.GetTypeSymbol(holderHandle)
             let handleMembers = set.GetExtensionBlockMembers(holderSymbol)
+            for overloadName in[]string{"OverloadRefConv", "OverloadPtrConv", "OverloadArrConv"} {
+                let handleTokens = handleMembers
+                    .StaticMethods
+                    .Where((m MetadataStaticExtensionMethod) -> m.Name == overloadName)
+                    .Select((m MetadataStaticExtensionMethod) -> MetadataTokens.GetToken(m.Implementation.Handle))
+                    .Distinct()
+                    .ToArray()
+                Assert.Equal(2, handleTokens.Length)
+            }
             Assert.Equal(
                 ImportedExtensionBlockMetadata.Describe(reflMembers),
                 ImportedExtensionBlockMetadata.Describe(handleMembers)
+            )
+
+            // Round-17 Finding 2: `delegate*<in T, T>` and `delegate*<ref T, T>` differ only by `modreq(InAttribute)`
+            // inside the function-pointer parameter and must NOT match each other in either reader.
+            let reflApplyIn = Assert.Single(
+                reflMembers.AllStaticMethods,
+                (m ImportedStaticExtensionMethod) -> m.Name == "ApplyIn"
+            )
+            let reflApplyRef = Assert.Single(
+                reflMembers.AllStaticMethods,
+                (m ImportedStaticExtensionMethod) -> m.Name == "ApplyRef"
+            )
+            let reflSkelInParam = ClrNullability.GetSignatureType(reflApplyIn.SkeletonMethod.GetParameters()[0])
+            let reflImplInParam = ClrNullability.GetSignatureType(reflApplyIn.Implementation.GetParameters()[0])
+            let reflImplRefParam = ClrNullability.GetSignatureType(reflApplyRef.Implementation.GetParameters()[0])
+            Assert.True(
+                ImportedExtensionBlockMetadata.ReflectionSignatureTypesMatch(reflSkelInParam, reflImplInParam, 1)
+            )
+            Assert.False(
+                ImportedExtensionBlockMetadata.ReflectionSignatureTypesMatch(reflSkelInParam, reflImplRefParam, 1)
+            )
+
+            let metaApplyIn = Assert.Single(
+                handleMembers.StaticMethods,
+                (m MetadataStaticExtensionMethod) -> m.Name == "ApplyIn"
+            )
+            let metaApplyRef = Assert.Single(
+                handleMembers.StaticMethods,
+                (m MetadataStaticExtensionMethod) -> m.Name == "ApplyRef"
+            )
+            let metaSkelInParam = metaApplyIn.SkeletonMethod.Signature.Parameters[0].Type
+            let metaImplInParam = metaApplyIn.Implementation.Signature.Parameters[0].Type
+            let metaImplRefParam = metaApplyRef.Implementation.Signature.Parameters[0].Type
+            Assert.True(ImportedExtensionBlockMetadata.MetadataSignatureTypesMatch(metaSkelInParam, metaImplInParam, 1))
+            Assert.False(
+                ImportedExtensionBlockMetadata.MetadataSignatureTypesMatch(metaSkelInParam, metaImplRefParam, 1)
             )
         } finally {
             Directory.Delete(dir, recursive: true)
