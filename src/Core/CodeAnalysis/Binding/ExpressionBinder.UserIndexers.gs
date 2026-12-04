@@ -625,9 +625,16 @@ internal partial class ExpressionBinder {
         bindValueForRecovery(TypeSymbol) -> void,
         location TextLocation,
         requiresRead bool,
-        returnsPreviousValue bool = false
+        ref deferredClrOutcome ClrIndexerResolutionOutcome,
+        ref deferredBoundArguments ImmutableArray[BoundExpression],
+        returnsPreviousValue bool = false,
+        deferNoneApplicable bool = false
     ) BoundExpression? {
-        var target = target
+        deferredClrOutcome = ClrIndexerResolutionOutcome.NoneFound
+        deferredBoundArguments = default(ImmutableArray[BoundExpression])
+        // ADR-0186 §4/§5: unwrap oblivious platform receiver (`Box!`) before instance-indexer dispatch
+        // so instance indexers keep precedence over imported extension indexers (#6335).
+        var target = PlatformCoercion.InsertCheck(target, location, "an indexer receiver")
         // #6229: a later indexer of an incomplete type in the target's hierarchy can be better.
         if indexSyntaxes.Count > 0 && indexSyntaxes[0].Parent is {} indexNode {
             PrefixRetarget.NoteIndexTarget(indexNode, target.Type)
@@ -643,7 +650,10 @@ internal partial class ExpressionBinder {
                 location,
                 requiresRead,
                 returnsPreviousValue,
-                default(ImmutableArray[BoundExpression])
+                default(ImmutableArray[BoundExpression]),
+                &deferredClrOutcome,
+                &deferredBoundArguments,
+                deferNoneApplicable
             )
         }
         if target.Type is not(StructSymbol or InterfaceSymbol) {
@@ -667,11 +677,12 @@ internal partial class ExpressionBinder {
             out var reported,
             out var view
         ) {
-            return if reported {
-                BoundErrorExpression(nil)
-            } else if target.Type is StructSymbol structTarget &&
+            if reported {
+                return BoundErrorExpression(nil)
+            }
+            if target.Type is StructSymbol structTarget &&
                 GetInheritedClrBaseType(structTarget) is {} inheritedClrTarget {
-                TryBindMultiIndexClrAssignment(
+                return TryBindMultiIndexClrAssignment(
                     target,
                     inheritedClrTarget,
                     indexSyntaxes,
@@ -680,11 +691,16 @@ internal partial class ExpressionBinder {
                     location,
                     requiresRead,
                     returnsPreviousValue,
-                    preBound
+                    preBound,
+                    &deferredClrOutcome,
+                    &deferredBoundArguments,
+                    deferNoneApplicable
                 )
-            } else {
-                default(BoundErrorExpression?)
             }
+            if !preBound.IsDefault {
+                deferredBoundArguments = preBound
+            }
+            return default(BoundErrorExpression?)
         }
         let originalTarget = target
         var finalView = view
@@ -1076,8 +1092,12 @@ internal partial class ExpressionBinder {
         location TextLocation,
         requiresRead bool,
         returnsPreviousValue bool,
-        preBoundArguments ImmutableArray[BoundExpression]
+        preBoundArguments ImmutableArray[BoundExpression],
+        ref deferredOutcome ClrIndexerResolutionOutcome,
+        ref deferredBoundArguments ImmutableArray[BoundExpression],
+        deferNoneApplicable bool = false
     ) BoundExpression? {
+        deferredOutcome = ClrIndexerResolutionOutcome.NoneFound
         let boundArgs = if !preBoundArguments.IsDefault {
             preBoundArguments
         } else {
@@ -1131,11 +1151,16 @@ internal partial class ExpressionBinder {
                 bindValueForRecovery(protElementType)
                 return BoundErrorExpression(nil)
             }
-            return if ReportClrIndexerResolutionFailure(outcome, location) {
-                BoundErrorExpression(nil)
-            } else {
-                default(BoundErrorExpression?)
+            if deferNoneApplicable && outcome == ClrIndexerResolutionOutcome.NoneApplicable {
+                deferredOutcome = outcome
+                deferredBoundArguments = boundArgs
+                return default(BoundErrorExpression?)
             }
+            if !ReportClrIndexerResolutionFailure(outcome, location) {
+                deferredBoundArguments = boundArgs
+                return default(BoundErrorExpression?)
+            }
+            return BoundErrorExpression(nil)
         }
         var elementType = if target.Type is ImportedTypeSymbol importedTarget {
             MapErasedIndexerElementType(importedTarget, indexer)

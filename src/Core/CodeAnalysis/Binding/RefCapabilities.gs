@@ -545,6 +545,8 @@ internal shared class RefCapabilities {
     }
 
     internal func IsReadOnlyReference(expression BoundExpression) bool -> switch expression {
+        // Check a byref local's readonly-pointer flag before the generic ByRefTypeSymbol arm (#6335).
+        case BoundVariableExpression{Variable: LocalVariableSymbol{IsReadOnlyManagedPointer: true}}: true
         case boundVariableExpression is BoundVariableExpression when boundVariableExpression.Type is ByRefTypeSymbol ||
             boundVariableExpression.Type is PointerTypeSymbol: false
         case BoundVariableExpression{Variable: LocalVariableSymbol local}: local.RefKind == RefKind.RefReadOnly ||

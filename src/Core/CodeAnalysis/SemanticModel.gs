@@ -340,6 +340,37 @@ partial class SemanticModel {
                 ReferencedImportedSymbol(importedPropertyCall) is {} importedPropertySymbol {
                 return SymbolInfo(importedPropertySymbol)
             }
+            if current is BoundDereferenceExpression{Operand: {} derefOperand} {
+                let extRefCall = derefOperand as BoundImportedCallExpression ??
+                    (derefOperand as BoundBlockExpression)?.Expression as BoundImportedCallExpression
+                if extRefCall != nil &&
+                    (
+                    extRefCall.Function.AssociatedExtensionProperty != nil ||
+                        extRefCall.Function.AssociatedExtensionIndexer != nil ||
+                        extRefCall.Function.IsStaticExtensionMethodCall
+                ) &&
+                    ReferencedImportedSymbol(extRefCall) is {} extRefSymbol {
+                    return SymbolInfo(extRefSymbol)
+                }
+            }
+            if current is BoundBlockExpression{Expression: BoundImportedCallExpression extBlockCall} &&
+                (
+                extBlockCall.Function.AssociatedExtensionProperty != nil ||
+                    extBlockCall.Function.AssociatedExtensionIndexer != nil ||
+                    extBlockCall.Function.IsStaticExtensionMethodCall
+            ) &&
+                ReferencedImportedSymbol(extBlockCall) is {} extBlockSymbol {
+                return SymbolInfo(extBlockSymbol)
+            }
+            if current is BoundImportedCallExpression importedExtCall &&
+                (
+                importedExtCall.Function.AssociatedExtensionProperty != nil ||
+                    importedExtCall.Function.AssociatedExtensionIndexer != nil ||
+                    importedExtCall.Function.IsStaticExtensionMethodCall
+            ) &&
+                ReferencedImportedSymbol(importedExtCall) is {} importedExtSymbol {
+                return SymbolInfo(importedExtSymbol)
+            }
             if current is BoundClrPropertyAccessExpression clrAccess &&
                 ReferencedImportedSymbol(clrAccess) is {} importedMemberSymbol {
                 return SymbolInfo(importedMemberSymbol)
