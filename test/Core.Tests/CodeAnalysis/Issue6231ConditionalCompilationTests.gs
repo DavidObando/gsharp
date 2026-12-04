@@ -1164,7 +1164,7 @@ func Disabled() { let outside = 0 }
     @InlineData("intrinsic", false)
     func PrefixLaterType_PremisesUseTheSuccessorsActivity(shape string, suppress bool) {
         let statement = if shape == "statement" {
-            "@If(@defined(\"ACTIVE\")) { let prior = s.Length }\n"
+            "@If(@defined(\"ACTIVE\")) { if s == System.Text.StringBuilder().ToString() { } }\n"
         } else {
             ""
         }

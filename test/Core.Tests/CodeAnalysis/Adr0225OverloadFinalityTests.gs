@@ -5,6 +5,7 @@
 package GSharp.Core.Tests.CodeAnalysis
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -1846,6 +1847,1442 @@ class Math {
             previous = chained
         }
         Assert.Equal(laterTypeExpected, laterType > 0)
+    }
+
+    /// #6247: widened `later-type` families stay `Final` under `Nothing`, survive a hiding-type suffix at
+    /// the exact same ID and span, and report the same classifications for chained and from-scratch cuts:
+    /// generic functions and types, source receivers and `this` members, nested narrowing and pure reads,
+    /// and qualified imported types blocked by existing closed declarations or type parameters.
+    @Theory
+    @InlineData(
+        "package P\n\nfunc Use[T](x T) {\n    let a = 1\n    let b bool = x\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass T {\n    func operator implicit (v T) bool {\n        return false\n    }\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Box[T] {\n    var Count int32\n\n    func Use(x T, s string) {\n        let a = 1\n        let b bool = x\n        let c bool = s.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass T {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Box {\n    var Count int32\n\n    func Use() {\n        let a = 1\n        let s string = this.Count\n        let t string = Count\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nlet Count = \"\"\n"
+    )
+    @InlineData(
+        "package P\n\nstruct Box {\n    var Count int32\n}\n\nfunc (b Box) Use() {\n    let a = 1\n    let s string = b.Count\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Box {\n    var Count string = \"\"\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Inner {\n    var Count int32\n}\n\nclass Box {\n    var In Inner = Inner()\n}\n\nfunc (b Box) Use() {\n    let a = 1\n    let s string = b.In.Count\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Inner {\n    var Count string = \"\"\n}\n"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nfunc Use(x string, flag bool) {\n    if flag {\n        let a = x.Length\n    }\n    let b bool = x.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use(x object) {\n    {\n        if x is not string {\n            return\n        }\n    }\n    let b bool = x.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use(x object, flag bool) {\n    if flag {\n        if x is not string {\n            return\n        }\n    } else {\n        if x is not string {\n            return\n        }\n    }\n    let b bool = x.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use(flag bool) {\n    var x string? = nil\n    if flag {\n        x = \"a\"\n    } else {\n        x = \"b\"\n    }\n    let b bool = x.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass System {\n}\n\nfunc Use(sb System.Text.StringBuilder) {\n    let a = 1\n    let b bool = sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass System {\n    class Text {\n        class StringBuilder {\n            prop Length bool -> false\n        }\n    }\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use[System](sb System.Text.StringBuilder) {\n    let a = 1\n    let b bool = sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass System {\n    class Text {\n        class StringBuilder {\n            prop Length bool -> false\n        }\n    }\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use() {\n    let xs = []int32{1, 2}\n    let f = func (a int32) {\n    }\n    let b bool = xs\n    let c bool = f\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Int32 {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Outer {\n    class Box {\n        var Sb string = \"\"\n\n        func Use() {\n            let a = 1\n            let b bool = this.Sb.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Box[Stream] {\n    func Use[T Stream](x T) {\n        let a = 1\n        let b bool = x\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nopen class Stream {\n    func operator implicit (v Stream) bool {\n        return false\n    }\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Outer[T] {\n    class Inner {\n        var Value T\n    }\n\n    var Item Inner = Inner()\n}\n\nfunc Use(x Outer[int32]) {\n    let a = 1\n    let s string = x.Item.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Int32 {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use(v object?) {\n    if let x = v && x is string {\n        let ok bool = x.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nfunc Use(v Base) {\n    if var b Base = v; true {\n        let ok bool = b.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use(x string) {\n    if var x = 1; true {\n    }\n    let ok bool = x.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Holder {\n    let Value object = \"a\"\n\n    func Use() {\n        if this.Value is string {\n            let ok bool = this.Value.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use(x object) {\n    let ok bool = x is string ? x.Length : 0\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x = \"hi\"; x.Length {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Resource {\n    func Dispose() {\n    }\n}\n\nfunc Use(r Resource) {\n    using let res = r\n    let bad bool = 1\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use(v object) {\n    let s = v as string\n    let bad bool = cast[int32](v)\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Maker {\n    async func Get() int32 {\n        return 1\n    }\n}\n\nfunc Use(m Maker) {\n    let bad bool = m.Get().Result\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Holder {\n    let Value object = \"a\"\n\n    func Use() {\n        if this.Value is string {\n            let bad bool = Value.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass String {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box {\n    var Value int32\n}\n\nfunc Use(b Box) {\n    let bad bool = b.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass ObsoleteAttribute : Attribute {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use(x int32?) {\n    let ok bool = x.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Box {\n    var Value string\n    var Sb StringBuilder\n}\n\nfunc Use(b Box) {\n    let ok bool = b.Value.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+    )
+    @InlineData(
+        "package P\n\nopen class Base {\n    var Value string = \"\"\n\n    func Helper() {\n    }\n}\n\nclass Derived : Base {\n    func Use() {\n        Helper()\n        let bad bool = Value.Length\n    }\n}\nlet done = 0\n",
+        "",
+        "\nclass MemberNotNullAttribute(m string) : System.Attribute {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Maker {\n    func Get(x int32 = 1) int32 -> x\n}\n\nfunc Use(m Maker) {\n    let bad bool = m.Get()\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Holder {\n    var Count int32\n}\n\nfunc Use(h Holder?) {\n    let x = h?.Count\n    let bad bool = x.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Maker {\n    func Make() int32 -> 1\n}\n\nfunc Use(m Maker) {\n    let f () -> string = m.Make\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nfunc Use[T]() {\n    let f = func (x bool = true) bool {\n        return x\n    }\n    let bad int32 = f()\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n"
+    )
+    @InlineData(
+        "package P\n\nfunc Use[T]() {\n    let f = func (x int32) int32 {\n        return x\n    }\n    let bad bool = f(1)\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Box {\n    var Count int32\n}\n\nfunc Use(b Box?) {\n    let bad bool = b!!.Count\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
+    @InlineData(
+        "package P\n\nclass Inner {\n    var Count int32\n}\n\nclass Holder {\n    var Inner Inner? = nil\n}\n\nfunc Use(h Holder) {\n    let bad bool = h.Inner!!.Count\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n"
+    )
+    func WidenedLaterTypeShapes_StayFinalUnderNothingAndMatchChainedCuts(
+        prefix string,
+        closer string,
+        hidingSuffix string
+    ) {
+        let result = BindNothing(prefix, []string{closer, hidingSuffix})
+        let mismatches = result.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155").ToList()
+        Assert.NotEmpty(mismatches)
+        for d in mismatches {
+            Assert.Equal(DiagnosticFinality.Final, d.Finality)
+            Assert.Equal(string.Empty, d.Reason)
+        }
+        // Chained cuts forward and back inside `Use` must match binds from scratch.
+        let complete = prefix + closer
+        let tree = SyntaxTree.Parse(SourceText.From(complete, "prefix.gs"))
+        let compilation = Compilation(tree)
+        let body = tree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+        var previous PrefixBindResult? = nil
+        let cuts = body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        Assert.NotEmpty(cuts)
+        cuts.Add(cuts[0])
+        for cut in cuts {
+            let scratch = compilation.BindPrefix(tree, cut, options)
+            let chained = compilation.BindPrefix(tree, cut, options, previous)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            previous = chained
+        }
+    }
+
+    /// #6247: adversarial regression rows from #6241 (receiver operators, header shadowing, inline `out var`)
+    /// and unsound subcases of each widened family remain future-dependent under `Nothing` because a later
+    /// declaration removes `GS0155`.
+    @Theory
+    @InlineData(
+        "package P\n\nimport System.Text\n\nfunc (a string) operator * (b int32) StringBuilder {\n    return StringBuilder()\n}\n\nfunc Main(s string) {\n    let x = s * 2\n    let b bool = x.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nfunc (a string) operator - () StringBuilder {\n    return StringBuilder()\n}\n\nfunc Main(s string) {\n    let x = -s\n    let b bool = x.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nfunc Make() StringBuilder {\n    return StringBuilder()\n}\n\nfunc Main(x string) {\n    if var x = Make(); x.Length {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nfunc Make() StringBuilder {\n    return StringBuilder()\n}\n\nfunc Main(x string) {\n    for var x = Make(); x.Length; {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nfunc TryGet(out x StringBuilder) bool {\n    x = StringBuilder()\n    return true\n}\n\nfunc Main(x int32) {\n    if TryGet(out var x) {\n        let b bool = x.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-overload"
+    )
+    @InlineData(
+        "package P\n\nimport System.IO\n\nfunc Use[T Stream](x T) {\n    let b bool = x.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Stream {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n\n    func M() {\n        let b bool = this.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n\n    func M() {\n        let self = this\n        let b bool = self.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Box {\n    var Sb StringBuilder\n}\n\nfunc (b Box) M() {\n    let s bool = b.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nclass Inner {\n    var Count int32\n}\n\nclass Outer {\n    var In Inner = Inner()\n\n    func M() {\n        let s string = this.In.Count\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n\n    class Inner {\n        var Count string = \"\"\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nfunc M(x object, flag bool) {\n    if flag {\n        if x is not StringBuilder {\n            return\n        }\n    } else {\n        return\n    }\n    let b bool = x.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc M(x object) {\n    {\n        if x is not Box {\n            return\n        }\n    }\n    let b bool = x.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nfunc Use(sb System.Text.StringBuilder) {\n    let b bool = sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass System {\n    class Text {\n        class StringBuilder {\n            prop Length bool -> false\n        }\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\npartial class System {\n}\n\nfunc Use(sb System.Text.StringBuilder) {\n    let b bool = sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\npartial class System {\n    class Text {\n        class StringBuilder {\n            prop Length bool -> false\n        }\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nclass System {\n}\n\nclass Outer {\n    func Use(sb System.Text.StringBuilder) {\n        let b bool = sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n\n    class System {\n        class Text {\n            class StringBuilder {\n                prop Length bool -> false\n            }\n        }\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport SB = System.Text.StringBuilder\n\nfunc Use(sb SB) {\n    let b bool = sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass SB {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb string = \"\"\n}\n\nclass Outer {\n    class Box {\n        var Sb StringBuilder = StringBuilder()\n\n        func Use() {\n            let b bool = this.Sb.Length\n        }\n    }\n}\n\nlet done = 0\n",
+        "\n",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Sibling {\n    var Sb string = \"\"\n}\n\nclass Outer {\n    class Sibling {\n        var Sb StringBuilder = StringBuilder()\n    }\n\n    class Inner {\n        func Use(x Sibling) {\n            let b bool = x.Sb.Length\n        }\n    }\n}\n\nlet done = 0\n",
+        "\n",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.IO\n\nclass Outer[string Stream] {\n    class Box {\n        var V string\n\n        func Use() {\n            let b bool = this.V.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nopen class Stream {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nclass System {\n}\n\npartial class Outer {\n    partial class System {\n    }\n\n    func Use(sb System.Text.StringBuilder) {\n        let b bool = sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\npartial class Outer {\n    partial class System {\n        class Text {\n            class StringBuilder {\n                prop Length bool -> false\n            }\n        }\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Maker {\n    func Get(x int32) int32 {\n        return x\n    }\n\n    func Get[T](x T) StringBuilder {\n        return StringBuilder()\n    }\n}\n\nfunc Use(m Maker) {\n    let b bool = m.Get[int32](1).Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box[T] {\n    var Value T\n}\n\nclass Maker {\n    func Get(s string) Box[string] {\n        return Box[string]{ Value: s }\n    }\n\n    func Get(i int32) Box[StringBuilder] {\n        return Box[StringBuilder]{ Value: StringBuilder() }\n    }\n}\n\nfunc Use(m Maker) {\n    let b bool = m.Get(1).Value.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Maker {\n    func TryGet(out x Box) bool {\n        x = Box()\n        return true\n    }\n}\n\nfunc Use(m Maker) {\n    if m.TryGet(out var x) {\n        let b bool = x.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Outer {\n    @If(@defined(\"OFF\"))\n    enum StringBuilder {\n        A\n    }\n\n    func Use(sb StringBuilder) {\n        let b bool = sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.IO\n\nclass Box[T Stream] {\n    func Use[Stream](x T) {\n        let b bool = x.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nopen class Stream {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nfunc (a string) operator * (b Boolean) string {\n    return a\n}\n\nfunc Use() {\n    var s = \"a\"\n    s *= 2\n    let done = 0\n",
+        "}\n",
+        "}\n\nstruct Boolean {\n    var V int32\n\n    func operator implicit (v int32) Boolean {\n        return Boolean{ V: v }\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box[T] {\n    var V T\n}\n\nclass Maker {\n    func Get(b Box[String]) int32 {\n        return 0\n    }\n\n    func Get(o object) bool {\n        return true\n    }\n}\n\nfunc Use(m Maker, b Box[string]) {\n    let ok bool = m.Get(b)\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Maker {\n    func Get() Box {\n        return Box()\n    }\n}\n\nfunc Use(m Maker, x string) {\n    if var x = m.Get(); x.Sb.Length {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x object) {\n    if x is not Box {\n        return\n    }\n    let b bool = x.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(b Base) {\n    if b is Derived {\n        let ok bool = b.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Outer[T] {\n    class Inner {\n        var Value T\n    }\n\n    var Item Inner = Inner()\n}\n\nfunc Use(x Outer[StringBuilder]) {\n    let b bool = x.Item.Value.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\npartial open class Parent {\n}\n\nclass System : Parent {\n}\n\nfunc Use(sb System.Text.StringBuilder) {\n    let b bool = sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\npartial open class Parent {\n    class Text {\n        class StringBuilder {\n            prop Length bool -> false\n        }\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(v Base?) {\n    if let b = v && b is Derived {\n        let ok bool = b.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(v Base?) {\n    guard let b = v && b is Derived else {\n        return\n    }\n    let ok bool = b.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(v Base?) {\n    if let b = v && (b is Derived ? b.Sb.Length : false) {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(v Base) {\n    if var b = v; b is Derived {\n        let ok bool = b.Sb.Length\n    }\n}\n\nlet done = 0\n",
+        "\n",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Outer {\n    var Sb string = \"\"\n\n    func Make() object {\n        return object {\n            var Sb StringBuilder = StringBuilder()\n\n            func Inner() {\n                let b bool = this.Sb.Length\n                let done = 0\n",
+        "            }\n        }\n    }\n}\n",
+        "            }\n        }\n    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nopen class Base {\n}\n\nclass Box : Exception {\n}\n\nclass Maker {\n    func Get(b Base) bool {\n        return true\n    }\n\n    func Get(o object) int32 {\n        return 0\n    }\n}\n\nfunc Use(m Maker, b Box) {\n    let ok bool = m.Get(b)\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception : Base {\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\ninterface I {\n    prop Sb string { get; }\n}\n\nclass Box : I {\n    private prop (I) Sb string -> \"\"\n    prop Sb StringBuilder -> StringBuilder()\n}\n\nfunc Use(b Box) {\n    let ok bool = b.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(b Base) {\n    do {\n    } while b is not Derived\n    let ok bool = b.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x = \"\"; true {\n    }\n    let ok bool = x.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package System.Text\n\nimport S = System.Text\n\nclass S {\n}\n\nfunc Use(sb S.StringBuilder) {\n    let ok bool = sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Holder {\n    let Value object = Box()\n\n    func Use() {\n        if this.Value is Box {\n            let bad bool = this.Value.Sb.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Holder {\n    let Value object = Box()\n\n    func Use() {\n        if this.Value is not Box {\n            return\n        }\n        let bad bool = this.Value.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nstruct Box {\n    var V int32\n\n    func operator implicit (v String) Box {\n        return Box{ V: 0 }\n    }\n}\n\nclass Maker {\n    func Get(b Box) int32 {\n        return 0\n    }\n\n    func Get(o object) bool {\n        return true\n    }\n}\n\nfunc Use(m Maker) {\n    let ok bool = m.Get(\"s\")\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass String {\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(b Base) {\n    let ok bool = b is Derived ? b.Sb.Length : false\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb string = \"\"\n}\n\nclass Derived : Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(b Base) bool {\n    return b is Derived ? b.Sb.Length : false\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    if var x bool = x.Sb.Length; true {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    let x bool = x.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(x Box) {\n    for var x bool = x.Sb.Length; false; {\n    }\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Maker {\n    private func Make() -> object {\n        var Sb StringBuilder = StringBuilder()\n        func Marker() {\n        }\n    }\n\n    func Use() {\n        let bad bool = this.Make().Sb.Length\n    }\n}\nlet done = 0\n",
+        "",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nopen class Base {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Maker {\n    public func Make() -> object : Base {\n    }\n\n    func Use() {\n        let bad bool = this.Make().Sb.Length\n    }\n}\nlet done = 0\n",
+        "",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Result string = \"\"\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Maker {\n    async func Get() Box {\n        return Box()\n    }\n}\n\nfunc Use(m Maker) {\n    let bad bool = m.Get().Result.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Holder {\n    let Value object = Box()\n\n    func Use() {\n        if this.Value is Box {\n            let bad bool = Value.Sb.Length\n            let done = 0\n",
+        "        }\n    }\n}\n",
+        "        }\n    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nclass Holder {\n    let Value object = Box()\n\n    func Use() {\n        if this.Value is not Box {\n            return\n        }\n        let bad bool = Value.Sb.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nprivate func (s string) operator * (n int32) -> object {\n    var Sb StringBuilder = StringBuilder()\n    func Marker() {\n    }\n}\n\nfunc Use(s string) {\n    let bad bool = (s * 2).Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Diagnostics.CodeAnalysis\n\nclass Box {\n    func TryGet(@NotNullWhen(true) out s string?) bool {\n        s = \"a\"\n        return true\n    }\n}\n\nfunc Use(b Box) {\n    var s string? = nil\n    if b.TryGet(out s) {\n        let ok bool = s.Length\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass NotNullWhenAttribute(v bool) : System.Attribute {\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Box {\n    var Value string\n    var Sb StringBuilder\n}\n\nfunc Use(b Box?) {\n    let ok bool = b.Value.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Box {\n    var Value string\n    var Sb StringBuilder\n}\n\nfunc Use(b (Box)?) {\n    let ok bool = b.Value.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Box[T] {\n    var Value string\n    var Sb T\n}\n\nfunc Use(b Box[StringBuilder]?) {\n    let ok bool = b.Value.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Maker {\n    func Get(x bool = Math.PI) bool -> x\n    func Get(x object = nil, rest ...object) int32 -> 0\n}\n\nfunc Use(m Maker) {\n    let bad bool = m.Get()\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Item {\n    var Value string\n    var Sb StringBuilder\n}\n\nclass Holder {\n    var Item Item\n}\n\nfunc Use(h Holder?) {\n    let x = h?.Item\n    let bad bool = x.Value.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Item {\n    var Value string\n    var Sb StringBuilder\n}\n\nclass Inner {\n    var Item Item\n}\n\nclass Holder {\n    var Inner Inner = Inner()\n}\n\nfunc Use(h Holder?) {\n    let x = h?.Inner.Item\n    let bad bool = x.Value.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass System {\n}\n\nclass Box : Exception {\n}\n\nclass Maker {\n    func Make() Box -> Box()\n}\n\nfunc Use(m Maker) {\n    let f () -> System.IDisposable = m.Make\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception : System.IDisposable {\n    func Dispose() {\n    }\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nclass Box {\n    var Sb StringBuilder = StringBuilder()\n}\n\nfunc Use(b Box?) {\n    let bad bool = b!!.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Box {\n    var Sb StringBuilder\n}\n\nfunc Use(b Box?) {\n    let bad bool = b!!.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    func AdversarialLaterTypeRegressions_StayFutureDependent(
+        prefix string,
+        closer string,
+        witness string,
+        expectedReason string
+    ) {
+        let result = BindNothing(prefix, []string{closer, witness})
+        AssertWitness(prefix + witness, "GS0155")
+        AssertFutureDependent(result, "GS0155", expectedReason)
+        for d in BindKeep(prefix + "/*CUT*/" + witness).Diagnostics.Where(
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155"
+        ) {
+            Assert.NotEqual("later-type", d.Reason)
+        }
+        // Chained cuts forward and back on `prefix + closer` must match binds from scratch.
+        let complete = prefix + closer
+        let tree = SyntaxTree.Parse(SourceText.From(complete, "prefix.gs"))
+        let compilation = Compilation(tree)
+        let body = tree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .Last((f FunctionDeclarationSyntax) -> f.Body != nil)
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+        let cuts = body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        cuts.Add(prefix.Length)
+        cuts.Add(cuts[0])
+        var previous PrefixBindResult? = nil
+        for cut in cuts {
+            let scratch = compilation.BindPrefix(tree, cut, options)
+            let chained = compilation.BindPrefix(tree, cut, options, previous)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            previous = chained
+        }
+    }
+
+    /// #6247: implicit `using`/`await using` disposal lookups respect base hierarchy hiding, while
+    /// keyword-disposal errors and plain void methods without inferred anonymous returns stay `Final`.
+    @Theory
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box : Exception {\n}\n\nfunc Use(b Box) {\n    using let resource = b\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception {\n    func Dispose() {\n    }\n}\n",
+        "GS0119",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\nimport System.Threading.Tasks\n\nclass Box : Exception {\n}\n\nasync func Use(b Box) Task {\n    await using let resource = b\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception {\n    func DisposeAsync() ValueTask -> ValueTask()\n}\n",
+        "GS0272",
+        false
+    )
+    @InlineData(
+        "package P\n\nfunc Use() {\n    using let resource = 1\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception {\n    func Dispose() {\n    }\n}\n",
+        "GS0119",
+        true
+    )
+    @InlineData(
+        "package P\n\nclass Maker {\n    private func Ping() {\n    }\n\n    func Use() {\n        let bad bool = this.Ping()\n    }\n}\nlet done = 0\n",
+        "",
+        "\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "GS0124",
+        true
+    )
+    @InlineData(
+        "package P\n\nclass Resource {\n    func Use(r Resource) {\n        using let resource = r\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n    func Dispose() {\n    }\n}\n",
+        "GS0119",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System.Threading.Tasks\n\nclass Resource {\n    async func Use(r Resource) Task {\n        await using let resource = r\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n    func DisposeAsync() ValueTask -> ValueTask()\n}\n",
+        "GS0272",
+        false
+    )
+    @InlineData(
+        "package P\n\nopen class Base {\n    class Sub : Base {\n    }\n\n    func Use(s Sub) {\n        using let resource = s\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n    func Dispose() {\n    }\n}\n",
+        "GS0119",
+        false
+    )
+    @InlineData(
+        "package P\n\nclass Resource {\n}\n\nfunc Use(r Resource) {\n    using let resource = r\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Unrelated {\n    func Dispose() {\n    }\n}\n",
+        "GS0119",
+        true
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nopen class Base {\n}\n\nclass Box : Exception {\n}\n\nfunc Use(b Box) {\n    let x = b as Base\n    let done = 0\n",
+        "}\n",
+        "}\n\nopen class Exception : Base {\n}\n",
+        "GS0637",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box {\n    @Obsolete\n    var Value int32\n}\n\nfunc Use(b Box) {\n    let x = b.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass ObsoleteAttribute : Attribute {\n}\n",
+        "GS0204",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box {\n    @Obsolete\n    var Value int32\n\n    func Use() {\n        let x = Value\n        let done = 0\n",
+        "    }\n}\n",
+        "    }\n}\n\nclass ObsoleteAttribute : Attribute {\n}\n",
+        "GS0204",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass Box {\n    @Obsolete\n    var Value int32\n}\n\nfunc Use(b Box) {\n    b.Value = 1\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass ObsoleteAttribute : Attribute {\n}\n",
+        "GS0204",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nclass System {\n}\n\nclass Box {\n    @System.Obsolete\n    var Value int32\n}\n\nfunc Use(b Box) {\n    let x = b.Value\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass ObsoleteAttribute : Attribute {\n}\n",
+        "GS0204",
+        true
+    )
+    @InlineData(
+        "package P\n\npartial struct Source {\n    var Name string\n}\n\nstruct Target {\n    var Name string\n    var Age int32\n}\n\nfunc Use(s Source) {\n    let t Target = s\n    let done = 0\n",
+        "}\n",
+        "}\n\npartial struct Source {\n    var Age int32\n}\n",
+        "GS0490",
+        false,
+        "later-declaration"
+    )
+    @InlineData(
+        "package P\n\npartial struct Source {\n    var Name string\n}\n\nstruct Target {\n    var Name string\n    var Age int32\n}\n\nfunc Use(s Source) Target {\n    return s\n",
+        "}\n",
+        "}\n\npartial struct Source {\n    var Age int32\n}\n",
+        "GS0490",
+        false,
+        "later-declaration"
+    )
+    @InlineData(
+        "package P\n\nimport System.Diagnostics.CodeAnalysis\n\nopen class Base {\n    var Value string? = nil\n\n    @MemberNotNull(\"Value\")\n    func Helper() {\n        Value = \"a\"\n    }\n}\n\nclass Derived : Base {\n    func Use() {\n        Helper()\n        let s = Value!!\n    }\n}\nlet done = 0\n",
+        "",
+        "\nclass MemberNotNullAttribute(m string) : System.Attribute {\n}\n",
+        "GS0536",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nfunc Use[T]() {\n    let f = func (x bool = Math.PI) bool {\n        return x\n    }\n    f()\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n",
+        "GS0144",
+        false
+    )
+    @InlineData(
+        "package P\n\nimport System\n\nfunc Use() {\n    let f = func (x bool = Math.PI) bool {\n        return x\n    }\n    f()\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n",
+        "GS0144",
+        false
+    )
+    func ImplicitDisposalAndVoidReturnFinality_MatchWitnessAndChainedCuts(
+        prefix string,
+        closer string,
+        witness string,
+        diagnosticId string,
+        expectFinal bool,
+        expectedReason string = "later-type"
+    ) {
+        let result = BindNothing(prefix, []string{closer, witness})
+        if expectFinal {
+            let matches = result.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == diagnosticId).ToList()
+            Assert.NotEmpty(matches)
+            for d in matches {
+                Assert.Equal(DiagnosticFinality.Final, d.Finality)
+                Assert.Equal(string.Empty, d.Reason)
+            }
+        } else {
+            AssertWitness(prefix + witness, diagnosticId)
+            AssertFutureDependent(result, diagnosticId, expectedReason)
+        }
+        let complete = prefix + closer
+        let tree = SyntaxTree.Parse(SourceText.From(complete, "prefix.gs"))
+        let compilation = Compilation(tree)
+        let body = tree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .Last((f FunctionDeclarationSyntax) -> f.Body != nil)
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+        let cuts = body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        cuts.Add(prefix.Length)
+        cuts.Add(cuts[0])
+        var previous PrefixBindResult? = nil
+        for cut in cuts {
+            let scratch = compilation.BindPrefix(tree, cut, options)
+            let chained = compilation.BindPrefix(tree, cut, options, previous)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            previous = chained
+        }
+    }
+
+    /// #6247: indexing an unhideable imported target with a source-typed argument can switch
+    /// overloads when a later hiding base type changes assignability, so it stays `FutureDependent`.
+    @Fact
+    func OverloadedIndexerSourceArgument_StaysFutureDependentUnderNothing() {
+        let prefix = "package P\n\nimport System\n\nclass GSharp {\n}\n\nclass Box : Exception {\n}\n\nfunc Use(t GSharp.Core.Tests.CodeAnalysis.Adr0225OverloadedIndexerFixture, b Box) {\n    let ok bool = t[b]\n    let done = 0\n"
+        let closer = "}\n"
+        let witness = "}\n\nopen class Exception : Attribute {\n}\n"
+        using let resolver = ReferenceResolver.WithReferences(
+            []string{typeof(Adr0225OverloadedIndexerFixture).Assembly.Location}
+        )
+        let tree = SyntaxTree.Parse(SourceText.From(prefix, "prefix.gs"))
+        let compilation = Compilation(resolver, tree)
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+        let result = compilation.BindPrefix(tree, prefix.Length, options)
+        AssertFutureDependent(result, "GS0155", "later-type")
+        let witnessTree = SyntaxTree.Parse(SourceText.From(prefix + witness, "prefix.gs"))
+        let witnessDiags = Compilation(resolver, witnessTree).GetDiagnostics()
+        Assert.DoesNotContain(witnessDiags, (d Diagnostic) -> d.Id == "GS0155")
+        let completeTree = SyntaxTree.Parse(SourceText.From(prefix + closer, "prefix.gs"))
+        let completeComp = Compilation(resolver, completeTree)
+        let body = completeTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .Last((f FunctionDeclarationSyntax) -> f.Body != nil)
+            .Body!!
+        let cuts = body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        cuts.Add(prefix.Length)
+        cuts.Add(cuts[0])
+        var previous PrefixBindResult? = nil
+        for cut in cuts {
+            let scratch = completeComp.BindPrefix(completeTree, cut, options)
+            let chained = completeComp.BindPrefix(completeTree, cut, options, previous)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            previous = chained
+        }
+    }
+
+    /// #6247: pure-keyword top-level statements stay `Final` under `Nothing` and match chained cuts.
+    @Fact
+    func TopLevelKeywordStatement_StaysFinalUnderNothing() {
+        const prefix = "package P\n\nlet a = 1 + 2\nlet b bool = a\nlet done = 0\n"
+        const hiding = "class Int32 {\n}\n"
+        let result = BindNothing(prefix, []string{"\n", hiding})
+        let mismatch = Assert.Single(result.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155"))
+        Assert.Equal(DiagnosticFinality.Final, mismatch.Finality)
+        Assert.Equal(string.Empty, mismatch.Reason)
+        let tree = SyntaxTree.Parse(SourceText.From(prefix, "prefix.gs"))
+        let compilation = Compilation(tree)
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+        let cuts = tree
+            .Root
+            .Members
+            .OfType[GlobalStatementSyntax]()
+            .Select((g GlobalStatementSyntax) -> g.Span.End)
+            .ToList()
+        Assert.NotEmpty(cuts)
+        cuts.Add(cuts[0])
+        var previous PrefixBindResult? = nil
+        for cut in cuts {
+            let scratch = compilation.BindPrefix(tree, cut, options)
+            let chained = compilation.BindPrefix(tree, cut, options, previous)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            previous = chained
+        }
+    }
+
+    /// #6247: trees without a `package` clause share the canonical default package (`"Default"`, or
+    /// `Submission.DefaultPackageName`) with explicit `package Default` trees, and source-shaped pattern
+    /// conversions (`GS0171` via `ReportSwitchCaseTypeMismatch` and `PatternIsIndependent`) stay
+    /// future-dependent while keyword pattern conversions stay `Final`.
+    @Fact
+    func DefaultPackageAlignmentAndSourcePatternConversions_MatchBinderSemantics() {
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+
+        // 1. Two-tree default-package `@MemberNotNull` across package-less tree1 + `package Default` tree2:
+        //    `Value!!` reports `GS0536` that disappears when tree1 appends `class MemberNotNullAttribute`,
+        //    so `GS0536` must be `FutureDependent (later-type)` and chained cuts must match scratch.
+        const f1Tree1Prefix = "partial class Box {\n    var Value string? = nil\n    func Use() {\n        Helper()\n        let x = Value!!\n    }\n}\nlet done = 0\n"
+        const f1Tree1Suffix = "class MemberNotNullAttribute(m string) : System.Attribute {\n}\n"
+        const f1Tree2 = "package Default\n\nimport System.Diagnostics.CodeAnalysis\n\npartial class Box {\n    @MemberNotNull(\"Value\")\n    func Helper() {\n        Value = \"a\"\n    }\n}\n"
+        let f1T1 = SyntaxTree.Parse(SourceText.From(f1Tree1Prefix, "tree1.gs"))
+        let f1T2 = SyntaxTree.Parse(SourceText.From(f1Tree2, "tree2.gs"))
+        let f1Comp = Compilation(f1T1, f1T2)
+        let f1Res = f1Comp.BindPrefix(f1T1, f1Tree1Prefix.Length, options)
+        AssertFutureDependent(f1Res, "GS0536", "later-type")
+        let f1Witness = Compilation(
+            SyntaxTree.Parse(SourceText.From(f1Tree1Prefix + f1Tree1Suffix, "tree1.gs")),
+            f1T2
+        ).GetDiagnostics()
+        Assert.Empty(f1Witness)
+        let f1Body = f1T1
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let f1Cuts = f1Body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        f1Cuts.Add(f1Tree1Prefix.Length)
+        f1Cuts.Add(f1Cuts[0])
+        var f1Prev PrefixBindResult? = nil
+        for cut in f1Cuts {
+            let scratch = f1Comp.BindPrefix(f1T1, cut, options)
+            let chained = f1Comp.BindPrefix(f1T1, cut, options, f1Prev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            f1Prev = chained
+        }
+
+        // 2. Positive same-package default control: package-less tree resolves closed `Box` in `package Default`.
+        let useTree = SyntaxTree.Parse(
+            SourceText.From("func Use(b Box) {\n    let bad bool = b.Count\n    let done = 0\n", "use.gs")
+        )
+        let defTree = SyntaxTree.Parse(
+            SourceText.From("package Default\n\nclass Box {\n    var Count int32\n}\n", "def.gs")
+        )
+        let samePkgRes = Compilation(useTree, defTree).BindPrefix(useTree, useTree.Text.Length, options)
+        let samePkgDiag = Assert.Single(
+            samePkgRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, samePkgDiag.Finality)
+
+        // 3. Duplicate non-partial `Box` across package-less and explicit `package Default` stays `later-type`.
+        let dupUseTree = SyntaxTree.Parse(
+            SourceText.From(
+                "class Box {\n    var Count int32\n}\n\nfunc Use(b Box) {\n    let bad bool = b.Count\n    let done = 0\n",
+                "dup_use.gs"
+            )
+        )
+        let dupDefTree = SyntaxTree.Parse(
+            SourceText.From("package Default\n\nclass Box {\n    var Count int32\n}\n", "dup_def.gs")
+        )
+        let dupRes = Compilation(dupUseTree, dupDefTree).BindPrefix(dupUseTree, dupUseTree.Text.Length, options)
+        AssertFutureDependent(dupRes, "GS0155", "later-type")
+
+        // 4. Pattern conversion `t is default(Source)` with partial structural projection (`GS0171`):
+        //    later `partial struct Source { var Age int32 }` removes `GS0171` cleanly, so `GS0171` must
+        //    be `FutureDependent` (via canonical `ReportConversion` -> `later-declaration`) and chained == scratch.
+        const patPrefix = "package P\n\npartial struct Source {\n    var Name string\n}\n\ndata struct Target {\n    var Name string\n    var Age int32\n}\n\nfunc Use(t Target) {\n    let matched = t is default(Source)\n    let done = 0\n"
+        const patCloser = "}\n"
+        const patWitness = "}\n\npartial struct Source {\n    var Age int32\n}\n"
+        let patTree = SyntaxTree.Parse(SourceText.From(patPrefix, "pat.gs"))
+        let patRes = Compilation(patTree).BindPrefix(patTree, patPrefix.Length, options)
+        AssertFutureDependent(patRes, "GS0171", "later-declaration")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(patPrefix + patWitness, "pat.gs"))).GetDiagnostics())
+        let patComplete = SyntaxTree.Parse(SourceText.From(patPrefix + patCloser, "pat.gs"))
+        let patComp = Compilation(patComplete)
+        let patBody = patComplete
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let patCuts = patBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        patCuts.Add(patPrefix.Length)
+        patCuts.Add(patCuts[0])
+        var patPrev PrefixBindResult? = nil
+        for cut in patCuts {
+            let scratch = patComp.BindPrefix(patComplete, cut, options)
+            let chained = patComp.BindPrefix(patComplete, cut, options, patPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            patPrev = chained
+        }
+
+        // 5. Keyword constant-pattern mismatch (`int32` vs `"a"`) stays `Final` under `Nothing`.
+        const kwPatPrefix = "package P\n\nfunc Use(n int32) {\n    let matched = n is \"a\"\n    let done = 0\n"
+        let kwPatRes = BindNothing(kwPatPrefix, []string{"}\n", "}\n\nclass String {\n}\n"})
+        let kwPatDiag = Assert.Single(
+            kwPatRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171")
+        )
+        Assert.Equal(DiagnosticFinality.Final, kwPatDiag.Finality)
+
+        // 6. Explicit empty `Submission.DefaultPackageName = ""` remains distinct from `"Default"`:
+        //    `partial class Box { var Sb string }` in explicit `package Default` must NOT merge with
+        //    unpackaged `partial class Box { var Sb StringBuilder }` (whose `GS0155` disappears when
+        //    unpackaged `class StringBuilder { prop Length bool }` is appended), and custom non-empty
+        //    `Submission.DefaultPackageName = "CustomPkg"` aligns with `package CustomPkg`.
+        let emptyDefT1 = SyntaxTree.Parse(
+            SourceText.From("package Default\n\npartial class Box {\n    var Sb string = \"\"\n}\n", "t1_default.gs")
+        )
+        const emptyT2Prefix = "import System.Text\n\npartial class Box {\n    var Sb StringBuilder = StringBuilder()\n\n    func Use() {\n        let bad bool = this.Sb.Length\n        let done = 0\n"
+        const emptyT2Closer = "    }\n}\n"
+        const emptyT2Suffix = "    }\n}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+        let emptyT2 = SyntaxTree.Parse(SourceText.From(emptyT2Prefix, "t2_empty.gs"))
+        let emptyComp = Compilation(emptyDefT1, emptyT2){
+            Submission = SubmissionBindingOptions(){DefaultPackageName = ""}
+        }
+        let emptyRes = emptyComp.BindPrefix(emptyT2, emptyT2Prefix.Length, options)
+        AssertFutureDependent(emptyRes, "GS0155", "later-type")
+        let emptyWitnessComp = Compilation(
+            emptyDefT1,
+            SyntaxTree.Parse(SourceText.From(emptyT2Prefix + emptyT2Suffix, "t2_empty.gs"))
+        ){Submission = SubmissionBindingOptions(){DefaultPackageName = ""}}
+        Assert.Empty(emptyWitnessComp.GetDiagnostics())
+        let emptyCompleteT2 = SyntaxTree.Parse(SourceText.From(emptyT2Prefix + emptyT2Closer, "t2_empty.gs"))
+        let emptyCompleteComp = Compilation(emptyDefT1, emptyCompleteT2){
+            Submission = SubmissionBindingOptions(){DefaultPackageName = ""}
+        }
+        let emptyBody = emptyCompleteT2
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let emptyCuts = emptyBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        emptyCuts.Add(emptyT2Prefix.Length)
+        emptyCuts.Add(emptyCuts[0])
+        var emptyPrev PrefixBindResult? = nil
+        for cut in emptyCuts {
+            let scratch = emptyCompleteComp.BindPrefix(emptyCompleteT2, cut, options)
+            let chained = emptyCompleteComp.BindPrefix(emptyCompleteT2, cut, options, emptyPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            emptyPrev = chained
+        }
+
+        // Positive empty-override control: closed unpackaged `Box` stays `Final` despite distinct `package Default` `Box`.
+        let distinctDefT1 = SyntaxTree.Parse(
+            SourceText.From("package Default\n\nclass Box {\n    var Count bool\n}\n", "p1_default.gs")
+        )
+        const distinctT2Prefix = "class Box {\n    var Count int32\n}\n\nfunc Use(b Box) {\n    let bad bool = b.Count\n    let done = 0\n"
+        let distinctT2 = SyntaxTree.Parse(SourceText.From(distinctT2Prefix, "p2_empty.gs"))
+        let distinctRes = Compilation(distinctDefT1, distinctT2){
+            Submission = SubmissionBindingOptions(){DefaultPackageName = ""}
+        }.BindPrefix(distinctT2, distinctT2Prefix.Length, options)
+        let distinctDiag = Assert.Single(
+            distinctRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, distinctDiag.Finality)
+
+        // Positive custom non-empty override control: `"CustomPkg"` aligns with explicit `package CustomPkg`.
+        let customT1 = SyntaxTree.Parse(
+            SourceText.From("package CustomPkg\n\nclass Box {\n    var Count int32\n}\n", "c1.gs")
+        )
+        const customT2Prefix = "func Use(b Box) {\n    let bad bool = b.Count\n    let done = 0\n"
+        let customT2 = SyntaxTree.Parse(SourceText.From(customT2Prefix, "c2.gs"))
+        let customRes = Compilation(customT1, customT2){
+            Submission = SubmissionBindingOptions(){DefaultPackageName = "CustomPkg"}
+        }.BindPrefix(customT2, customT2Prefix.Length, options)
+        let customDiag = Assert.Single(
+            customRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, customDiag.Finality)
+    }
+
+    /// #6247: active source prefixes of qualified names (such as `System.Text : P.Parent` where `P.Parent`
+    /// is partial) stay `later-type`, and switch patterns follow value-before-type lookup precedence
+    /// (`PatternBinder.BindTypeOrConstantPattern`) before accepting keyword type interpretations.
+    @Fact
+    func ActiveSourcePrefixesAndSwitchPatternValuePriority_StayFutureDependent() {
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+
+        // 1. Two-tree active source prefix `System.Text : P.Parent` with partial `P.Parent`:
+        //    appending nested `StringBuilder` to `P.Parent` redirects `System.Text.StringBuilder`
+        //    and removes `GS0155` on `let b bool = sb.Length`.
+        const h1Tree1Prefix = "package P\n\nimport System.Text\n\nclass System {\n}\n\npartial open class Parent {\n}\n\nfunc Use(sb System.Text.StringBuilder) {\n    let b bool = sb.Length\n    let done = 0\n"
+        const h1Tree1Closer = "}\n"
+        const h1Tree1Suffix = "}\n\npartial open class Parent {\n    class StringBuilder {\n        prop Length bool -> false\n    }\n}\n"
+        const h1Tree2 = "package System\n\nclass Text : P.Parent {\n}\n"
+        let h1T1 = SyntaxTree.Parse(SourceText.From(h1Tree1Prefix, "tree1.gs"))
+        let h1T2 = SyntaxTree.Parse(SourceText.From(h1Tree2, "tree2.gs"))
+        let h1Res = Compilation(h1T1, h1T2).BindPrefix(h1T1, h1Tree1Prefix.Length, options)
+        AssertFutureDependent(h1Res, "GS0155", "later-type")
+        Assert.Empty(
+            Compilation(
+                SyntaxTree.Parse(SourceText.From(h1Tree1Prefix + h1Tree1Suffix, "tree1.gs")),
+                h1T2
+            ).GetDiagnostics()
+        )
+        let h1Complete = SyntaxTree.Parse(SourceText.From(h1Tree1Prefix + h1Tree1Closer, "tree1.gs"))
+        let h1Comp = Compilation(h1Complete, h1T2)
+        let h1Body = h1Complete
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let h1Cuts = h1Body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        h1Cuts.Add(h1Tree1Prefix.Length)
+        h1Cuts.Add(h1Cuts[0])
+        var h1Prev PrefixBindResult? = nil
+        for cut in h1Cuts {
+            let scratch = h1Comp.BindPrefix(h1Complete, cut, options)
+            let chained = h1Comp.BindPrefix(h1Complete, cut, options, h1Prev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            h1Prev = chained
+        }
+
+        // 2. Positive Family 4 control: without `System.Text` source prefix, blocked `class System {}` keeps `Final`.
+        let h1PosRes = Compilation(h1T1).BindPrefix(h1T1, h1Tree1Prefix.Length, options)
+        let h1PosDiag = Assert.Single(
+            h1PosRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h1PosDiag.Finality)
+
+        // 3. Switch pattern value-before-type (`const string = Math.PI`, `case string:`):
+        //    `GS0171` disappears when `class Math { shared { const PI bool = true } }` is appended.
+        const h2Prefix = "package P\n\nimport System\n\nfunc Use() {\n    const string = Math.PI\n    let v = switch true {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        const h2Closer = "}\n"
+        const h2Suffix = "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n"
+        let h2Tree = SyntaxTree.Parse(SourceText.From(h2Prefix, "h2.gs"))
+        let h2Res = Compilation(h2Tree).BindPrefix(h2Tree, h2Prefix.Length, options)
+        AssertFutureDependent(h2Res, "GS0171", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(h2Prefix + h2Suffix, "h2.gs"))).GetDiagnostics())
+        let h2Complete = SyntaxTree.Parse(SourceText.From(h2Prefix + h2Closer, "h2.gs"))
+        let h2Comp = Compilation(h2Complete)
+        let h2Body = h2Complete
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let h2Cuts = h2Body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        h2Cuts.Add(h2Prefix.Length)
+        h2Cuts.Add(h2Cuts[0])
+        var h2Prev PrefixBindResult? = nil
+        for cut in h2Cuts {
+            let scratch = h2Comp.BindPrefix(h2Complete, cut, options)
+            let chained = h2Comp.BindPrefix(h2Complete, cut, options, h2Prev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            h2Prev = chained
+        }
+
+        // 4. Positive switch controls: pure-keyword `const c = 1` (`GS0171` stays `Final`) and unshadowed
+        //    `case string:` type pattern on `object` (`GS0155` stays `Final`).
+        const h2PosConst = "package P\n\nfunc Use() {\n    const c = 1\n    let v = switch true {\n        case c: 1\n        default: 0\n    }\n    let done = 0\n"
+        let h2PosConstRes = BindNothing(h2PosConst, []string{"}\n", "}\n\nclass Int32 {\n}\n"})
+        let h2PosConstDiag = Assert.Single(
+            h2PosConstRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h2PosConstDiag.Finality)
+
+        const h2PosType = "package P\n\nfunc Use(x object) {\n    let v bool = switch x {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        let h2PosTypeRes = BindNothing(h2PosType, []string{"}\n", "}\n\nclass String {\n}\n"})
+        let h2PosTypeDiags = h2PosTypeRes
+            .Diagnostics
+            .Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+            .ToList()
+        Assert.NotEmpty(h2PosTypeDiags)
+        for d in h2PosTypeDiags {
+            Assert.Equal(DiagnosticFinality.Final, d.Finality)
+        }
+    }
+
+    /// #6247: open-self generic operators/conversions bring their owner type parameters into scope
+    /// (`DeclarationBinder.GetGenericOperatorOwnerTypeParameters`), `shared`-block members participate in
+    /// bare-name value lookup before switch type fallback, and grouped nullable `(Box)?` preserves the
+    /// same wrapper semantics as `Box?`.
+    @Fact
+    func GenericOperatorOwnerScopeSharedBlockMembersAndGroupedNullable_StaySound() {
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+
+        // 1a. Open-self extension operator `Box[string Stream]` brings `string` TP into scope before keyword `string`.
+        const opPrefix = "package P\n\nimport System.IO\n\nstruct Box[string Stream] {\n}\n\nfunc (b Box[string]) operator + (s string) Box[string] {\n    let bad bool = s.Length\n    return b\n"
+        const opCloser = "}\n"
+        const opSuffix = "}\n\nopen class Stream {\n    prop Length bool -> false\n}\n"
+        let opTree = SyntaxTree.Parse(SourceText.From(opPrefix, "op.gs"))
+        let opRes = Compilation(opTree).BindPrefix(opTree, opPrefix.Length, options)
+        AssertFutureDependent(opRes, "GS0155", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(opPrefix + opSuffix, "op.gs"))).GetDiagnostics())
+        let opComplete = SyntaxTree.Parse(SourceText.From(opPrefix + opCloser, "op.gs"))
+        let opComp = Compilation(opComplete)
+        let opBody = opComplete.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().First().Body!!
+        let opCuts = opBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        opCuts.Add(opPrefix.Length)
+        opCuts.Add(opCuts[0])
+        var opPrev PrefixBindResult? = nil
+        for cut in opCuts {
+            let scratch = opComp.BindPrefix(opComplete, cut, options)
+            let chained = opComp.BindPrefix(opComplete, cut, options, opPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            opPrev = chained
+        }
+
+        // 1b. Open-self conversion operator `func operator implicit (b Box[string]) int32` shares the same owner scope.
+        const convPrefix = "package P\n\nimport System.IO\n\nstruct Box[string Stream] {\n}\n\nfunc operator implicit (b Box[string]) int32 {\n    let s string = default(string)\n    let bad bool = s.Length\n    return 0\n"
+        let convTree = SyntaxTree.Parse(SourceText.From(convPrefix, "conv.gs"))
+        let convRes = Compilation(convTree).BindPrefix(convTree, convPrefix.Length, options)
+        AssertFutureDependent(convRes, "GS0155", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(convPrefix + opSuffix, "conv.gs"))).GetDiagnostics())
+
+        // 1c. Positive control: unconstrained open-self operator `Box[T]` with keyword `int32` stays `Final`.
+        const opPosPrefix = "package P\n\nstruct Box[T] {\n}\n\nfunc (b Box[T]) operator + (x int32) Box[T] {\n    let bad bool = x\n    return b\n"
+        let opPosRes = BindNothing(opPosPrefix, []string{"}\n", "}\n\nclass Int32 {\n}\n"})
+        let opPosDiag = Assert.Single(
+            opPosRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, opPosDiag.Finality)
+
+        // 2a. Closed class `shared { const string = Math.PI }` shadows `case string:` in switch (`GS0171` later-type).
+        const shPrefix = "package P\n\nimport System\n\nclass Holder {\n    shared {\n        const string = Math.PI\n    }\n\n    func Use() {\n        let v = switch true {\n            case string: 1\n            default: 0\n        }\n    }\n}\nlet done = 0\n"
+        const shSuffix = "\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n"
+        let shTree = SyntaxTree.Parse(SourceText.From(shPrefix, "sh.gs"))
+        let shComp = Compilation(shTree)
+        let shRes = shComp.BindPrefix(shTree, shPrefix.Length, options)
+        AssertFutureDependent(shRes, "GS0171", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(shPrefix + shSuffix, "sh.gs"))).GetDiagnostics())
+        let shBody = shTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let shCuts = shBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        shCuts.Add(shPrefix.Length)
+        shCuts.Add(shCuts[0])
+        var shPrev PrefixBindResult? = nil
+        for cut in shCuts {
+            let scratch = shComp.BindPrefix(shTree, cut, options)
+            let chained = shComp.BindPrefix(shTree, cut, options, shPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            shPrev = chained
+        }
+
+        // 2b. Positive shared-block control: closed class `shared { const c = 1 }` pure literal keeps `GS0171` `Final`.
+        const shPosPrefix = "package P\n\nclass Holder {\n    shared {\n        const c = 1\n    }\n\n    func Use() {\n        let v = switch true {\n            case c: 1\n            default: 0\n        }\n    }\n}\nlet done = 0\n"
+        let shPosRes = BindNothing(shPosPrefix, []string{"\n", "\nclass Int32 {\n}\n"})
+        let shPosDiag = Assert.Single(
+            shPosRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171")
+        )
+        Assert.Equal(DiagnosticFinality.Final, shPosDiag.Finality)
+
+        // 3. Positive grouped nullable reference-class control: `b (Box)?` with closed `class Box` stays `Final`.
+        const grpClassPrefix = "package P\n\nclass Box {\n    var Count int32\n}\n\nfunc Use(b (Box)?) {\n    let bad bool = b!!.Count\n    let done = 0\n"
+        let grpClassRes = BindNothing(grpClassPrefix, []string{"}\n", "}\n\nclass String {\n}\n"})
+        let grpClassDiag = Assert.Single(
+            grpClassRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, grpClassDiag.Finality)
+
+        // 4a. R24 type-first `is`: `@Obsolete class Old {}` + `const Old = 0` + `1 is Old` selects type `Old`
+        //     (`GS0204`) and must NOT fall back to local `const Old = 0`; appending `class ObsoleteAttribute` removes `GS0204`.
+        const obsPrefix = "package P\n\nimport System\n\n@Obsolete\nclass Old {\n}\n\nfunc Use[T]() {\n    const Old = 0\n    let ok = 1 is Old\n    let done = 0\n"
+        const obsCloser = "}\n"
+        const obsSuffix = "}\n\nclass ObsoleteAttribute : Attribute {\n}\n"
+        let obsTree = SyntaxTree.Parse(SourceText.From(obsPrefix, "obs.gs"))
+        let obsRes = Compilation(obsTree).BindPrefix(obsTree, obsPrefix.Length, options)
+        AssertFutureDependent(obsRes, "GS0204", "later-type")
+        let obsWitnessDiags = Compilation(
+            SyntaxTree.Parse(SourceText.From(obsPrefix + obsSuffix, "obs.gs"))
+        ).GetDiagnostics()
+        Assert.DoesNotContain(obsWitnessDiags, (d Diagnostic) -> d.Id == "GS0204")
+        let obsComplete = SyntaxTree.Parse(SourceText.From(obsPrefix + obsCloser, "obs.gs"))
+        let obsComp = Compilation(obsComplete)
+        let obsBody = obsComplete
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let obsCuts = obsBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        obsCuts.Add(obsPrefix.Length)
+        obsCuts.Add(obsCuts[0])
+        var obsPrev PrefixBindResult? = nil
+        for cut in obsCuts {
+            let scratch = obsComp.BindPrefix(obsComplete, cut, options)
+            let chained = obsComp.BindPrefix(obsComplete, cut, options, obsPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            obsPrev = chained
+        }
+
+        // 4b. Type-first `is` with absent type (`const Foo = 1`, `true is Foo`): later `class Foo {}` hijacks
+        //     `is Foo` from value to type and removes `GS0171`, so `GS0171` stays `FutureDependent (later-type)`.
+        const isConstPrefix = "package P\n\nfunc Use() {\n    const Foo = 1\n    let ok = true is Foo\n    let done = 0\n"
+        const isConstSuffix = "}\n\nclass Foo {\n}\n"
+        let isConstTree = SyntaxTree.Parse(SourceText.From(isConstPrefix, "is_const.gs"))
+        let isConstRes = Compilation(isConstTree).BindPrefix(isConstTree, isConstPrefix.Length, options)
+        AssertFutureDependent(isConstRes, "GS0171", "later-type")
+        Assert.Empty(
+            Compilation(
+                SyntaxTree.Parse(SourceText.From(isConstPrefix + isConstSuffix, "is_const.gs"))
+            ).GetDiagnostics()
+        )
+    }
+
+    /// #6247: nearest-member precedence prevents unproved inner instance members from falling through to
+    /// outer `shared` members; nominal declaration annotations (including enums) are verified before shape
+    /// shortcuts; and global deconstructions / multi-declarations populate the global-name inventory.
+    @Fact
+    func NearestMemberPrecedenceEnumAnnotationsAndGlobalDeconstructions_StaySound() {
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+
+        // 1a. Outer `shared { var Sb string }` vs nested `Inner` instance `var Sb StringBuilder`:
+        //     `Inner.Sb` exists with Dependent shape and must NOT fall through to `Outer.Sb`.
+        const h1Prefix = "package P\n\nimport System.Text\n\nclass Outer {\n    shared {\n        var Sb string = \"\"\n    }\n\n    class Inner {\n        var Sb StringBuilder\n\n        func Use() {\n            let b bool = Sb.Length\n        }\n    }\n}\n"
+        const h1Suffix = "\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+        let h1Tree = SyntaxTree.Parse(SourceText.From(h1Prefix, "h1.gs"))
+        let h1Comp = Compilation(h1Tree)
+        let h1Res = h1Comp.BindPrefix(h1Tree, h1Prefix.Length, options)
+        AssertFutureDependent(h1Res, "GS0155", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(h1Prefix + h1Suffix, "h1.gs"))).GetDiagnostics())
+        let h1Body = h1Tree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let h1Cuts = h1Body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        h1Cuts.Add(h1Prefix.Length)
+        h1Cuts.Add(h1Cuts[0])
+        var h1Prev PrefixBindResult? = nil
+        for cut in h1Cuts {
+            let scratch = h1Comp.BindPrefix(h1Tree, cut, options)
+            let chained = h1Comp.BindPrefix(h1Tree, cut, options, h1Prev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            h1Prev = chained
+        }
+
+        // 1b. Positive controls: closed `Inner` proven absent of `Sb`/`c` resolves outer closed `Outer.shared` (`Final`).
+        const h1PosVarPrefix = "package P\n\nclass Outer {\n    shared {\n        var Sb string = \"\"\n    }\n\n    class Inner {\n        func Use() {\n            let b bool = Sb\n        }\n    }\n}\nlet done = 0\n"
+        let h1PosVarRes = BindNothing(h1PosVarPrefix, []string{"\n", "\nclass String {\n}\n"})
+        let h1PosVarDiag = Assert.Single(
+            h1PosVarRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h1PosVarDiag.Finality)
+
+        const h1PosConstPrefix = "package P\n\nclass Outer {\n    shared {\n        const c = 1\n    }\n\n    class Inner {\n        func Use() {\n            let v = switch true {\n                case c: 1\n                default: 0\n            }\n        }\n    }\n}\nlet done = 0\n"
+        let h1PosConstRes = BindNothing(h1PosConstPrefix, []string{"\n", "\nclass Int32 {\n}\n"})
+        let h1PosConstDiag = Assert.Single(
+            h1PosConstRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h1PosConstDiag.Finality)
+
+        // 2a. `@Obsolete enum Old { A }` with `1 is Old`: hideable enum annotation keeps `GS0204` `later-type`.
+        const h2Prefix = "package P\n\nimport System\n\n@Obsolete\nenum Old {\n    A\n}\n\nfunc Use() {\n    let ok = 1 is Old\n    let done = 0\n"
+        const h2Closer = "}\n"
+        const h2Suffix = "}\n\nclass ObsoleteAttribute : Attribute {\n}\n"
+        let h2Tree = SyntaxTree.Parse(SourceText.From(h2Prefix, "h2.gs"))
+        let h2Res = Compilation(h2Tree).BindPrefix(h2Tree, h2Prefix.Length, options)
+        AssertFutureDependent(h2Res, "GS0204", "later-type")
+        let h2Witness = Compilation(SyntaxTree.Parse(SourceText.From(h2Prefix + h2Suffix, "h2.gs"))).GetDiagnostics()
+        Assert.DoesNotContain(h2Witness, (d Diagnostic) -> d.Id == "GS0204")
+        let h2Complete = SyntaxTree.Parse(SourceText.From(h2Prefix + h2Closer, "h2.gs"))
+        let h2Comp = Compilation(h2Complete)
+        let h2Body = h2Complete.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().First().Body!!
+        let h2Cuts = h2Body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        h2Cuts.Add(h2Prefix.Length)
+        h2Cuts.Add(h2Cuts[0])
+        var h2Prev PrefixBindResult? = nil
+        for cut in h2Cuts {
+            let scratch = h2Comp.BindPrefix(h2Complete, cut, options)
+            let chained = h2Comp.BindPrefix(h2Complete, cut, options, h2Prev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            h2Prev = chained
+        }
+
+        // 2b. Positive enum controls: unannotated `enum Plain` and blocked-qualified `@System.Flags enum FlagEnum` stay `Final`.
+        const h2PosPlain = "package P\n\nenum Plain {\n    A\n}\n\nfunc Use(p Plain) {\n    let b bool = p\n    let done = 0\n"
+        let h2PosPlainRes = BindNothing(h2PosPlain, []string{"}\n", "}\n\nclass Int32 {\n}\n"})
+        let h2PosPlainDiag = Assert.Single(
+            h2PosPlainRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h2PosPlainDiag.Finality)
+
+        const h2PosBlockedAnn = "package P\n\nclass System {\n}\n\n@System.Flags\nenum FlagEnum {\n    A\n}\n\nfunc Use(f FlagEnum) {\n    let b bool = f\n    let done = 0\n"
+        let h2PosBlockedRes = BindNothing(h2PosBlockedAnn, []string{"}\n", "}\n\nclass Int32 {\n}\n"})
+        let h2PosBlockedDiag = Assert.Single(
+            h2PosBlockedRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h2PosBlockedDiag.Finality)
+
+        // 3a. Top-level tuple deconstruction `let (string, n) = (Math.PI, 0)` shadows `case string:` in switch.
+        const h3aPrefix = "package P\n\nimport System\n\nlet (string, n) = (Math.PI, 0)\n\nfunc Use() {\n    let v = switch true {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        const h3Closer = "}\n"
+        const h3Suffix = "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n"
+        let h3aTree = SyntaxTree.Parse(SourceText.From(h3aPrefix, "h3a.gs"))
+        let h3aRes = Compilation(h3aTree).BindPrefix(h3aTree, h3aPrefix.Length, options)
+        AssertFutureDependent(h3aRes, "GS0171", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(h3aPrefix + h3Suffix, "h3a.gs"))).GetDiagnostics())
+        let h3aComplete = SyntaxTree.Parse(SourceText.From(h3aPrefix + h3Closer, "h3a.gs"))
+        let h3aComp = Compilation(h3aComplete)
+        let h3aBody = h3aComplete.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().First().Body!!
+        let h3aCuts = h3aBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        h3aCuts.Add(h3aPrefix.Length)
+        h3aCuts.Add(h3aCuts[0])
+        var h3aPrev PrefixBindResult? = nil
+        for cut in h3aCuts {
+            let scratch = h3aComp.BindPrefix(h3aComplete, cut, options)
+            let chained = h3aComp.BindPrefix(h3aComplete, cut, options, h3aPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            h3aPrev = chained
+        }
+
+        // 3b. Top-level multi-assignment declaration `let string, let n = Math.PI, 0` shadows `case string:`.
+        const h3bPrefix = "package P\n\nimport System\n\nlet string, let n = Math.PI, 0\n\nfunc Use() {\n    let v = switch true {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        let h3bTree = SyntaxTree.Parse(SourceText.From(h3bPrefix, "h3b.gs"))
+        let h3bRes = Compilation(h3bTree).BindPrefix(h3bTree, h3bPrefix.Length, options)
+        AssertFutureDependent(h3bRes, "GS0171", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(h3bPrefix + h3Suffix, "h3b.gs"))).GetDiagnostics())
+
+        // 3c. Top-level named deconstruction `let { A = string } = Pair{ A: Math.PI }` shadows `case string:`.
+        const h3cPrefix = "package P\n\nimport System\n\ndata struct Pair[T] {\n    var A T\n}\n\nlet { A = string } = Pair{ A: Math.PI }\n\nfunc Use() {\n    let v = switch true {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        let h3cTree = SyntaxTree.Parse(SourceText.From(h3cPrefix, "h3c.gs"))
+        let h3cRes = Compilation(h3cTree).BindPrefix(h3cTree, h3cPrefix.Length, options)
+        let h3cDiag = Assert.Single(h3cRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171"))
+        Assert.Equal(DiagnosticFinality.FutureDependent, h3cDiag.Finality)
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(h3cPrefix + h3Suffix, "h3c.gs"))).GetDiagnostics())
+
+        // 3d. Positive control: unrelated top-level tuple deconstruction keeps unshadowed `case string:` `Final`.
+        const h3PosPrefix = "package P\n\nlet (other, n) = (1, 0)\n\nfunc Use(x object) {\n    let v bool = switch x {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        let h3PosRes = BindNothing(h3PosPrefix, []string{"}\n", "}\n\nclass String {\n}\n"})
+        let h3PosDiags = h3PosRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155").ToList()
+        Assert.NotEmpty(h3PosDiags)
+        for d in h3PosDiags {
+            Assert.Equal(DiagnosticFinality.Final, d.Finality)
+        }
     }
 
     @Fact
@@ -4758,4 +6195,10 @@ async func Main() {
 
         private func Key(d Diagnostic) string -> "${d.Id}@${d.Location.Span.Start}:${d.Location.Span.Length}"
     }
+}
+
+public class Adr0225OverloadedIndexerFixture {
+    public prop this[k object]int32 -> 0
+
+    public prop this[k Attribute]bool -> false
 }
