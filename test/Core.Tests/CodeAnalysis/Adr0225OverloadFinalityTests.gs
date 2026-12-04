@@ -3152,6 +3152,139 @@ class Math {
         )
     }
 
+    /// #6247: nearest-member precedence prevents unproved inner instance members from falling through to
+    /// outer `shared` members; nominal declaration annotations (including enums) are verified before shape
+    /// shortcuts; and global deconstructions / multi-declarations populate the global-name inventory.
+    @Fact
+    func NearestMemberPrecedenceEnumAnnotationsAndGlobalDeconstructions_StaySound() {
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+
+        // 1a. Outer `shared { var Sb string }` vs nested `Inner` instance `var Sb StringBuilder`:
+        //     `Inner.Sb` exists with Dependent shape and must NOT fall through to `Outer.Sb`.
+        const h1Prefix = "package P\n\nimport System.Text\n\nclass Outer {\n    shared {\n        var Sb string = \"\"\n    }\n\n    class Inner {\n        var Sb StringBuilder\n\n        func Use() {\n            let b bool = Sb.Length\n        }\n    }\n}\n"
+        const h1Suffix = "\nclass StringBuilder {\n    prop Length bool -> false\n}\n"
+        let h1Tree = SyntaxTree.Parse(SourceText.From(h1Prefix, "h1.gs"))
+        let h1Comp = Compilation(h1Tree)
+        let h1Res = h1Comp.BindPrefix(h1Tree, h1Prefix.Length, options)
+        AssertFutureDependent(h1Res, "GS0155", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(h1Prefix + h1Suffix, "h1.gs"))).GetDiagnostics())
+        let h1Body = h1Tree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let h1Cuts = h1Body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        h1Cuts.Add(h1Prefix.Length)
+        h1Cuts.Add(h1Cuts[0])
+        var h1Prev PrefixBindResult? = nil
+        for cut in h1Cuts {
+            let scratch = h1Comp.BindPrefix(h1Tree, cut, options)
+            let chained = h1Comp.BindPrefix(h1Tree, cut, options, h1Prev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            h1Prev = chained
+        }
+
+        // 1b. Positive controls: closed `Inner` proven absent of `Sb`/`c` resolves outer closed `Outer.shared` (`Final`).
+        const h1PosVarPrefix = "package P\n\nclass Outer {\n    shared {\n        var Sb string = \"\"\n    }\n\n    class Inner {\n        func Use() {\n            let b bool = Sb\n        }\n    }\n}\nlet done = 0\n"
+        let h1PosVarRes = BindNothing(h1PosVarPrefix, []string{"\n", "\nclass String {\n}\n"})
+        let h1PosVarDiag = Assert.Single(
+            h1PosVarRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h1PosVarDiag.Finality)
+
+        const h1PosConstPrefix = "package P\n\nclass Outer {\n    shared {\n        const c = 1\n    }\n\n    class Inner {\n        func Use() {\n            let v = switch true {\n                case c: 1\n                default: 0\n            }\n        }\n    }\n}\nlet done = 0\n"
+        let h1PosConstRes = BindNothing(h1PosConstPrefix, []string{"\n", "\nclass Int32 {\n}\n"})
+        let h1PosConstDiag = Assert.Single(
+            h1PosConstRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h1PosConstDiag.Finality)
+
+        // 2a. `@Obsolete enum Old { A }` with `1 is Old`: hideable enum annotation keeps `GS0204` `later-type`.
+        const h2Prefix = "package P\n\nimport System\n\n@Obsolete\nenum Old {\n    A\n}\n\nfunc Use() {\n    let ok = 1 is Old\n    let done = 0\n"
+        const h2Closer = "}\n"
+        const h2Suffix = "}\n\nclass ObsoleteAttribute : Attribute {\n}\n"
+        let h2Tree = SyntaxTree.Parse(SourceText.From(h2Prefix, "h2.gs"))
+        let h2Res = Compilation(h2Tree).BindPrefix(h2Tree, h2Prefix.Length, options)
+        AssertFutureDependent(h2Res, "GS0204", "later-type")
+        let h2Witness = Compilation(SyntaxTree.Parse(SourceText.From(h2Prefix + h2Suffix, "h2.gs"))).GetDiagnostics()
+        Assert.DoesNotContain(h2Witness, (d Diagnostic) -> d.Id == "GS0204")
+        let h2Complete = SyntaxTree.Parse(SourceText.From(h2Prefix + h2Closer, "h2.gs"))
+        let h2Comp = Compilation(h2Complete)
+        let h2Body = h2Complete.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().First().Body!!
+        let h2Cuts = h2Body.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        h2Cuts.Add(h2Prefix.Length)
+        h2Cuts.Add(h2Cuts[0])
+        var h2Prev PrefixBindResult? = nil
+        for cut in h2Cuts {
+            let scratch = h2Comp.BindPrefix(h2Complete, cut, options)
+            let chained = h2Comp.BindPrefix(h2Complete, cut, options, h2Prev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            h2Prev = chained
+        }
+
+        // 2b. Positive enum controls: unannotated `enum Plain` and blocked-qualified `@System.Flags enum FlagEnum` stay `Final`.
+        const h2PosPlain = "package P\n\nenum Plain {\n    A\n}\n\nfunc Use(p Plain) {\n    let b bool = p\n    let done = 0\n"
+        let h2PosPlainRes = BindNothing(h2PosPlain, []string{"}\n", "}\n\nclass Int32 {\n}\n"})
+        let h2PosPlainDiag = Assert.Single(
+            h2PosPlainRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h2PosPlainDiag.Finality)
+
+        const h2PosBlockedAnn = "package P\n\nclass System {\n}\n\n@System.Flags\nenum FlagEnum {\n    A\n}\n\nfunc Use(f FlagEnum) {\n    let b bool = f\n    let done = 0\n"
+        let h2PosBlockedRes = BindNothing(h2PosBlockedAnn, []string{"}\n", "}\n\nclass Int32 {\n}\n"})
+        let h2PosBlockedDiag = Assert.Single(
+            h2PosBlockedRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, h2PosBlockedDiag.Finality)
+
+        // 3a. Top-level tuple deconstruction `let (string, n) = (Math.PI, 0)` shadows `case string:` in switch.
+        const h3aPrefix = "package P\n\nimport System\n\nlet (string, n) = (Math.PI, 0)\n\nfunc Use() {\n    let v = switch true {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        const h3Closer = "}\n"
+        const h3Suffix = "}\n\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n"
+        let h3aTree = SyntaxTree.Parse(SourceText.From(h3aPrefix, "h3a.gs"))
+        let h3aRes = Compilation(h3aTree).BindPrefix(h3aTree, h3aPrefix.Length, options)
+        AssertFutureDependent(h3aRes, "GS0171", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(h3aPrefix + h3Suffix, "h3a.gs"))).GetDiagnostics())
+        let h3aComplete = SyntaxTree.Parse(SourceText.From(h3aPrefix + h3Closer, "h3a.gs"))
+        let h3aComp = Compilation(h3aComplete)
+        let h3aBody = h3aComplete.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().First().Body!!
+        let h3aCuts = h3aBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        h3aCuts.Add(h3aPrefix.Length)
+        h3aCuts.Add(h3aCuts[0])
+        var h3aPrev PrefixBindResult? = nil
+        for cut in h3aCuts {
+            let scratch = h3aComp.BindPrefix(h3aComplete, cut, options)
+            let chained = h3aComp.BindPrefix(h3aComplete, cut, options, h3aPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            h3aPrev = chained
+        }
+
+        // 3b. Top-level multi-assignment declaration `let string, let n = Math.PI, 0` shadows `case string:`.
+        const h3bPrefix = "package P\n\nimport System\n\nlet string, let n = Math.PI, 0\n\nfunc Use() {\n    let v = switch true {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        let h3bTree = SyntaxTree.Parse(SourceText.From(h3bPrefix, "h3b.gs"))
+        let h3bRes = Compilation(h3bTree).BindPrefix(h3bTree, h3bPrefix.Length, options)
+        AssertFutureDependent(h3bRes, "GS0171", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(h3bPrefix + h3Suffix, "h3b.gs"))).GetDiagnostics())
+
+        // 3c. Top-level named deconstruction `let { A = string } = Pair{ A: Math.PI }` shadows `case string:`.
+        const h3cPrefix = "package P\n\nimport System\n\ndata struct Pair[T] {\n    var A T\n}\n\nlet { A = string } = Pair{ A: Math.PI }\n\nfunc Use() {\n    let v = switch true {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        let h3cTree = SyntaxTree.Parse(SourceText.From(h3cPrefix, "h3c.gs"))
+        let h3cRes = Compilation(h3cTree).BindPrefix(h3cTree, h3cPrefix.Length, options)
+        let h3cDiag = Assert.Single(h3cRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171"))
+        Assert.Equal(DiagnosticFinality.FutureDependent, h3cDiag.Finality)
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(h3cPrefix + h3Suffix, "h3c.gs"))).GetDiagnostics())
+
+        // 3d. Positive control: unrelated top-level tuple deconstruction keeps unshadowed `case string:` `Final`.
+        const h3PosPrefix = "package P\n\nlet (other, n) = (1, 0)\n\nfunc Use(x object) {\n    let v bool = switch x {\n        case string: 1\n        default: 0\n    }\n    let done = 0\n"
+        let h3PosRes = BindNothing(h3PosPrefix, []string{"}\n", "}\n\nclass String {\n}\n"})
+        let h3PosDiags = h3PosRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155").ToList()
+        Assert.NotEmpty(h3PosDiags)
+        for d in h3PosDiags {
+            Assert.Equal(DiagnosticFinality.Final, d.Finality)
+        }
+    }
+
     @Fact
     func ResolvedCall_AnExactNonGenericMatchCannotBeBeaten() {
         const prefix = `package P

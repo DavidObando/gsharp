@@ -1784,6 +1784,9 @@ internal shared class PrefixBindingContext {
                 refArg.DeclarationIdentifier
             )
         }
+        if parent is NamedDeconstructionFieldSyntax namedField {
+            return declared && object.ReferenceEquals(token, namedField.LocalIdentifier)
+        }
         if parent is IndexAssignmentExpressionSyntax indexAssign {
             return !declared && object.ReferenceEquals(token, indexAssign.TargetIdentifier)
         }
@@ -3266,6 +3269,9 @@ internal shared class PrefixBindingContext {
             return true
         }
         for var cursor SyntaxNode? = context.EnclosingType; cursor != nil; cursor = context.Tree.GetParent(cursor!!) {
+            if cursor is InterfaceDeclarationSyntax {
+                return true
+            }
             if cursor is StructDeclarationSyntax structDecl {
                 if context.Index.GetStructParts(structDecl) is not{} parts {
                     return true
@@ -3294,8 +3300,23 @@ internal shared class PrefixBindingContext {
                 return true
             }
         }
+        if part.PrimaryConstructorParameters is {} ctorParams {
+            for param in ctorParams {
+                if activeCode.IsActive(param) && param.Identifier?.ValueText == name {
+                    return true
+                }
+            }
+        }
         for propDecl in part.Properties {
-            if activeCode.IsActive(propDecl) && propDecl.Identifier.ValueText == name {
+            if activeCode.IsActive(propDecl) &&
+                !propDecl.IsIndexer &&
+                !propDecl.HasExplicitInterfaceClause &&
+                propDecl.Identifier.ValueText == name {
+                return true
+            }
+        }
+        for evt in part.Events {
+            if activeCode.IsActive(evt) && !evt.HasExplicitInterfaceClause && evt.Identifier.ValueText == name {
                 return true
             }
         }
@@ -3306,7 +3327,14 @@ internal shared class PrefixBindingContext {
                 }
             }
             for propDecl in sharedBlock.Properties {
-                if activeCode.IsActive(propDecl) && propDecl.Identifier.ValueText == name {
+                if activeCode.IsActive(propDecl) &&
+                    !propDecl.HasExplicitInterfaceClause &&
+                    propDecl.Identifier.ValueText == name {
+                    return true
+                }
+            }
+            for evt in sharedBlock.Events {
+                if activeCode.IsActive(evt) && !evt.HasExplicitInterfaceClause && evt.Identifier.ValueText == name {
                     return true
                 }
             }
@@ -3314,8 +3342,88 @@ internal shared class PrefixBindingContext {
         return false
     }
 
-    // Resolves an unqualified active `shared`-block constant, field, or property on an enclosing closed
-    // non-partial type when its annotations and declared type or pure constant initializer are independent (#6247).
+    // Whether [`part`](paramref) declares any active non-shared member (instance field, primary-ctor param,
+    // property, event, method, or nested type) named [`name`](paramref), reserving that lexical name and
+    // hiding outer enclosing types' shared members (`Binder.FindLexicalMemberOwner`, #6247).
+    private func PartDeclaresNonSharedMember(
+        part StructDeclarationSyntax,
+        name string,
+        activeCode ConditionalCompilationMap
+    ) bool {
+        for field in part.Fields {
+            if activeCode.IsActive(field) && !field.IsConst && field.Identifier.ValueText == name {
+                return true
+            }
+        }
+        if part.PrimaryConstructorParameters is {} ctorParams {
+            for param in ctorParams {
+                if activeCode.IsActive(param) && param.Identifier?.ValueText == name {
+                    return true
+                }
+            }
+        }
+        for propDecl in part.Properties {
+            if activeCode.IsActive(propDecl) &&
+                !propDecl.IsIndexer &&
+                !propDecl.HasExplicitInterfaceClause &&
+                propDecl.Identifier.ValueText == name {
+                return true
+            }
+        }
+        for evt in part.Events {
+            if activeCode.IsActive(evt) && !evt.HasExplicitInterfaceClause && evt.Identifier.ValueText == name {
+                return true
+            }
+        }
+        for method in part.Methods {
+            if activeCode.IsActive(method) &&
+                !method.HasExplicitInterfaceClause &&
+                method.Identifier.ValueText == name {
+                return true
+            }
+        }
+        for nested in part.NestedTypes {
+            if activeCode.IsActive(nested) && LaterTypeIndex.TryGetTypeNameAndArity(
+                nested,
+                out var nestedName,
+                out _
+            ) &&
+                nestedName == name {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func ResolveFieldOrPropertyShape(
+        annotations ImmutableArray[AnnotationSyntax],
+        typeClause TypeClauseSyntax?,
+        initializer ExpressionSyntax?,
+        allowPureConstInitializer bool,
+        partTypeParams Dictionary[string, TypeParameterSyntax],
+        part StructDeclarationSyntax,
+        declPkg string,
+        index LaterTypeIndex,
+        depth int32
+    ) LaterTypeShape {
+        if !AnnotationsAreIndependent(annotations, partTypeParams, nil, part, declPkg, index, depth) {
+            return LaterTypeShape.Dependent
+        }
+        if typeClause is {} explicitType {
+            return ResolveTypeClause(explicitType, partTypeParams, nil, part, declPkg, index, depth)
+        }
+        if allowPureConstInitializer &&
+            initializer is {} initExpr &&
+            IsPureConstantExpression(initExpr, index.ActiveCode) {
+            return LaterTypeShape.Keyword
+        }
+        return LaterTypeShape.Dependent
+    }
+
+    // Resolves an unqualified active `shared`/const constant, field, or property on an enclosing closed
+    // non-partial type when its annotations and declared type or pure constant initializer are independent.
+    // Stops immediately (returning `Dependent`) whenever a nearer enclosing type declares ANY member of
+    // [`name`](paramref) or cannot be proven absent, preserving nearest-lexical-owner precedence (#6247).
     private func ResolveEnclosingSharedValueMemberShape(
         name string,
         context LaterTypeContext,
@@ -3325,6 +3433,9 @@ internal shared class PrefixBindingContext {
             return LaterTypeShape.Dependent
         }
         for var cursor SyntaxNode? = context.EnclosingType; cursor != nil; cursor = context.Tree.GetParent(cursor!!) {
+            if cursor is InterfaceDeclarationSyntax {
+                return LaterTypeShape.Dependent
+            }
             if cursor is not StructDeclarationSyntax structDecl {
                 continue
             }
@@ -3333,7 +3444,7 @@ internal shared class PrefixBindingContext {
             }
             let declPkg = context.Index.GetPackageName(structDecl.SyntaxTree.Root)
             for part in parts {
-                if IsIncompleteType(part, context.Cut) || part.HasBaseType {
+                if IsIncompleteType(part, context.Cut) || part.IsPartial || IsOpen(part) || part.HasBaseType {
                     return LaterTypeShape.Dependent
                 }
                 let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part, context.Index)
@@ -3349,59 +3460,119 @@ internal shared class PrefixBindingContext {
                 ) {
                     return LaterTypeShape.Dependent
                 }
-                if part.SharedBlock is not{} sharedBlock || !context.ActiveCode.IsActive(sharedBlock) {
-                    continue
-                }
-                for field in sharedBlock.Fields {
-                    if !context.ActiveCode.IsActive(field) || field.Identifier.ValueText != name {
-                        continue
-                    }
-                    if !AnnotationsAreIndependent(
-                        field.Annotations,
-                        partTypeParams,
-                        nil,
-                        part,
-                        declPkg,
-                        context.Index,
-                        depth - 1
-                    ) {
-                        return LaterTypeShape.Dependent
-                    }
-                    if field.Type is {} fieldType {
-                        return ResolveTypeClause(
-                            fieldType,
+                for field in part.Fields {
+                    if context.ActiveCode.IsActive(field) && field.IsConst && field.Identifier.ValueText == name {
+                        return ResolveFieldOrPropertyShape(
+                            field.Annotations,
+                            field.Type,
+                            field.Initializer,
+                            allowPureConstInitializer: true,
                             partTypeParams,
-                            nil,
                             part,
                             declPkg,
                             context.Index,
                             depth - 1
                         )
                     }
-                    if field.Initializer is {} initExpr && IsPureConstantExpression(initExpr, context.ActiveCode) {
-                        return LaterTypeShape.Keyword
-                    }
-                    return LaterTypeShape.Dependent
                 }
-                for propDecl in sharedBlock.Properties {
-                    if !context.ActiveCode.IsActive(propDecl) || propDecl.Identifier.ValueText != name {
-                        continue
+                if part.SharedBlock is {} sharedBlock && context.ActiveCode.IsActive(sharedBlock) {
+                    for field in sharedBlock.Fields {
+                        if context.ActiveCode.IsActive(field) && field.Identifier.ValueText == name {
+                            return ResolveFieldOrPropertyShape(
+                                field.Annotations,
+                                field.Type,
+                                field.Initializer,
+                                allowPureConstInitializer: true,
+                                partTypeParams,
+                                part,
+                                declPkg,
+                                context.Index,
+                                depth - 1
+                            )
+                        }
                     }
-                    if !AnnotationsAreIndependent(
-                        propDecl.Annotations,
-                        partTypeParams,
-                        nil,
-                        part,
-                        declPkg,
-                        context.Index,
-                        depth - 1
-                    ) {
-                        return LaterTypeShape.Dependent
+                    for propDecl in sharedBlock.Properties {
+                        if context.ActiveCode.IsActive(propDecl) &&
+                            !propDecl.HasExplicitInterfaceClause &&
+                            propDecl.Identifier.ValueText == name {
+                            return ResolveFieldOrPropertyShape(
+                                propDecl.Annotations,
+                                propDecl.Type,
+                                nil,
+                                allowPureConstInitializer: false,
+                                partTypeParams,
+                                part,
+                                declPkg,
+                                context.Index,
+                                depth - 1
+                            )
+                        }
                     }
-                    if propDecl.Type is not{} propType {
-                        return LaterTypeShape.Dependent
+                    for evt in sharedBlock.Events {
+                        if context.ActiveCode.IsActive(evt) &&
+                            !evt.HasExplicitInterfaceClause &&
+                            evt.Identifier.ValueText == name {
+                            return LaterTypeShape.Dependent
+                        }
                     }
-                    return ResolveTypeClause(propType, partTypeParams, nil, part, declPkg, context.Index, depth - 1)
+                    for method in sharedBlock.Methods {
+                        if context.ActiveCode.IsActive(method) &&
+                            !method.HasExplicitInterfaceClause &&
+                            method.Identifier.ValueText == name {
+                            return LaterTypeShape.Dependent
+                        }
+                    }
+                }
+                if part.IsShared {
+                    for field in part.Fields {
+                        if context.ActiveCode.IsActive(field) && !field.IsConst && field.Identifier.ValueText == name {
+                            return ResolveFieldOrPropertyShape(
+                                field.Annotations,
+                                field.Type,
+                                field.Initializer,
+                                allowPureConstInitializer: true,
+                                partTypeParams,
+                                part,
+                                declPkg,
+                                context.Index,
+                                depth - 1
+                            )
+                        }
+                    }
+                    for propDecl in part.Properties {
+                        if context.ActiveCode.IsActive(propDecl) &&
+                            !propDecl.IsIndexer &&
+                            !propDecl.HasExplicitInterfaceClause &&
+                            propDecl.Identifier.ValueText == name {
+                            return ResolveFieldOrPropertyShape(
+                                propDecl.Annotations,
+                                propDecl.Type,
+                                nil,
+                                allowPureConstInitializer: false,
+                                partTypeParams,
+                                part,
+                                declPkg,
+                                context.Index,
+                                depth - 1
+                            )
+                        }
+                    }
+                    for evt in part.Events {
+                        if context.ActiveCode.IsActive(evt) &&
+                            !evt.HasExplicitInterfaceClause &&
+                            evt.Identifier.ValueText == name {
+                            return LaterTypeShape.Dependent
+                        }
+                    }
+                    for method in part.Methods {
+                        if context.ActiveCode.IsActive(method) &&
+                            !method.HasExplicitInterfaceClause &&
+                            method.Identifier.ValueText == name {
+                            return LaterTypeShape.Dependent
+                        }
+                    }
+                } else if PartDeclaresNonSharedMember(part, name, context.ActiveCode) {
+                    return LaterTypeShape.Dependent
                 }
             }
         }
@@ -3494,6 +3665,12 @@ internal shared class PrefixBindingContext {
         return LaterTypeShape.Dependent
     }
 
+    private enum MemberLookupOutcome {
+        Absent,
+        Found,
+        Indeterminate,
+    }
+
     // Resolves one member access on [`receiverShape`](paramref) (#6215, #6247).
     private func ResolveSingleMember(
         receiverShape LaterTypeShape,
@@ -3515,29 +3692,42 @@ internal shared class PrefixBindingContext {
         if receiverShape.Kind != LaterTypeKind.SourceStruct || receiverShape.StructDecl is not{} decl {
             return LaterTypeShape.Dependent
         }
-        return ResolveMemberOnSourceStruct(decl, receiverShape.TypeArgMap, memberName, isCall, context, depth)
+        ResolveMemberOnSourceStructWithOutcome(
+            decl,
+            receiverShape.TypeArgMap,
+            memberName,
+            isCall,
+            context,
+            depth,
+            out var shape
+        )
+        return shape
     }
 
-    // Resolves an instance field, primary-constructor parameter, property or method on a same-package
-    // source struct/class [`decl`](paramref) using its full nominal container identity (#6247).
-    private func ResolveMemberOnSourceStruct(
+    // Resolves an instance field, primary-constructor parameter, property, event, or method on a same-package
+    // source struct/class [`decl`](paramref), separating lookup availability (`Absent` vs `Found` vs
+    // `Indeterminate`) from shape independence so nearer unproved members never fall through to outer scopes (#6247).
+    private func ResolveMemberOnSourceStructWithOutcome(
         decl StructDeclarationSyntax,
         typeArgMap Dictionary[string, LaterTypeShape]?,
         memberName string,
         isCall bool,
         context LaterTypeContext,
-        depth int32
-    ) LaterTypeShape {
+        depth int32,
+        out shape LaterTypeShape
+    ) MemberLookupOutcome {
+        shape = LaterTypeShape.Dependent
         if depth < 0 {
-            return LaterTypeShape.Dependent
+            return MemberLookupOutcome.Indeterminate
         }
         if context.Index.GetStructParts(decl) is not{} parts {
-            return LaterTypeShape.Dependent
+            return MemberLookupOutcome.Indeterminate
         }
         let declPkg = context.Index.GetPackageName(decl.SyntaxTree.Root)
         var anyPartial = false
         var anyOpen = false
         var anyBase = false
+        var anyIncomplete = false
         let methods = List[(Method FunctionDeclarationSyntax, Owner StructDeclarationSyntax)]()
         for part in parts {
             if part.IsPartial {
@@ -3549,7 +3739,10 @@ internal shared class PrefixBindingContext {
             if part.HasBaseType {
                 anyBase = true
             }
-            let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part)
+            if IsIncompleteType(part, context.Cut) {
+                anyIncomplete = true
+            }
+            let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part, context.Index)
             let partOuterScope = part.SyntaxTree.GetParent(part)
             if !AnnotationsAreIndependent(
                 part.Annotations,
@@ -3560,7 +3753,7 @@ internal shared class PrefixBindingContext {
                 context.Index,
                 depth - 1
             ) {
-                return LaterTypeShape.Dependent
+                return MemberLookupOutcome.Indeterminate
             }
             if part.IsShared {
                 continue
@@ -3579,10 +3772,10 @@ internal shared class PrefixBindingContext {
                             context.Index,
                             depth - 1
                         ) {
-                            return LaterTypeShape.Dependent
+                            return MemberLookupOutcome.Found
                         }
                         if field.Type is {} fieldType {
-                            return ResolveTypeClause(
+                            shape = ResolveTypeClause(
                                 fieldType,
                                 partTypeParams,
                                 typeArgMap,
@@ -3591,11 +3784,10 @@ internal shared class PrefixBindingContext {
                                 context.Index,
                                 depth - 1
                             )
+                        } else if field.Initializer is LiteralExpressionSyntax {
+                            shape = LaterTypeShape.Keyword
                         }
-                        if field.Initializer is LiteralExpressionSyntax {
-                            return LaterTypeShape.Keyword
-                        }
-                        return LaterTypeShape.Dependent
+                        return MemberLookupOutcome.Found
                     }
                 }
                 if part.PrimaryConstructorParameters is {} ctorParams {
@@ -3610,10 +3802,10 @@ internal shared class PrefixBindingContext {
                                 context.Index,
                                 depth - 1
                             ) {
-                                return LaterTypeShape.Dependent
+                                return MemberLookupOutcome.Found
                             }
-                            return if param.Type is {} paramType {
-                                ResolveTypeClause(
+                            if param.Type is {} paramType {
+                                shape = ResolveTypeClause(
                                     paramType,
                                     partTypeParams,
                                     typeArgMap,
@@ -3622,9 +3814,8 @@ internal shared class PrefixBindingContext {
                                     context.Index,
                                     depth - 1
                                 )
-                            } else {
-                                LaterTypeShape.Dependent
                             }
+                            return MemberLookupOutcome.Found
                         }
                     }
                 }
@@ -3642,7 +3833,7 @@ internal shared class PrefixBindingContext {
                             context.Index,
                             depth - 1
                         ) {
-                            return LaterTypeShape.Dependent
+                            return MemberLookupOutcome.Found
                         }
                         for accessor in propDecl.Accessors {
                             if context.ActiveCode.IsActive(accessor) &&
@@ -3655,11 +3846,11 @@ internal shared class PrefixBindingContext {
                                 context.Index,
                                 depth - 1
                             ) {
-                                return LaterTypeShape.Dependent
+                                return MemberLookupOutcome.Found
                             }
                         }
-                        return if propDecl.Type is {} propType {
-                            ResolveTypeClause(
+                        if propDecl.Type is {} propType {
+                            shape = ResolveTypeClause(
                                 propType,
                                 partTypeParams,
                                 typeArgMap,
@@ -3668,9 +3859,15 @@ internal shared class PrefixBindingContext {
                                 context.Index,
                                 depth - 1
                             )
-                        } else {
-                            LaterTypeShape.Dependent
                         }
+                        return MemberLookupOutcome.Found
+                    }
+                }
+                for evt in part.Events {
+                    if context.ActiveCode.IsActive(evt) &&
+                        !evt.HasExplicitInterfaceClause &&
+                        evt.Identifier.ValueText == memberName {
+                        return MemberLookupOutcome.Found
                     }
                 }
             }
@@ -3682,7 +3879,7 @@ internal shared class PrefixBindingContext {
                     method.Identifier.ValueText == memberName {
                     // Do not skip matching generic candidates in the overload set (#6247).
                     if method.IsGeneric {
-                        return LaterTypeShape.Dependent
+                        return MemberLookupOutcome.Found
                     }
                     methods.Add((method, part))
                 }
@@ -3690,14 +3887,14 @@ internal shared class PrefixBindingContext {
         }
         if methods.Count > 0 {
             // If the type has an unverified base or can still receive members, overloads can merge.
-            if anyBase || anyPartial || anyOpen {
-                return LaterTypeShape.Dependent
+            if anyBase || anyPartial || anyOpen || anyIncomplete {
+                return MemberLookupOutcome.Found
             }
             var agreedShape LaterTypeShape? = nil
             for entry in methods {
                 let method = entry.Method
                 let owner = entry.Owner
-                let ownerTypeParams = CollectInScopeTypeParameters(owner.SyntaxTree, owner)
+                let ownerTypeParams = CollectInScopeTypeParameters(owner.SyntaxTree, owner, context.Index)
                 if !AnnotationsAreIndependent(
                     method.Annotations,
                     ownerTypeParams,
@@ -3707,7 +3904,7 @@ internal shared class PrefixBindingContext {
                     context.Index,
                     depth - 1
                 ) {
-                    return LaterTypeShape.Dependent
+                    return MemberLookupOutcome.Found
                 }
                 for param in method.Parameters {
                     if !AnnotationsAreIndependent(
@@ -3719,10 +3916,10 @@ internal shared class PrefixBindingContext {
                         context.Index,
                         depth - 1
                     ) {
-                        return LaterTypeShape.Dependent
+                        return MemberLookupOutcome.Found
                     }
                     if param.Type is not{} paramType {
-                        return LaterTypeShape.Dependent
+                        return MemberLookupOutcome.Found
                     }
                     let paramShape = ResolveTypeClause(
                         paramType,
@@ -3736,14 +3933,14 @@ internal shared class PrefixBindingContext {
                     // Source-shaped parameters can carry user-defined implicit conversions or base
                     // contracts whose applicability changes under a later hiding type (#6247).
                     if paramShape.Kind != LaterTypeKind.Keyword {
-                        return LaterTypeShape.Dependent
+                        return MemberLookupOutcome.Found
                     }
                     // An optional parameter's default expression determines whether the default is
                     // available during overload resolution (`HasExplicitDefaultValue`); non-literal
                     // defaults (such as `Math.PI`) can flip validity under a later hiding type (#6247).
                     if param.DefaultValue is {} defaultValue &&
                         !IsPureConstantExpression(defaultValue, context.ActiveCode) {
-                        return LaterTypeShape.Dependent
+                        return MemberLookupOutcome.Found
                     }
                 }
                 let retShape = if method.Type is {} retType {
@@ -3754,31 +3951,35 @@ internal shared class PrefixBindingContext {
                     LaterTypeShape.Keyword
                 }
                 if retShape.Kind == LaterTypeKind.Dependent {
-                    return LaterTypeShape.Dependent
+                    return MemberLookupOutcome.Found
                 }
                 // `async`/`suspend` methods wrap their declared return type in `Task[T]`/`ValueTask[T]`;
                 // do not expose an unwrapped `SourceStruct` as the direct call result (#6247).
                 if (method.IsAsync || method.IsSuspend) && retShape.Kind != LaterTypeKind.Keyword {
-                    return LaterTypeShape.Dependent
+                    return MemberLookupOutcome.Found
                 }
                 // A non-invoked method group (`isCall == false`) converts via delegate/function variance
                 // rather than producing a value of its return type; require a keyword return type so
                 // nominal reference variance on a source return type cannot flip under a later base (#6247).
                 if !isCall && retShape.Kind != LaterTypeKind.Keyword {
-                    return LaterTypeShape.Dependent
+                    return MemberLookupOutcome.Found
                 }
                 if agreedShape == nil {
                     agreedShape = retShape
                 } else if !context.Index.SameShape(agreedShape, retShape) {
-                    return LaterTypeShape.Dependent
+                    return MemberLookupOutcome.Found
                 }
             }
-            return agreedShape ?? LaterTypeShape.Dependent
+            shape = agreedShape ?? LaterTypeShape.Dependent
+            return MemberLookupOutcome.Found
         }
-        // Only walk a base class when this type is closed and non-partial (an open or partial type can
-        // declare a member that hides an inherited one).
-        if !anyPartial && !anyOpen && decl.HasBaseType {
-            let declTypeParams = CollectInScopeTypeParameters(decl.SyntaxTree, decl)
+        // Only walk a base class or declare absence when this type is closed, non-partial, and complete
+        // (an open, partial, or incomplete type can still declare a member that hides an inherited or outer one).
+        if anyPartial || anyOpen || anyIncomplete {
+            return MemberLookupOutcome.Indeterminate
+        }
+        if decl.HasBaseType {
+            let declTypeParams = CollectInScopeTypeParameters(decl.SyntaxTree, decl, context.Index)
             let outerScope = decl.SyntaxTree.GetParent(decl)
             for baseClause in decl.BaseTypeClauses {
                 let baseShape = ResolveTypeClause(
@@ -3790,22 +3991,28 @@ internal shared class PrefixBindingContext {
                     context.Index,
                     depth - 1
                 )
-                if baseShape.Kind == LaterTypeKind.SourceStruct && baseShape.StructDecl is {} baseDecl {
-                    let inherited = ResolveMemberOnSourceStruct(
-                        baseDecl,
-                        baseShape.TypeArgMap,
-                        memberName,
-                        isCall,
-                        context,
-                        depth - 1
-                    )
-                    if inherited.Kind != LaterTypeKind.Dependent {
-                        return inherited
-                    }
+                if baseShape.Kind != LaterTypeKind.SourceStruct || baseShape.StructDecl is not{} baseDecl {
+                    return MemberLookupOutcome.Indeterminate
+                }
+                let baseOutcome = ResolveMemberOnSourceStructWithOutcome(
+                    baseDecl,
+                    baseShape.TypeArgMap,
+                    memberName,
+                    isCall,
+                    context,
+                    depth - 1,
+                    out var inheritedShape
+                )
+                if baseOutcome == MemberLookupOutcome.Found {
+                    shape = inheritedShape
+                    return MemberLookupOutcome.Found
+                }
+                if baseOutcome == MemberLookupOutcome.Indeterminate {
+                    return MemberLookupOutcome.Indeterminate
                 }
             }
         }
-        return LaterTypeShape.Dependent
+        return MemberLookupOutcome.Absent
     }
 
     // Collects enclosing and earlier statements strictly from closest/innermost to farthest/outermost.
@@ -4084,6 +4291,113 @@ internal shared class PrefixBindingContext {
             assign.IdentifierToken.ValueText == name
     }
 
+    // Canonical binding-name enumerator for statements that declare variables in their enclosing scope
+    // (`let`/`var`/`const`, `using`/`await using`, tuple/named deconstruction, multi-assignment declarations,
+    // `guard let`, and header-level inline `out var` / pattern bindings). Used by both the compilation-level
+    // global-name inventory (`LaterTypeIndex.Build`) and scope-persistence checks (#6247).
+    internal func CollectStatementDeclaredBindingNames(
+        stmt StatementSyntax,
+        names HashSet[string],
+        activeCode ConditionalCompilationMap
+    ) {
+        if !activeCode.IsActive(stmt) {
+            return
+        }
+        var target StatementSyntax = stmt
+        while target is LabeledStatementSyntax labeled {
+            target = labeled.Statement
+            if !activeCode.IsActive(target) {
+                return
+            }
+        }
+        switch target {
+            case varDecl is VariableDeclarationSyntax {
+                AddDeclaredBindingToken(varDecl.Identifier, names)
+            }
+            case usingStmt is UsingStatementSyntax {
+                CollectStatementDeclaredBindingNames(usingStmt.Declaration, names, activeCode)
+            }
+            case awaitUsingStmt is AwaitUsingStatementSyntax {
+                CollectStatementDeclaredBindingNames(awaitUsingStmt.Declaration, names, activeCode)
+            }
+            case tupleDecon is TupleDeconstructionStatementSyntax {
+                for id in tupleDecon.Identifiers {
+                    AddDeclaredBindingToken(id, names)
+                }
+            }
+            case namedDecon is NamedDeconstructionStatementSyntax {
+                for field in namedDecon.Fields {
+                    AddDeclaredBindingToken(field.LocalIdentifier, names)
+                }
+            }
+            case guardLet is GuardLetStatementSyntax {
+                for binding in guardLet.Bindings {
+                    AddDeclaredBindingToken(binding.Identifier, names)
+                }
+            }
+            case multi is MultiAssignmentStatementSyntax {
+                let isShortDecl = multi.OperatorToken.Kind == SyntaxKind.ColonEqualsToken
+                for rawTarget in multi.Targets {
+                    var expr ExpressionSyntax = rawTarget
+                    while expr is ParenthesizedExpressionSyntax paren {
+                        expr = paren.Expression
+                    }
+                    if expr is MultiAssignmentDeclarationExpressionSyntax declExpr {
+                        AddDeclaredBindingToken(declExpr.Identifier, names)
+                    } else if isShortDecl && expr is NameExpressionSyntax nameExpr {
+                        AddDeclaredBindingToken(nameExpr.IdentifierToken, names)
+                    }
+                }
+            }
+        }
+        CollectHeaderInlineBindingNames(target, target, false, names, activeCode)
+    }
+
+    private func AddDeclaredBindingToken(token SyntaxToken?, names HashSet[string]) {
+        if token is {} tok && !tok.IsMissing {
+            let text = tok.ValueText
+            if !string.IsNullOrEmpty(text) && text != "_" {
+                names.Add(text)
+            }
+        }
+    }
+
+    private func CollectHeaderInlineBindingNames(
+        statement StatementSyntax,
+        node SyntaxNode,
+        inExpression bool,
+        names HashSet[string],
+        activeCode ConditionalCompilationMap
+    ) {
+        if node is RefArgumentExpressionSyntax refArg {
+            AddDeclaredBindingToken(refArg.DeclarationIdentifier, names)
+        } else if node is PatternSyntax pat {
+            AddDeclaredBindingToken(pat.BindingIdentifier, names)
+            if pat is SlicePatternSyntax slicePat {
+                AddDeclaredBindingToken(slicePat.CaptureIdentifier, names)
+            }
+        }
+        for child in node.GetChildren() {
+            if child is SyntaxToken || !activeCode.IsActive(child) {
+                continue
+            }
+            if !inExpression && child is StatementSyntax && !object.ReferenceEquals(child, statement) &&
+                !IsHeaderSubStatement(node, child) {
+                continue
+            }
+            if child is FunctionLiteralExpressionSyntax || child is LambdaExpressionSyntax {
+                continue
+            }
+            CollectHeaderInlineBindingNames(
+                statement,
+                child,
+                inExpression || child is ExpressionSyntax,
+                names,
+                activeCode
+            )
+        }
+    }
+
     // Whether a header declaration of [`name`](paramref) in a completed preceding statement
     // (`encloses == false`) remains in scope after [`candidate`](paramref) finishes (#6247).
     // Statement-scoped initializers (`if var x = ...; cond {}`, `for var x = ...`, `if let`, `while let`,
@@ -4126,6 +4440,12 @@ internal shared class PrefixBindingContext {
         activeCode ConditionalCompilationMap
     ) bool {
         if node is RefArgumentExpressionSyntax refArg && refArg.DeclarationIdentifier?.ValueText == name {
+            return true
+        }
+        if node is PatternSyntax pat && pat.BindingIdentifier?.ValueText == name {
+            return true
+        }
+        if node is SlicePatternSyntax slicePat && slicePat.CaptureIdentifier?.ValueText == name {
             return true
         }
         for child in node.GetChildren() {
@@ -4326,17 +4646,34 @@ internal shared class PrefixBindingContext {
             }
         }
         // Unqualified field or property on the enclosing `this` type (#6247).
+        // Separate member presence from shape independence: only continue to enclosing `shared`
+        // members when `this` is proven absent of [`name`](paramref).
         if context.EnclosingThisType != nil {
             if FlowNarrowsSubjectToNonKeyword("this", statement, readPosition, context, depth - 1, visited) ||
                 FlowNarrowsSubjectToNonKeyword(name, statement, readPosition, context, depth - 1, visited) {
                 return LaterTypeShape.Dependent
             }
+            if context.Index.ReceiverFunctionNames.Contains(name) {
+                return LaterTypeShape.Dependent
+            }
             let thisShape = context.GetEnclosingThisShape(depth)
-            if thisShape.Kind == LaterTypeKind.SourceStruct {
-                let memberShape = ResolveSingleMember(thisShape, name, isCall: false, context, depth)
-                if memberShape.Kind != LaterTypeKind.Dependent {
-                    return memberShape
-                }
+            if thisShape.Kind != LaterTypeKind.SourceStruct || thisShape.StructDecl is not{} thisDecl {
+                return LaterTypeShape.Dependent
+            }
+            let memberOutcome = ResolveMemberOnSourceStructWithOutcome(
+                thisDecl,
+                thisShape.TypeArgMap,
+                name,
+                isCall: false,
+                context,
+                depth,
+                out var memberShape
+            )
+            if memberOutcome == MemberLookupOutcome.Found {
+                return memberShape
+            }
+            if memberOutcome == MemberLookupOutcome.Indeterminate {
+                return LaterTypeShape.Dependent
             }
         }
         if context.EnclosingType != nil {
@@ -5421,9 +5758,17 @@ internal shared class PrefixBindingContext {
             return LaterTypeShape.Keyword
         }
         // 4. Same-package (or lexically enclosing/nested) source types cannot be hidden by a later type in
-        // the same package.
+        // the same package. Verify declaration-level annotation effects before any shape shortcut (#6247).
         if TryLookupLexicalOrSamePackageType(enclosingType, packageName, id, arity, index) is {} sourceDecl {
-            if sourceDecl is EnumDeclarationSyntax {
+            if sourceDecl is EnumDeclarationSyntax enumDecl {
+                if !NominalDeclarationAnnotationsAreIndependent(enumDecl, typeArgMap, index, depth) {
+                    return LaterTypeShape.Dependent
+                }
+                for member in enumDecl.Members {
+                    if index.ActiveCode.IsActive(member) && member.HasPayload {
+                        return LaterTypeShape.Dependent
+                    }
+                }
                 return LaterTypeShape.Keyword
             }
             if sourceDecl is StructDeclarationSyntax structDecl {
@@ -5441,10 +5786,61 @@ internal shared class PrefixBindingContext {
                 if argMap == nil && (arity > 0 || HasEnclosingTypeParameters(structDecl)) {
                     return LaterTypeShape.Dependent
                 }
+                if !NominalDeclarationAnnotationsAreIndependent(structDecl, argMap, index, depth) {
+                    return LaterTypeShape.Dependent
+                }
                 return LaterTypeShape.ForStruct(structDecl, argMap)
             }
         }
         return LaterTypeShape.Dependent
+    }
+
+    // Verifies declaration-scope annotations (e.g. `@Obsolete`) on a nominal source type declaration
+    // (all active parts for structs/classes, or the single declaration for enums/interfaces/delegates)
+    // before accepting any shape classification (#6247).
+    private func NominalDeclarationAnnotationsAreIndependent(
+        decl MemberSyntax,
+        typeArgMap Dictionary[string, LaterTypeShape]?,
+        index LaterTypeIndex,
+        depth int32
+    ) bool {
+        if depth <= 0 {
+            return false
+        }
+        if decl is StructDeclarationSyntax structDecl {
+            if index.GetStructParts(structDecl) is not{} parts {
+                return false
+            }
+            let declPkg = index.GetPackageName(structDecl.SyntaxTree.Root)
+            for part in parts {
+                let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part, index)
+                let partOuterScope = part.SyntaxTree.GetParent(part)
+                if !AnnotationsAreIndependent(
+                    part.Annotations,
+                    partTypeParams,
+                    typeArgMap,
+                    partOuterScope,
+                    declPkg,
+                    index,
+                    depth - 1
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+        let declPkg = index.GetPackageName(decl.SyntaxTree.Root)
+        let declTypeParams = CollectInScopeTypeParameters(decl.SyntaxTree, decl, index)
+        let declOuterScope = decl.SyntaxTree.GetParent(decl)
+        return AnnotationsAreIndependent(
+            decl.Annotations,
+            declTypeParams,
+            typeArgMap,
+            declOuterScope,
+            declPkg,
+            index,
+            depth - 1
+        )
     }
 
     private func HasEnclosingTypeParameters(decl StructDeclarationSyntax) bool {
@@ -6736,7 +7132,11 @@ internal sealed class LaterTypeIndex {
                             treeTargets.Add(string.Join(".", segs))
                         }
                     } else if member is GlobalStatementSyntax globalStmt {
-                        CollectTopLevelGlobalNames(globalStmt.Statement, treeGlobals, activeCode)
+                        PrefixBindingContext.CollectStatementDeclaredBindingNames(
+                            globalStmt.Statement,
+                            treeGlobals,
+                            activeCode
+                        )
                     }
                     RecordTypeHierarchy(
                         member,
@@ -6762,27 +7162,6 @@ internal sealed class LaterTypeIndex {
                 activeCode,
                 effectiveDefaultPackage
             )
-        }
-
-        private func CollectTopLevelGlobalNames(
-            stmt StatementSyntax,
-            names HashSet[string],
-            activeCode ConditionalCompilationMap
-        ) {
-            if !activeCode.IsActive(stmt) {
-                return
-            }
-            var target StatementSyntax = stmt
-            while target is LabeledStatementSyntax labeled {
-                target = labeled.Statement
-            }
-            if target is VariableDeclarationSyntax varDecl {
-                names.Add(varDecl.Identifier.ValueText)
-            } else if target is UsingStatementSyntax usingStmt {
-                names.Add(usingStmt.Declaration.Identifier.ValueText)
-            } else if target is AwaitUsingStatementSyntax awaitUsingStmt {
-                names.Add(awaitUsingStmt.Declaration.Identifier.ValueText)
-            }
         }
 
         private func RecordTypeHierarchy(
