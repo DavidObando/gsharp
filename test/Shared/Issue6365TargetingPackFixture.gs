@@ -20,6 +20,24 @@ internal class Issue6365TargetingPackFixture : IDisposable {
         /// The simple names of the host assemblies that the fixture copies.
         internal prop CopiedNames IReadOnlyList[string] -> []string{"System.Private.CoreLib", "System.Runtime"}
 
+        /// Writes `data/FrameworkList.xml` under [`packRoot`](paramref), with a `Managed` entry for each name.
+        /// @param packRoot The pack root.
+        /// @param names The simple names to list.
+        /// @param folder The pack-relative folder that each entry's `Path` names.
+        internal func WriteManifest(packRoot string, names IEnumerable[string], folder string) {
+            Directory.CreateDirectory(Path.Combine(packRoot, "data"))
+            let listed = names.Select(
+                (name string) -> "  <File Type=\"Managed\" Path=\"" + SecurityElement.Escape(folder) +
+                    "/" +
+                    SecurityElement.Escape(name) + ".dll\" AssemblyName=\"" + SecurityElement.Escape(name) + "\" />"
+            )
+            File.WriteAllText(
+                Path.Combine(packRoot, "data", "FrameworkList.xml"),
+                "<FileList TargetFrameworkIdentifier=\".NETCoreApp\" FrameworkName=\"Microsoft.NETCore.App\">\n" +
+                    string.Join("\n", listed) + "\n</FileList>\n"
+            )
+        }
+
         // The PE checksum is not part of the metadata, and the loader does not verify it for managed images.
         private func ChangeChecksum(image[]uint8)[]uint8 {
             let peHeader = BitConverter.ToInt32(image, 0x3C)
@@ -62,12 +80,13 @@ class Probe {
 
     /// Creates the pack.
     /// @param listedNames The simple names that `FrameworkList.xml` lists, or `null` to list every copy.
-    init(listedNames IEnumerable[string]? = nil) {
+    /// @param listedFolder The pack-relative folder that the manifest entries name, or `null` for the folder
+    /// that holds the copies.
+    init(listedNames IEnumerable[string]? = nil, listedFolder string? = nil) {
         Root = Path.Combine(Path.GetTempPath(), "gs6365-" + Guid.NewGuid().ToString("N"))
         PackRoot = Path.Combine(Root, "packages", "microsoft.netcore.app.ref", "${Environment.Version.Major}.0.0")
         let refDirectory = Path.Combine(PackRoot, "ref", "net${Environment.Version.Major}.0")
         Directory.CreateDirectory(refDirectory)
-        Directory.CreateDirectory(Path.Combine(PackRoot, "data"))
         let runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location) ??
             throw InvalidOperationException("The host runtime has no directory.")
         let copies = List[string]()
@@ -81,15 +100,7 @@ class Probe {
         }
         ReferencePaths = copies
         HostReferencePaths = originals
-        let listed = (listedNames ?? CopiedNames).Select(
-            (name string) -> "  <File Type=\"Managed\" Path=\"ref/net${Environment.Version.Major}.0/" +
-                SecurityElement.Escape(name) + ".dll\" AssemblyName=\"" + SecurityElement.Escape(name) + "\" />"
-        )
-        File.WriteAllText(
-            Path.Combine(PackRoot, "data", "FrameworkList.xml"),
-            "<FileList TargetFrameworkIdentifier=\".NETCoreApp\" FrameworkName=\"Microsoft.NETCore.App\">\n" +
-                string.Join("\n", listed) + "\n</FileList>\n"
-        )
+        WriteManifest(PackRoot, listedNames ?? CopiedNames, listedFolder ?? "ref/net${Environment.Version.Major}.0")
     }
 
     /// Gets the temporary folder that holds the pack.

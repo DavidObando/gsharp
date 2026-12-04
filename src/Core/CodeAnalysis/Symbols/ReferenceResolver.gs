@@ -244,9 +244,11 @@ class ReferenceResolver : IDisposable {
     private class NotFoundSentinel { }
 
     /// ADR-0208, #6365: the effect-trust images of the targeting packs that the build resolved.
-    /// @remarks Each pack root must contain `data/FrameworkList.xml`. Only the assemblies that the manifest
-    /// lists contribute fingerprints. A pack with an unreadable manifest contributes no trust. The images
-    /// are fingerprinted on first use, so a build that asks no effect question reads no pack image.
+    /// @remarks Each pack root must contain `data/FrameworkList.xml`. Only the `Managed` file entries of
+    /// each manifest contribute fingerprints: the image at the entry's `Path` inside the same pack, when its
+    /// simple name is the entry's `AssemblyName`. Other images in the pack folders do not contribute, also
+    /// when another pack lists their name. A pack with an unreadable manifest contributes no trust. The
+    /// images are fingerprinted on first use, so a build that asks no effect question reads no pack image.
     internal class TargetingPackEffectImages {
         private let images Lazy[Dictionary[string, HashSet[string]]]
 
@@ -261,13 +263,10 @@ class ReferenceResolver : IDisposable {
                 .ToArray()
             images = Lazy[Dictionary[string, HashSet[string]]](
                 () -> {
-                    let supported = HashSet[string](StringComparer.Ordinal)
-                    let directories = List[string]()
-                    for root in roots {
-                        ReferenceResolver.AddTrustedEffectReferencePack(root, supported, directories)
-                    }
                     let result = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
-                    ReferenceResolver.AddTrustedEffectImageHashes(directories, supported, result)
+                    for root in roots {
+                        AddListedImages(root, result)
+                    }
                     return result
                 }
             )
@@ -280,6 +279,42 @@ class ReferenceResolver : IDisposable {
         /// @returns `true` when the pack lists an image with that identity and fingerprint.
         func Contains(identity string, fingerprint string) bool ->
         images.Value.TryGetValue(identity, out var hashes) && hashes.Contains(fingerprint)
+
+        shared {
+            // A pack contributes its listed images only when its whole manifest reads, so a broken pack adds no
+            // partial trust. A listed path must stay inside its own pack.
+            private func AddListedImages(root string, result Dictionary[string, HashSet[string]]) {
+                // Keyed by image path, so the order of fingerprinting does not depend on the manifest order.
+                let entries = SortedDictionary[string, string](StringComparer.Ordinal)
+                try {
+                    let manifest = XDocument.Load(Path.Combine(root, "data", "FrameworkList.xml"))
+                    let prefix = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar
+                    for file in manifest.Descendants("File") {
+                        let kind = file.Attribute("Type")?.Value
+                        let name = file.Attribute("AssemblyName")?.Value
+                        let relative = file.Attribute("Path")?.Value
+                        if kind != "Managed" || string.IsNullOrEmpty(name) || string.IsNullOrEmpty(relative) {
+                            continue
+                        }
+                        let image = Path.GetFullPath(Path.Combine(root, relative))
+                        if image.StartsWith(prefix, StringComparison.Ordinal) && Path.GetFileNameWithoutExtension(
+                            image
+                        ) == name {
+                            entries[image] = name
+                        }
+                    }
+                } catch (error System.Xml.XmlException) {
+                    return
+                } catch (error IOException) {
+                    return
+                } catch (error UnauthorizedAccessException) {
+                    return
+                }
+                for entry in entries {
+                    ReferenceResolver.TryAddTrustedEffectImageHash(entry.Key, entry.Value, result)
+                }
+            }
+        }
     }
 
     private class DriverReferenceLoadContext : AssemblyLoadContext {
@@ -2196,20 +2231,6 @@ class ReferenceResolver : IDisposable {
                 let pack = Path.Combine(dotnetRoot, "packs", "Microsoft.NETCore.App.Ref")
                 DiscoverTrustedEffectReferencePacks(pack, supported, directories)
             }
-            AddTrustedEffectImageHashes(directories, supported, result)
-            return result
-        }
-
-        /// Adds the SHA-256 image fingerprint of each assembly in [`directories`](paramref) whose simple name
-        /// is in [`supported`](paramref) to [`result`](paramref), keyed by assembly identity.
-        /// @param directories The folders to search, in order.
-        /// @param supported The simple names that a framework manifest lists.
-        /// @param result The fingerprints by assembly identity.
-        internal func AddTrustedEffectImageHashes(
-            directories IReadOnlyList[string],
-            supported IReadOnlySet[string],
-            result Dictionary[string, HashSet[string]]
-        ) {
             for directory in directories {
                 var paths[]string
                 try {
@@ -2223,23 +2244,41 @@ class ReferenceResolver : IDisposable {
                     continue
                 }
                 for path in paths {
-                    if !supported.Contains(Path.GetFileNameWithoutExtension(path)) {
-                        continue
+                    let name = Path.GetFileNameWithoutExtension(path)
+                    if supported.Contains(name) {
+                        TryAddTrustedEffectImageHash(path, name, result)
                     }
-                    try {
-                        let identity = AssemblyName.GetAssemblyName(path).FullName
-                        using let image = File.OpenRead(path)
-                        let hash = Convert.ToHexString(SHA256.HashData(image))
-                        if !result.TryGetValue(identity, out var hashes) {
-                            hashes = HashSet[string](StringComparer.Ordinal)
-                            result[identity] = hashes
-                        }
-                        hashes.Add(hash)
-                    } catch (error IOException) { } catch (error BadImageFormatException) { } catch (
-                        error UnauthorizedAccessException
-                    ) { }
                 }
             }
+            return result
+        }
+
+        /// Adds the SHA-256 image fingerprint of [`path`](paramref) to [`result`](paramref), keyed by its
+        /// assembly identity, when the image has the simple name [`name`](paramref).
+        /// @param path The image path.
+        /// @param name The simple name that a framework manifest gives for the image.
+        /// @param result The fingerprints by assembly identity.
+        internal func TryAddTrustedEffectImageHash(
+            path string,
+            name string,
+            result Dictionary[string, HashSet[string]]
+        ) {
+            try {
+                let assemblyName = AssemblyName.GetAssemblyName(path)
+                if !string.Equals(assemblyName.Name, name, StringComparison.OrdinalIgnoreCase) {
+                    return
+                }
+                let identity = assemblyName.FullName
+                using let image = File.OpenRead(path)
+                let hash = Convert.ToHexString(SHA256.HashData(image))
+                if !result.TryGetValue(identity, out var hashes) {
+                    hashes = HashSet[string](StringComparer.Ordinal)
+                    result[identity] = hashes
+                }
+                hashes.Add(hash)
+            } catch (error IOException) { } catch (error BadImageFormatException) { } catch (
+                error UnauthorizedAccessException
+            ) { }
         }
 
         internal func DiscoverTrustedEffectReferencePacks(

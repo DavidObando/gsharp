@@ -371,8 +371,10 @@ that used a targeting pack from the NuGet package folder got no trust on one
 host and full trust on another host, for the same inputs. The SDK now gives
 `gsc` the `Microsoft.NETCore.App` targeting pack that MSBuild resolved, as
 `/targetingpack:<dir>` from `@(ResolvedTargetingPack)`. The pack root must
-contain `data/FrameworkList.xml`. Only the images that the manifest lists give
-fingerprints, and an unreadable manifest gives no trust. A resolver that has a
+contain `data/FrameworkList.xml`. Only the `Managed` entries of the manifest
+give fingerprints: the image at the entry's `Path` inside the same pack. Other
+images in the pack folders give no trust, also when another pack lists their
+name. An unreadable manifest gives no trust. A resolver that has a
 targeting pack decides trust for the assemblies that it loads from that pack
 only: an assembly is trusted when the pack lists an image with the same
 identity and the same bytes. The host packs and the host runtime do not apply

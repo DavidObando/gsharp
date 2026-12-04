@@ -58,6 +58,34 @@ open class Issue6365TargetingPackEffectTrustTests {
     }
 
     @Fact
+    func ResolvedPack_DoesNotTrustAnUnlistedImageWithAListedName() {
+        // The manifest lists the names, but at another folder of the same pack. The copies are not at a
+        // listed path, so they get no trust.
+        using let pack = Issue6365TargetingPackFixture(listedFolder: "ref/other")
+        let diagnostics = Compile(
+            ReferenceResolver.WithTargetingPackReferences(pack.ReferencePaths, []string{pack.PackRoot})
+        )
+        AssertNarrowingLost(diagnostics)
+    }
+
+    @Fact
+    func ResolvedPacks_DoNotPoolNamesAcrossPacks() {
+        // The first pack lists only System.Runtime. A second pack lists System.Private.CoreLib but has no
+        // image for it, so the unlisted copy in the first pack gets no trust.
+        using let pack = Issue6365TargetingPackFixture([]string{"System.Runtime"})
+        let other = System.IO.Path.Combine(pack.Root, "other-pack")
+        Issue6365TargetingPackFixture.WriteManifest(
+            other,
+            Issue6365TargetingPackFixture.CopiedNames,
+            "ref/net${Environment.Version.Major}.0"
+        )
+        let diagnostics = Compile(
+            ReferenceResolver.WithTargetingPackReferences(pack.ReferencePaths, []string{pack.PackRoot, other})
+        )
+        AssertNarrowingLost(diagnostics)
+    }
+
+    @Fact
     func ResolvedPack_WithoutAManifest_GivesNoTrust() {
         using let pack = Issue6365TargetingPackFixture()
         System.IO.File.Delete(System.IO.Path.Combine(pack.PackRoot, "data", "FrameworkList.xml"))
