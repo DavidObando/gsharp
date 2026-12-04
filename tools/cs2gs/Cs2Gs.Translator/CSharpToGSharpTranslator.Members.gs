@@ -22,7 +22,7 @@ import System.Text.RegularExpressions
 partial class CSharpToGSharpTranslator {
     shared {
         /// Diagnostic ID for a C# user-defined operator declaration that has no
-        /// G# declaration form (issues #6318, #6368).
+        /// G# declaration form (issues #6318, #6368, #6376, #6378).
         const UnsupportedOperatorDeclarationDiagnosticId string = "CS2GS-UNSUPPORTED-OPERATOR"
     }
 
@@ -312,7 +312,10 @@ partial class CSharpToGSharpTranslator {
                     // right after `operator`; the single C# parameter is the
                     // conversion source and the C# target type becomes the return
                     // type (ADR-0115 §B).
-                    yield this.TranslateConversionOperator(conversion)
+                    let (convMember, convIsStatic) = this.TranslateConversionOperator(conversion)
+                    if convMember != nil {
+                        yield (convMember, convIsStatic)
+                    }
                 }
                 default {
                     this.context.ReportUnsupported(
@@ -2224,18 +2227,16 @@ partial class CSharpToGSharpTranslator {
             } else {
                 "explicit"
             }
-            // Issue #6376: G# has no checked conversion operator declaration form.
-            // Check only the declaration header keyword so ordinary conversions
-            // with `checked` bodies still translate.
-            if node.CheckedKeyword.IsKind(SyntaxKind.CheckedKeyword) {
+            let symbol IMethodSymbol? = this.context.GetDeclaredSymbol(node) as IMethodSymbol
+            let unsupportedMessage = TryGetUnsupportedConversionOperatorMessage(node, symbol, kindKeyword)
+            if unsupportedMessage != nil {
                 this.context.ReportUnsupported(
                     node,
-                    "user-defined '$kindKeyword operator checked' declaration has no G# declaration form (issue #6376).",
+                    unsupportedMessage,
                     CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId
                 )
                 return (nil, false)
             }
-            let symbol IMethodSymbol? = this.context.GetDeclaredSymbol(node) as IMethodSymbol
             let parameters = this.MapParameters(symbol, node.ParameterList, skipFirst: false)
             let returnType GTypeReference? = if symbol != nil {
                 this.typeMapper.Map(symbol.ReturnType, this.context, node.Type.GetLocation())
@@ -3221,6 +3222,32 @@ partial class CSharpToGSharpTranslator {
                     case SyntaxKind.GreaterThanEqualsToken: true
                     default: false
                 }
+            }
+
+            /// Returns the diagnostic message when [`node`](paramref) has no G#
+            /// conversion-operator declaration form, or `nil` when supported
+            /// (issues #6376, #6378). Inspects only the declaration header and
+            /// immediate declaring type so ordinary conversions with `checked`
+            /// bodies or types nested inside an interface still translate.
+            private func TryGetUnsupportedConversionOperatorMessage(
+                node ConversionOperatorDeclarationSyntax,
+                symbol IMethodSymbol?,
+                kindKeyword string
+            ) string? {
+                if node.CheckedKeyword.IsKind(SyntaxKind.CheckedKeyword) {
+                    return "user-defined '$kindKeyword operator checked' declaration has no G# declaration form (issue #6376)."
+                }
+                let isExplicitInterface = node.ExplicitInterfaceSpecifier != nil ||
+                    (symbol != nil && !symbol.ExplicitInterfaceImplementations.IsDefaultOrEmpty)
+                if isExplicitInterface {
+                    return "user-defined explicit interface '$kindKeyword operator' declaration has no G# declaration form (issue #6378)."
+                }
+                let isInterfaceOwner = node.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.InterfaceDeclarationSyntax ||
+                    symbol?.ContainingType?.TypeKind == TypeKind.Interface
+                if isInterfaceOwner {
+                    return "user-defined interface '$kindKeyword operator' declaration has no G# declaration form (issue #6378)."
+                }
+                return nil
             }
 
             /// Formats a C# operator declaration as `operator <op>` or
