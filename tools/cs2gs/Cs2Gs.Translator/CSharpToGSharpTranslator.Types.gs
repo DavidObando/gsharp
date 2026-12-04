@@ -356,6 +356,11 @@ partial class CSharpToGSharpTranslator {
                             EnsureNonNullAssertion(expressionBody),
                             invoke
                         )
+                    } else if this.LambdaFeedsEfCollectionThenInclude(lambda, bodyExpression, expressionBody) {
+                        // Issue #6353: EF Core collection `ThenInclude` requires non-null
+                        // `IEnumerable<TPreviousProperty>`. G# erases reference `!!` in
+                        // expression trees, so the runtime navigation tree stays unchanged.
+                        expressionBody = EnsureNonNullAssertion(expressionBody)
                     } else if !this.LambdaResultFlowsToNullableSink(lambda) && !this.LambdaResultFeedsUnobservedTaskRun(
                         bodyExpression
                     ) &&
@@ -399,6 +404,92 @@ partial class CSharpToGSharpTranslator {
                 this.state.PendingSpillPrologue = outerSpillPrologue
                 this.state.FunctionArgumentOutDeclarations = outerOutDeclarations
                 this.state.CurrentBodyScope = previousBodyScope
+            }
+        }
+
+        // Issue #6353: returns true when a quoted expression-tree lambda returns a
+        // nullable reference navigation property that feeds EF Core's collection
+        // `ThenInclude(IIncludableQueryable<TEntity, IEnumerable<TPreviousProperty>>, ...)`.
+        private func LambdaFeedsEfCollectionThenInclude(
+            lambda AnonymousFunctionExpressionSyntax,
+            bodyExpression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            translatedBody GExpression?
+        ) bool {
+            if !this.IsExpressionTreeLambda(lambda) || this.GSharpExpressionIsStaticallyNonNull(
+                bodyExpression,
+                translatedBody
+            ) {
+                return false
+            }
+            let bodyUnwrapped = Unparenthesize(bodyExpression)
+            if bodyUnwrapped == nil {
+                return false
+            }
+            let bodyType ITypeSymbol? = this.context.GetTypeInfo(bodyUnwrapped).Type
+            if bodyType == nil || !bodyType.IsReferenceType || this.ReadsPlatformTypedImportTopLevel(bodyUnwrapped) {
+                return false
+            }
+            let bodyIsNullable = bodyType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.IsNullablePromotedValue(bodyUnwrapped)
+            if !bodyIsNullable {
+                return false
+            }
+            var current SyntaxNode = lambda
+            while current.Parent is ParenthesizedExpressionSyntax parenthesized {
+                current = parenthesized
+            }
+            if current.Parent is not ArgumentSyntax argNode ||
+                argNode.Parent is not ArgumentListSyntax argList ||
+                argList.Parent is not InvocationExpressionSyntax includeCall {
+                return false
+            }
+            if this.context.GetSymbolInfo(includeCall).Symbol is not IMethodSymbol includeMethod {
+                return false
+            }
+            let includeDecl = (includeMethod.ReducedFrom ?? includeMethod).OriginalDefinition
+            if (includeDecl.Name != "Include" && includeDecl.Name != "ThenInclude") ||
+                !IsEfQueryableExtensions(includeDecl.ContainingType) ||
+                includeDecl.Parameters.Length != 2 {
+                return false
+            }
+            var chainNode SyntaxNode = includeCall
+            while chainNode.Parent is ParenthesizedExpressionSyntax parenthesizedChain {
+                chainNode = parenthesizedChain
+            }
+            var nextCall InvocationExpressionSyntax? = nil
+            var isStaticNextCall = false
+            if chainNode.Parent is MemberAccessExpressionSyntax memberAccess &&
+                memberAccess.Expression == chainNode &&
+                memberAccess.Parent is InvocationExpressionSyntax extensionNextCall {
+                nextCall = extensionNextCall
+            } else if chainNode.Parent is ArgumentSyntax nextArg &&
+                nextArg.Parent is ArgumentListSyntax nextArgList &&
+                nextArgList.Parent is InvocationExpressionSyntax staticNextCall &&
+                (
+                (nextArg.NameColon == nil && nextArgList.Arguments.Count > 0 && nextArgList.Arguments[0] == nextArg) ||
+                    nextArg.NameColon?.Name.Identifier.ValueText == "source"
+            ) {
+                nextCall = staticNextCall
+                isStaticNextCall = true
+            }
+            if nextCall == nil || this.context.GetSymbolInfo(nextCall).Symbol is not IMethodSymbol nextMethod {
+                return false
+            }
+            if isStaticNextCall != (nextMethod.ReducedFrom == nil) {
+                return false
+            }
+            let nextDecl = (nextMethod.ReducedFrom ?? nextMethod).OriginalDefinition
+            if nextDecl.Name != "ThenInclude" ||
+                !IsEfQueryableExtensions(nextDecl.ContainingType) ||
+                nextDecl.Parameters.Length != 2 {
+                return false
+            }
+            return nextDecl
+                .Parameters[0]
+                .Type is INamedTypeSymbol{Name: "IIncludableQueryable", TypeArguments: {Length: 2}} includable &&
+                includable.ContainingNamespace?.ToDisplayString() == "Microsoft.EntityFrameworkCore.Query" &&
+                includable.TypeArguments[1] is INamedTypeSymbol{
+                OriginalDefinition: {SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T}
             }
         }
 
@@ -4573,6 +4664,10 @@ partial class CSharpToGSharpTranslator {
         }
 
         shared {
+            private func IsEfQueryableExtensions(type INamedTypeSymbol?) bool -> type != nil &&
+                type.Name == "EntityFrameworkQueryableExtensions" &&
+                type.ContainingNamespace?.ToDisplayString() == "Microsoft.EntityFrameworkCore"
+
             // Issue #4977: whether a C# statement lambda has a void body (either
             // synchronous `void` or `async` returning non-generic `Task`/`ValueTask`).
             private func IsVoidStatementLambda(symbol IMethodSymbol?, isAsync bool) bool {
