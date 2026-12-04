@@ -117,6 +117,22 @@ for kv in oddsAndEvens {
 
 The sample above relies on an imported extension method whose trailing optional comparer argument is omitted.
 
+### C# 14/15 extension properties, indexers, and static extensions
+
+When a referenced C# 14 or C# 15 assembly defines `extension(...)` blocks in an imported namespace, `gsc` imports the lowered grouping-type metadata (`ExtensionMarkerAttribute`, `<G>$...` grouping types, `<M>$...` marker types, `<Extension>$` receiver markers, and `DefaultMemberAttribute`) and dispatches calls to the lowered static implementation methods on the enclosing static class:
+
+- **Instance extension properties**: reads (`recv.Prop`), writes (`recv.Prop = v`), compound assignments (`recv.Prop += v`, `recv.Prop++`), null-conditional reads (`recv?.Prop`), `ref`-returning properties, generic extension blocks with type inference and constraint checking, `ref` and `in` value-type receivers, and receiver-aware nullability (`T?` and oblivious `T!`).
+- **Instance extension indexers (C# 15)**: single- and multi-parameter reads (`recv[i]`, `recv[i, j]`), writes (`recv[i] = v`, `recv[i, j] = v`), compound assignments (`recv[i] += v`, `recv[i, j] += v`), null-conditional indexing (`recv?[i]`, `recv?[i, j]`), overloaded indexers, custom `[IndexerName(...)]` (`DefaultMemberAttribute`) names, and generic extension indexers coexisting with instance indexers on types such as `List[T]` and `Dictionary[K, V]`.
+- **Static extension properties and methods**: static properties (`Type.Prop`, `Type.Prop = v`) and static methods (`Type.Method(...)`) declared inside C# 14 extension blocks, including generic receiver blocks (`List[int32].EmptyList`).
+
+Precedence, accessibility, and diagnostics match normal CLR members:
+
+- Instance members and instance indexers on the receiver type always take precedence over imported extension properties and indexers.
+- Writing a read-only extension property reports `GS0127`; reading a write-only extension property reports `GS0158`; reading or writing an extension indexer without the required accessor reports `GS0116`.
+- Ambiguous imported extension properties report `GS0160`; ambiguous imported extension indexers report `GS0266`.
+- Compiler-synthesized grouping (`<G>$...`) and marker (`<M>$...`) nested types are hidden from user-visible type lookup and `SemanticModel.LookupMembers`.
+- Internal extension holders and internal extension members require `[InternalsVisibleTo]` friendship with the consuming assembly.
+
 ## Native protocol contract boundary {/* #native-protocol-contract-boundary-next */}
 
 Native protocols are distinct from nominal interfaces and `adapt`. The admitted

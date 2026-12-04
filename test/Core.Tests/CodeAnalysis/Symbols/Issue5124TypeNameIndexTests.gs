@@ -73,6 +73,15 @@ open class Issue5124TypeNameIndexTests {
             if !type.IsVisible {
                 continue
             }
+            if ImportedExtensionBlockMetadata.IsSyntheticExtensionType(type) {
+                // Synthetic C# 14/15 extension grouping/marker types stay hidden from user-facing
+                // resolution (#6335) while raw metadata lookup still resolves the indexed entry.
+                Assert.False(resolver.TryResolveType(name, out _), name)
+                Assert.True(resolver.TryResolveType(name, requireExternalVisibility: false, out var hiddenFound), name)
+                Assert.Equal(type.FullName, hiddenFound.FullName)
+                Assert.Equal(type.Assembly.GetName().FullName, hiddenFound.Assembly.GetName().FullName)
+                continue
+            }
             Assert.True(resolver.TryResolveType(name, out var found), name)
             Assert.Equal(type.FullName, found.FullName)
             Assert.Equal(type.Assembly.GetName().FullName, found.Assembly.GetName().FullName)

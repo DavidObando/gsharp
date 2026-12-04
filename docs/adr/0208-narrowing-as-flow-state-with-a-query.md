@@ -18,7 +18,9 @@
   the maintainer on 2026-10-23 (PR #5226); the clarifications of #5207 are
   folded into the text; rows R20 (member writes, #5796 and #5827) and R21
   (field writes, #5786), amended 2026-11-06 by maintainer decision on #5786
-  (option B)
+  (option B); A5 (effect trust from the build's resolved targeting pack,
+  [#6365](https://github.com/DavidObando/gsharp/issues/6365)), accepted by
+  the maintainer on 2026-12-03
 - **Phase**: Compiler architecture (study roadmap item M1b; implementation
   is [#5130](https://github.com/DavidObando/gsharp/issues/5130))
 - **Issue**: [#5129](https://github.com/DavidObando/gsharp/issues/5129)
@@ -360,7 +362,25 @@ separately pin instance precedence and constant-narrowing overloads.
 
 Effect-model trust uses image fingerprints from the installed
 `Microsoft.NETCore.App` framework manifest, runtime, and reference packs.
-Matching a public-key token or assembly name is insufficient. Application
+Matching a public-key token or assembly name is insufficient.
+
+Amendment A5 ([#6365](https://github.com/DavidObando/gsharp/issues/6365)):
+the trust result must not depend on the host .NET install. Before A5, trust
+came only from the packs under the dotnet root of the compiler host. A build
+that used a targeting pack from the NuGet package folder got no trust on one
+host and full trust on another host, for the same inputs. The SDK now gives
+`gsc` the `Microsoft.NETCore.App` targeting pack that MSBuild resolved, as
+`/targetingpack:<dir>` from `@(ResolvedTargetingPack)`. The pack root must
+contain `data/FrameworkList.xml`. Only the `Managed` entries of the manifest
+give fingerprints: the image at the entry's `Path` inside the same pack. Other
+images in the pack folders give no trust, also when another pack lists their
+name. An unreadable manifest gives no trust. A resolver that has a
+targeting pack decides trust for the assemblies that it loads from that pack
+only: an assembly is trusted when the pack lists an image with the same
+identity and the same bytes. The host packs and the host runtime do not apply
+to that resolver. A direct `gsc` run without the option keeps host discovery.
+Trust from an assembly name, a public-key token, an MVID, or a reference path
+stays rejected. Application
 dependencies on the host's trusted-platform list do not acquire a framework model.
 Loaded metadata images use their immutable snapshots. Explicit-reference membership
 belongs to each resolver, not the process-wide original-path registry.

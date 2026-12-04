@@ -44,6 +44,40 @@ internal shared class MetadataMemberComparison {
                     continue
                 }
                 Add(result, module, fullName, TypeMembers(type, module), SymbolMembers(symbol))
+                if !type.IsNested && type.IsAbstract && type.IsSealed && !type.IsGenericTypeDefinition {
+                    CompareExtensionBlocks(result, module, fullName, resolver, set, type, symbol)
+                }
+            }
+        }
+    }
+
+    private func CompareExtensionBlocks(
+        result List[ModelDisagreement],
+        module MetadataModule,
+        fullName string,
+        resolver ReferenceResolver,
+        set ReferenceImageSet,
+        type Type,
+        symbol MetadataTypeSymbol
+    ) {
+        let expectedLines = ImportedExtensionBlockMetadata.Describe(resolver.GetExtensionBlockMembers(type))
+        let actualLines = ImportedExtensionBlockMetadata.Describe(set.GetExtensionBlockMembers(symbol))
+        let limit = Math.Max(expectedLines.Count, actualLines.Count)
+        for var i = 0; i < limit; i++ {
+            let expected = if i < expectedLines.Count {
+                expectedLines[i]
+            } else {
+                "(none)"
+            }
+            let actual = if i < actualLines.Count {
+                actualLines[i]
+            } else {
+                "(none)"
+            }
+            if expected != actual {
+                result.Add(
+                    ModelDisagreement("Q11.extension-block", module.Identity.Name + "!" + fullName, expected, actual)
+                )
             }
         }
     }

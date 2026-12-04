@@ -1,0 +1,115 @@
+// <copyright file="Issue6365TargetingPackEffectTrustTests.cs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Symbols
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Tests
+import System
+import System.Collections.Generic
+import System.Linq
+import Xunit
+
+/// Issue #6365 and ADR-0208: framework effect trust comes from the targeting pack that the build resolved.
+/// @remarks The fixture pack has the NuGet layout, and no host .NET install contains its images. Each test
+/// compiles a narrowed out parameter that `object.ReferenceEquals` keeps narrowed only under a trusted
+/// framework effect model.
+open class Issue6365TargetingPackEffectTrustTests {
+    @Fact
+    func PackReferencesWithoutThePack_AreNotTrustedByHostDiscovery() {
+        using let pack = Issue6365TargetingPackFixture()
+        let diagnostics = Compile(ReferenceResolver.WithReferences(pack.ReferencePaths))
+        AssertNarrowingLost(diagnostics)
+    }
+
+    @Fact
+    func PackReferencesWithTheResolvedPack_KeepTheNarrowing() {
+        using let pack = Issue6365TargetingPackFixture()
+        let diagnostics = Compile(
+            ReferenceResolver.WithTargetingPackReferences(pack.ReferencePaths, []string{pack.PackRoot})
+        )
+        Assert.DoesNotContain(diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
+    }
+
+    @Fact
+    func ResolvedPack_ReplacesHostDiscoveryForItsResolver() {
+        // The host runtime images are trusted by host discovery. The resolved pack does not list them, so
+        // the result must not depend on the host install.
+        using let pack = Issue6365TargetingPackFixture()
+        using let control = ReferenceResolver.WithReferences(pack.HostReferencePaths)
+        Assert.DoesNotContain(Compile(control), (diagnostic Diagnostic) -> diagnostic.IsError)
+        let diagnostics = Compile(
+            ReferenceResolver.WithTargetingPackReferences(pack.HostReferencePaths, []string{pack.PackRoot})
+        )
+        AssertNarrowingLost(diagnostics)
+    }
+
+    @Fact
+    func ResolvedPack_TrustsOnlyTheAssembliesItsManifestLists() {
+        using let pack = Issue6365TargetingPackFixture([]string{"System.Runtime"})
+        let diagnostics = Compile(
+            ReferenceResolver.WithTargetingPackReferences(pack.ReferencePaths, []string{pack.PackRoot})
+        )
+        AssertNarrowingLost(diagnostics)
+    }
+
+    @Fact
+    func ResolvedPack_DoesNotTrustAnUnlistedImageWithAListedName() {
+        // The manifest lists the names, but at another folder of the same pack. The copies are not at a
+        // listed path, so they get no trust.
+        using let pack = Issue6365TargetingPackFixture(listedFolder: "ref/other")
+        let diagnostics = Compile(
+            ReferenceResolver.WithTargetingPackReferences(pack.ReferencePaths, []string{pack.PackRoot})
+        )
+        AssertNarrowingLost(diagnostics)
+    }
+
+    @Fact
+    func ResolvedPacks_DoNotPoolNamesAcrossPacks() {
+        // The first pack lists only System.Runtime. A second pack lists System.Private.CoreLib but has no
+        // image for it, so the unlisted copy in the first pack gets no trust.
+        using let pack = Issue6365TargetingPackFixture([]string{"System.Runtime"})
+        let other = System.IO.Path.Combine(pack.Root, "other-pack")
+        Issue6365TargetingPackFixture.WriteManifest(
+            other,
+            Issue6365TargetingPackFixture.CopiedNames,
+            "ref/net${Environment.Version.Major}.0"
+        )
+        let diagnostics = Compile(
+            ReferenceResolver.WithTargetingPackReferences(pack.ReferencePaths, []string{pack.PackRoot, other})
+        )
+        AssertNarrowingLost(diagnostics)
+    }
+
+    @Fact
+    func ResolvedPack_WithoutAManifest_GivesNoTrust() {
+        using let pack = Issue6365TargetingPackFixture()
+        System.IO.File.Delete(System.IO.Path.Combine(pack.PackRoot, "data", "FrameworkList.xml"))
+        let diagnostics = Compile(
+            ReferenceResolver.WithTargetingPackReferences(pack.ReferencePaths, []string{pack.PackRoot})
+        )
+        AssertNarrowingLost(diagnostics)
+    }
+
+    shared {
+        private func Compile(references ReferenceResolver) IReadOnlyList[Diagnostic] {
+            using let compilation = Compilation(
+                references,
+                ownsReferences: true,
+                SyntaxTree.Parse(Issue6365TargetingPackFixture.Source)
+            )
+            return compilation.GetDiagnostics().ToArray()
+        }
+
+        private func AssertNarrowingLost(diagnostics IReadOnlyList[Diagnostic]) {
+            let errors = diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError).ToArray()
+            let error = Assert.Single(errors)
+            Assert.Equal("GS0158", error.Id)
+            Assert.Equal(Issue6365TargetingPackFixture.DereferenceLine - 1, error.Location.StartLine)
+        }
+    }
+}

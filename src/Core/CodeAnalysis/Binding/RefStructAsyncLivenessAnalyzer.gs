@@ -227,6 +227,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             if variable is LocalVariableSymbol local &&
                 (
                 RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(local) ||
+                    (!collectByRefLikeLocals && (local.Type is ByRefTypeSymbol || local.IsManagedPointerSlot)) ||
                     (collectByRefLikeLocals && TypeSymbol.IsByRefLike(local.Type))
             ) {
                 Locals.Add(local)
@@ -7302,10 +7303,15 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     v.Name,
                     "a local live across $article '$suspensionKeyword' suspension point in $suspensionContext (it would require hoisting a managed pointer into the state machine)"
                 )
-            } else if v.Type is ByRefTypeSymbol {
+            } else if v.Type is ByRefTypeSymbol || (v is LocalVariableSymbol mp && mp.IsManagedPointerSlot) {
+                let subject = if v.DeclaringSyntax == nil {
+                    "compiler-generated managed-pointer temporary"
+                } else {
+                    "the top-level pointer variable '${v.Name}'"
+                }
                 bag.ReportByRefCannotEscape(
                     location,
-                    "the top-level pointer variable '${v.Name}' cannot remain live across $article '$suspensionKeyword' suspension point; restructure the code so its value is no longer needed after the '$suspensionKeyword'"
+                    "$subject cannot remain live across $article '$suspensionKeyword' suspension point; restructure the code so its value is no longer needed after the '$suspensionKeyword'"
                 )
             } else if v is ParameterSymbol ps && ps.IsReceiverParameter {
                 bag.ReportByRefLikeEscape(

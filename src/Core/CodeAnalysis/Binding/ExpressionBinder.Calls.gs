@@ -2916,7 +2916,8 @@ internal partial class ExpressionBinder {
             sourceArgIndex,
             argName,
             inner,
-            out var blockTarget
+            out var blockTarget,
+            out _
         ) {
             return BindExpression(inner, blockTarget)
         }
@@ -2928,6 +2929,7 @@ internal partial class ExpressionBinder {
             argName,
             out var target,
             out var nominalTarget,
+            out _,
             out _,
             out _
         ) {
@@ -4186,12 +4188,14 @@ internal partial class ExpressionBinder {
             @NotNullWhen(true) out target FunctionTypeSymbol?,
             out nominalTarget TypeSymbol?,
             out blockedByOpenGenericParameter bool,
-            out sawOpenGenericParameter bool
+            out sawOpenGenericParameter bool,
+            out hadConflict bool
         ) bool {
             target = default(FunctionTypeSymbol?)
             nominalTarget = nil
             blockedByOpenGenericParameter = false
             sawOpenGenericParameter = false
+            hadConflict = false
             var nominalTargetsAgree = true
             var sawAnyMatchingSlot = false
             for parameters in candidateParameterLists {
@@ -4267,6 +4271,7 @@ internal partial class ExpressionBinder {
                     nominalTarget = nil
                     blockedByOpenGenericParameter = false
                     sawOpenGenericParameter = false
+                    hadConflict = true
                     return false
                 }
                 // The delegate slot's bare shape: a function literal is never nil.
@@ -4295,6 +4300,7 @@ internal partial class ExpressionBinder {
                     nominalTarget = nil
                     blockedByOpenGenericParameter = false
                     sawOpenGenericParameter = false
+                    hadConflict = true
                     return false
                 }
                 if nominalTargetsAgree {
