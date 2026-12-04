@@ -3303,7 +3303,11 @@ partial class CSharpToGSharpTranslator {
                                 } else {
                                     Prefixed(WithoutTopLevel(effectivePositions) ?? ObliviousPositionSet(), prefix)
                                 }
-                                changed |= AddDeclaredPositions(flow, original, destinationType, mapped)
+                                let blockedByMethodGroup = original is IParameterSymbol delegateParam &&
+                                    this.DelegateParameterBlockedByMethodGroup(delegateParam, mapped)
+                                if !blockedByMethodGroup {
+                                    changed |= AddDeclaredPositions(flow, original, destinationType, mapped)
+                                }
                             }
                         }
                         // A container is invariant in its element: storage whose value
@@ -4404,11 +4408,16 @@ partial class CSharpToGSharpTranslator {
                         while elemExpr.Parent is ParenthesizedExpressionSyntax paren {
                             elemExpr = paren
                         }
-                        if elemExpr.Parent is ArgumentSyntax elemArg && !elemArg.RefKindKeyword.IsKind(
-                            SyntaxKind.None
-                        ) {
-                            return model.GetOperation(elemArg) is IArgumentOperation{Parameter: {} elemParam} &&
-                                elemParam.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        if elemExpr.Parent is ArgumentSyntax elemArg && model.GetOperation(
+                            elemArg
+                        ) is IArgumentOperation{Parameter: {} elemParam} &&
+                            (!elemArg.RefKindKeyword.IsKind(SyntaxKind.None) || elemParam.RefKind != RefKind.None) {
+                            return elemParam
+                                .Type
+                                .NullableAnnotation == Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .Annotated
                         }
                         if elemExpr.Parent is RefExpressionSyntax refExpr {
                             var refOuter SyntaxNode = refExpr

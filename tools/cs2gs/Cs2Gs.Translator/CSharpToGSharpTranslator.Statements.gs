@@ -7276,10 +7276,10 @@ partial class CSharpToGSharpTranslator {
             targetType ITypeSymbol?
         ) GExpression? {
             if expression.Parent is ArgumentSyntax argSyntax && !argSyntax.RefKindKeyword.IsKind(SyntaxKind.None) ||
-                this.IsWithinExpressionTreeLambda(expression) ||
                 translated is LiteralExpression{Kind: LiteralKind.Null} {
                 return translated
             }
+            let inExpressionTree = this.IsWithinExpressionTreeLambda(expression)
             let info = this.context.GetTypeInfo(expression)
             if info.Type is IArrayTypeSymbol source &&
                 targetType is IArrayTypeSymbol target &&
@@ -7291,7 +7291,8 @@ partial class CSharpToGSharpTranslator {
                 targetElement.TypeKind != TypeKind.Error &&
                 this.context.Compilation.ClassifyConversion(source, target).IsImplicit {
                 let (directSink, directPrefix) = this.DirectValueSink(expression)
-                if directPrefix == "" &&
+                if !inExpressionTree &&
+                    directPrefix == "" &&
                     directSink is ILocalSymbol localSink &&
                     this.LocalUsesCovariantEnumerableStorage(localSink) {
                     return translated
@@ -7314,14 +7315,14 @@ partial class CSharpToGSharpTranslator {
                 // `[]B?`) because arrays are invariant in element nullability (#4321).
                 // Shared storage promotion preserves reference identity for promotable source
                 // storage. When the source still has a non-nullable element, only project through
-                // `System.Linq.Enumerable.ToArray[TargetElem?]` if the element type is unchanged
-                // and the copy cannot break aliasing or runtime store checks (a read-only
-                // non-aliasing BCL sink such as `string.Join`, or a freshly allocated BCL array
-                // value such as `Assembly.GetTypes()`). Otherwise report an unsupported conversion.
+                // `System.Linq.Enumerable.ToArray[TargetElem?]` outside expression trees if the
+                // element type is unchanged and the copy cannot break aliasing or runtime store
+                // checks. Otherwise report an unsupported conversion.
                 if targetRequiresNullableElement &&
                     sourceElement.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
                     !this.TranslatedArrayAlreadyHasNullableElement(expression, translated) {
-                    if sameElementType &&
+                    if !inExpressionTree &&
+                        sameElementType &&
                         (
                         (
                             this.IsTrustedReadOnlyNonAliasingArraySink(directSink, directPrefix) &&

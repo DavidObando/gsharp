@@ -12,6 +12,7 @@ import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.IO
 import System.Linq
 import Xunit
@@ -2272,6 +2273,354 @@ namespace ImplCachedReport6351
                 ) == true
             )
         }
+    }
+
+    @Fact
+    func ExpressionTreeCovariantArrayCast_PreservedWhileNullabilityProjectionReportsUnsupported() {
+        let rendered = Render(`#nullable enable
+using System;
+using System.Linq.Expressions;
+
+namespace Corpus.Issue6351ExprTreeCast
+{
+    public static class Sample
+    {
+        public static int Count(object[] xs) => xs.Length;
+
+        public static Expression<Func<string[], int>> Build()
+        {
+            Expression<Func<string[], int>> e = xs => Count(xs);
+            return e;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains("cast[[]object](xs)", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+
+        let nullProjDiagnostics = TranslateDiagnostics(`#nullable enable
+using System;
+using System.Linq.Expressions;
+
+namespace Corpus.Issue6351ExprTreeNullProj
+{
+    public static class Sample
+    {
+        public static Expression<Func<string[], string>> Build()
+        {
+            Expression<Func<string[], string>> e = xs => string.Join('/', xs, 0, xs.Length);
+            return e;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            nullProjDiagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func SameNameCrossAssemblyAliasedOverrideAndEvent_RetainsFrozenExternalBaseAndReportsUnsupported() {
+        let externalSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace N
+{
+    public class Host
+    {
+        public virtual event Func<string, Task<string>>? Changed;
+
+        public virtual Task Run(Func<Task<string>> cb)
+        {
+            _ = Changed;
+            return cb();
+        }
+    }
+}
+`
+        let appSource = `extern alias ext;
+using System;
+using System.Threading.Tasks;
+
+namespace N
+{
+    public class Host : ext::N.Host
+    {
+        public override event Func<string, Task<string>> Changed;
+
+        public override Task Run(Func<Task<string>> cb)
+        {
+            return cb();
+        }
+
+        public async Task DriveAsync()
+        {
+            Changed += async s =>
+            {
+                await Task.Yield();
+                return null;
+            };
+            await Run(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtBase6351", NullableContextOptions.Enable, nil)
+        let peStream = MemoryStream()
+        let emitResult = extProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "External base PE emit must succeed.")
+        let aliasedRef = MetadataReference.CreateFromImage(
+            peStream.ToArray(),
+            MetadataReferenceProperties.Assembly.WithAliases(ImmutableArray.Create("ext"))
+        )
+        let appProject = LoadProject(
+            appSource,
+            "AppDerived6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{aliasedRef}
+        )
+        let doc = Assert.Single(appProject.Documents)
+        let context = TranslationContext(appProject.Compilation, doc.SemanticModel, doc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true
+        )
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious event 'Changed'",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func CustomEventAccessorInterfaceTypedBackingSink_TraversesImplementationToFrozenInterface() {
+        let externalSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace ExternalPropSink6351
+{
+    public interface IFrozen
+    {
+        Func<Task<string>>? Handler { get; set; }
+    }
+}
+`
+        let source = `using System;
+using System.Threading.Tasks;
+using ExternalPropSink6351;
+
+namespace LocalPropSink6351
+{
+    public interface ILocal
+    {
+        Func<Task<string>> Handler { get; set; }
+    }
+
+    public class Impl : ILocal, IFrozen
+    {
+        public Func<Task<string>> Handler { get; set; }
+    }
+
+    public class Host
+    {
+        private ILocal _sink;
+
+        public event Func<Task<string>> Changed
+        {
+            add { _sink.Handler = value; }
+            remove { _sink.Handler = null; }
+        }
+
+        public void Subscribe()
+        {
+            Changed += async () =>
+            {
+                await Task.Yield();
+                return null;
+            };
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExternalPropSink6351", NullableContextOptions.Enable, nil)
+        let peStream = MemoryStream()
+        let emitResult = extProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "External prop sink PE emit must succeed.")
+        let extRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let localProject = LoadProject(
+            source,
+            "LocalPropSink6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+        let doc = Assert.Single(localProject.Documents)
+        let context = TranslationContext(localProject.Compilation, doc.SemanticModel, doc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious event 'Changed'",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func PromotedDelegateParameterForwardedToEventSubscription_PromotesEventAndBinds() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351ParamToEvent
+{
+    public class Host
+    {
+        public event Func<Task<string>> Changed;
+
+        public void Store(Func<Task<string>> cb)
+        {
+            Changed += cb;
+        }
+
+        public void Drive()
+        {
+            Store(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("event Changed Func[Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("async () -> string?", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+    }
+
+    @Fact
+    func FlowDrivenDelegateParameterForwarding_RespectsTargetMethodGroupConversionAndReportsUnsupported() {
+        let diagnostics = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351FlowMethodGroup
+{
+    public class Host
+    {
+        public void Store(Func<Task<string>> cb)
+        {
+            Forward(cb);
+        }
+
+        public void Forward(Func<Task<string>> next)
+        {
+            _ = next;
+        }
+
+        public void Drive()
+        {
+            Action<Func<Task<string>>> saved = Forward;
+            saved(async () =>
+            {
+                await Task.Yield();
+                return "ok";
+            });
+            Store(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'next'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("method-group", StringComparison.Ordinal) == true
+        )
+    }
+
+    @Fact
+    func ImplicitInByRefArrayElementConsumer_BlocksPromotionAndAllowsNullableIn() {
+        let rendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351ImplicitInOk
+{
+    public static class Sample
+    {
+        public static void Set(string?[] x)
+        {
+            x[0] = "changed";
+        }
+
+        public static string ReadNullable(in string? x) => x ?? "nil";
+
+        public static string Run()
+        {
+            var a = new string[] { "a" };
+            Set(a);
+            return ReadNullable(a[0]);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", rendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            rendered,
+            "Console.WriteLine(Corpus.Issue6351ImplicitInOk.Sample.Run())",
+            "changed"
+        )
+
+        let incompatibleDiag = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351ImplicitInConflict
+{
+    public static class Sample
+    {
+        public static void Set(string?[] x)
+        {
+            x[0] = "changed";
+        }
+
+        public static string Read(in string x) => x;
+
+        public static string Run()
+        {
+            var a = new string[] { "a" };
+            Set(a);
+            return Read(a[0]);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            incompatibleDiag,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
     }
 
     shared {
