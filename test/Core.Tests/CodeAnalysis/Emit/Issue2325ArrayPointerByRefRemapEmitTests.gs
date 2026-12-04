@@ -169,6 +169,105 @@ open class Issue2325ArrayPointerByRefRemapEmitTests {
         AssertMappedInt32(references, element!!.GetElementType())
     }
 
+    @Fact
+    func ResolveDelegateClrType_ReifiesErasedConstructedImportedArgs() {
+        let emitter = CreateEmitter(out var references)
+        let refObject = references.GetCoreType("System.Object")
+        let refString = references.GetCoreType("System.String")
+        let refByte = references.GetCoreType("System.Byte")
+        let refInt32 = references.GetCoreType("System.Int32")
+        let refNullable = references.GetCoreType("System.Nullable`1")
+        let refTask = references.GetCoreType("System.Threading.Tasks.Task`1")
+        let refList = references.GetCoreType("System.Collections.Generic.List`1")
+        let refKvp = references.GetCoreType("System.Collections.Generic.KeyValuePair`2")
+
+        let erasedTask = refTask.MakeGenericType(refObject)
+        let erasedList = refList.MakeGenericType(refObject)
+        let erasedKvp = refKvp.MakeGenericType(refObject, refObject)
+
+        let nullableByteSlice = NullableTypeSymbol.Get(SliceTypeSymbol.Get(TypeSymbol.UInt8))
+        let taskOfNullableByteSlice = ImportedTypeSymbol.GetConstructed(
+            erasedTask,
+            refTask,
+            ImmutableArray.Create(cast[TypeSymbol](nullableByteSlice))
+        )
+        let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+        let taskOfNullableString = ImportedTypeSymbol.GetConstructed(
+            erasedTask,
+            refTask,
+            ImmutableArray.Create(cast[TypeSymbol](nullableString))
+        )
+        let erasedListOfNullableString = ImportedTypeSymbol.GetConstructed(
+            erasedList,
+            refList,
+            ImmutableArray.Create(cast[TypeSymbol](nullableString))
+        )
+        let taskOfNullableList = ImportedTypeSymbol.GetConstructed(
+            erasedTask,
+            refTask,
+            ImmutableArray.Create(cast[TypeSymbol](NullableTypeSymbol.Get(erasedListOfNullableString)))
+        )
+        let nullableIntSlice = SliceTypeSymbol.Get(NullableTypeSymbol.Get(TypeSymbol.Int32))
+        let sliceOfTask = SliceTypeSymbol.Get(taskOfNullableString)
+        let platformTask = PlatformTypeSymbol.Get(taskOfNullableString)
+        let annotatedTask = NullabilityAnnotatedTypeSymbol(
+            taskOfNullableString,
+            ImmutableArray.Create(uint8(1), uint8(2))
+        )
+        let nullableKvp = NullableTypeSymbol.Get(
+            ImportedTypeSymbol.GetConstructed(
+                erasedKvp,
+                refKvp,
+                ImmutableArray.Create(TypeSymbol.String, cast[TypeSymbol](nullableString))
+            )
+        )
+        let nestedFn = FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.String), taskOfNullableString)
+        let tp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let openTask = ImportedTypeSymbol.GetConstructed(
+            erasedTask,
+            refTask,
+            ImmutableArray.Create(cast[TypeSymbol](tp))
+        )
+
+        let resolved1 = emitter.signatures.ResolveDelegateClrType(
+            FunctionTypeSymbol.Get(
+                ImmutableArray.CreateRange(
+                    []TypeSymbol{
+                        cast[TypeSymbol](nullableIntSlice),
+                        cast[TypeSymbol](sliceOfTask),
+                        platformTask,
+                        cast[TypeSymbol](annotatedTask),
+                        cast[TypeSymbol](nullableKvp),
+                        cast[TypeSymbol](nestedFn),
+                        cast[TypeSymbol](openTask)
+                    }
+                ),
+                taskOfNullableByteSlice
+            )
+        )
+        let args1 = resolved1.GetGenericArguments()
+        Assert.Equal(8, args1.Length)
+        Assert.Equal(refNullable.MakeGenericType(refInt32).MakeArrayType(), args1[0])
+        Assert.Equal(refTask.MakeGenericType(refString).MakeArrayType(), args1[1])
+        Assert.Equal(refTask.MakeGenericType(refString), args1[2])
+        Assert.Equal(refTask.MakeGenericType(refString), args1[3])
+        Assert.Equal(refNullable.MakeGenericType(refKvp.MakeGenericType(refString, refString)), args1[4])
+        Assert.Equal(
+            references.GetCoreType("System.Func`2").MakeGenericType(refString, refTask.MakeGenericType(refString)),
+            args1[5]
+        )
+        // Open type-parameter-bearing imported generic falls back safely without throwing.
+        Assert.Equal(erasedTask, args1[6])
+        Assert.Equal(refTask.MakeGenericType(refByte.MakeArrayType()), args1[7])
+
+        let resolved2 = emitter.signatures.ResolveDelegateClrType(
+            FunctionTypeSymbol.Get(ImmutableArray.Create(cast[TypeSymbol](nullableString)), taskOfNullableList)
+        )
+        let args2 = resolved2.GetGenericArguments()
+        Assert.Equal(refString, args2[0])
+        Assert.Equal(refTask.MakeGenericType(refList.MakeGenericType(refString)), args2[1])
+    }
+
     shared {
         private let Package PackageSymbol = PackageSymbol("main", declaration: nil)
 
