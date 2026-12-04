@@ -461,6 +461,103 @@ public static class P
     }
 
     @Fact
+    func RuleD_NegativeControl_TypedDefaultArgumentDoesNotPromoteInvariantMethodTypeArgument() {
+        let (printed, diagnostics) = Translate(`
+#nullable enable
+using System.Collections.Immutable;
+using System.Linq;
+
+public static class P
+{
+    static T[] Make<T>(ImmutableArray<T> xs) => xs.IsDefault ? new T[0] : xs.ToArray();
+    static T[] MakeParams<T>(params ImmutableArray<T>[] xs) => new T[xs.Length];
+
+    public static string?[] FromTypedDefault() => Make(default(ImmutableArray<string>));
+    public static string?[] FromParamsTypedDefault() => MakeParams(default(ImmutableArray<string>));
+}
+`)
+        Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+        Assert.DoesNotContain("Make[string?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("MakeParams[string?]", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func RuleC_CovariantDerivedArrayInitializerAndAssignment_EmitNoObsoleteArrayCast() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+
+public static class P
+{
+    static string Collect(string[] first, string[] second)
+    {
+        var output = new List<string>();
+        object?[] items = first;
+        foreach (var item in items)
+        {
+            output.Add(item?.ToString() ?? "nil");
+        }
+        items = second;
+        foreach (var item in items)
+        {
+            output.Add(item?.ToString() ?? "nil");
+        }
+        return string.Join(",", output);
+    }
+
+    public static void Main()
+    {
+        Console.Write(Collect(new[] { "a", "b" }, new[] { "c" }));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "var items IEnumerable[object?] = first",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.DoesNotContain(
+                    "cast[[]object?]",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL)
+    }
+
+    @Fact
+    func RuleD_ValueTupleParameterElementwiseWidening_AllowsReturnSinkPromotion() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System;
+
+public static class P
+{
+    static T[] Pack<T>((T, int) p) => new[] { p.Item1 };
+
+    static string?[] Run() => Pack(("x", 0));
+
+    public static void Main()
+    {
+        var arr = Run();
+        arr[0] = null;
+        Console.Write($"{arr.Length}:{(arr[0] == null ? "nil" : arr[0])}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "Pack[string?]((\"x\", 0))",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL)
+    }
+
+    @Fact
     func RuleB_NullableSourceCapture_PreservesArgumentEvaluationOrderAndShortCircuit() {
         LiteralConstructionRuntimeParity.AssertMatches(`
 #nullable enable

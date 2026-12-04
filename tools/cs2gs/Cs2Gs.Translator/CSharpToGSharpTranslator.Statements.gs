@@ -155,6 +155,13 @@ partial class CSharpToGSharpTranslator {
                         replacements
                     )
                     try {
+                        let repairedEnumerateTarget ITypeSymbol? = if hasExplicitType {
+                            this.GetEnumerateOnlyNullableElementArrayTargetType(
+                                this.context.GetDeclaredSymbol(declarator) as ILocalSymbol
+                            )
+                        } else {
+                            nil
+                        }
                         initializer = this.CoerceCovariantArrayConversion(
                             declarator.Initializer!!.Value,
                             this.CoercePointerConversion(
@@ -163,7 +170,9 @@ partial class CSharpToGSharpTranslator {
                                     declarator.Initializer!!.Value,
                                     this.TranslateExpression(declarator.Initializer!!.Value)
                                 )
-                            )
+                            ),
+                            repairedEnumerateTarget ??
+                                this.context.GetTypeInfo(declarator.Initializer!!.Value).ConvertedType
                         )
                     } finally {
                         this.ReleaseHoistedAssignments(initializerEmbedded, replacements)
@@ -265,18 +274,8 @@ partial class CSharpToGSharpTranslator {
                         projectedDeclaredLocalType != nil {
                         declaredType = projectedDeclaredLocalType
                     }
-                    if declaredLocal != nil && this.IsEnumerateOnlyNullableElementArrayLocal(declaredLocal) &&
-                        declaredLocal.Type is IArrayTypeSymbol enumerateArray &&
-                        this
-                        .context
-                        .Compilation
-                        .GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") is {} ienumerableDef {
-                        let nullableElement = enumerateArray.ElementType.WithNullableAnnotation(
-                            Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                        )
-                        declaredType = ienumerableDef.Construct(nullableElement).WithNullableAnnotation(
-                            enumerateArray.NullableAnnotation
-                        )
+                    if this.GetEnumerateOnlyNullableElementArrayTargetType(declaredLocal) is {} repairedDeclaredType {
+                        declaredType = repairedDeclaredType
                         emitType = true
                     }
                     if !emitType && initializer != nil && declaredType != nil {
@@ -7900,9 +7899,17 @@ partial class CSharpToGSharpTranslator {
                 this.TranslateExpression(assignment.Right)
             )
             value = this.CoerceCompoundAssignmentRhs(assignment, value)
+            let repairedAssignmentTarget ITypeSymbol? = if assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) {
+                this.GetEnumerateOnlyNullableElementArrayTargetType(
+                    this.context.GetSymbolInfo(assignment.Left).Symbol as ILocalSymbol
+                )
+            } else {
+                nil
+            }
             value = this.CoerceCovariantArrayConversion(
                 assignment.Right,
-                this.CoercePointerConversion(assignment.Right, value)
+                this.CoercePointerConversion(assignment.Right, value),
+                repairedAssignmentTarget ?? this.context.GetTypeInfo(assignment.Right).ConvertedType
             )
             // Issues #4500 and #4525: a write into an element of an array
             // cs2gs emits as `T?` accepts nil, so none of the null-forgiveness

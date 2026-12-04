@@ -313,6 +313,21 @@ partial class CSharpToGSharpTranslator {
             return result
         }
 
+        private func GetEnumerateOnlyNullableElementArrayTargetType(local ILocalSymbol?) ITypeSymbol? {
+            if local == nil || !this.IsEnumerateOnlyNullableElementArrayLocal(local) ||
+                local.Type is not IArrayTypeSymbol enumerateArray ||
+                this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") is not{} ienumerableDef {
+                return nil
+            }
+            let nullableElement = enumerateArray.ElementType.WithNullableAnnotation(
+                Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            )
+            return ienumerableDef.Construct(nullableElement).WithNullableAnnotation(enumerateArray.NullableAnnotation)
+        }
+
         private func ComputeEnumerateOnlyNullableElementArrayLocal(local ILocalSymbol) bool {
             if local.RefKind != RefKind.None ||
                 IsImplicitlyTypedLocal(local) ||
@@ -676,7 +691,12 @@ partial class CSharpToGSharpTranslator {
                         argument.Value is IArrayCreationOperation{Initializer: {} paramInit} {
                         for elem in paramInit.ElementValues {
                             let elemSyntax = ArgumentValueSyntax(elem)
-                            if elemSyntax != nil && IsNullOrDefaultLiteral(Unparenthesize(elemSyntax)) {
+                            if elemSyntax != nil && this.ArgumentAdaptsToReturnSinkPromotion(
+                                elemSyntax,
+                                paramArray.ElementType,
+                                tp,
+                                promotedPos
+                            ) {
                                 continue
                             }
                             if !TypeParameterPromotionIsStrictlyCovariantInType(
@@ -717,7 +737,9 @@ partial class CSharpToGSharpTranslator {
             if unwrapped == nil {
                 return false
             }
-            if IsNullOrDefaultLiteral(unwrapped) {
+            // Only an untyped `null` literal adapts to any promoted nullable parameter;
+            // explicit `default(T)` and bare `default` emit Roslyn's original type.
+            if unwrapped is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.NullLiteralExpression) {
                 return true
             }
             // A direct fresh 1D array/collection creation adapts its element type to `T?`
@@ -992,6 +1014,22 @@ partial class CSharpToGSharpTranslator {
                 }
                 if openType is INamedTypeSymbol openNamed {
                     if !MentionsUnabsorbedTypeParameter(openNamed, tp, promotedPos) {
+                        return true
+                    }
+                    if openNamed.IsTupleType {
+                        for element in openNamed.TupleElements {
+                            if !MentionsUnabsorbedTypeParameter(element.Type, tp, promotedPos) {
+                                continue
+                            }
+                            if !TypeParameterPromotionIsStrictlyCovariantInType(
+                                element.Type,
+                                tp,
+                                promotedPos,
+                                boundTypeArg
+                            ) {
+                                return false
+                            }
+                        }
                         return true
                     }
                     if openNamed.TypeKind == TypeKind.Interface || openNamed.TypeKind == TypeKind.Delegate {
