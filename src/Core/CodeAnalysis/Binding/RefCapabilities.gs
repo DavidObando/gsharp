@@ -225,6 +225,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     call.Function.Parameters,
                     call.Arguments,
+                    isImportedMember: false,
+                    requireRefReturn,
+                    call.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -237,6 +240,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     uic.Method.Parameters,
                     uic.Arguments,
+                    isImportedMember: false,
+                    requireRefReturn,
+                    uic.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -254,6 +260,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     baseInterface.Method.Parameters,
                     baseInterface.Arguments,
+                    isImportedMember: false,
+                    requireRefReturn,
+                    baseInterface.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -266,6 +275,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     method.Parameters,
                     baseClass.Arguments,
+                    isImportedMember: false,
+                    requireRefReturn,
+                    baseClass.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -282,6 +294,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     method.Parameters,
                     constrained.Arguments,
+                    isImportedMember: false,
+                    requireRefReturn,
+                    constrained.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -295,6 +310,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(method.GetParameters()),
                     constrained.Arguments,
+                    isImportedMember: true,
+                    requireRefReturn,
+                    constrained.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -308,6 +326,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(imported.Function.Method.GetParameters()),
                     imported.Arguments,
+                    isImportedMember: true,
+                    requireRefReturn,
+                    imported.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -323,6 +344,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(imported.Method.GetParameters()),
                     imported.Arguments,
+                    isImportedMember: true,
+                    requireRefReturn,
+                    imported.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -336,6 +360,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(imported.Method.GetParameters()),
                     imported.Arguments,
+                    isImportedMember: true,
+                    requireRefReturn,
+                    imported.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -359,6 +386,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(getter.GetParameters()),
                     index.Arguments,
+                    isImportedMember: true,
+                    requireRefReturn,
+                    index.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -370,6 +400,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     function.Parameters,
                     ImmutableArray.Create(conversion.Source),
+                    isImportedMember: false,
+                    requireRefReturn,
+                    conversion.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -382,6 +415,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(method.GetParameters()),
                     ImmutableArray.Create(conversion.Source),
+                    isImportedMember: true,
+                    requireRefReturn,
+                    conversion.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -390,7 +426,15 @@ internal shared class RefCapabilities {
             case ctor is BoundConstructorCallExpression when !requireRefReturn {
                 hasUnsafePointerArgument = HasPointerArgument(ctor.Arguments)
                 let parameters = ctor.SelectedConstructor?.Parameters ?? ctor.StructType.PrimaryConstructorParameters
-                SelectEscapeArguments(parameters, ctor.Arguments, out byRefArguments, out byValueByRefLikeArguments)
+                SelectEscapeArguments(
+                    parameters,
+                    ctor.Arguments,
+                    isImportedMember: false,
+                    requireRefReturn,
+                    ctor.Type,
+                    out byRefArguments,
+                    out byValueByRefLikeArguments
+                )
                 return true
             }
             case clrCtor is BoundClrConstructorCallExpression when !requireRefReturn &&
@@ -399,6 +443,9 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(clrCtor.Constructor.GetParameters()),
                     clrCtor.Arguments,
+                    isImportedMember: true,
+                    requireRefReturn,
+                    clrCtor.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -1070,6 +1117,9 @@ internal shared class RefCapabilities {
     private func SelectEscapeArguments(
         parameters ImmutableArray[ParameterSymbol],
         arguments ImmutableArray[BoundExpression],
+        isImportedMember bool,
+        requireRefReturn bool,
+        returnType TypeSymbol?,
         out byRefArguments ImmutableArray[BoundExpression],
         out byValueByRefLikeArguments ImmutableArray[BoundExpression]
     ) {
@@ -1085,43 +1135,96 @@ internal shared class RefCapabilities {
         } else {
             parameters.Length
         }
-        let offset = if parameterCount == arguments.Length + 1 && parameters[0].IsReceiverParameter {
-            1
-        } else {
-            0
-        }
         for var i = 0; i < arguments.Length; i++ {
-            let paramIndex = i + offset
-            if paramIndex >= parameterCount {
-                if arguments[i] is BoundAddressOfExpression unpairedAddr {
-                    refBuilder.Add(unpairedAddr.Operand)
-                } else if arguments[i].Type is ByRefTypeSymbol {
-                    refBuilder.Add(arguments[i])
-                } else if TypeSymbol.IsByRefLike(arguments[i].Type) {
-                    byValueBuilder.Add(arguments[i])
+            let arg = arguments[i]
+            if i >= parameterCount {
+                let unpairedIsByRef = arg is BoundAddressOfExpression || arg.Type is ByRefTypeSymbol
+                let unpairedOperand = if arg is BoundAddressOfExpression unpairedAddr {
+                    unpairedAddr.Operand
+                } else {
+                    arg
+                }
+                if unpairedIsByRef {
+                    refBuilder.Add(unpairedOperand)
+                }
+                if TypeSymbol.IsByRefLike(unpairedOperand.Type) &&
+                    (
+                    !unpairedIsByRef ||
+                        !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, unpairedOperand.Type)
+                ) {
+                    byValueBuilder.Add(unpairedOperand)
                 }
                 continue
             }
-            let parameter = parameters[paramIndex]
-            if parameter.GetEffectiveRefScope() == ParameterRefScope.FunctionLocal {
-                continue
-            }
-            if parameter.RefKind != RefKind.None ||
+            let parameter = parameters[i]
+            let isByRef = parameter.RefKind != RefKind.None ||
                 parameter.Type is ByRefTypeSymbol ||
-                arguments[i].Type is ByRefTypeSymbol {
-                refBuilder.Add(
-                    if arguments[i] is BoundAddressOfExpression addr {
-                        addr.Operand
-                    } else {
-                        arguments[i]
-                    }
-                )
-            } else if TypeSymbol.IsByRefLike(parameter.Type) || TypeSymbol.IsByRefLike(arguments[i].Type) {
-                byValueBuilder.Add(arguments[i])
+                arg.Type is ByRefTypeSymbol
+            let argOperand = if isByRef && arg is BoundAddressOfExpression addr {
+                addr.Operand
+            } else {
+                arg
+            }
+            let isByRefLike = TypeSymbol.IsByRefLike(parameter.Type) || TypeSymbol.IsByRefLike(argOperand.Type)
+            if isByRef && parameter.GetEffectiveRefScope() != ParameterRefScope.FunctionLocal {
+                refBuilder.Add(argOperand)
+            }
+            if isByRefLike {
+                // Imported C# 11+ members enforce `scoped` / implicit `ref` value-scope contracts in
+                // the callee; native G# by-value/store `scoped` enforcement (#6393) is not yet complete,
+                // so native byref-like arguments are conservatively retained as value-escape sources.
+                let valueScopeProvenNonEscaping = isImportedMember &&
+                    parameter.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal
+                if !valueScopeProvenNonEscaping &&
+                    (!isByRef || !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, argOperand.Type)) {
+                    byValueBuilder.Add(argOperand)
+                }
             }
         }
         byRefArguments = refBuilder.ToImmutable()
         byValueByRefLikeArguments = byValueBuilder.ToImmutable()
+    }
+
+    private func IsDescriptorForwardingRefReturn(
+        requireRefReturn bool,
+        returnType TypeSymbol?,
+        argType TypeSymbol
+    ) bool {
+        if !requireRefReturn || returnType == nil {
+            return false
+        }
+        let pointeeReturn = if returnType is ByRefTypeSymbol byRef {
+            byRef.PointeeType
+        } else {
+            returnType
+        }
+        if !TypeSymbol.IsByRefLike(pointeeReturn) {
+            return false
+        }
+        let bareReturn = pointeeReturn.StripToBareShape()
+        let bareArg = argType.StripToBareShape()
+        return NativeProtocolMetadata.TypesMatch(bareReturn, bareArg) && !MayContainByRefLikeRefField(bareArg)
+    }
+
+    private func MayContainByRefLikeRefField(type TypeSymbol) bool {
+        if type is StructSymbol {
+            // G# forbids byref fields in native structs (GS9006).
+            return false
+        }
+        let clrType = type.ClrType
+        if clrType == nil {
+            return true
+        }
+        try {
+            for field in clrType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) {
+                if field.FieldType.IsByRef && ClrTypeUtilities.IsByRefLike(field.FieldType.GetElementType()) {
+                    return true
+                }
+            }
+            return false
+        } catch {
+            return true
+        }
     }
 
     private func ImportParameters(parameters[]ParameterInfo) ImmutableArray[ParameterSymbol] -> parameters.Select(

@@ -911,6 +911,32 @@ func Bad() ref readonly byte {
     let pair = Pair{A: u8"A"}
     return ref pair.B[0]
 }`, "GS0254", 8)
+    @InlineData(`func Pick(safe readonly span[byte], scoped other readonly span[byte], flag bool) readonly span[byte] {
+    return if flag { safe } else { other }
+}
+func Bad(scoped other readonly span[byte]) ref readonly byte {
+    return ref Pick(u8"A", other, false)[0]
+}`, "GS0254", 6)
+    @InlineData(`ref struct Holder {
+    var Data readonly span[byte]
+    func Change(scoped next readonly span[byte]) readonly span[byte] {
+        this.Data = next
+        return this.Data
+    }
+}
+func Bad(holder Holder, scoped other readonly span[byte]) ref readonly byte {
+    return ref holder.Change(other)[0]
+}`, "GS0254", 10)
+    @InlineData(`ref struct Holder {
+    var Data readonly span[byte]
+    func Reset() readonly span[byte] {
+        this.Data = default(readonly span[byte])
+        return this.Data
+    }
+}
+func Bad(holder Holder) ref readonly byte {
+    return ref holder.Reset()[0]
+}`, "GS0254", 10)
     @InlineData(`func Bad() ref byte {
     let value = u8"A"
     return ref value[0]
@@ -984,6 +1010,11 @@ func Bad() ref readonly byte {
 func Bad(holder RefIndexerClass, scoped other readonly span[byte]) ref readonly byte {
     return ref holder[other]
 }`)
+    @InlineData("ReadOnlyClrIndexerInSpanFromRefParam", `import Utf8ImportContracts
+func Bad(ref s readonly span[byte]) ref readonly byte {
+    let holder = ReadOnlyIndexHolder(u8"A")
+    return ref holder[s, true]
+}`)
     func ImportedCallsEnforceRefSafetyRulesAndUnscopedRefBoundaries(caseName string, source string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (updated, legacyPath) = CompileImportedUtf8Contracts(fixture)
@@ -1029,9 +1060,19 @@ func ViaReadOnlyIndexerScopedIgnored(scoped other readonly span[byte]) ref reado
     let holder = ReadOnlyIndexHolder(u8"A")
     return ref holder[other, 0]
 }
+func ViaReadOnlyIndexerInSpanParam(in s readonly span[byte]) ref readonly byte {
+    let holder = ReadOnlyIndexHolder(u8"A")
+    return ref holder[s, true]
+}
+func ViaRefToDescriptorForwarding(ref s readonly span[byte]) ref readonly readonly span[byte] {
+    return ref Updated.ForwardSpan(s)
+}
 func Main() {
     let ref readonly fromLiteralArg = ViaReadOnlyIndexerLiteralArg()
     let ref readonly fromScopedIgnored = ViaReadOnlyIndexerScopedIgnored(u8"Z")
+    var literalSpan = u8"C"
+    let ref readonly fromInSpan = ViaReadOnlyIndexerInSpanParam(literalSpan)
+    let ref readonly forwardedSpan = ViaRefToDescriptorForwarding(ref literalSpan)
     GC.Collect()
     GC.WaitForPendingFinalizers()
     GC.Collect()
@@ -1040,11 +1081,15 @@ func Main() {
     Console.WriteLine(int32(ViaDefCopyIndexer()))
     Console.WriteLine(int32(fromLiteralArg))
     Console.WriteLine(int32(fromScopedIgnored))
+    Console.WriteLine(int32(fromInSpan))
+    Console.WriteLine(int32(forwardedSpan[0]))
     Console.WriteLine(Unsafe.AreSame(u8"B"[0], fromLiteralArg))
     Console.WriteLine(Unsafe.AreSame(u8"A"[0], fromScopedIgnored))
+    Console.WriteLine(Unsafe.AreSame(u8"C"[0], fromInSpan))
+    Console.WriteLine(Unsafe.AreSame(u8"C"[0], forwardedSpan[0]))
 }`, "Utf8ImportAllowed", true, "/r:" + updated)
         IlVerifier.Verify(allowed, []string{updated})
-        Assert.Equal("66\n65\n65\n66\n65\nTrue\nTrue\n", fixture.Run(allowed))
+        Assert.Equal("66\n65\n65\n66\n65\n67\n67\nTrue\nTrue\nTrue\nTrue\n", fixture.Run(allowed))
     }
 
     private func CompileImportedUtf8Contracts(fixture NativeSliceLanguageTests.Fixture)(
@@ -1060,6 +1105,7 @@ namespace Utf8ImportContracts {
         public static ReadOnlySpan<byte> MakeSpan() => default;
         public static ReadOnlySpan<byte> IgnoreScoped(scoped ReadOnlySpan<byte> value) => default;
         public static ReadOnlySpan<byte> DropFirst(ReadOnlySpan<byte> value) => value.Slice(1);
+        public static ref readonly ReadOnlySpan<byte> ForwardSpan(in ReadOnlySpan<byte> value) => ref value;
     }
 
     public ref struct UnscopedHolder {
@@ -1098,6 +1144,7 @@ namespace Utf8ImportContracts {
         public readonly ref readonly byte this[ReadOnlySpan<byte> other] => ref other[0];
         public readonly ref readonly byte this[scoped ReadOnlySpan<byte> ignored, int index] => ref _data[index];
         public readonly ref readonly byte this[in byte value, int unused] => ref value;
+        public readonly ref readonly byte this[in ReadOnlySpan<byte> other, bool unused] => ref other[0];
     }
 
     public sealed class RefIndexerClass {
