@@ -590,6 +590,87 @@ Console.WriteLine("f6:" + TestAsyncEqualityOrder().GetAwaiter().GetResult())
         )
     }
 
+    @Fact
+    func ImportedCSharp15Unions_Round2Findings_BroaderTryGetByValInTieBreakAndAsyncConst_Verified() {
+        using let env = UnionInteropEnv("cs15-round2-fixes")
+        let csLib = env.CompileCSharp15(UnionFixtureSource, "UnionFixture6366")
+        let program = env.CompileGSharpNet11(`import System
+import System.Threading.Tasks
+import UnionFixture6366
+
+async func GetIntLoggedAsync(v int32) Task[int32] {
+    await Task.Yield()
+    OrderLog.Add("rhs")
+    return v
+}
+
+async func TestAsyncConstOrder() Task[string] {
+    OrderLog.Clear()
+    let skip = LoggedConstUnion("other") is (await GetIntLoggedAsync(42))
+    let logSkip = OrderLog.Read()
+
+    OrderLog.Clear()
+    let hit = LoggedConstUnion(42) is (await GetIntLoggedAsync(42))
+    let logHit = OrderLog.Read()
+
+    OrderLog.Clear()
+    let miss = LoggedConstUnion(10) is (await GetIntLoggedAsync(42))
+    let logMiss = OrderLog.Read()
+
+    return skip.ToString() + ":" + logSkip + "|" + hit.ToString() + ":" + logHit + "|" + miss.ToString() + ":" + logMiss
+}
+
+// Round-2 Finding 1: TryGetValue(out IComparable) with int32 / float64 constant patterns (ILVerify clean).
+let icInt IComparableTryGetUnion = 42
+let icStr IComparableTryGetUnion = "text"
+let icZero IComparableTryGetUnion = 0.0
+let icNan IComparableTryGetUnion = float64.NaN
+Console.WriteLine(
+    "r2f1:" +
+        (icInt is 42).ToString() +
+        ":" +
+        (icInt is 99).ToString() +
+        ":" +
+        (icStr is 42).ToString() +
+        ":" +
+        (icZero is -0.0).ToString() +
+        ":" +
+        (icNan is float64.NaN).ToString()
+)
+
+// Round-2 Finding 2: TryGetValue(out object) with int32 relational & equality patterns (ILVerify clean).
+let obPos ObjectTryGetUnion = 5
+let obZero ObjectTryGetUnion = 0
+let obStr ObjectTryGetUnion = "abc"
+Console.WriteLine(
+    "r2f2:" +
+        (obPos is > 0).ToString() +
+        ":" +
+        (obZero is > 0).ToString() +
+        ":" +
+        (obZero is == 0).ToString() +
+        ":" +
+        (obPos is == 5).ToString() +
+        ":" +
+        (obStr is > 0).ToString() +
+        ":" +
+        (obStr is == 0).ToString()
+)
+
+// Round-2 Finding 3: U(int) vs U(in int) prefers by-value in both assignment and imported CLR call.
+let bvLocal ByValOrInUnion = 7
+Console.WriteLine("r2f3:" + bvLocal.Tag + ":" + UnionApi.TakeByValOrIn(7))
+
+// Round-2 Finding 4: async constant pattern evaluates union accessor first and skips awaited RHS on mismatch.
+Console.WriteLine("r2f4:" + TestAsyncConstOrder().GetAwaiter().GetResult())
+`, "consumer-round2-fixes", executable: true, []string{csLib})
+        IlVerifier.Verify(program, []string{csLib})
+        Assert.Equal(
+            "r2f1:True:False:False:True:False\nr2f2:True:False:True:True:False:False\nr2f3:by-val:by-val\nr2f4:False:accessor|True:accessor,rhs|False:accessor,rhs\n",
+            env.RunExecutable(program)
+        )
+    }
+
     private const UnionFixtureSource string = `#nullable enable
 using System;
 using System.Runtime.CompilerServices;
@@ -766,6 +847,66 @@ namespace UnionFixture6366 {
         public static string Overloaded(Cat c) => "exact-cat";
         public static string Overloaded(Pet p) => "union-pet";
         public static string TakeRecA(RecA a) => a.Value?.ToString() ?? "null";
+        public static string TakeByValOrIn(ByValOrInUnion u) => u.Tag;
+    }
+
+    [Union]
+    public struct IComparableTryGetUnion {
+        private readonly IComparable? _value;
+        public IComparableTryGetUnion(int value) => _value = value;
+        public IComparableTryGetUnion(double value) => _value = value;
+        public IComparableTryGetUnion(IComparable value) => _value = value;
+        public object? Value => _value;
+        public bool HasValue => _value != null;
+        public bool TryGetValue(out IComparable value) {
+            if (_value != null) { value = _value; return true; }
+            value = default!;
+            return false;
+        }
+    }
+
+    [Union]
+    public struct ObjectTryGetUnion {
+        private readonly object? _value;
+        public ObjectTryGetUnion(int value) => _value = value;
+        public ObjectTryGetUnion(object value) => _value = value;
+        public object? Value => _value;
+        public bool HasValue => _value != null;
+        public bool TryGetValue(out object value) {
+            if (_value != null) { value = _value; return true; }
+            value = default!;
+            return false;
+        }
+    }
+
+    [Union]
+    public struct ByValOrInUnion {
+        public ByValOrInUnion(int value) { Value = value; Tag = "by-val"; }
+        public ByValOrInUnion(in int value) { Value = value; Tag = "by-in"; }
+        public ByValOrInUnion(string value) { Value = value; Tag = "str"; }
+        public object? Value { get; }
+        public string Tag { get; }
+    }
+
+    [Union]
+    public struct LoggedConstUnion {
+        private readonly int _tag;
+        private readonly int _intVal;
+        private readonly string? _strVal;
+        public LoggedConstUnion(int value) { _tag = 1; _intVal = value; _strVal = null; }
+        public LoggedConstUnion(string value) { _tag = 2; _intVal = 0; _strVal = value; }
+        public object? Value => _tag switch { 1 => _intVal, 2 => _strVal, _ => null };
+        public bool HasValue => _tag != 0;
+        public bool TryGetValue(out int value) {
+            OrderLog.Add("accessor");
+            value = _intVal;
+            return _tag == 1;
+        }
+        public bool TryGetValue(out string value) {
+            OrderLog.Add("accessor");
+            value = _strVal!;
+            return _tag == 2;
+        }
     }
 
     [Union]

@@ -225,10 +225,18 @@ internal partial class MethodBodyEmitter {
         }
         if unwrap.Kind == UnionUnwrapKind.TryGetValue {
             let outSlot = this.locals[unwrap.OutLocal!!]
+            let outType = unwrap.OutValueType!!
             this.EmitUnionReceiverForAccess(unwrap, loadValue, valueType, onNullLabel: failLabel)
             this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
             this.il.Branch(ILOpCode.Brfalse, failLabel)
-            this.EmitConstantPatternCore(cp, () -> this.il.LoadLocal(outSlot), unwrap.OutValueType!!, failLabel)
+            // Route broader reference outputs (for example IComparable or object) through the object comparison path
+            // so value-type constants are boxed and boxed-float rules are preserved (#6366).
+            let compareType = if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, cp.Value.Type) {
+                outType
+            } else {
+                TypeSymbol.Object
+            }
+            this.EmitConstantPatternCore(cp, () -> this.il.LoadLocal(outSlot), compareType, failLabel)
             return
         }
         let valueSlot = this.locals[unwrap.ValueLocal!!]
@@ -756,10 +764,35 @@ internal partial class MethodBodyEmitter {
         let inputType = unwrap.InputLocal!!.Type
         if unwrap.Kind == UnionUnwrapKind.TryGetValue {
             let outSlot = this.locals[unwrap.OutLocal!!]
+            let outType = unwrap.OutValueType!!
+            let caseType = unwrap.MatchedCaseType!!
             this.EmitUnionReceiverForAccess(unwrap, loadValue, inputType, onNullLabel: failLabel)
             this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
             this.il.Branch(ILOpCode.Brfalse, failLabel)
-            this.EmitRelationalPatternCore(rp, () -> this.il.LoadLocal(outSlot), failLabel)
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, caseType) {
+                this.EmitRelationalPatternCore(rp, () -> this.il.LoadLocal(outSlot), failLabel)
+                return
+            }
+            // Narrow a broader reference TryGetValue output (for example object or IComparable) to the bound case type.
+            let caseSlot = this.locals[unwrap.ValueLocal!!]
+            let matchedLabel = this.il.DefineLabel()
+            this.il.LoadLocal(outSlot)
+            this.il.OpCode(ILOpCode.Isinst)
+            this.il.Token(this.outer.memberRefs.GetElementTypeToken(caseType))
+            this.il.OpCode(ILOpCode.Dup)
+            this.il.Branch(ILOpCode.Brtrue, matchedLabel)
+            this.il.OpCode(ILOpCode.Pop)
+            this.il.Branch(ILOpCode.Br, failLabel)
+            this.il.MarkLabel(matchedLabel)
+            if ReflectionMetadataEmitter.IsValueTypeSymbol(caseType) || caseType is TypeParameterSymbol {
+                this.il.OpCode(ILOpCode.Unbox_any)
+                this.il.Token(this.outer.memberRefs.GetElementTypeToken(caseType))
+            } else if caseType.ClrType?.IsSameAs(typeof(object)) != true {
+                this.il.OpCode(ILOpCode.Castclass)
+                this.il.Token(this.outer.memberRefs.GetElementTypeToken(caseType))
+            }
+            this.il.StoreLocal(caseSlot)
+            this.EmitRelationalPatternCore(rp, () -> this.il.LoadLocal(caseSlot), failLabel)
             return
         }
         let valueSlot = this.locals[unwrap.ValueLocal!!]

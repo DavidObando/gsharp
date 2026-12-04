@@ -2527,6 +2527,35 @@ shared class SpillSequenceSpiller {
             }
             switch pattern {
                 case cp is BoundConstantPattern {
+                    if cp.UnionUnwrap is {} unionUnwrap &&
+                        unionUnwrap.Kind != UnionUnwrapKind.NullCheck &&
+                        unionUnwrap.MatchedCaseType is {} matchedCaseType {
+                        // Unwrap the union case before evaluating the awaited constant operand so a failed unwrap
+                        // skips the operand and successful matches run the accessor first (#6366).
+                        let caseLocal = LocalVariableSymbol("<union-const-case>", isReadOnly: true, matchedCaseType)
+                        locals.Add(caseLocal)
+                        let unwrapPlan = UnionTypeOperations.TryCreateValuePatternPlan(input.Type, matchedCaseType)
+                        let unwrapPattern = BoundTypePattern(
+                            cp.Syntax,
+                            input.Type,
+                            matchedCaseType,
+                            caseLocal,
+                            hasBinding: true,
+                            propertyPattern: nil
+                        ){UnionUnwrap = unwrapPlan}
+                        let isUnwrapped = BoundIsExpression(cp.Syntax, input, unwrapPattern)
+                        sideEffects.Add(
+                            BoundConditionalGotoStatement(cp.Syntax, failLabel, isUnwrapped, jumpIfTrue: false)
+                        )
+                        EmitSpilledPatternTest(
+                            BoundConstantPattern(cp.Syntax, matchedCaseType, cp.Value),
+                            BoundVariableExpression(nil, caseLocal),
+                            locals,
+                            sideEffects,
+                            failLabel
+                        )
+                        return
+                    }
                     if BoundConstantPattern.ClassifyTest(cp.Type, cp.Value) == ConstantPatternTestKind
                         .BoxedFloatEquals {
                         let patternValue = BoundConstantPattern.UnwrapInputConversion(cp.Type, cp.Value)

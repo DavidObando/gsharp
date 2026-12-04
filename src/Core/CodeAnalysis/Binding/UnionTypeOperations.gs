@@ -328,7 +328,7 @@ internal shared class UnionTypeOperations {
         } else {
             Type.EmptyTypes
         }
-        let candidates = List[(ParamType Type, Kind ClrOverloadResolution.ImplicitConversionKind)]()
+        let candidates = List[(ParamType Type, Kind ClrOverloadResolution.ImplicitConversionKind, IsIn bool)]()
         for creation in unionInfo.CreationMembers {
             let closedDeclaring = SubstituteRawClrType(creation.DeclaringType, targetArgs)
             let declaringArgs = if closedDeclaring.IsGenericType && !closedDeclaring.IsGenericTypeDefinition {
@@ -345,7 +345,7 @@ internal shared class UnionTypeOperations {
             // Use standard-only classification so mutually recursive unions cannot re-enter this callback (#6366).
             let kind = ClrOverloadResolution.ClassifyStandardImplicit(closedParamType, effectiveSource)
             if kind != ClrOverloadResolution.ImplicitConversionKind.None {
-                candidates.Add((closedParamType, kind))
+                candidates.Add((closedParamType, kind, creation.IsInParameter))
             }
         }
         if candidates.Count == 0 {
@@ -749,6 +749,14 @@ internal shared class UnionTypeOperations {
             let targetClr = containerSymbol.ClrType ?? unionType.ClrType ?? info.UnionDefinition
             let resolvedMethod = ResolveClosedMethod(targetClr, bestTryGet.Method)
             let outLocal = LocalVariableSymbol("<union-tryget-out>", isReadOnly: false, bestOutType)
+            let narrowedLocal = if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                bestOutType,
+                strippedTarget
+            ) {
+                LocalVariableSymbol("<union-tryget-narrowed>", isReadOnly: false, strippedTarget)
+            } else {
+                default(LocalVariableSymbol?)
+            }
             return UnionPatternUnwrapPlan(
                 UnionUnwrapKind.TryGetValue,
                 unionType,
@@ -762,7 +770,7 @@ internal shared class UnionTypeOperations {
                 inputLocal,
                 unwrappedLocal,
                 outLocal,
-                valueLocal: nil
+                narrowedLocal
             )
         }
         if info.ValueGetter is not{} openValueGetter {
@@ -970,7 +978,19 @@ internal shared class UnionTypeOperations {
         if IsMoreSpecificTarget(rightParam, leftParam) {
             return 1
         }
-        return CompareSignednessTieBreak(leftParam, rightParam)
+        let signTie = CompareSignednessTieBreak(leftParam, rightParam)
+        if signTie != 0 {
+            return signTie
+        }
+        // Prefer by-value over `in` when `in` is omitted at the conversion site (matches ClrOverloadResolution).
+        if left.Case.Creation.IsInParameter != right.Case.Creation.IsInParameter {
+            return if !left.Case.Creation.IsInParameter {
+                -1
+            } else {
+                1
+            }
+        }
+        return 0
     }
 
     private func IsMoreSpecificTarget(left TypeSymbol, right TypeSymbol) bool {
@@ -1004,8 +1024,8 @@ internal shared class UnionTypeOperations {
         type == TypeSymbol.UInt64
 
     private func CompareRawClrUnionCandidates(
-        left(ParamType Type, Kind ClrOverloadResolution.ImplicitConversionKind),
-        right(ParamType Type, Kind ClrOverloadResolution.ImplicitConversionKind)
+        left(ParamType Type, Kind ClrOverloadResolution.ImplicitConversionKind, IsIn bool),
+        right(ParamType Type, Kind ClrOverloadResolution.ImplicitConversionKind, IsIn bool)
     ) int32 {
         if left.Kind != right.Kind {
             return (cast[int32](left.Kind)).CompareTo(cast[int32](right.Kind))
@@ -1019,6 +1039,13 @@ internal shared class UnionTypeOperations {
         }
         if rToL && !lToR {
             return 1
+        }
+        if left.IsIn != right.IsIn {
+            return if !left.IsIn {
+                -1
+            } else {
+                1
+            }
         }
         return 0
     }
