@@ -198,6 +198,10 @@ import System
 
 struct Pair {
     var X int32
+    func Bump() int32 {
+        X = X + 1
+        return X
+    }
 }
 
 class A {
@@ -270,12 +274,18 @@ class Box[T] {
     shared {
         private let Tag int32
         private let Info string
+        public let Holder Pair
+        public let Observed int32
         init {
             Tag = 20
             Box[T].Tag += 1
             Box[T].Info = typeof(T).Name
+            Holder = Pair{X: 10}
+            Holder.X = 11
+            Box[T].Holder.X = 12
+            Observed = Box[int32].Holder.Bump()
         }
-        func Read() string -> "${Tag}:${Info}"
+        func Read() string -> "${Tag}:${Info}:${Holder.X}:${Observed}"
     }
 }
 
@@ -299,6 +309,8 @@ func Main() {
     Console.WriteLine(Val.Read())
     Console.WriteLine(Part.Read())
     Console.WriteLine(Box[int32].Read())
+    Console.WriteLine(Box[string].Read())
+    Console.WriteLine(Box[int32].Holder.X)
     Console.WriteLine(Outer[int32].Inner[string].Read())
 }`
         let tempDir = Directory.CreateTempSubdirectory("gs_issue6319_pos_").FullName
@@ -311,7 +323,20 @@ func Main() {
             let stdout = RunEmitted(outPath, tempDir)
             let expected = string.Join(
                 Environment.NewLine,
-                []string{"5:7:15:ok:13:14:15", "1", "6", "6", "8", "9", "16", "21:Int32", "Int32-String", ""}
+                []string{
+                    "5:7:15:ok:13:14:15",
+                    "1",
+                    "6",
+                    "6",
+                    "8",
+                    "9",
+                    "16",
+                    "21:Int32:12:13",
+                    "21:String:12:13",
+                    "12",
+                    "Int32-String",
+                    ""
+                }
             )
             Assert.Equal(expected, stdout)
             let alc = AssemblyLoadContext("issue6319-initonly", isCollectible: true)
@@ -328,6 +353,9 @@ func Main() {
                 let fieldTag = typeBox.GetField("Tag", BindingFlags.NonPublic | BindingFlags.Static) ??
                     throw InvalidOperationException("field 'Tag' not found")
                 Assert.True(fieldTag.IsInitOnly, "generic shared `let` field must retain CLR InitOnly")
+                let fieldHolder = typeBox.GetField("Holder", BindingFlags.Public | BindingFlags.Static) ??
+                    throw InvalidOperationException("field 'Holder' not found")
+                Assert.True(fieldHolder.IsInitOnly, "generic shared readonly struct field must retain CLR InitOnly")
             } finally {
                 alc.Unload()
             }
@@ -496,6 +524,21 @@ class GenOuter[U] {
             }
             // Closed generic struct-member write (`Box[int32].Holder.X = 14`) must also be rejected.
             Assert.Contains("test.gs(107,33,107,34): error GS0499:", output, StringComparison.Ordinal)
+            // Interface `shared` blocks do not support `init` blocks (`GS0330`), so interface static
+            // `let` fields remain declaration-initializer-only.
+            let ifaceOutPath = Path.Combine(tempDir, "iface.dll")
+            let (ifaceExit, ifaceOutput) = Compile(`package P
+interface I {
+    shared {
+        let X int32
+        init {
+            X = 1
+        }
+    }
+}`, ifaceOutPath, tempDir)
+            Assert.NotEqual(0, ifaceExit)
+            Assert.False(File.Exists(ifaceOutPath), "rejected interface shared init must emit no output image")
+            Assert.Contains("test.gs(5,9,5,13): error GS0330:", ifaceOutput, StringComparison.Ordinal)
         } finally {
             TryDeleteDirectory(tempDir)
         }

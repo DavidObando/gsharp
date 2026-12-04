@@ -1252,13 +1252,15 @@ assigned keeps its type's zero/default value, exactly like an unassigned C#
 A `let` field is emitted with the CLR `initonly` field flag — the metadata
 encoding of a C# `readonly` field — so the read-only guarantee holds at the
 metadata level and constructor writes remain verifiable IL. Static (`shared`)
-`let` fields mirror instance `let` fields: they are assignable through their
-declaration initializer and/or directly inside the declaring type's own
-`shared { init { ... } }` block (targeting the declaring type's open
-self-construction), and remain read-only (`GS0127`) everywhere else — including
-ordinary methods, accessors, nested lambdas or local functions, field
-initializers, derived/nested/unrelated types, and closed generic
-instantiations.
+`let` fields on classes and structs mirror instance `let` fields: they are
+assignable through their declaration initializer and/or directly inside the
+declaring type's own `shared { init { ... } }` block (targeting the declaring
+type's open self-construction), and remain read-only (`GS0127`) everywhere else
+— including ordinary methods, accessors, nested lambdas or local functions,
+field initializers, derived/nested/unrelated types, and closed generic
+instantiations. Interface `shared` blocks do not support `init` blocks
+(`GS0330`), so interface static `let` fields are assignable only through their
+declaration initializer.
 
 #### Inline field initializers
 

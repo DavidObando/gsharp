@@ -238,14 +238,13 @@ class FieldSymbol : Symbol {
         if !(IsReadOnly && IsStatic) || IsConst {
             return true
         }
-        let definition = OriginalDefinition ?? this
         return switch staticConstructorOwner {
             case s is StructSymbol: (
                 targetType == nil || (targetType is StructSymbol targetStruct && s.IsSameOpenOwner(targetStruct))
             ) &&
-                !(s.Definition ?? s).StaticFields.IsDefaultOrEmpty &&
-                (s.Definition ?? s).StaticFields.Contains(definition)
-            case i is InterfaceSymbol: !i.StaticFields.IsDefaultOrEmpty && i.StaticFields.Contains(definition)
+                !s.StaticFields.IsDefaultOrEmpty &&
+                s.StaticFields.Contains(this)
+            case i is InterfaceSymbol: !i.StaticFields.IsDefaultOrEmpty && i.StaticFields.Contains(this)
             default: false
         }
     }
