@@ -631,6 +631,9 @@ internal class TypeDefEmitter {
             // Issue #367: mark user-declared `ref struct` types as by-ref-like.
             this.EmitIsByRefLikeAttribute(handle2)
         }
+        if this.ShouldEmitClosedHierarchyInterop(structSym) {
+            this.EmitIsClosedTypeAttribute(handle2, structSym)
+        }
         // ADR-0122 §10 / issue #1035: a fixed-size buffer backing struct is
         // compiler-generated and stamped with [CompilerGenerated] and
         // [UnsafeValueType], matching how C# / Roslyn lowers a fixed buffer.
@@ -762,6 +765,9 @@ internal class TypeDefEmitter {
         if structSym.IsRefStruct {
             // Issue #367: nested user-declared `ref struct` types are by-ref-like too.
             this.EmitIsByRefLikeAttribute(handle2)
+        }
+        if this.ShouldEmitClosedHierarchyInterop(structSym) {
+            this.EmitIsClosedTypeAttribute(handle2, structSym)
         }
         if !structSym.IsClass && !hasInstanceFields && structSym.LayoutMetadata == nil {
             this.emitCtx.Metadata.AddTypeLayout(type: handle2, packingSize: uint16(0), size: uint32(1))
@@ -1511,7 +1517,7 @@ internal class TypeDefEmitter {
                 }
             )
         }
-        return this
+        let ctorHandle = this
             .emitCtx
             .Metadata
             .AddMethodDefinition(
@@ -1522,6 +1528,8 @@ internal class TypeDefEmitter {
             bodyOffset: bodyOffset,
             parameterList: this.nextParameterHandle()
         )
+        this.EmitClosedClassesConstructorFeature(ctorHandle, classSym)
+        return ctorHandle
     }
 
     /// Issue #3219: emits the synthesized owning initializer `.ctor`
@@ -1706,6 +1714,7 @@ internal class TypeDefEmitter {
         // annotations same as explicit ctors / interface methods, or
         // @Note-style attributes silently vanish for primary-ctor params.
         this.StampConstructorParameters(ctorHandle, paramHandles, parameters)
+        this.EmitClosedClassesConstructorFeature(ctorHandle, classSym)
         return ctorHandle
     }
 
@@ -1780,6 +1789,7 @@ internal class TypeDefEmitter {
         // annotations same as explicit ctors / interface methods, or
         // @Note-style attributes silently vanish for primary-ctor params.
         this.StampConstructorParameters(ctorHandle, paramHandles, parameters)
+        this.EmitClosedClassesConstructorFeature(ctorHandle, classSym)
         return ctorHandle
     }
 
@@ -1912,6 +1922,7 @@ internal class TypeDefEmitter {
         // annotations same as the class-method path (bug B1 — this was
         // dropped even after the binder-level #1913 fix).
         this.StampConstructorParameters(ctorHandle, ctorParamHandles, function.Parameters)
+        this.EmitClosedClassesConstructorFeature(ctorHandle, classSym)
         return ctorHandle
     }
 
@@ -2187,6 +2198,98 @@ internal class TypeDefEmitter {
             this.getCtorReference(constructor),
             this.emitCtx.Metadata.GetOrAddBlob(blob)
         )
+    }
+
+    /// Reports whether the type emits C# 15 closed-hierarchy interop metadata (#6361).
+    /// Only abstract closed hierarchies emit `[IsClosedType]` and `[CompilerFeatureRequired("ClosedClasses")]`
+    /// so concrete `sealed class` types remain directly constructible across assemblies.
+    private func ShouldEmitClosedHierarchyInterop(structSym StructSymbol) bool -> structSym.IsClass &&
+        structSym.IsSealedHierarchy &&
+        structSym.IsAbstract &&
+        !this.wellKnown.GetIsClosedTypeAttributeCtorRef().IsNil
+
+    /// Emits `System.Runtime.CompilerServices.IsClosedTypeAttribute(DerivedTypes = ...)` on an abstract sealed hierarchy (#6361).
+    private func EmitIsClosedTypeAttribute(typeHandle TypeDefinitionHandle, structSym StructSymbol) {
+        let ctorRef = this.wellKnown.GetIsClosedTypeAttributeCtorRef()
+        if ctorRef.IsNil {
+            return
+        }
+        let derivedNames = List[string]()
+        let seen = HashSet[string](StringComparer.Ordinal)
+        for candidate in this.emitCtx.Program.Structs {
+            if !candidate.IsClass || candidate.BaseClass == nil {
+                continue
+            }
+            let baseDef = candidate.BaseClass!!.Definition ?? candidate.BaseClass!!
+            if !object.ReferenceEquals(baseDef, structSym) {
+                continue
+            }
+            let metadataName = FormatEmittedTypeMetadataName(candidate)
+            if seen.Add(metadataName) {
+                derivedNames.Add(metadataName)
+            }
+        }
+        derivedNames.Sort(StringComparer.Ordinal)
+        let valueBlob = BlobBuilder()
+        valueBlob.WriteUInt16(0x0001)
+        valueBlob.WriteUInt16(1)
+        // Property kind (0x54), SZARRAY (0x1D), System.Type (0x50), "DerivedTypes".
+        valueBlob.WriteByte(0x54)
+        valueBlob.WriteByte(0x1D)
+        valueBlob.WriteByte(0x50)
+        valueBlob.WriteSerializedString(ClosedTypeMetadata.DerivedTypesPropertyName)
+        valueBlob.WriteInt32(derivedNames.Count)
+        for derivedName in derivedNames {
+            valueBlob.WriteSerializedString(derivedName)
+        }
+        this
+            .emitCtx
+            .Metadata
+            .AddCustomAttribute(
+            parent: typeHandle,
+            constructor: ctorRef,
+            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+        )
+    }
+
+    /// Emits `[CompilerFeatureRequired("ClosedClasses")]` on constructors of an abstract sealed hierarchy (#6361).
+    private func EmitClosedClassesConstructorFeature(ctorHandle MethodDefinitionHandle, classSym StructSymbol) {
+        if !this.ShouldEmitClosedHierarchyInterop(classSym) {
+            return
+        }
+        let valueBlob = BlobBuilder()
+        valueBlob.WriteUInt16(0x0001)
+        valueBlob.WriteSerializedString(ClosedTypeMetadata.ClosedClassesFeatureName)
+        valueBlob.WriteUInt16(0)
+        this
+            .emitCtx
+            .Metadata
+            .AddCustomAttribute(
+            parent: ctorHandle,
+            constructor: this.wellKnown.GetCompilerFeatureRequiredAttributeCtorRef(),
+            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+        )
+    }
+
+    private func FormatEmittedTypeMetadataName(structSym StructSymbol) string {
+        let ownArity = if structSym.Declaration == nil {
+            structSym.TypeParameters.Length
+        } else {
+            structSym.Declaration!!.TypeParameterList?.Parameters.Count ?? 0
+        }
+        let ownName = if ownArity == 0 {
+            structSym.Name
+        } else {
+            structSym.Name + "`" + ownArity.ToString(CultureInfo.InvariantCulture)
+        }
+        if structSym.ContainingType is StructSymbol enclosing {
+            return FormatEmittedTypeMetadataName(enclosing) + "+" + ownName
+        }
+        return if string.IsNullOrEmpty(structSym.PackageName) {
+            ownName
+        } else {
+            structSym.PackageName + "." + ownName
+        }
     }
 
     private func EmitIsByRefLikeAttribute(typeHandle TypeDefinitionHandle) {

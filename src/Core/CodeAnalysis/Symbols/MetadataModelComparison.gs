@@ -276,8 +276,46 @@ internal shared class MetadataModelComparison {
                         ModelDisagreement("Q2.type-definition", module.Identity.Name + "!" + fullName, expected, actual)
                     )
                 }
+                if type != nil {
+                    let expectedClosed = DescribeClosedType(type)
+                    let actualClosed = DescribeClosedSymbol(symbol)
+                    if expectedClosed != actualClosed {
+                        result.Add(
+                            ModelDisagreement(
+                                "Q2.closed-type",
+                                module.Identity.Name + "!" + fullName,
+                                expectedClosed,
+                                actualClosed
+                            )
+                        )
+                    }
+                }
             }
         }
+    }
+
+    private func DescribeClosedType(type Type) string {
+        if !ClosedTypeMetadata.TryGetDirectDerivedTypes(type, out var derived, out var isComplete) {
+            return "open"
+        }
+        let tag = if isComplete {
+            "closed:"
+        } else {
+            "closed-incomplete:"
+        }
+        return tag + string.Join(",", derived.Select((d Type) -> d.FullName ?? d.Name))
+    }
+
+    private func DescribeClosedSymbol(symbol MetadataTypeSymbol) string {
+        if !ClosedTypeMetadata.TryGetDirectDerivedTypes(symbol, out var derived, out var isComplete) {
+            return "open"
+        }
+        let tag = if isComplete {
+            "closed:"
+        } else {
+            "closed-incomplete:"
+        }
+        return tag + string.Join(",", derived.Select((d MetadataTypeSymbol) -> d.FullName))
     }
 
     // A description has two parts. The first part reads only the type's own row and always compares.

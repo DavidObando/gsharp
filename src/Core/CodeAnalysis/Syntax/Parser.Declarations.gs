@@ -552,6 +552,7 @@ open partial class Parser {
             closeBraceToken: closeBrace
         )
         baseDecl.SealedKeyword = effectiveSealed
+        baseDecl.IsPayloadEnumBase = true
         for var i = 0; i < members.Count; i++ {
             let member = members[i]
             let caseClassKeyword = SyntaxToken(
