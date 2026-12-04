@@ -18,7 +18,7 @@
   the maintainer on 2026-10-23 (PR #5226); the clarifications of #5207 are
   folded into the text; rows R20 (member writes, #5796 and #5827) and R21
   (field writes, #5786), amended 2026-11-06 by maintainer decision on #5786
-  (option B); A3 (effect trust from the build's resolved targeting pack,
+  (option B); A5 (effect trust from the build's resolved targeting pack,
   [#6365](https://github.com/DavidObando/gsharp/issues/6365)), accepted by
   the maintainer on 2026-12-03
 - **Phase**: Compiler architecture (study roadmap item M1b; implementation
@@ -364,8 +364,8 @@ Effect-model trust uses image fingerprints from the installed
 `Microsoft.NETCore.App` framework manifest, runtime, and reference packs.
 Matching a public-key token or assembly name is insufficient.
 
-Amendment A3 ([#6365](https://github.com/DavidObando/gsharp/issues/6365)):
-the trust result must not depend on the host .NET install. Before A3, trust
+Amendment A5 ([#6365](https://github.com/DavidObando/gsharp/issues/6365)):
+the trust result must not depend on the host .NET install. Before A5, trust
 came only from the packs under the dotnet root of the compiler host. A build
 that used a targeting pack from the NuGet package folder got no trust on one
 host and full trust on another host, for the same inputs. The SDK now gives
