@@ -1058,6 +1058,96 @@ Console.WriteLine(CheckTransClass(TransIfaceLeaf[SourceImpl]()))
         Assert.Equal("3\n5\n6\n8\n10\n11\n12\n13\n14\n15\n", env.RunExecutable(okProg))
     }
 
+    @Fact
+    func Round3HighFindings_GenericBaseIdentityPlatformConcreteRootAndNullableGenericStruct_Verified() {
+        using let env = ClosedInteropEnv("cs15-round4-high")
+        let csLib = env.CompileCSharp15(`using System.Collections.Generic;
+namespace Round4Closed6361 {
+    public closed class KvpRoot<T> { }
+    public sealed class KvpAny<T> : KvpRoot<T> { }
+    public sealed class KvpSpecial : KvpRoot<KeyValuePair<string, int>?> { }
+}
+`, "Round4Closed6361")
+
+        // Finding #1: `case _ is Root[int32]` must NOT count as covering `Root[X]` (constructed identity mismatch).
+        let (genBaseCode, genBaseOut) = env.TryCompileGSharpNet11(`abstract sealed class GenRoot[T any] { }
+class GenLeaf[T any] : GenRoot[T] { }
+func Check[X any](r GenRoot[X]) int32 {
+    return switch r {
+        case _ is GenRoot[int32]: 1
+    }
+}
+`, "r4-gen-base-mismatch", executable: false, Array.Empty[string]())
+        Assert.NotEqual(0, genBaseCode)
+        Assert.Contains("GS0177", genBaseOut, StringComparison.Ordinal)
+
+        // Finding #2: `@Oblivious` concrete `sealed class Root` must require covering `Root` alongside `Leaf` and `nil`.
+        let (platConcreteCode, platConcreteOut) = env.TryCompileGSharpNet11(`sealed class ConcreteRoot { }
+class ConcreteLeaf : ConcreteRoot { }
+func Check(@Oblivious x ConcreteRoot) int32 {
+    return switch x {
+        case _ is ConcreteLeaf: 1
+        case nil: 2
+    }
+}
+`, "r4-plat-concrete-root", executable: false, Array.Empty[string]())
+        Assert.NotEqual(0, platConcreteCode)
+        Assert.Contains("GS0177", platConcreteOut, StringComparison.Ordinal)
+        Assert.Contains("ConcreteRoot", platConcreteOut, StringComparison.Ordinal)
+
+        // Finding #3: `Root[KeyValuePair[string, X]?]` must NOT erase `X` to `object` and discard `KvpSpecial`.
+        let (kvpCode, kvpOut) = env.TryCompileGSharpNet11(`import System.Collections.Generic
+import Round4Closed6361
+func Check[X any](r KvpRoot[KeyValuePair[string, X]?]) int32 {
+    return switch r {
+        case _ is KvpAny[KeyValuePair[string, X]?]: 1
+    }
+}
+`, "r4-kvp-nullable", executable: false, []string{csLib})
+        Assert.NotEqual(0, kvpCode)
+        Assert.Contains("GS0177", kvpOut, StringComparison.Ordinal)
+        Assert.Contains("KvpSpecial", kvpOut, StringComparison.Ordinal)
+
+        // Positive controls: matching `GenRoot[X]`, covering `ConcreteRoot` + `nil`, and impossible `KeyValuePair[string, double]?`.
+        let okProg = env.CompileGSharpNet11(`import System
+import System.Collections.Generic
+import Round4Closed6361
+
+abstract sealed class GenRoot[T any] { }
+class GenLeaf[T any] : GenRoot[T] { }
+
+sealed class ConcreteRoot { }
+class ConcreteLeaf : ConcreteRoot { }
+
+func CheckGenRootOk[X any](r GenRoot[X]) int32 {
+    return switch r {
+        case _ is GenRoot[X]: 1
+    }
+}
+
+func CheckPlatConcreteOk(@Oblivious x ConcreteRoot) int32 {
+    return switch x {
+        case _ is ConcreteLeaf: 2
+        case _ is ConcreteRoot: 3
+        case nil: 4
+    }
+}
+
+func CheckKvpImpossible(r KvpRoot[KeyValuePair[string, float64]?]) int32 {
+    return switch r {
+        case _ is KvpAny[KeyValuePair[string, float64]?]: 5
+    }
+}
+
+Console.WriteLine(CheckGenRootOk[string](GenLeaf[string]()))
+Console.WriteLine(CheckPlatConcreteOk(ConcreteRoot()))
+Console.WriteLine(CheckPlatConcreteOk(nil))
+Console.WriteLine(CheckKvpImpossible(KvpAny[KeyValuePair[string, float64]?]()))
+`, "r4-all-ok", executable: true, []string{csLib})
+        IlVerifier.Verify(okProg, []string{csLib})
+        Assert.Equal("1\n3\n4\n5\n", env.RunExecutable(okProg))
+    }
+
     shared {
         private const ClosedFixtureSource string = `using System;
 using System.Runtime.CompilerServices;

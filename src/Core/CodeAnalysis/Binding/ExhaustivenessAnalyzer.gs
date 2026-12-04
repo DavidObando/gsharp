@@ -377,6 +377,7 @@ shared class ExhaustivenessAnalyzer {
                 )
                     .ToImmutableArray()
                 let coveredSubclasses = HashSet[StructSymbol]()
+                let baseArg = BuildClosedTypeArgFromSymbol(sealedBaseClass)
                 var coversBase = false
                 for pattern in nonNullPatterns {
                     for leaf in FlattenDisjunction(pattern) {
@@ -386,7 +387,7 @@ shared class ExhaustivenessAnalyzer {
                         ) {
                             let target = UnwrapClosedPatternType(typePattern.TargetType)
                             if target is StructSymbol structSymbol {
-                                if SameStructDefinition(structSymbol, sealedBaseClass) {
+                                if baseArg.EqualsArg(BuildClosedTypeArgFromSymbol(structSymbol)) {
                                     coversBase = true
                                 } else if IsSubclassOf(structSymbol, sealedBaseClass) {
                                     coveredSubclasses.Add(structSymbol)
@@ -396,9 +397,10 @@ shared class ExhaustivenessAnalyzer {
                     }
                 }
                 if !coversBase {
-                    // When a type parameter is constrained to a concrete (non-abstract) sealed class,
-                    // instances of the root class itself are constructible and must be covered.
-                    if !sealedBaseClass.IsAbstract && IsTypeParameterDiscriminant(discriminantType) {
+                    // For newly admitted wrapped discriminants (type parameters or platform types)
+                    // over a concrete (non-abstract) sealed class, root instances are constructible
+                    // and must be covered alongside subclasses.
+                    if !sealedBaseClass.IsAbstract && !(discriminantType is StructSymbol{IsSealedHierarchy: true}) {
                         AddMissingClosedName(sealedBaseClass.Name, missing, missingSeen)
                     }
                     for sub in subclasses {
@@ -469,15 +471,6 @@ shared class ExhaustivenessAnalyzer {
         }
         return false
     }
-
-    private func IsTypeParameterDiscriminant(type TypeSymbol) bool -> UnwrapClosedPatternType(
-        type
-    ) is TypeParameterSymbol
-
-    private func SameStructDefinition(left StructSymbol, right StructSymbol) bool -> left == right ||
-        left.Definition == right ||
-        left == right.Definition ||
-        left.Definition == right.Definition
 
     private func MatchesNilPattern(pattern BoundPattern) bool {
         for leaf in FlattenDisjunction(pattern) {
@@ -1170,9 +1163,6 @@ shared class ExhaustivenessAnalyzer {
                 if NullabilityImportRule.ClassifyArgument(nullable.UnderlyingType) != TypeArgumentKind.Value {
                     current = nullable.UnderlyingType
                     continue
-                }
-                if NullableTypeSymbol.GetEffectiveClrType(nullable) is {} nullableClr {
-                    return BuildClosedTypeArgFromClr(nullableClr, isCandidateTemplate: false)
                 }
                 return ClosedTypeArg(
                     ClosedTypeArgKind.NamedClr,
