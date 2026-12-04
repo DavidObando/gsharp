@@ -1204,10 +1204,12 @@ partial class CSharpToGSharpTranslator {
                             mapped = MakeNullable(mapped)!!
                             anyPromoted = true
                         } else if mapped.IsNullable &&
-                            typeArg.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                            typeArg.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                            this.ArgumentForTypeParameterMayInferNonNullInGSharp(operation, typeParam) {
                             // Issue #6353: keep the sink-demanded nullable type argument explicit
-                            // so gsc does not infer a non-null invariant container from `[MaybeNull]`
-                            // calls such as `Task.FromResult(items.FirstOrDefault(...))`.
+                            // when gsc would otherwise infer a non-null invariant container (for
+                            // example `[return: MaybeNull]` calls like `FirstOrDefault` or a
+                            // non-null argument flowing into `Task<Session?>`).
                             anyPromoted = true
                         }
                     }
@@ -1219,6 +1221,37 @@ partial class CSharpToGSharpTranslator {
             } else {
                 nil
             }
+        }
+
+        private func ArgumentForTypeParameterMayInferNonNullInGSharp(
+            operation IInvocationOperation,
+            typeParam ITypeParameterSymbol
+        ) bool {
+            var sawDirectArgument = false
+            for argument in operation.Arguments {
+                if argument.Parameter is not{} parameter || !SymbolEqualityComparer.Default.Equals(
+                    parameter.OriginalDefinition.Type,
+                    typeParam
+                ) {
+                    continue
+                }
+                sawDirectArgument = true
+                var valueOp = argument.Value
+                while valueOp is IParenthesizedOperation paren {
+                    valueOp = paren.Operand
+                }
+                if valueOp is IConversionOperation{IsImplicit: true} implicitConv {
+                    valueOp = implicitConv.Operand
+                }
+                if valueOp.Type?.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return true
+                }
+                if valueOp is IInvocationOperation invOp &&
+                    invOp.TargetMethod.OriginalDefinition.ReturnType is ITypeParameterSymbol {
+                    return true
+                }
+            }
+            return !sawDirectArgument
         }
 
         // Issue #6352: promoting a return-sink type parameter `T` to `T?` on an

@@ -7308,7 +7308,8 @@ partial class CSharpToGSharpTranslator {
                     .NullableAnnotation
                     .Annotated ||
                     sinkPromotesElement
-                let sameElementType = SymbolEqualityComparer.Default.Equals(sourceElement, targetElement)
+                let sameElementType = SymbolEqualityComparer.Default.Equals(sourceElement, targetElement) ||
+                    this.context.Compilation.ClassifyConversion(targetElement, sourceElement).IsIdentity
                 // Issue #6351 / #6352 / #6353: G# forbids converting `[]T` to `[]T?` (and `[]D` to
                 // `[]B?`) because arrays are invariant in element nullability (#4321).
                 // Shared storage promotion preserves reference identity for promotable source
@@ -7370,6 +7371,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 if !sameElementType {
                     var targetRef GTypeReference? = this.typeMapper.Map(target, this.context, expression.GetLocation())
+                    if targetRef != nil && directPrefix == "" && directSink != nil {
+                        targetRef = this.PromoteObliviousContainerStorage(targetRef, directSink)
+                    }
                     if targetRef != nil && targetRequiresNullableElement {
                         targetRef = PromoteNestedPositions(
                             targetRef,

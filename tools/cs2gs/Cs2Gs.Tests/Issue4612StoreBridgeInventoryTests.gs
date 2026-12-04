@@ -153,6 +153,7 @@ open class Issue4612StoreBridgeInventoryTests {
             expected.Remove("ForgiveInitializerElementValueCore")
             expected.Remove("RewriteRecordDeconstruction")
             expected.Remove("TranslateConversionCapturingAndPatternTest")
+            expected.Remove("TranslateLambda")
             expected.Remove("TranslateStaticExtensionReceiver")
             expected.Remove("TryBridgeTupleValue")
             expected.Remove("TryGetSharedRecordPatternTypeGuard")
@@ -231,6 +232,10 @@ open class Issue4612StoreBridgeInventoryTests {
             ),
             ["TranslateIdentifierName"] = (1, "recursive local function reference"),
             ["TranslateInvocationCore"] = (2, "call receiver"),
+            ["TranslateLambda"] = (
+                1,
+                "erased expression-tree navigation assertion for EF Core collection Include/ThenInclude (#6353)"
+            ),
             ["TranslateListPatternTest"] = (1, "pattern subject narrowed by the test"),
             ["TranslateMemberAccess"] = (1, "member-access receiver"),
             ["TranslateNotPatternTest"] = (1, "pattern subject narrowed by the test"),
