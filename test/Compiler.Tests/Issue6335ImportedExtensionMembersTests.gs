@@ -1568,6 +1568,116 @@ func Main() {
     }
 
     @Fact
+    func ReviewRound19Regressions_AsyncIteratorYieldDerivedWriteOnlyStringWriteAndStaticBlockPrecedence_VerifyAndExecute() {
+        let dir = CreateWorkDir("review-round19-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+
+            // Finding 3 positive + Finding 4 positive: non-integer string extension indexer write works,
+            // and ordinary Box.PickTarget(int) wins target-typing of `{ default }` over static extension PickTarget(long).
+            let okPath = Path.Combine(dir, "OkRound19.dll")
+            const okSrc = `package OkRound196335
+import System
+import ExtDemo6335
+
+func Main() {
+    let s = "hello"
+    s["ll"] = 42
+    Console.WriteLine(StringIdxSink.Last)
+    Console.WriteLine(Box.PickTarget({ default }))
+}
+`
+            let okLog = Compile(dir, "OkRound19.gs", okSrc, okPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(okPath), "Round-19 positive cases must compile:\n" + okLog)
+            IlVerifier.Verify(okPath, []string{libPath})
+            let (okExit, okOut) = RunDotnet(okPath)
+            Assert.Equal(0, okExit)
+            Assert.Equal([]string{"hello:ll=42", "ordinary-int:0"}, NonEmptyLines(okOut))
+
+            // Finding 1 negative: async iterator `b[cast[byte](0)] += { yield 0; 1 }` and `b.RefFirst += { yield 0; 1 }`
+            // must be rejected cleanly with a managed-reference diagnostic, never crashing with InvalidOperationException.
+            for (tag, stmt) in[](string, string){
+                ("async-iter-ref-idx", "b[cast[byte](0)] += { yield 0; 1 }"),
+                ("async-iter-ref-prop", "b.RefFirst += { yield 0; 1 }")
+            } {
+                let p = Path.Combine(dir, tag + ".dll")
+                let src = `package AsyncIterRef6335
+import System.Collections.Generic
+import ExtDemo6335
+
+async func BadAsyncIter(b Box) IAsyncEnumerable[int32] {
+    ` + stmt + `
+    yield b.Items[0]
+}
+
+func Main() { }
+`
+                let log = Compile(dir, tag + ".gs", src, p, "/target:exe", "/reference:" + libPath)
+                Assert.False(
+                    File.Exists(p),
+                    "Async iterator ref compound across yield must fail for " + tag + ":\n" + log
+                )
+                Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+                Assert.NotEmpty(ErrorIds(log))
+            }
+
+            // Finding 2 negative: G# class derived from WriteOnlyPropBox must reject reads of inherited
+            // WriteOnlyProp and PrivateGetProp with GS0158 instead of selecting the extension getter.
+            for (tag, memberExpr) in[](string, string){
+                ("derived-writeonly", "Console.WriteLine(DerivedWriteOnlyBox().WriteOnlyProp)"),
+                ("derived-privateget", "Console.WriteLine(DerivedWriteOnlyBox().PrivateGetProp)")
+            } {
+                let p = Path.Combine(dir, tag + ".dll")
+                let src = `package DerivedWriteOnly6335
+import System
+import ExtDemo6335
+
+class DerivedWriteOnlyBox : WriteOnlyPropBox { }
+
+func Main() {
+    ` + memberExpr + `
+}
+`
+                let log = Compile(dir, tag + ".gs", src, p, "/target:exe", "/reference:" + libPath)
+                Assert.False(
+                    File.Exists(p),
+                    "Derived unreadable CLR property must not fall through to extension getter for " + tag + ":\n" + log
+                )
+                Assert.Contains("GS0158", ErrorIds(log))
+            }
+
+            // Finding 3 negative: `string` built-in read-only char indexer blocks writable integer/default extension indexers.
+            for (tag, writeStmt) in[](string, string){
+                ("string-int-write", `s[0] = 'x'`),
+                ("string-default-write", `s[default] = 'x'`)
+            } {
+                let p = Path.Combine(dir, tag + ".dll")
+                let src = `package StringIntWrite6335
+import ExtDemo6335
+
+func Main() {
+    let s = "abc"
+    ` + writeStmt + `
+}
+`
+                let log = Compile(dir, tag + ".gs", src, p, "/target:exe", "/reference:" + libPath)
+                Assert.False(
+                    File.Exists(p),
+                    "Built-in read-only string indexer must block writable integer/default extension indexer for " +
+                        tag +
+                        ":\n" +
+                        log
+                )
+                Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+                Assert.NotEmpty(ErrorIds(log))
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -1857,6 +1967,12 @@ public class Box
     public int[] Items { get; } = new int[16];
     public int RefIndexCalls { get; set; }
     public static string PickOverload(int x) => "ordinary:" + x;
+    public static string PickTarget(int x) => "ordinary-int:" + x;
+}
+
+public static class StringIdxSink
+{
+    public static string Last = "";
 }
 
 public struct Cell<T>
@@ -2136,6 +2252,7 @@ public static class BasicExtensions
     {
         public static int TypeOnlySeed => 99;
         public static ref int StaticRefCounter => ref StaticRefStore.Counter;
+        public static string PickTarget(long x) => "ext-long:" + x;
     }
 
     extension(ConstNarrowBox cb)
@@ -2450,7 +2567,15 @@ public static class BasicExtensions
 
     extension(string s)
     {
-        public int this[string needle] => s.IndexOf(needle, StringComparison.Ordinal);
+        public int this[string needle]
+        {
+            get => s.IndexOf(needle, StringComparison.Ordinal);
+            set => StringIdxSink.Last = s + ":" + needle + "=" + value;
+        }
+        public char this[int index]
+        {
+            set => StringIdxSink.Last = "int:" + index + "=" + value;
+        }
     }
 }
 

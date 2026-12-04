@@ -1149,6 +1149,12 @@ internal partial class ExpressionBinder {
                                 )
                             )
                         }
+                        if clrProp != nil && clrProp.GetIndexParameters().Length == 0 {
+                            // Reject an unreadable inherited CLR property (write-only or private getter)
+                            // instead of falling through to an imported extension property (#6335).
+                            ReportUnableToFindMemberOrNilableReceiver(receiver, ne, receiverSyntax, receiverStart)
+                            return BoundErrorExpression.ForFailedMemberAccess(receiver, receiverSyntax)
+                        }
                         let clrFld FieldInfo? = ClrTypeUtilities.SafeGetInheritedInstanceField(
                             inheritedBaseClr,
                             memberName,
@@ -3374,7 +3380,7 @@ internal partial class ExpressionBinder {
             if rhsBound is BoundErrorExpression || rhsBound.Type == TypeSymbol.Error {
                 return BoundErrorExpression(nil)
             }
-            if indexRequiresSuspensionFreeCapture && AsyncBoundTreeQueries.HasAwait(rhsBound) {
+            if indexRequiresSuspensionFreeCapture && HasExtensionSuspension(rhsBound) {
                 Diagnostics.ReportManagedReference(
                     resolvedCompoundRhsSyntax.Location,
                     "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -3470,7 +3476,7 @@ internal partial class ExpressionBinder {
                     // of the enclosing async method, so an awaiting right-hand
                     // side is rejected exactly as it is for a ref-returning
                     // call or property target.
-                    if AsyncBoundTreeQueries.HasAwait(rhsBound) {
+                    if HasExtensionSuspension(rhsBound) {
                         Diagnostics.ReportManagedReference(
                             resolvedCompoundRhsSyntax.Location,
                             "a ref-returning assignment target cannot survive suspension; evaluate the value before selecting the target"
@@ -3528,7 +3534,7 @@ internal partial class ExpressionBinder {
             // read and write through the hoisted reference rather than binding
             // a second getter call for the store.
             if addressTemp != nil {
-                if AsyncBoundTreeQueries.HasAwait(rhsBound) {
+                if HasExtensionSuspension(rhsBound) {
                     Diagnostics.ReportManagedReference(
                         resolvedCompoundRhsSyntax.Location,
                         "a ref-returning assignment target cannot survive suspension; evaluate the value before selecting the target"
@@ -3886,7 +3892,7 @@ internal partial class ExpressionBinder {
                 return error
             }
             for argument in arguments {
-                if RequiresSuspensionFreeAddressCapture(argument) && AsyncBoundTreeQueries.HasAwait(value) {
+                if RequiresSuspensionFreeAddressCapture(argument) && HasExtensionSuspension(value) {
                     Diagnostics.ReportManagedReference(
                         diagnosticLocation,
                         "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -3933,7 +3939,7 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
                 return BoundErrorExpression(indexSyntax)
             }
-            if RequiresSuspensionFreeAddressCapture(index) && AsyncBoundTreeQueries.HasAwait(value) {
+            if RequiresSuspensionFreeAddressCapture(index) && HasExtensionSuspension(value) {
                 Diagnostics.ReportManagedReference(
                     diagnosticLocation,
                     "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -4437,7 +4443,22 @@ internal partial class ExpressionBinder {
             }
             clrIndexerOutcome = outcome
         }
-        if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
+        // Built-in `string` indexing (`char this[int]`) is read-only and takes precedence over imported
+        // extension indexers for integer or bare `default` index shapes (#6335).
+        var blockStringBuiltInExtensionWrite = false
+        if targetType == TypeSymbol.String {
+            let candidateStringIdx = BindIndexValue()
+            if IsWideIntegerIndexType(candidateStringIdx.Type) || Conversion.Classify(
+                candidateStringIdx.Type,
+                TypeSymbol.Int32
+            )
+                .IsImplicit ||
+                (candidateStringIdx is BoundDefaultExpression{Type: var defType} && defType == TypeSymbol.Error) {
+                blockStringBuiltInExtensionWrite = true
+            }
+        }
+        if !blockStringBuiltInExtensionWrite &&
+            clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
             TryBindImportedExtensionIndexerWrite(
             target,
             ImmutableArray.Create(indexSyntax.Location),

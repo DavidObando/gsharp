@@ -340,12 +340,38 @@ internal partial class ExpressionBinder {
                 result.Add(stripped)
             }
         }
+        return result
+    }
+
+    /// Collects parameter lists of applicable static extension methods separately from ordinary static methods
+    /// so member-precedence target typing probes ordinary static candidates first (#6335).
+    private func CollectStaticExtensionCandidateParameterLists(
+        classSymbol ImportedClassSymbol?,
+        methodName string
+    ) List[[]ParameterInfo] {
+        let result = List[[]ParameterInfo]()
         if classSymbol != nil {
             for extMethod in CollectApplicableStaticExtensionProbeMethods(classSymbol, methodName) {
                 result.Add(extMethod.GetParameters())
             }
         }
         return result
+    }
+
+    private func HasCandidateMatchingArgumentCount(candidates List[[]ParameterInfo], argumentCount int32) bool {
+        for parameters in candidates {
+            var required = 0
+            for p in parameters {
+                if !p.IsOptional && !p.HasDefaultValue && !ClrOverloadResolution.IsParamsArrayParameter(p) {
+                    required++
+                }
+            }
+            let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[^1])
+            if argumentCount >= required && (hasParams || argumentCount <= parameters.Length) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Issue #5569: the parameter lists of a probe's candidates, for (cref:BindLambdaWithCandidateTarget).
@@ -2064,20 +2090,34 @@ internal partial class ExpressionBinder {
                     } else {
                         argumentNames[argSlot]
                     }
-                    boundArguments.Add(
-                        if TryResolveTargetDependentBlockTarget(
-                            Invariant.Required(
-                                delegateTargetCandidateParams,
-                                "target-dependent block resolution has collected candidate parameter lists",
-                                expression: "delegateTargetCandidateParams"
-                            ),
+                    let resolvedBlockTarget = TryResolveTargetDependentBlockTarget(
+                        Invariant.Required(
+                            delegateTargetCandidateParams,
+                            "target-dependent block resolution has collected candidate parameter lists",
+                            expression: "delegateTargetCandidateParams"
+                        ),
+                        parameterOffset: 0,
+                        ce.Arguments.Count,
+                        argSlot,
+                        argumentName,
+                        inner,
+                        out var blockTarget
+                    ) ||
+                        (
+                        classSymbol != nil &&
+                            !HasCandidateMatchingArgumentCount(delegateTargetCandidateParams!!, ce.Arguments.Count) &&
+                            TryResolveTargetDependentBlockTarget(
+                            CollectStaticExtensionCandidateParameterLists(classSymbol, methodName),
                             parameterOffset: 0,
                             ce.Arguments.Count,
                             argSlot,
                             argumentName,
                             inner,
-                            out var blockTarget
-                        ) {
+                            out blockTarget
+                        )
+                    )
+                    boundArguments.Add(
+                        if resolvedBlockTarget && blockTarget != nil {
                             BindExpression(inner, blockTarget)
                         } else {
                             cast[BoundExpression](BoundErrorExpression(inner))
@@ -2122,8 +2162,9 @@ internal partial class ExpressionBinder {
                                 methodName
                             )
                         }
-                        let hasClosedTarget = TryResolveDelegateTargetFromCandidates(
-                            delegateTargetCandidateParams!!,
+                        var effectiveDelegateCandidateParams = delegateTargetCandidateParams!!
+                        var hasClosedTarget = TryResolveDelegateTargetFromCandidates(
+                            effectiveDelegateCandidateParams,
                             paramOffset: 0,
                             sourceArgIndex: argSlot,
                             argName: argName,
@@ -2132,6 +2173,27 @@ internal partial class ExpressionBinder {
                             blockedByOpenGenericParameter: out var blocked,
                             sawOpenGenericParameter: out var sawOpen
                         )
+                        if !hasClosedTarget && !blocked && classSymbol != nil {
+                            let extCandidateParams = CollectStaticExtensionCandidateParameterLists(
+                                classSymbol,
+                                methodName
+                            )
+                            if extCandidateParams.Count > 0 {
+                                hasClosedTarget = TryResolveDelegateTargetFromCandidates(
+                                    extCandidateParams,
+                                    paramOffset: 0,
+                                    sourceArgIndex: argSlot,
+                                    argName: argName,
+                                    target: out target,
+                                    nominalTarget: out nominalTarget,
+                                    blockedByOpenGenericParameter: out blocked,
+                                    sawOpenGenericParameter: out sawOpen
+                                )
+                                if hasClosedTarget || blocked {
+                                    effectiveDelegateCandidateParams = extCandidateParams
+                                }
+                            }
+                        }
                         if (lambdaSyntax.Body is BlockExpressionSyntax && !hasClosedTarget && blocked) ||
                             (hasClosedTarget && sawOpen) {
                             deferredArrowLambdaIndices.Add(argSlot)
@@ -2143,7 +2205,7 @@ internal partial class ExpressionBinder {
                             boundArguments.Add(
                                 BindLambdaWithCandidateTarget(
                                     lambdaSyntax,
-                                    delegateTargetCandidateParams!!,
+                                    effectiveDelegateCandidateParams,
                                     (parameters[]ParameterInfo) -> FindCandidateSlot(parameters, 0, slotIndex, argName),
                                     target!!,
                                     false,
