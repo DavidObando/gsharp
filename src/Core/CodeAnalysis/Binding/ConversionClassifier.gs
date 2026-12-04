@@ -6656,12 +6656,12 @@ internal class ConversionClassifier {
         func HasUserDefinedImplicitConversionForTypes(sourceType TypeSymbol, targetType TypeSymbol) bool ->
         HasUserDefinedConversionForTypes(sourceType, targetType, allowExplicit: false)
 
-        /// Checks symbolic, lifted and imported conversion operators through the binder's shared resolution.
-        /// @param sourceType The source type.
-        /// @param targetType The conversion target.
-        /// @param allowExplicit Whether explicit operators can apply.
-        /// @returns Whether a conversion operator can apply.
-        func HasUserDefinedConversionForTypes(sourceType TypeSymbol, targetType TypeSymbol, allowExplicit bool) bool {
+        /// Checks symbolic, lifted and imported conversion operators (excluding union conversions) through shared resolution.
+        internal func HasUserDefinedOperatorForTypes(
+            sourceType TypeSymbol,
+            targetType TypeSymbol,
+            allowExplicit bool
+        ) bool {
             if sourceType is NullableTypeSymbol liftedSource &&
                 TryResolveLiftedUserDefinedSymbolConversion(liftedSource, targetType, allowExplicit, out _, out _) {
                 return true
@@ -6679,7 +6679,7 @@ internal class ConversionClassifier {
             ) {
                 return true
             }
-            if sourceType?.ClrType != nil &&
+            return sourceType?.ClrType != nil &&
                 targetType?.ClrType != nil &&
                 ClrOperatorResolution.TryResolveConversionForTypes(
                 sourceType,
@@ -6694,11 +6694,17 @@ internal class ConversionClassifier {
                     targetType,
                     method
                 )
-            ) {
-                return true
-            }
-            return UnionTypeOperations.HasImplicitUnionConversion(sourceType, targetType)
+            )
         }
+
+        /// Checks symbolic, lifted and imported conversion operators through the binder's shared resolution.
+        /// @param sourceType The source type.
+        /// @param targetType The conversion target.
+        /// @param allowExplicit Whether explicit operators can apply.
+        /// @returns Whether a conversion operator can apply.
+        func HasUserDefinedConversionForTypes(sourceType TypeSymbol, targetType TypeSymbol, allowExplicit bool) bool ->
+        HasUserDefinedOperatorForTypes(sourceType, targetType, allowExplicit) ||
+            UnionTypeOperations.HasImplicitUnionConversion(sourceType, targetType)
 
         /// ADR-0087 §3 R5 / issue #765: when a method is invoked on a constructed
         /// generic whose type arguments require symbolic projection,

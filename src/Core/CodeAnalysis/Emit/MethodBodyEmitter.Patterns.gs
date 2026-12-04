@@ -229,17 +229,26 @@ internal partial class MethodBodyEmitter {
             this.EmitUnionReceiverForAccess(unwrap, loadValue, valueType, onNullLabel: failLabel)
             this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
             this.il.Branch(ILOpCode.Brfalse, failLabel)
-            // Route non-string reference outputs (for example IComparable or object) and broader reference outputs
-            // through the object comparison path so boxed values use Object.Equals and boxed floats use BoxedFloatEquals (#6366).
-            let compareType = if (
-                !ReflectionMetadataEmitter.IsValueTypeSymbol(outType) && outType != TypeSymbol.String
-            ) ||
+            // Route type-parameter, non-string reference (for example IComparable or object), and broader reference
+            // outputs through the object comparison path so value/generic operands are boxed and boxed-float rules hold (#6366).
+            let compareType = if outType is TypeParameterSymbol ||
+                (!ReflectionMetadataEmitter.IsValueTypeSymbol(outType) && outType != TypeSymbol.String) ||
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, cp.Value.Type) {
                 TypeSymbol.Object
             } else {
                 outType
             }
-            this.EmitConstantPatternCore(cp, () -> this.il.LoadLocal(outSlot), compareType, failLabel)
+            let loadForCompare() -> void = if compareType == TypeSymbol.Object &&
+                (ReflectionMetadataEmitter.IsValueTypeSymbol(outType) || outType is TypeParameterSymbol) {
+                () -> {
+                    this.il.LoadLocal(outSlot)
+                    this.il.OpCode(ILOpCode.Box)
+                    this.il.Token(this.outer.memberRefs.GetElementTypeToken(outType))
+                }
+            } else {
+                () -> this.il.LoadLocal(outSlot)
+            }
+            this.EmitConstantPatternCore(cp, loadForCompare, compareType, failLabel)
             return
         }
         let valueSlot = this.locals[unwrap.ValueLocal!!]
@@ -309,12 +318,13 @@ internal partial class MethodBodyEmitter {
                 return
             }
             loadValue()
-            if isValueNullable {
+            if isValueNullable || valueType is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
                 this.il.Token(this.outer.memberRefs.GetElementTypeToken(valueType))
             }
             this.EmitExpression(cp.Value)
-            if isValueNullable || ReflectionMetadataEmitter.IsValueTypeSymbol(cp.Value.Type) {
+            if isValueNullable || ReflectionMetadataEmitter.IsValueTypeSymbol(cp.Value.Type) ||
+                cp.Value.Type is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
                 this.il.Token(
                     this

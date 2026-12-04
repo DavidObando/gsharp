@@ -4696,6 +4696,14 @@ internal partial class ExpressionBinder {
                 ) &&
                     !Conversion.ClassifyNonStructural(sourceType, nativeTarget).IsImplicit &&
                     !Conversion.ClassifyNonStructural(sourceType, nativeTarget.StripToBareShape()).IsImplicit {
+                    // Applicable implicit operators take precedence over union conversions, including ambiguous union cases (#6366).
+                    if ConversionClassifier.HasUserDefinedOperatorForTypes(
+                        sourceType,
+                        nativeTarget,
+                        allowExplicit: false
+                    ) {
+                        return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                    }
                     if UnionTypeOperations.TryResolveUnionConversion(
                         sourceType,
                         nativeTarget,

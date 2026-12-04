@@ -946,6 +946,57 @@ Console.WriteLine("r4f5:" + suLocal.Tag + ":" + UnionApi.TakeShortOrUShort(bVal)
         )
     }
 
+    @Fact
+    func ImportedCSharp15Unions_Round5Findings_ImplicitOpOverAmbiguousCasesAndOpenGenericConst_Verified() {
+        using let env = UnionInteropEnv("cs15-round5-fixes")
+        let csLib = env.CompileCSharp15(UnionFixtureSource, "UnionFixture6366")
+        let program = env.CompileGSharpNet11(`import System
+import System.Threading.Tasks
+import UnionFixture6366
+
+func Match[T](u FastResult[T, string], expected T) bool -> u is (expected)
+
+async func EchoAsync[T](value T) Task[T] {
+    await Task.Yield()
+    return value
+}
+
+async func MatchAsync[T](u FastResult[T, string], expected T) Task[bool] -> u is (await EchoAsync[T](expected))
+
+// Round-5 Finding 1: explicit implicit operator AB -> U beats ambiguous union cases IA / IB in both assignment and imported calls.
+let ab = ImplAB()
+let localU AmbiguousWithImplicitOpUnion = ab
+Console.WriteLine("r5f1:" + localU.Tag + ":" + UnionApi.TakeAmbiguousWithOp(ab))
+
+// Round-5 Finding 2: open generic Match[T] and MatchAsync[T] box T cleanly for value and reference instantiations (ILVerify clean).
+let rInt FastResult[int32, string] = 42
+let rErr FastResult[int32, string] = "err"
+let rex = Dog("Rex")
+let rDog FastResult[Dog, string] = rex
+Console.WriteLine(
+    "r5f2:" +
+        Match[int32](rInt, 42).ToString() +
+        ":" +
+        Match[int32](rInt, 99).ToString() +
+        ":" +
+        Match[int32](rErr, 42).ToString() +
+        ":" +
+        Match[Dog](rDog, rex).ToString() +
+        "|" +
+        MatchAsync[int32](rInt, 42).GetAwaiter().GetResult().ToString() +
+        ":" +
+        MatchAsync[int32](rErr, 42).GetAwaiter().GetResult().ToString() +
+        ":" +
+        MatchAsync[Dog](rDog, rex).GetAwaiter().GetResult().ToString()
+)
+`, "consumer-round5-fixes", executable: true, []string{csLib})
+        IlVerifier.Verify(program, []string{csLib})
+        Assert.Equal(
+            "r5f1:from-op-implicit:from-op-implicit\nr5f2:True:False:False:True|True:False:True\n",
+            env.RunExecutable(program)
+        )
+    }
+
     private const UnionFixtureSource string = `#nullable enable
 using System;
 using System.Runtime.CompilerServices;
@@ -1125,6 +1176,17 @@ namespace UnionFixture6366 {
         public static string TakeByValOrIn(ByValOrInUnion u) => u.Tag;
         public static string TakeByteOrString(ByteOrStringUnion u) => u.Tag;
         public static string TakeShortOrUShort(ShortOrUShortUnion u) => u.Tag;
+        public static string TakeAmbiguousWithOp(AmbiguousWithImplicitOpUnion u) => u.Tag;
+    }
+
+    [Union]
+    public struct AmbiguousWithImplicitOpUnion {
+        public AmbiguousWithImplicitOpUnion(IA a) { Value = a; Tag = "from-ia"; }
+        public AmbiguousWithImplicitOpUnion(IB b) { Value = b; Tag = "from-ib"; }
+        private AmbiguousWithImplicitOpUnion(object? value, string tag) { Value = value; Tag = tag; }
+        public object? Value { get; }
+        public string Tag { get; }
+        public static implicit operator AmbiguousWithImplicitOpUnion(ImplAB ab) => new AmbiguousWithImplicitOpUnion(ab, "from-op-implicit");
     }
 
     [Union]
