@@ -1,0 +1,951 @@
+// <copyright file="Issue6353OahuObliviousFlowTests.cs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Tests
+
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import System
+import System.Collections.Generic
+import System.IO
+import System.Linq
+import Xunit
+
+/// Issue #6353: single-graph `ObliviousContainerFlow` tests for Oahu positional
+/// records, cross-project dependency propagation, oblivious delegate callbacks,
+/// `Task.FromResult(FirstOrDefault)`, oblivious field-like and custom-accessor
+/// events, and frozen/mixed-caller/upstream-parity negative controls.
+open class Issue6353OahuObliviousFlowTests {
+    @Fact
+    func PositionalRecordAndCrossProjectSiblingFlow_PropagateAcrossDependenciesAndAnonymousDtos() {
+        let dataSource = `using System.Collections.Generic;
+using System.Linq;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract System.Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace OahuData6353
+{
+    using Microsoft.EntityFrameworkCore;
+
+    public class Book
+    {
+        public string Asin { get; set; }
+        public virtual ICollection<Author> Authors { get; } = new List<Author>();
+    }
+
+    public class Author
+    {
+        public string Name { get; set; }
+    }
+
+    public class BooksDbContext : DbContext
+    {
+        public DbSet<Book> Books { get; set; }
+        public DbSet<Author> Authors { get; set; }
+    }
+}
+`
+        let coreSource = `using System.Collections.Generic;
+using System.Linq;
+using OahuData6353;
+
+namespace OahuCore6353
+{
+    public record AccountAlias(string AccountId, string Alias);
+
+    internal record BookCompositeLists(List<string> BookAsins);
+
+    public class BookLibrary
+    {
+        public IEnumerable<AccountAlias> GetAliases()
+        {
+            string alias = null;
+            return new[] { new AccountAlias("1", alias) };
+        }
+
+        public int Load(BooksDbContext db)
+        {
+            var bcl = new BookCompositeLists(db.Books.Select(b => b.Asin).ToList());
+            List<string> asins = bcl.BookAsins;
+            return asins.Count;
+        }
+    }
+}
+`
+        let cliSource = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using OahuCore6353;
+using OahuData6353;
+
+namespace OahuCli6353
+{
+    public sealed record LibraryItem
+    {
+        public string[] Authors { get; init; } = Array.Empty<string>();
+    }
+
+    public sealed class LibraryService
+    {
+        public Dictionary<string, string> ReadAliases(BookLibrary lib)
+        {
+            var aliases = lib.GetAliases()?.ToDictionary(a => a.AccountId, a => a.Alias, StringComparer.Ordinal)
+                ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            return aliases;
+        }
+
+        public LibraryItem Map(Book book)
+        {
+            return new LibraryItem
+            {
+                Authors = book.Authors?.Select(a => a.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToArray()
+                    ?? Array.Empty<string>(),
+            };
+        }
+    }
+}
+`
+        let serverSource = `#nullable enable
+using OahuCli6353;
+
+namespace OahuServer6353
+{
+    public static class Mapper
+    {
+        public static object ToDto(LibraryItem item) => new { authors = item.Authors };
+
+        public static LibraryItem Make(string[] authors) => new LibraryItem { Authors = authors };
+
+        public static LibraryItem MakeLiteral() => new LibraryItem { Authors = new[] { "A" } };
+    }
+}
+`
+        let dataProject = LoadProject(dataSource, "OahuData6353", NullableContextOptions.Disable, nil)
+        let dataRef = EmitPeReference(dataProject)
+        let coreProject = LoadProject(
+            coreSource,
+            "OahuCore6353",
+            NullableContextOptions.Disable,
+            []MetadataReference{dataRef}
+        )
+        let coreRef = EmitPeReference(coreProject)
+        let cliProject = LoadProject(
+            cliSource,
+            "OahuCli6353",
+            NullableContextOptions.Enable,
+            []MetadataReference{dataRef, coreRef}
+        )
+        let cliRef = EmitPeReference(cliProject)
+        let serverProject = LoadProject(
+            serverSource,
+            "OahuServer6353",
+            NullableContextOptions.Enable,
+            []MetadataReference{dataRef, coreRef, cliRef}
+        )
+        let allCompilations = []CSharpCompilation{
+            dataProject.Compilation,
+            coreProject.Compilation,
+            cliProject.Compilation,
+            serverProject.Compilation
+        }
+        let TranslateOne = func (project LoadedCSharpProject, deps[]CSharpCompilation) string {
+            let doc = Assert.Single(project.Documents)
+            let context = TranslationContext(
+                project.Compilation,
+                doc.SemanticModel,
+                doc.FilePath,
+                siblingCompilations: deps,
+                repositoryCompilations: allCompilations
+            )
+            let unit = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+            Assert.DoesNotContain(
+                context.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+            )
+            return GSharpPrinter.Print(unit)
+        }
+        let coreGs = TranslateOne(coreProject, []CSharpCompilation{dataProject.Compilation, coreProject.Compilation})
+        let cliGs = TranslateOne(
+            cliProject,
+            []CSharpCompilation{dataProject.Compilation, coreProject.Compilation, cliProject.Compilation}
+        )
+        let serverGs = TranslateOne(serverProject, allCompilations)
+        Assert.Contains("BookAsins List[string?]", coreGs, StringComparison.Ordinal)
+        Assert.Contains("Dictionary[string, string?](StringComparer.Ordinal)", cliGs, StringComparison.Ordinal)
+        Assert.Contains("Array.Empty[string?]()", cliGs, StringComparison.Ordinal)
+        Assert.Contains("prop Authors []string?", cliGs, StringComparison.Ordinal)
+        Assert.Contains("Authors: []string?{\"A\"}", serverGs, StringComparison.Ordinal)
+        Assert.Contains("func Make(authors []string?)", serverGs, StringComparison.Ordinal)
+        Assert.Contains("authors []string?", serverGs, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ObliviousCallbackLambdaAndMethodGroup_AndTaskFromResultFirstOrDefault_BindCleanly() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353Callbacks
+{
+    public static class HttpClientAmazon
+    {
+        public static async Task<byte[]> DownloadImageAsync(string url)
+        {
+            await Task.Yield();
+            if (url == null)
+            {
+                return default;
+            }
+            return new byte[1];
+        }
+    }
+
+    public class BookLibrary
+    {
+        public async Task AddCoverImagesAsync(Func<string, Task<byte[]>> downloadFunc)
+        {
+            string url = null;
+            byte[] img = await downloadFunc(url);
+            if (img == null)
+            {
+                return;
+            }
+            _ = img.Length;
+        }
+
+        public async Task AddCoverImagesDirectAsync(Func<string, Task<byte[]>> downloadFunc)
+        {
+            string url = null;
+            byte[] img = await downloadFunc(url);
+            if (img == null)
+            {
+                return;
+            }
+            _ = img.Length;
+        }
+
+        public async Task RunAsync()
+        {
+            await AddCoverImagesAsync(url => HttpClientAmazon.DownloadImageAsync(url));
+            await AddCoverImagesDirectAsync(HttpClientAmazon.DownloadImageAsync);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("downloadFunc async (string?) -> []?uint8", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+
+        let authRendered = Render(`#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353Auth
+{
+    public sealed class AuthSession
+    {
+        public string Alias { get; init; } = "";
+    }
+
+    public sealed class FakeAuthService
+    {
+        private readonly List<AuthSession> sessions = new();
+
+        public Task<AuthSession?> GetActiveAsync(string? activeAlias)
+        {
+            return Task.FromResult(sessions.FirstOrDefault(s => s.Alias == activeAlias));
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains("Task.FromResult[AuthSession?]", authRendered, StringComparison.Ordinal)
+        AssertBinds(authRendered)
+    }
+
+    @Fact
+    func ObliviousFieldLikeAndCustomEvents_CyclicForwarding_Factory_AndStorageCopy_BindCleanly() {
+        let uiRendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353Events
+{
+    public interface IFolderPicker
+    {
+        event Func<string, Task<string>> BrowseFolderRequested;
+        event Func<string, Task<string>> Forwarded;
+    }
+
+    public class ViewModel : IFolderPicker
+    {
+        private Func<string, Task<string>> _handler;
+        private event Func<string, Task<string>> _backing;
+        public event Func<string, Task<string>> BrowseFolderRequested;
+        public string DownloadDirectory { get; set; }
+
+        event Func<string, Task<string>> IFolderPicker.Forwarded
+        {
+            add { _backing += value; _handler = value; }
+            remove { _backing -= value; _handler = null; }
+        }
+
+        public async Task BrowseAsync()
+        {
+            if (BrowseFolderRequested != null)
+            {
+                string path = await BrowseFolderRequested.Invoke("Pick");
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    DownloadDirectory = path;
+                }
+            }
+        }
+    }
+
+    public class View
+    {
+        public void Attach(ViewModel vm, IFolderPicker picker)
+        {
+            vm.BrowseFolderRequested += BrowseFolderAsync;
+            vm.BrowseFolderRequested -= BrowseFolderAsync;
+            picker.Forwarded += BrowseFolderAsync;
+        }
+
+        private async Task<string> BrowseFolderAsync(string title)
+        {
+            await Task.Yield();
+            if (string.IsNullOrEmpty(title))
+            {
+                return null;
+            }
+            return title;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("event BrowseFolderRequested Func[string, Task[string?]]", uiRendered, StringComparison.Ordinal)
+        Assert.Contains(
+            "event (IFolderPicker) Forwarded Func[string, Task[string?]]",
+            uiRendered,
+            StringComparison.Ordinal
+        )
+        Assert.Contains("event _backing Func[string, Task[string?]]", uiRendered, StringComparison.Ordinal)
+        Assert.Contains("DownloadDirectory = path!!", uiRendered, StringComparison.Ordinal)
+        AssertBinds(uiRendered)
+
+        let abRendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353CyclicAB
+{
+    public class Host
+    {
+        public event Func<Task<string>> A;
+        public event Func<Task<string>> B;
+        private Func<Task<string>> _saved;
+        public Func<Task<string>> SavedProp { get; set; }
+
+#nullable enable
+        private static Func<Task<string?>> MakeHandler() => async () =>
+        {
+            await Task.Yield();
+            return null;
+        };
+#nullable disable
+
+        public void Wire()
+        {
+            A += B;
+            B += A;
+            B += MakeHandler();
+            _saved = A;
+            SavedProp = B;
+            var local = A;
+            _saved = local;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("event A Func[Task[string?]]", abRendered, StringComparison.Ordinal)
+        Assert.Contains("event B Func[Task[string?]]", abRendered, StringComparison.Ordinal)
+        Assert.Contains("var _saved async () -> string?", abRendered, StringComparison.Ordinal)
+        Assert.Contains("prop SavedProp async () -> string?", abRendered, StringComparison.Ordinal)
+        AssertBinds(abRendered)
+
+        let baRendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353CyclicBA
+{
+    public class Host
+    {
+        public event Func<Task<string>> B;
+        public event Func<Task<string>> A;
+
+        public void Wire()
+        {
+            A += B;
+            B += A;
+            B += async () =>
+            {
+                await Task.Yield();
+                return null;
+            };
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("event B Func[Task[string?]]", baRendered, StringComparison.Ordinal)
+        Assert.Contains("event A Func[Task[string?]]", baRendered, StringComparison.Ordinal)
+        AssertBinds(baRendered)
+    }
+
+    @Fact
+    func RecursiveDelegateForwarding_ConditionalCall_CustomGenericDelegate_AndPeProviderOverride_BindCleanly() {
+        let recursiveRendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353Recursive
+{
+    public delegate Task<string> CustomHandler<T>(T value);
+
+    public class Host
+    {
+        public event CustomHandler<Task<object>> CustomEvent;
+
+        public async Task<string> Run(Func<Task<string>> cb, int n)
+        {
+            if (n > 0)
+            {
+                return await Run(cb, n - 1);
+            }
+            return await cb();
+        }
+
+        public async Task<string> Ping(Func<Task<string>> cb, int n)
+        {
+            if (n > 0)
+            {
+                return await Pong(cb, n - 1);
+            }
+            return await cb();
+        }
+
+        public async Task<string> Pong(Func<Task<string>> cb, int n)
+        {
+            if (n > 0)
+            {
+                return await Ping(cb, n - 1);
+            }
+            return await cb();
+        }
+
+        public static void Drive(Host host)
+        {
+            _ = host?.Run(async () =>
+            {
+                await Task.Yield();
+                return null;
+            }, 2);
+            _ = host?.Pong(async () =>
+            {
+                await Task.Yield();
+                return null;
+            }, 2);
+            host.CustomEvent += async (Task<object> input) =>
+            {
+                await input;
+                return null;
+            };
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Run(cb async () -> string?, n int32)", recursiveRendered, StringComparison.Ordinal)
+        Assert.Contains("func Ping(cb async () -> string?, n int32)", recursiveRendered, StringComparison.Ordinal)
+        Assert.Contains("func Pong(cb async () -> string?, n int32)", recursiveRendered, StringComparison.Ordinal)
+        Assert.Contains("CustomHandler[Task[object]]", recursiveRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("CustomHandler[Task[object?]]", recursiveRendered, StringComparison.Ordinal)
+        AssertBinds(recursiveRendered)
+
+        let providerSource = `using System;
+using System.Threading.Tasks;
+
+namespace PeProvider6353
+{
+    public interface IRunner
+    {
+        event Func<string, Task<string>> Changed;
+        Task RunAsync(Func<Task<string>> callback);
+    }
+
+    public class BaseRunner : IRunner
+    {
+        public virtual event Func<string, Task<string>> Changed;
+
+        public virtual async Task RunAsync(Func<Task<string>> callback)
+        {
+            string value = await callback();
+            if (value != null) _ = value.Length;
+            if (Changed != null)
+            {
+                string updated = await Changed("base");
+                if (updated != null) _ = updated.Length;
+            }
+        }
+
+        public static async Task SeedBaseAsync(BaseRunner runner)
+        {
+            await runner.RunAsync(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`
+        let consumerSource = `using System;
+using System.Threading.Tasks;
+using PeProvider6353;
+
+namespace PeConsumer6353
+{
+    public class DerivedRunner : BaseRunner
+    {
+        public override event Func<string, Task<string>> Changed;
+
+        public override async Task RunAsync(Func<Task<string>> callback)
+        {
+            string value = await callback();
+            if (value != null) _ = value.Length;
+            if (Changed != null)
+            {
+                string updated = await Changed("derived");
+                if (updated != null) _ = updated.Length;
+            }
+        }
+
+        public static async Task DriveAsync(DerivedRunner runner)
+        {
+            runner.Changed += async s =>
+            {
+                await Task.Yield();
+                return s.Length > 0 ? s : null;
+            };
+            await runner.RunAsync(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`
+        let providerProject = LoadProject(providerSource, "PeProvider6353", NullableContextOptions.Disable, nil)
+        let providerRef = EmitPeReference(providerProject)
+        let consumerProject = LoadProject(
+            consumerSource,
+            "PeConsumer6353",
+            NullableContextOptions.Disable,
+            []MetadataReference{providerRef}
+        )
+        let allCompilations = []CSharpCompilation{providerProject.Compilation, consumerProject.Compilation}
+        let providerDoc = Assert.Single(providerProject.Documents)
+        let providerCtx = TranslationContext(
+            providerProject.Compilation,
+            providerDoc.SemanticModel,
+            providerDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{providerProject.Compilation},
+            repositoryCompilations: allCompilations
+        )
+        let providerGs = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(providerDoc, providerCtx))
+        let consumerDoc = Assert.Single(consumerProject.Documents)
+        let consumerCtx = TranslationContext(
+            consumerProject.Compilation,
+            consumerDoc.SemanticModel,
+            consumerDoc.FilePath,
+            siblingCompilations: allCompilations,
+            repositoryCompilations: allCompilations
+        )
+        let consumerGs = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(consumerDoc, consumerCtx))
+        Assert.DoesNotContain(
+            providerCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.DoesNotContain(
+            consumerCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.Contains("async () -> string?", providerGs, StringComparison.Ordinal)
+        Assert.Contains("Func[string, Task[string?]]", providerGs, StringComparison.Ordinal)
+        Assert.Contains("async () -> string?", consumerGs, StringComparison.Ordinal)
+        Assert.Contains("Func[string, Task[string?]]", consumerGs, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func NegativeControls_DownstreamParity_FrozenContracts_MethodGroup_MixedCaller_AndScopedLocalFunctions() {
+        // 1. Standalone vs repository parity: downstream nullable callback cannot rewrite upstream library.
+        let libSource = `using System;
+using System.Threading.Tasks;
+
+namespace UpstreamLib6353
+{
+    public class Runner
+    {
+        public Task<string> Run(Func<Task<string>> cb) => cb();
+    }
+}
+`
+        let consumerSource = `using System;
+using System.Threading.Tasks;
+using UpstreamLib6353;
+
+namespace DownstreamConsumer6353
+{
+    public static class Driver
+    {
+        public static Task<string> Call(Runner runner) => runner.Run(async () =>
+        {
+            await Task.Yield();
+            return null;
+        });
+    }
+}
+`
+        let libProject = LoadProject(libSource, "UpstreamLib6353", NullableContextOptions.Disable, nil)
+        let libRef = EmitPeReference(libProject)
+        let consumerProject = LoadProject(
+            consumerSource,
+            "DownstreamConsumer6353",
+            NullableContextOptions.Disable,
+            []MetadataReference{libRef}
+        )
+        let libDoc = Assert.Single(libProject.Documents)
+        let standaloneCtx = TranslationContext(libProject.Compilation, libDoc.SemanticModel, libDoc.FilePath)
+        let standaloneGs = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(libDoc, standaloneCtx))
+        let repoCompilations = []CSharpCompilation{libProject.Compilation, consumerProject.Compilation}
+        let repoCtx = TranslationContext(
+            libProject.Compilation,
+            libDoc.SemanticModel,
+            libDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{libProject.Compilation},
+            repositoryCompilations: repoCompilations
+        )
+        let repoGs = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(libDoc, repoCtx))
+        Assert.Equal(standaloneGs, repoGs)
+        Assert.Contains("func Run(cb async () -> string)", repoGs, StringComparison.Ordinal)
+        Assert.DoesNotContain("async () -> string?", repoGs, StringComparison.Ordinal)
+
+        let consumerDoc = Assert.Single(consumerProject.Documents)
+        let consumerCtx = TranslationContext(
+            consumerProject.Compilation,
+            consumerDoc.SemanticModel,
+            consumerDoc.FilePath,
+            siblingCompilations: repoCompilations,
+            repositoryCompilations: repoCompilations
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(consumerDoc, consumerCtx)
+        Assert.Contains(
+            consumerCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "upstream oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true
+        )
+
+        // 2. Frozen external metadata interface + cached replay on every fresh TranslationContext.
+        let externalIfaceSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace ExternalFrozen6353
+{
+    public interface IFrozenRunner
+    {
+        event Func<string, Task<string>> Changed;
+        Task RunAsync(Func<Task<string>> callback);
+    }
+}
+`
+        let implSource = `using System;
+using System.Threading.Tasks;
+using ExternalFrozen6353;
+
+namespace ImplFrozen6353
+{
+    public class BaseRunner
+    {
+        public event Func<string, Task<string>> Changed;
+
+        public async Task RunAsync(Func<Task<string>> callback)
+        {
+            _ = await callback();
+        }
+    }
+
+    public class DerivedRunner : BaseRunner, IFrozenRunner
+    {
+        public async Task DriveAsync()
+        {
+            Changed += async s =>
+            {
+                await Task.Yield();
+                return null;
+            };
+            await RunAsync(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalIfaceSource, "ExternalFrozen6353", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let implProject = LoadProject(
+            implSource,
+            "ImplFrozen6353",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+        let implDoc = Assert.Single(implProject.Documents)
+        let firstCtx = TranslationContext(implProject.Compilation, implDoc.SemanticModel, implDoc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(implDoc, firstCtx)
+        let secondCtx = TranslationContext(implProject.Compilation, implDoc.SemanticModel, implDoc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(implDoc, secondCtx)
+        for ctx in[]TranslationContext{firstCtx, secondCtx} {
+            Assert.Contains(
+                ctx.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                    "oblivious event 'Changed'",
+                    StringComparison.Ordinal
+                ) == true &&
+                    d.Message?.Contains("unmodifiable member", StringComparison.Ordinal) == true
+            )
+            Assert.Contains(
+                ctx.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                    "oblivious delegate parameter 'callback'",
+                    StringComparison.Ordinal
+                ) == true &&
+                    d.Message?.Contains("unmodifiable member", StringComparison.Ordinal) == true
+            )
+        }
+
+        // 3. Owning method converted via method-group pins signature -> Unsupported.
+        let methodGroupDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353MethodGroup
+{
+    public class Host
+    {
+        public void Run(Func<Task<string>> cb) { _ = cb; }
+
+        public void Store(Func<Task<string>> handler) { _ = handler; }
+
+        public event Func<Task<string>> Changed
+        {
+            add { Store(value); }
+            remove { }
+        }
+
+        public void Drive()
+        {
+            Action<Func<Task<string>>> savedRun = Run;
+            Action<Func<Task<string>>> savedStore = Store;
+            savedRun(async () => { await Task.Yield(); return "ok"; });
+            savedStore(async () => { await Task.Yield(); return "ok"; });
+            Run(async () => { await Task.Yield(); return null; });
+            Changed += async () => { await Task.Yield(); return null; };
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            methodGroupDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("method-group", StringComparison.Ordinal) == true
+        )
+        Assert.Contains(
+            methodGroupDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious event 'Changed'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("method-group", StringComparison.Ordinal) == true
+        )
+
+        // 4. Mixed-caller conflict (fixed non-null method group + nullable lambda) -> Unsupported.
+        let mixedDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353MixedCaller
+{
+    public class Host
+    {
+#nullable enable
+        public static Task<string> FixedNonNull() => Task.FromResult("ok");
+#nullable disable
+
+        public void Run(Func<Task<string>> cb) { _ = cb; }
+
+        public void Drive()
+        {
+            Run(FixedNonNull);
+            Run(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            mixedDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
+        )
+
+        // 5. Distinct same-name local functions in different scopes do not collide.
+        let localFnRendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353LocalFunctions
+{
+    public static class Sample
+    {
+        public static async Task Drive(bool flag)
+        {
+            if (flag)
+            {
+                async Task<string> Run(Func<Task<string>> cb) => await cb();
+                _ = await Run(async () =>
+                {
+                    await Task.Yield();
+                    return flag ? "ok" : null;
+                });
+            }
+            else
+            {
+                async Task<string> Run(Func<Task<string>> cb) => await cb();
+                _ = await Run(() => Task.FromResult("ok"));
+            }
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("async () -> string?", localFnRendered, StringComparison.Ordinal)
+        Assert.Contains("async () -> string)", localFnRendered, StringComparison.Ordinal)
+        AssertBinds(localFnRendered)
+    }
+
+    shared {
+        private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
+            let peStream = MemoryStream()
+            let emitResult = project.Compilation.Emit(peStream)
+            Assert.True(
+                emitResult.Success,
+                "PE emit must succeed: " + string.Join(Environment.NewLine, emitResult.Diagnostics)
+            )
+            return MetadataReference.CreateFromImage(peStream.ToArray())
+        }
+
+        private func TranslateDiagnostics(source string, nullable NullableContextOptions) IReadOnlyList[
+            TranslationDiagnostic
+        ] {
+            let project = LoadProject(source, "Test6353Diag", nullable, nil)
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let _ = CSharpToGSharpTranslator().TranslateDocument(document, context)
+            return context.Diagnostics
+        }
+
+        private func AssertBinds(rendered string) {
+            let result = TranslationTestValidation.AssertBinds(rendered)!!
+            Assert.True(
+                result.Success,
+                "Translated G# must bind cleanly. Errors:\n" + string.Join("\n", result.Errors) +
+                    "\n\nPrinted:\n" +
+                    rendered
+            )
+        }
+
+        private func LoadProject(
+            source string,
+            assemblyName string,
+            nullable NullableContextOptions,
+            extraReferences IReadOnlyList[MetadataReference]?
+        ) LoadedCSharpProject {
+            let references IReadOnlyList[MetadataReference] = if extraReferences == nil {
+                CSharpProjectLoader.RuntimeReferences()
+            } else {
+                cast[IReadOnlyList[MetadataReference]](
+                    CSharpProjectLoader.RuntimeReferences().Concat(extraReferences).ToList()
+                )
+            }
+            let baseProject = CSharpProjectLoader.LoadInMemory(
+                [](string, source string){(assemblyName + ".cs", source)},
+                references,
+                assemblyName
+            )
+            let project = if nullable == NullableContextOptions.Disable {
+                baseProject
+            } else {
+                let enabledComp = baseProject.Compilation.WithOptions(
+                    baseProject.Compilation.Options.WithNullableContextOptions(nullable)
+                )
+                let doc = Assert.Single(baseProject.Documents)
+                let tree = doc.SyntaxTree
+                LoadedCSharpProject(
+                    enabledComp,
+                    []LoadedDocument{LoadedDocument(doc.FilePath, tree, enabledComp.GetSemanticModel(tree))},
+                    enabledComp.GetDiagnostics()
+                )
+            }
+            Assert.True(
+                project.BoundWithoutErrors,
+                "$assemblyName should bind with no C# errors: " + string.Join(
+                    Environment.NewLine,
+                    project.ErrorDiagnostics
+                )
+            )
+            return project
+        }
+
+        private func Render(source string, nullable NullableContextOptions) string {
+            let project = LoadProject(source, "Test6353", nullable, nil)
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
+            Assert.DoesNotContain(
+                context.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+            )
+            return GSharpPrinter.Print(unit)
+        }
+    }
+}

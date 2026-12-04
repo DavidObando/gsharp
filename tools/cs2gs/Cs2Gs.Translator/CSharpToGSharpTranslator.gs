@@ -443,6 +443,7 @@ partial class CSharpToGSharpTranslator {
             this.semanticOnlyAbstractTypes
         )
         visitor.PreallocatePartialAggregates()
+        visitor.ReportObliviousContainerFlowDiagnostics(root.SyntaxTree)
         let fileAttributes = if this.includeFileAttributes {
             visitor.MapFileAttributes(
                 root.AttributeLists.Where(

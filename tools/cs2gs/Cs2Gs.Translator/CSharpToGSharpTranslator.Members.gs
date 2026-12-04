@@ -585,10 +585,13 @@ partial class CSharpToGSharpTranslator {
             for declarator in node.Declaration.Variables {
                 let symbol IEventSymbol? = this.context.GetDeclaredSymbol(declarator) as IEventSymbol
                 let type GTypeReference? = if symbol != nil {
-                    this.typeMapper.MapEventType(
-                        symbol.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
-                        this.context,
-                        declarator.GetLocation()
+                    this.PromoteObliviousContainerStorage(
+                        this.typeMapper.MapEventType(
+                            symbol.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
+                            this.context,
+                            declarator.GetLocation()
+                        ),
+                        symbol
                     )
                 } else {
                     this.MapTypeSyntax(node.Declaration.Type)
@@ -686,10 +689,13 @@ partial class CSharpToGSharpTranslator {
                 default(GTypeReference?)
             }
             let type GTypeReference? = if symbol != nil {
-                this.typeMapper.MapEventType(
-                    symbol.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
-                    this.context,
-                    node.GetLocation()
+                this.PromoteObliviousContainerStorage(
+                    this.typeMapper.MapEventType(
+                        symbol.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
+                        this.context,
+                        node.GetLocation()
+                    ),
+                    symbol
                 )
             } else {
                 this.MapTypeSyntax(node.Type)

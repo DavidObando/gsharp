@@ -95,6 +95,14 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(GTypeReference?)
             }
+            if exactTargetInvoke != nil && exactReturnType != nil {
+                exactReturnType = this.PromoteObliviousLambdaReturn(
+                    exactReturnType,
+                    exactTargetInvoke.ReturnType,
+                    lambda,
+                    isAsync
+                )
+            }
             if exactTargetInvoke != nil &&
                 exactReturnType != nil &&
                 this.ExactLambdaReturnNeedsImportedObliviousNullablePromotion(lambda, exactTargetInvoke, isAsync) {

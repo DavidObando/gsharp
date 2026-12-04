@@ -607,21 +607,29 @@ partial class CSharpToGSharpTranslator {
             .GetNullableContext(initializer.SpanStart)
             .HasFlag(NullableContext.AnnotationsEnabled) &&
             (
-            this
-                .context
-                .GetTypeInfo(initializer)
-                .Nullability
-                .Annotation == Microsoft
-                .CodeAnalysis
-                .NullableAnnotation
-                .Annotated ||
-                ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
-                this.context.GetSymbolInfo(initializer).Symbol,
-                this.context.Compilation
-            ) ||
-                this.ShouldPromoteToNullableReference(this.context.GetSymbolInfo(initializer).Symbol)
-        ) &&
-            ObliviousNullabilityAnalyzer.IsSemanticallyNullableInitializer(initializer, this.context.SemanticModel)
+            this.ReadsObliviousContainerStorageElement(initializer) ||
+                (
+                (
+                    this
+                        .context
+                        .GetTypeInfo(initializer)
+                        .Nullability
+                        .Annotation == Microsoft
+                        .CodeAnalysis
+                        .NullableAnnotation
+                        .Annotated ||
+                        ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
+                        this.context.GetSymbolInfo(initializer).Symbol,
+                        this.context.Compilation
+                    ) ||
+                        this.ShouldPromoteToNullableReference(this.context.GetSymbolInfo(initializer).Symbol)
+                ) &&
+                    ObliviousNullabilityAnalyzer.IsSemanticallyNullableInitializer(
+                    initializer,
+                    this.context.SemanticModel
+                )
+            )
+        )
 
         private func LocalInitializerMakesStorageNullable(local ILocalSymbol) bool -> local
             .DeclaringSyntaxReferences
