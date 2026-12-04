@@ -143,10 +143,17 @@ internal class ObliviousContainerFlow {
         this.DestinationsByDocId = Dictionary[string, HashSet[string]](System.StringComparer.Ordinal)
         this.Inferred = Dictionary[ISymbol, ObliviousPositionSet](SymbolEqualityComparer.Default)
         this.LambdaParameters = Dictionary[SyntaxNode, HashSet[string]]()
+        this.NullableAwaitedReturns = HashSet[ISymbol](SymbolEqualityComparer.Default)
     }
 
     // Storage whose declaration spells its recorded positions nullable.
     prop Destinations Dictionary[ISymbol, HashSet[string]] {
+        get;
+    }
+
+    // Async Task<T> methods whose awaited return receives a promoted nullable
+    // value (not merely a platform type) through container flow.
+    prop NullableAwaitedReturns HashSet[ISymbol] {
         get;
     }
 
@@ -1036,7 +1043,14 @@ partial class CSharpToGSharpTranslator {
             flow ObliviousContainerFlow,
             bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet]
         ) {
-            let receiver ExpressionSyntax? = MemberReceiver(call)
+            let receiver ExpressionSyntax? = if symbol is IMethodSymbol{MethodKind: MethodKind.DelegateInvoke} &&
+                call is InvocationExpressionSyntax inv &&
+                !(inv.Expression is MemberAccessExpressionSyntax ma && ma.Name.Identifier.ValueText == "Invoke") &&
+                !(inv.Expression is MemberBindingExpressionSyntax mb && mb.Name.Identifier.ValueText == "Invoke") {
+                inv.Expression
+            } else {
+                MemberReceiver(call)
+            }
             let reduced = symbol is IMethodSymbol method && method.ReducedFrom != nil
             if receiver != nil &&
                 !symbol.IsStatic &&
@@ -2883,8 +2897,24 @@ partial class CSharpToGSharpTranslator {
 
         private func CollectObliviousContainerFlow(compilation Compilation) ObliviousContainerFlow {
             let flow = ObliviousContainerFlow()
+            this.activeContainerFlowCompilations.Add(compilation)
+            this.inProgressContainerFlows[compilation] = flow
+            try {
+                return this.CollectObliviousContainerFlowCore(compilation, flow)
+            } finally {
+                this.inProgressContainerFlows.Remove(compilation)
+                this.activeContainerFlowCompilations.Remove(compilation)
+            }
+        }
+
+        private func CollectObliviousContainerFlowCore(
+            compilation Compilation,
+            flow ObliviousContainerFlow
+        ) ObliviousContainerFlow {
             let assignedLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let initializedLocals = List[(Local ILocalSymbol, Value ExpressionSyntax, Model SemanticModel)]()
+            let customTaskEvents = List[(Event IEventSymbol, Delegate INamedTypeSymbol)]()
+            let taskDelegateParams = List[(Param IParameterSymbol, Delegate INamedTypeSymbol, Invoke IMethodSymbol)]()
             // Kind 0 stores a value in declared storage, 1 in an inferred local, 2
             // enumerates a value into a `foreach` variable, 3 types the lambda
             // parameters of a call, and 4 deconstructs element `Prefix` of a value
@@ -2961,22 +2991,10 @@ partial class CSharpToGSharpTranslator {
                         if model.GetDeclaredSymbol(eventDecl) is IEventSymbol eventSym &&
                             eventSym.Type is INamedTypeSymbol eventDelegate &&
                             this.IsSystemFuncDelegate(eventDelegate) &&
-                            this.ObliviousTaskEventHasPromotedNullableResult(eventSym) {
-                            let pos = IndexPosition(eventDelegate.TypeArguments.Length - 1) + ".0"
-                            if eventSym.AddMethod?.Parameters.FirstOrDefault() is {} addParam {
-                                AddPositions(
-                                    flow.Destinations,
-                                    addParam.OriginalDefinition,
-                                    HashSet[string](System.StringComparer.Ordinal){pos}
-                                )
-                            }
-                            if eventSym.RemoveMethod?.Parameters.FirstOrDefault() is {} removeParam {
-                                AddPositions(
-                                    flow.Destinations,
-                                    removeParam.OriginalDefinition,
-                                    HashSet[string](System.StringComparer.Ordinal){pos}
-                                )
-                            }
+                            eventDelegate.DelegateInvokeMethod is {} eventInvoke &&
+                            eventInvoke.ReturnType is INamedTypeSymbol eventTask &&
+                            IsGenericTaskLike(eventTask) {
+                            customTaskEvents.Add((eventSym, eventDelegate))
                         }
                     } else if node is ParameterSyntax paramSyntax {
                         if model.GetDeclaredSymbol(paramSyntax) is IParameterSymbol paramSym &&
@@ -2984,19 +3002,8 @@ partial class CSharpToGSharpTranslator {
                             this.IsSystemFuncDelegate(paramDelegate) &&
                             paramDelegate.DelegateInvokeMethod is {} paramInvoke &&
                             paramInvoke.ReturnType is INamedTypeSymbol paramTask &&
-                            IsGenericTaskLike(paramTask) &&
-                            this.ShouldPromoteDelegateParameterReturn(
-                            paramSym,
-                            paramInvoke,
-                            isAsync: true,
-                            reportUnsupported: false
-                        ) {
-                            let pos = IndexPosition(paramDelegate.TypeArguments.Length - 1) + ".0"
-                            AddPositions(
-                                flow.Destinations,
-                                paramSym.OriginalDefinition,
-                                HashSet[string](System.StringComparer.Ordinal){pos}
-                            )
+                            IsGenericTaskLike(paramTask) {
+                            taskDelegateParams.Add((paramSym, paramDelegate, paramInvoke))
                         }
                     } else if node is VariableDeclaratorSyntax{Initializer: {} declaratorInitializer} declarator {
                         let declared ISymbol? = model.GetDeclaredSymbol(declarator)
@@ -3255,6 +3262,55 @@ partial class CSharpToGSharpTranslator {
             // (or sibling-promoted `[]T?` / `[]Base?`) sinks so reference identity and
             // runtime element types are preserved without copying.
             this.SeedAnnotatedArrayStoragePromotion(compilation, flow, edges)
+            let seededCustomEvents = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let seededDelegateParams = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            let seedPromotedDelegates = func () bool {
+                var added = false
+                for (paramSym, paramDelegate, paramInvoke) in taskDelegateParams {
+                    if seededDelegateParams.Contains(paramSym.OriginalDefinition) {
+                        continue
+                    }
+                    if this.ShouldPromoteDelegateParameterReturn(
+                        paramSym,
+                        paramInvoke,
+                        isAsync: true,
+                        reportUnsupported: false
+                    ) {
+                        seededDelegateParams.Add(paramSym.OriginalDefinition)
+                        let pos = IndexPosition(paramDelegate.TypeArguments.Length - 1) + ".0"
+                        added |= AddPositions(
+                            flow.Destinations,
+                            paramSym.OriginalDefinition,
+                            HashSet[string](System.StringComparer.Ordinal){pos}
+                        )
+                    }
+                }
+                for (eventSym, eventDelegate) in customTaskEvents {
+                    if seededCustomEvents.Contains(eventSym.OriginalDefinition) {
+                        continue
+                    }
+                    if this.ObliviousTaskEventHasPromotedNullableResult(eventSym) {
+                        seededCustomEvents.Add(eventSym.OriginalDefinition)
+                        let pos = IndexPosition(eventDelegate.TypeArguments.Length - 1) + ".0"
+                        if eventSym.AddMethod?.Parameters.FirstOrDefault() is {} addParam {
+                            added |= AddPositions(
+                                flow.Destinations,
+                                addParam.OriginalDefinition,
+                                HashSet[string](System.StringComparer.Ordinal){pos}
+                            )
+                        }
+                        if eventSym.RemoveMethod?.Parameters.FirstOrDefault() is {} removeParam {
+                            added |= AddPositions(
+                                flow.Destinations,
+                                removeParam.OriginalDefinition,
+                                HashSet[string](System.StringComparer.Ordinal){pos}
+                            )
+                        }
+                    }
+                }
+                return added
+            }
+            seedPromotedDelegates()
             // The positions only grow, and each storage has finitely many, so this
             // reaches a fixed point. The result does not depend on the edge order.
             var changed = true
@@ -3449,6 +3505,9 @@ partial class CSharpToGSharpTranslator {
                             )
                         }
                     }
+                }
+                if !changed && (customTaskEvents.Count > 0 || taskDelegateParams.Count > 0) && seedPromotedDelegates() {
+                    changed = true
                 }
             }
             var spellsNullablePosition = false
@@ -3953,6 +4012,11 @@ partial class CSharpToGSharpTranslator {
         }
 
         private let activeSiblingFlowCompilations HashSet[Compilation] = HashSet[Compilation]()
+        private let activeContainerFlowCompilations HashSet[Compilation] = HashSet[Compilation]()
+        private let inProgressContainerFlows Dictionary[Compilation, ObliviousContainerFlow] = Dictionary[
+            Compilation,
+            ObliviousContainerFlow
+        ]()
 
         private func SiblingDeclaredContainerPositions(symbol ISymbol, currentCompilation Compilation) HashSet[
             string
@@ -4349,17 +4413,7 @@ partial class CSharpToGSharpTranslator {
                         methodSym.OriginalDefinition,
                         out var ownedKeys
                     ) {
-                        let expr ExpressionSyntax = if id.Parent is MemberAccessExpressionSyntax ma && ma.Name == id {
-                            cast[ExpressionSyntax](ma)
-                        } else {
-                            cast[ExpressionSyntax](id)
-                        }
-                        let isDirectCall = expr.Parent is InvocationExpressionSyntax inv && inv.Expression == expr
-                        let isNameOf = expr.Parent is ArgumentSyntax arg &&
-                            arg.Parent?.Parent is InvocationExpressionSyntax nameOfInv &&
-                            nameOfInv.Expression is IdentifierNameSyntax{Identifier: {ValueText: "nameof"}} &&
-                            model.GetSymbolInfo(nameOfInv).Symbol == nil
-                        if !isDirectCall && !isNameOf {
+                        if !this.IsDirectMethodInvocationOrNameOf(id, model, out _) {
                             for owned in ownedKeys {
                                 blocked.Add(owned)
                             }
@@ -5697,6 +5751,11 @@ partial class CSharpToGSharpTranslator {
                         MetadataGroupMembersAdmitPosition(flow, destination, position) {
                         declared.Add(position)
                     }
+                }
+                if declared.Contains("0") && positions.Nullable.Contains("0") &&
+                    destination is IMethodSymbol taskMethod &&
+                    IsGenericTaskLike(taskMethod.ReturnType) {
+                    flow.NullableAwaitedReturns.Add(taskMethod.OriginalDefinition)
                 }
                 return declared.Count > 0 && AddPositions(flow.Destinations, destination, declared)
             }

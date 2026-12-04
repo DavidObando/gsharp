@@ -516,12 +516,13 @@ partial class CSharpToGSharpTranslator {
             // the same condition the ordinary declaration path already requires.
             return awaitedType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
                 (
-                if symbol is IMethodSymbol {
+                if symbol is IMethodSymbol methodSym {
                     ObliviousNullabilityAnalyzer.IsTainted(
                         this.context.Compilation,
-                        symbol,
+                        methodSym,
                         this.context.SiblingCompilations
-                    )
+                    ) ||
+                        (IsGenericTaskLike(methodSym.ReturnType) && this.AsyncReturnPromotedInContainerFlow(methodSym))
                 } else {
                     symbol != nil && ObliviousNullabilityAnalyzer.StoredAwaitedResultIsTainted(
                         this.context.Compilation,
@@ -529,6 +530,23 @@ partial class CSharpToGSharpTranslator {
                         this.context.SiblingCompilations
                     )
                 }
+            )
+        }
+
+        private func AsyncReturnPromotedInContainerFlow(method IMethodSymbol) bool {
+            let comp = this.context.Compilation
+            var flow ObliviousContainerFlow? = nil
+            if this.inProgressContainerFlows.TryGetValue(comp, out var inProgress) {
+                flow = inProgress
+            } else if this.activeContainerFlowCompilations.Count == 0 {
+                flow = this.ObliviousContainerFlowState()
+            }
+            if flow == nil || flow.NullableAwaitedReturns.Count == 0 {
+                return false
+            }
+            let key = flow.Groups?.Find(method.OriginalDefinition) ?? method.OriginalDefinition
+            return flow.NullableAwaitedReturns.Contains(key) || flow.NullableAwaitedReturns.Contains(
+                method.OriginalDefinition
             )
         }
 
@@ -1706,6 +1724,14 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
+                    if this.MethodGroupConversionBlocksDelegateParameterPromotion(
+                        targetParam.Ordinal,
+                        isAsync: true,
+                        paramGroup,
+                        compilations
+                    ) {
+                        return false
+                    }
                     return true
                 }
                 if unreduced is IPropertySymbol targetProp {
@@ -1912,27 +1938,83 @@ partial class CSharpToGSharpTranslator {
             return true
         }
 
-        private let activeDelegateParamPromotionKeys HashSet[string] = HashSet[string](System.StringComparer.Ordinal)
+        private let activeEventPromotionKeys HashSet[string] = HashSet[string](System.StringComparer.Ordinal)
 
-        private func DelegateParameterBlockedByMethodGroup(
-            symbol IParameterSymbol,
-            positions ObliviousPositionSet?
+        private func MethodReferenceExpression(name SimpleNameSyntax) ExpressionSyntax {
+            if name.Parent is MemberAccessExpressionSyntax ma && ma.Name == name {
+                return ma
+            }
+            if name.Parent is MemberBindingExpressionSyntax mb && mb.Name == name {
+                return mb
+            }
+            return name
+        }
+
+        private func IsDirectMethodInvocationOrNameOf(
+            name SimpleNameSyntax,
+            model SemanticModel,
+            out expr ExpressionSyntax
         ) bool {
-            if positions == nil || symbol.Type is not INamedTypeSymbol paramDelegate || !this.IsSystemFuncDelegate(
-                paramDelegate
-            ) ||
-                paramDelegate.DelegateInvokeMethod is not{} paramInvoke ||
-                paramInvoke.ReturnType is not INamedTypeSymbol paramTask ||
-                !IsGenericTaskLike(paramTask) ||
-                symbol.ContainingSymbol is not IMethodSymbol ownerMethod {
-                return false
+            expr = this.MethodReferenceExpression(name)
+            var current ExpressionSyntax = expr
+            while current.Parent is ParenthesizedExpressionSyntax paren {
+                current = paren
             }
-            let retPos = IndexPosition(paramDelegate.TypeArguments.Length - 1) + ".0"
-            if !positions.Nullable.Contains(retPos) && !positions.Platform.Contains(retPos) {
-                return false
+            if current.Parent is InvocationExpressionSyntax inv && inv.Expression == current {
+                return true
             }
-            let compilations = this.AllSignatureCompilations()
-            let group = this.CollectMethodSignatureGroup(ownerMethod.OriginalDefinition, compilations)
+            if current.Parent is ArgumentSyntax arg &&
+                arg.Parent?.Parent is InvocationExpressionSyntax nameOfInv &&
+                nameOfInv.Expression is IdentifierNameSyntax{Identifier: {ValueText: "nameof"}} &&
+                model.GetSymbolInfo(nameOfInv).Symbol == nil {
+                return true
+            }
+            return false
+        }
+
+        private func CanonicalMethodGroupKey(group List[IMethodSymbol]) string {
+            var canonical = ""
+            for member in group {
+                let memberKey = this.SignatureMemberKey(member)
+                if canonical.Length == 0 || string.CompareOrdinal(memberKey, canonical) < 0 {
+                    canonical = memberKey
+                }
+            }
+            return canonical
+        }
+
+        private func MethodGroupTargetAdmitsNullableReturn(
+            expr ExpressionSyntax,
+            model SemanticModel,
+            paramOrdinal int32,
+            isAsync bool
+        ) bool {
+            let converted = model.GetTypeInfo(expr).ConvertedType as INamedTypeSymbol
+            let convertedInvoke = converted?.DelegateInvokeMethod
+            if convertedInvoke != nil &&
+                paramOrdinal < convertedInvoke.Parameters.Length &&
+                convertedInvoke.Parameters[paramOrdinal].Type is INamedTypeSymbol targetDel &&
+                targetDel.DelegateInvokeMethod is {} targetDelInvoke {
+                let targetRet ITypeSymbol? = if isAsync {
+                    if targetDelInvoke.ReturnType is INamedTypeSymbol tTask && IsGenericTaskLike(tTask) {
+                        tTask.TypeArguments[0]
+                    } else {
+                        default(ITypeSymbol?)
+                    }
+                } else {
+                    targetDelInvoke.ReturnType
+                }
+                return targetRet?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            }
+            return false
+        }
+
+        private func MethodGroupConversionBlocksDelegateParameterPromotion(
+            paramOrdinal int32,
+            isAsync bool,
+            group List[IMethodSymbol],
+            compilations List[CSharpCompilation]
+        ) bool {
             for comp in compilations {
                 let targetMethodDefs = HashSet[ISymbol](SymbolEqualityComparer.Default)
                 for member in group {
@@ -1958,40 +2040,105 @@ partial class CSharpToGSharpTranslator {
                             !targetMethodDefs.Contains(usedMethod.OriginalDefinition) {
                             continue
                         }
-                        let expr ExpressionSyntax = if name.Parent is MemberAccessExpressionSyntax ma &&
-                            ma.Name == name {
-                            cast[ExpressionSyntax](ma)
-                        } else {
-                            cast[ExpressionSyntax](name)
-                        }
-                        let isDirectCall = expr.Parent is InvocationExpressionSyntax inv && inv.Expression == expr
-                        let isNameOf = expr.Parent is ArgumentSyntax arg &&
-                            arg.Parent?.Parent is InvocationExpressionSyntax nameOfInv &&
-                            nameOfInv.Expression is IdentifierNameSyntax{Identifier: {ValueText: "nameof"}} &&
-                            model.GetSymbolInfo(nameOfInv).Symbol == nil
-                        if !isDirectCall && !isNameOf {
-                            let converted = model.GetTypeInfo(expr).ConvertedType as INamedTypeSymbol
-                            let convertedInvoke = converted?.DelegateInvokeMethod
-                            var targetAdmitsNullable = false
-                            if convertedInvoke != nil &&
-                                symbol.Ordinal < convertedInvoke.Parameters.Length &&
-                                convertedInvoke.Parameters[symbol.Ordinal].Type is INamedTypeSymbol targetDel &&
-                                targetDel.DelegateInvokeMethod is {} targetDelInvoke &&
-                                targetDelInvoke.ReturnType is INamedTypeSymbol tTask &&
-                                IsGenericTaskLike(tTask) {
-                                targetAdmitsNullable = tTask
-                                    .TypeArguments[0]
-                                    .NullableAnnotation == Microsoft
-                                    .CodeAnalysis
-                                    .NullableAnnotation
-                                    .Annotated
-                            }
-                            if !targetAdmitsNullable {
-                                return true
-                            }
+                        if !this.IsDirectMethodInvocationOrNameOf(name, model, out var expr) &&
+                            !this.MethodGroupTargetAdmitsNullableReturn(expr, model, paramOrdinal, isAsync) {
+                            return true
                         }
                     }
                 }
+            }
+            return false
+        }
+
+        private func DelegateParameterBlockedByMethodGroup(
+            symbol IParameterSymbol,
+            positions ObliviousPositionSet?
+        ) bool {
+            if positions == nil || symbol.Type is not INamedTypeSymbol paramDelegate || !this.IsSystemFuncDelegate(
+                paramDelegate
+            ) ||
+                paramDelegate.DelegateInvokeMethod is not{} paramInvoke ||
+                paramInvoke.ReturnType is not INamedTypeSymbol paramTask ||
+                !IsGenericTaskLike(paramTask) ||
+                symbol.ContainingSymbol is not IMethodSymbol ownerMethod {
+                return false
+            }
+            let retPos = IndexPosition(paramDelegate.TypeArguments.Length - 1) + ".0"
+            if !positions.Nullable.Contains(retPos) && !positions.Platform.Contains(retPos) {
+                return false
+            }
+            let compilations = this.AllSignatureCompilations()
+            let group = this.CollectMethodSignatureGroup(ownerMethod.OriginalDefinition, compilations)
+            return this.MethodGroupConversionBlocksDelegateParameterPromotion(
+                symbol.Ordinal,
+                isAsync: true,
+                group,
+                compilations
+            )
+        }
+
+        private func DelegateReturnIsExplicitlyAnnotatedNullable(delegateType ITypeSymbol?, isAsync bool) bool {
+            if delegateType is not INamedTypeSymbol named ||
+                named.TypeKind != TypeKind.Delegate ||
+                named.DelegateInvokeMethod is not{} invoke {
+                return false
+            }
+            let ret ITypeSymbol? = if isAsync {
+                if invoke.ReturnType is INamedTypeSymbol taskLike && IsGenericTaskLike(taskLike) {
+                    taskLike.TypeArguments[0]
+                } else {
+                    default(ITypeSymbol?)
+                }
+            } else {
+                invoke.ReturnType
+            }
+            return ret?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+        }
+
+        private func DelegateStorageReturnIsFlowPromotedNullable(
+            symbol ISymbol?,
+            delegateType INamedTypeSymbol,
+            isAsync bool,
+            sourceComp Compilation
+        ) bool {
+            if symbol == nil ||
+                !(symbol is ILocalSymbol || symbol is IFieldSymbol || symbol is IPropertySymbol) ||
+                !this.IsSystemFuncDelegate(delegateType) {
+                return false
+            }
+            let retPos = if isAsync {
+                IndexPosition(delegateType.TypeArguments.Length - 1) + ".0"
+            } else {
+                IndexPosition(delegateType.TypeArguments.Length - 1)
+            }
+            var flow ObliviousContainerFlow? = nil
+            if this.inProgressContainerFlows.TryGetValue(sourceComp, out var inProgress) {
+                flow = inProgress
+            } else if this.activeContainerFlowCompilations.Contains(sourceComp) {
+                return false
+            } else if object.ReferenceEquals(sourceComp, this.context.Compilation) {
+                flow = this.ObliviousContainerFlowState()
+            } else if this.activeSiblingFlowCompilations.Add(sourceComp) {
+                try {
+                    flow = ObliviousContainerFlowCache.GetOrCreateValue(this.context.CatalogIdentity).GetValue(
+                        sourceComp,
+                        (c Compilation) -> this.CollectObliviousContainerFlow(c)
+                    )
+                } finally {
+                    this.activeSiblingFlowCompilations.Remove(sourceComp)
+                }
+            }
+            if flow != nil {
+                if DeclaredPositions(flow, symbol)?.Contains(retPos) == true {
+                    return true
+                }
+                if flow.Inferred.TryGetValue(symbol.OriginalDefinition, out var inferred) &&
+                    (inferred.Nullable.Contains(retPos) || inferred.Platform.Contains(retPos)) {
+                    return true
+                }
+            }
+            if this.SiblingDeclaredContainerPositions(symbol, sourceComp)?.Contains(retPos) == true {
+                return true
             }
             return false
         }
@@ -2022,30 +2169,46 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let cache = this.GetDelegatePromotionCache()
-            let keySuffix = "#" + symbol.Ordinal.ToString(CultureInfo.InvariantCulture) +
-                ":" +
-                (
-                if isAsync {
-                    "1"
-                } else {
-                    "0"
-                }
-            )
+            let canUseCache = this.activeContainerFlowCompilations.Count == 0
+            let isAsyncTag = if isAsync {
+                "1"
+            } else {
+                "0"
+            }
+            let keySuffix = "#" + symbol.Ordinal.ToString(CultureInfo.InvariantCulture) + ":" + isAsyncTag
             let paramKey = this.SignatureMemberKey(ownerMethod) + keySuffix
-            if !cache.MethodParamPromotion.TryGetValue(paramKey, out var verdict) {
-                if !this.activeDelegateParamPromotionKeys.Add(paramKey) {
-                    return false
-                }
-                try {
-                    let compilations = this.AllSignatureCompilations()
-                    let group = this.CollectMethodSignatureGroup(ownerMethod.OriginalDefinition, compilations)
+            var verdict = (Promote: false, Unsupported: false)
+            if !canUseCache || !cache.MethodParamPromotion.TryGetValue(paramKey, out verdict) {
+                let compilations = this.AllSignatureCompilations()
+                let rootGroup = this.CollectMethodSignatureGroup(ownerMethod.OriginalDefinition, compilations)
+                let rootNodeKey = this.CanonicalMethodGroupKey(rootGroup) + keySuffix
+                let nodes = Dictionary[
+                    string,
+                    (
+                        Group List[IMethodSymbol],
+                        Ordinal int32,
+                        GroupCanChange bool,
+                        DirectNullable bool,
+                        DirectFixedNonNull bool,
+                        DirectBlockedByUnmodifiable bool,
+                        IncomingKeys HashSet[string]
+                    )
+                ](System.StringComparer.Ordinal)
+                let nodeOrder = List[string]()
+                let queue = Queue[(Key string, Group List[IMethodSymbol], Ordinal int32)]()
+                queue.Enqueue((rootNodeKey, rootGroup, symbol.Ordinal))
+                while queue.Count > 0 {
+                    let (curKey, curGroup, curOrdinal) = queue.Dequeue()
+                    if nodes.ContainsKey(curKey) {
+                        continue
+                    }
                     var groupCanChange = true
-                    for member in group {
-                        if symbol.Ordinal >= member.Parameters.Length {
+                    for member in curGroup {
+                        if curOrdinal >= member.Parameters.Length {
                             groupCanChange = false
                             break
                         }
-                        let memberParam = member.Parameters[symbol.Ordinal]
+                        let memberParam = member.Parameters[curOrdinal]
                         if memberParam.Type is not INamedTypeSymbol memberDelegate ||
                             memberDelegate.TypeKind != TypeKind.Delegate ||
                             memberDelegate.DelegateInvokeMethod is not{} memberInvoke {
@@ -2079,14 +2242,13 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
-                    var sawNullableReturn = false
-                    var sawFixedNonNull = false
+                    var directNullable = false
+                    var directFixedNonNull = false
+                    var directBlockedByUnmodifiable = false
+                    let incoming = HashSet[string](System.StringComparer.Ordinal)
                     for comp in compilations {
-                        if sawFixedNonNull {
-                            break
-                        }
                         let targetMethodDefs = HashSet[ISymbol](SymbolEqualityComparer.Default)
-                        for member in group {
+                        for member in curGroup {
                             let mapped IMethodSymbol? = if object.ReferenceEquals(comp, this.context.Compilation) &&
                                 SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, comp.Assembly) {
                                 member
@@ -2103,9 +2265,6 @@ partial class CSharpToGSharpTranslator {
                             continue
                         }
                         for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
-                            if sawFixedNonNull {
-                                break
-                            }
                             let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
                             for node in TranslationContext.GetEffectiveNodes(root, comp) {
                                 if node is ArgumentSyntax argument {
@@ -2114,7 +2273,7 @@ partial class CSharpToGSharpTranslator {
                                         continue
                                     }
                                     let argParam = argOp.Parameter!!
-                                    if argParam.Ordinal != symbol.Ordinal ||
+                                    if argParam.Ordinal != curOrdinal ||
                                         argParam.ContainingSymbol is not IMethodSymbol calledMethod ||
                                         !targetMethodDefs.Contains(calledMethod.OriginalDefinition) {
                                         continue
@@ -2123,19 +2282,90 @@ partial class CSharpToGSharpTranslator {
                                     if argExpr == nil || IsNullOrDefaultLiteral(argExpr) {
                                         continue
                                     }
+                                    if model.GetSymbolInfo(argExpr).Symbol is IParameterSymbol argParamSym &&
+                                        argParamSym.ContainingSymbol is IMethodSymbol argOwnerMethod {
+                                        if this.DelegateReturnIsExplicitlyAnnotatedNullable(argParamSym.Type, isAsync) {
+                                            directNullable = true
+                                        } else if argOwnerMethod.AssociatedSymbol is IEventSymbol argEvent {
+                                            let argEventKey = this.SignatureMemberKey(argEvent)
+                                            if !this.activeEventPromotionKeys.Contains(argEventKey) {
+                                                if this.ObliviousTaskEventHasPromotedNullableResult(argEvent) {
+                                                    directNullable = true
+                                                } else if isAsync {
+                                                    directFixedNonNull = true
+                                                }
+                                            }
+                                        } else if argParamSym.Type is INamedTypeSymbol argDelegate &&
+                                            this.IsSystemFuncDelegate(argDelegate) &&
+                                            argDelegate.DelegateInvokeMethod is {} argInvoke {
+                                            let argRet ITypeSymbol? = if isAsync {
+                                                if argInvoke.ReturnType is INamedTypeSymbol argTask &&
+                                                    IsGenericTaskLike(argTask) {
+                                                    argTask.TypeArguments[0]
+                                                } else {
+                                                    default(ITypeSymbol?)
+                                                }
+                                            } else {
+                                                argInvoke.ReturnType
+                                            }
+                                            if argRet != nil &&
+                                                argRet.IsReferenceType &&
+                                                argRet.NullableAnnotation == Microsoft
+                                                .CodeAnalysis
+                                                .NullableAnnotation
+                                                .None &&
+                                                CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(argRet) &&
+                                                PartialPartnerAllowsObliviousPromotion(argParamSym) {
+                                                let argSuffix = "#" + argParamSym.Ordinal.ToString(
+                                                    CultureInfo.InvariantCulture
+                                                ) +
+                                                    ":" +
+                                                    isAsyncTag
+                                                let argMemberKey = this.SignatureMemberKey(argOwnerMethod) + argSuffix
+                                                if canUseCache && cache.MethodParamPromotion.TryGetValue(
+                                                    argMemberKey,
+                                                    out var argCached
+                                                ) {
+                                                    if argCached.Promote {
+                                                        directNullable = true
+                                                    } else if isAsync {
+                                                        if argCached.Unsupported {
+                                                            directBlockedByUnmodifiable = true
+                                                        } else {
+                                                            directFixedNonNull = true
+                                                        }
+                                                    }
+                                                } else {
+                                                    let argGroup = this.CollectMethodSignatureGroup(
+                                                        argOwnerMethod.OriginalDefinition,
+                                                        compilations
+                                                    )
+                                                    let argNodeKey = this.CanonicalMethodGroupKey(argGroup) + argSuffix
+                                                    incoming.Add(argNodeKey)
+                                                    if !nodes.ContainsKey(argNodeKey) {
+                                                        queue.Enqueue((argNodeKey, argGroup, argParamSym.Ordinal))
+                                                    }
+                                                }
+                                            } else if isAsync {
+                                                directFixedNonNull = true
+                                            }
+                                        } else if isAsync {
+                                            directFixedNonNull = true
+                                        }
+                                        continue
+                                    }
                                     let argReturnsNullable = this.DelegateArgumentReturnsNullable(
                                         argExpr,
                                         model,
                                         isAsync
                                     )
                                     if argReturnsNullable {
-                                        sawNullableReturn = true
+                                        directNullable = true
                                     } else if isAsync && this.DelegateArgumentHasFixedNonNullTaskReturn(
                                         argExpr,
                                         model
                                     ) {
-                                        sawFixedNonNull = true
-                                        break
+                                        directFixedNonNull = true
                                     }
                                 } else if groupCanChange && node is SimpleNameSyntax name && model.GetSymbolInfo(name)
                                     .Symbol is IMethodSymbol usedMethod &&
@@ -2143,67 +2373,119 @@ partial class CSharpToGSharpTranslator {
                                     // Check whether any owning-method group member is converted to a
                                     // delegate (`Action<Func<Task<string>>> saved = Run`) whose target
                                     // parameter contract does not already admit a nullable task return.
-                                    let expr ExpressionSyntax = if name.Parent is MemberAccessExpressionSyntax ma &&
-                                        ma.Name == name {
-                                        cast[ExpressionSyntax](ma)
-                                    } else {
-                                        cast[ExpressionSyntax](name)
-                                    }
-                                    let isDirectCall = expr.Parent is InvocationExpressionSyntax inv &&
-                                        inv.Expression == expr
-                                    let isNameOf = expr.Parent is ArgumentSyntax arg &&
-                                        arg.Parent?.Parent is InvocationExpressionSyntax nameOfInv &&
-                                        nameOfInv.Expression is IdentifierNameSyntax{
-                                        Identifier: {ValueText: "nameof"}
-                                    } &&
-                                        model.GetSymbolInfo(nameOfInv).Symbol == nil
-                                    if !isDirectCall && !isNameOf {
-                                        let converted = model.GetTypeInfo(expr).ConvertedType as INamedTypeSymbol
-                                        let convertedInvoke = converted?.DelegateInvokeMethod
-                                        var targetAdmitsNullable = false
-                                        if convertedInvoke != nil &&
-                                            symbol.Ordinal < convertedInvoke.Parameters.Length &&
-                                            convertedInvoke
-                                            .Parameters[symbol.Ordinal]
-                                            .Type is INamedTypeSymbol targetDel &&
-                                            targetDel.DelegateInvokeMethod is {} targetDelInvoke {
-                                            let targetRet ITypeSymbol? = if isAsync {
-                                                if targetDelInvoke.ReturnType is INamedTypeSymbol tTask &&
-                                                    IsGenericTaskLike(tTask) {
-                                                    tTask.TypeArguments[0]
-                                                } else {
-                                                    default(ITypeSymbol?)
-                                                }
-                                            } else {
-                                                targetDelInvoke.ReturnType
-                                            }
-                                            targetAdmitsNullable = targetRet?.NullableAnnotation == Microsoft
-                                                .CodeAnalysis
-                                                .NullableAnnotation
-                                                .Annotated
-                                        }
-                                        if !targetAdmitsNullable {
-                                            groupCanChange = false
-                                        }
+                                    if !this.IsDirectMethodInvocationOrNameOf(name, model, out var expr) &&
+                                        !this.MethodGroupTargetAdmitsNullableReturn(expr, model, curOrdinal, isAsync) {
+                                        groupCanChange = false
                                     }
                                 }
                             }
                         }
                     }
-                    verdict = if !sawNullableReturn || sawFixedNonNull {
+                    nodes.Add(
+                        curKey,
+                        (
+                            curGroup,
+                            curOrdinal,
+                            groupCanChange,
+                            directNullable,
+                            directFixedNonNull,
+                            directBlockedByUnmodifiable,
+                            incoming
+                        )
+                    )
+                    nodeOrder.Add(curKey)
+                }
+
+                // Resolve forwarding cycles (self-recursive and mutually recursive calls) to a
+                // fixed point across the closed reachable subgraph before caching any verdict.
+                let nullable = HashSet[string](System.StringComparer.Ordinal)
+                for key in nodeOrder {
+                    if nodes[key].DirectNullable {
+                        nullable.Add(key)
+                    }
+                }
+                var changed = true
+                while changed {
+                    changed = false
+                    for key in nodeOrder {
+                        if nullable.Contains(key) {
+                            continue
+                        }
+                        for src in nodes[key].IncomingKeys {
+                            if nullable.Contains(src) {
+                                nullable.Add(key)
+                                changed = true
+                                break
+                            }
+                        }
+                    }
+                }
+
+                let blockedFixed = HashSet[string](System.StringComparer.Ordinal)
+                let blockedUnmod = HashSet[string](System.StringComparer.Ordinal)
+                for key in nodeOrder {
+                    let entry = nodes[key]
+                    if !nullable.Contains(key) || entry.DirectFixedNonNull {
+                        blockedFixed.Add(key)
+                    } else if !entry.GroupCanChange || entry.DirectBlockedByUnmodifiable {
+                        blockedUnmod.Add(key)
+                    }
+                }
+                if isAsync {
+                    changed = true
+                    while changed {
+                        changed = false
+                        for key in nodeOrder {
+                            if blockedFixed.Contains(key) {
+                                continue
+                            }
+                            for src in nodes[key].IncomingKeys {
+                                if blockedFixed.Contains(src) {
+                                    blockedFixed.Add(key)
+                                    blockedUnmod.Remove(key)
+                                    changed = true
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    changed = true
+                    while changed {
+                        changed = false
+                        for key in nodeOrder {
+                            if !nullable.Contains(key) || blockedFixed.Contains(key) || blockedUnmod.Contains(key) {
+                                continue
+                            }
+                            for src in nodes[key].IncomingKeys {
+                                if blockedUnmod.Contains(src) {
+                                    blockedUnmod.Add(key)
+                                    changed = true
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }
+
+                for key in nodeOrder {
+                    let entry = nodes[key]
+                    let nodeVerdict = if !nullable.Contains(key) || blockedFixed.Contains(key) {
                         (false, false)
-                    } else if !groupCanChange {
+                    } else if blockedUnmod.Contains(key) {
                         (false, true)
                     } else {
                         (true, false)
                     }
-                    cache.MethodParamPromotion.TryAdd(paramKey, verdict)
-                    for member in group {
-                        let memberKey = this.SignatureMemberKey(member) + keySuffix
-                        cache.MethodParamPromotion.TryAdd(memberKey, verdict)
+                    if key == rootNodeKey {
+                        verdict = nodeVerdict
                     }
-                } finally {
-                    this.activeDelegateParamPromotionKeys.Remove(paramKey)
+                    if canUseCache {
+                        let nodeSuffix = "#" + entry.Ordinal.ToString(CultureInfo.InvariantCulture) + ":" + isAsyncTag
+                        for member in entry.Group {
+                            let memberKey = this.SignatureMemberKey(member) + nodeSuffix
+                            cache.MethodParamPromotion.TryAdd(memberKey, nodeVerdict)
+                        }
+                    }
                 }
             }
             if verdict.Unsupported && reportUnsupported {
@@ -2262,19 +2544,15 @@ partial class CSharpToGSharpTranslator {
                     )
                 }
             }
-            if model.GetSymbolInfo(expression).Symbol is IParameterSymbol paramSym &&
+            let exprType = model.GetTypeInfo(expression).Type
+            if this.DelegateReturnIsExplicitlyAnnotatedNullable(exprType, isAsync) {
+                return true
+            }
+            let sym = model.GetSymbolInfo(expression).Symbol
+            if sym is IParameterSymbol paramSym &&
                 paramSym.Type is INamedTypeSymbol paramDelegate &&
                 this.IsSystemFuncDelegate(paramDelegate) && paramDelegate.DelegateInvokeMethod is {} paramInvoke {
-                let paramRet ITypeSymbol? = if isAsync {
-                    if paramInvoke.ReturnType is INamedTypeSymbol paramTask && IsGenericTaskLike(paramTask) {
-                        paramTask.TypeArguments[0]
-                    } else {
-                        default(ITypeSymbol?)
-                    }
-                } else {
-                    paramInvoke.ReturnType
-                }
-                if paramRet?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                if this.DelegateReturnIsExplicitlyAnnotatedNullable(paramDelegate, isAsync) {
                     return true
                 }
                 return this.ShouldPromoteDelegateParameterReturn(
@@ -2283,6 +2561,18 @@ partial class CSharpToGSharpTranslator {
                     isAsync,
                     reportUnsupported: false
                 )
+            }
+            if (sym is ILocalSymbol || sym is IFieldSymbol || sym is IPropertySymbol) &&
+                exprType is INamedTypeSymbol storageDelegate &&
+                this.DelegateStorageReturnIsFlowPromotedNullable(sym, storageDelegate, isAsync, model.Compilation) {
+                return true
+            }
+            if isAsync && sym is IEventSymbol rhsEvent {
+                let rhsEventKey = this.SignatureMemberKey(rhsEvent)
+                if !this.activeEventPromotionKeys.Contains(rhsEventKey) &&
+                    this.ObliviousTaskEventHasPromotedNullableResult(rhsEvent) {
+                    return true
+                }
             }
             return false
         }
@@ -2302,18 +2592,18 @@ partial class CSharpToGSharpTranslator {
             if model.GetSymbolInfo(expression).Symbol is IMethodSymbol methodGroup {
                 return !this.TaskReturningMethodHasPromotedNullableResult(methodGroup)
             }
-            if model.GetSymbolInfo(expression).Symbol is IParameterSymbol paramSym &&
+            let exprType = model.GetTypeInfo(expression).Type
+            if this.DelegateReturnIsExplicitlyAnnotatedNullable(exprType, isAsync: true) {
+                return false
+            }
+            let sym = model.GetSymbolInfo(expression).Symbol
+            if sym is IParameterSymbol paramSym &&
                 paramSym.Type is INamedTypeSymbol paramDelegate &&
                 this.IsSystemFuncDelegate(paramDelegate) &&
                 paramDelegate.DelegateInvokeMethod is {} paramInvoke &&
                 paramInvoke.ReturnType is INamedTypeSymbol paramTask &&
                 IsGenericTaskLike(paramTask) {
-                if paramTask
-                    .TypeArguments[0]
-                    .NullableAnnotation == Microsoft
-                    .CodeAnalysis
-                    .NullableAnnotation
-                    .Annotated {
+                if this.DelegateReturnIsExplicitlyAnnotatedNullable(paramDelegate, isAsync: true) {
                     return false
                 }
                 if this.ShouldPromoteDelegateParameterReturn(
@@ -2322,6 +2612,23 @@ partial class CSharpToGSharpTranslator {
                     isAsync: true,
                     reportUnsupported: false
                 ) {
+                    return false
+                }
+            }
+            if (sym is ILocalSymbol || sym is IFieldSymbol || sym is IPropertySymbol) &&
+                exprType is INamedTypeSymbol storageDelegate &&
+                this.DelegateStorageReturnIsFlowPromotedNullable(
+                sym,
+                storageDelegate,
+                isAsync: true,
+                model.Compilation
+            ) {
+                return false
+            }
+            if sym is IEventSymbol rhsEvent {
+                let rhsEventKey = this.SignatureMemberKey(rhsEvent)
+                if this.activeEventPromotionKeys.Contains(rhsEventKey) ||
+                    this.ObliviousTaskEventHasPromotedNullableResult(rhsEvent) {
                     return false
                 }
             }
@@ -2407,112 +2714,123 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let cache = this.GetDelegatePromotionCache()
+            let canUseCache = this.activeContainerFlowCompilations.Count == 0
             let eventKey = this.SignatureMemberKey(symbol)
-            if !cache.EventPromotion.TryGetValue(eventKey, out var verdict) {
-                let compilations = this.AllSignatureCompilations()
-                let group = this.CollectEventSignatureGroup(symbol.OriginalDefinition, compilations)
-                var groupCanChange = true
-                for member in group {
-                    if member.Type is not INamedTypeSymbol memberDelegate || !this.IsSystemFuncDelegate(
-                        memberDelegate
-                    ) ||
-                        memberDelegate.DelegateInvokeMethod is not{} memberInvoke ||
-                        memberInvoke.ReturnType is not INamedTypeSymbol memberTask ||
-                        !IsGenericTaskLike(memberTask) {
-                        groupCanChange = false
-                        break
-                    }
-                    let memberInner = memberTask.TypeArguments[0]
-                    if !memberInner.IsReferenceType {
-                        groupCanChange = false
-                        break
-                    }
-                    let alreadyAnnotated = memberInner.NullableAnnotation == Microsoft
-                        .CodeAnalysis
-                        .NullableAnnotation
-                        .Annotated
-                    if !alreadyAnnotated {
-                        if member.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
-                            memberInner.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None ||
-                            !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(memberInner) {
+            var verdict = (Promote: false, Unsupported: false)
+            if !canUseCache || !cache.EventPromotion.TryGetValue(eventKey, out verdict) {
+                if !this.activeEventPromotionKeys.Add(eventKey) {
+                    return false
+                }
+                try {
+                    let compilations = this.AllSignatureCompilations()
+                    let group = this.CollectEventSignatureGroup(symbol.OriginalDefinition, compilations)
+                    var groupCanChange = true
+                    for member in group {
+                        if member.Type is not INamedTypeSymbol memberDelegate || !this.IsSystemFuncDelegate(
+                            memberDelegate
+                        ) ||
+                            memberDelegate.DelegateInvokeMethod is not{} memberInvoke ||
+                            memberInvoke.ReturnType is not INamedTypeSymbol memberTask ||
+                            !IsGenericTaskLike(memberTask) {
+                            groupCanChange = false
+                            break
+                        }
+                        let memberInner = memberTask.TypeArguments[0]
+                        if !memberInner.IsReferenceType {
+                            groupCanChange = false
+                            break
+                        }
+                        let alreadyAnnotated = memberInner.NullableAnnotation == Microsoft
+                            .CodeAnalysis
+                            .NullableAnnotation
+                            .Annotated
+                        if !alreadyAnnotated {
+                            if member.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+                                memberInner.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None ||
+                                !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(memberInner) {
+                                groupCanChange = false
+                                break
+                            }
+                        }
+                        if !this.CustomEventAccessorStorageCanPromote(member, compilations) {
                             groupCanChange = false
                             break
                         }
                     }
-                    if !this.CustomEventAccessorStorageCanPromote(member, compilations) {
-                        groupCanChange = false
-                        break
-                    }
-                }
-                var sawNullableSubscriber = false
-                var sawFixedNonNull = false
-                for comp in compilations {
-                    if sawFixedNonNull {
-                        break
-                    }
-                    let targetEventDefs = HashSet[ISymbol](SymbolEqualityComparer.Default)
-                    for member in group {
-                        let mapped IEventSymbol? = if object.ReferenceEquals(comp, this.context.Compilation) &&
-                            SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, comp.Assembly) {
-                            member
-                        } else {
-                            (
-                                ObliviousNullabilityAnalyzer.RemapToCompilation(comp, member) as IEventSymbol
-                            )?.OriginalDefinition
-                        }
-                        if mapped != nil {
-                            targetEventDefs.Add(mapped)
-                        }
-                    }
-                    if targetEventDefs.Count == 0 {
-                        continue
-                    }
-                    for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
+                    var sawNullableSubscriber = false
+                    var sawFixedNonNull = false
+                    for comp in compilations {
                         if sawFixedNonNull {
                             break
                         }
-                        let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
-                        for assignment in TranslationContext.GetEffectiveNodes(root, comp)
-                            .OfType[AssignmentExpressionSyntax]() {
-                            if !assignment.IsKind(SyntaxKind.AddAssignmentExpression) && !assignment.IsKind(
-                                SyntaxKind.SubtractAssignmentExpression
-                            ) {
-                                continue
+                        let targetEventDefs = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                        for member in group {
+                            let mapped IEventSymbol? = if object.ReferenceEquals(comp, this.context.Compilation) &&
+                                SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, comp.Assembly) {
+                                member
+                            } else {
+                                (
+                                    ObliviousNullabilityAnalyzer.RemapToCompilation(comp, member) as IEventSymbol
+                                )?.OriginalDefinition
                             }
-                            if model.GetSymbolInfo(assignment.Left).Symbol is not IEventSymbol targetEvent ||
-                                !targetEventDefs.Contains(targetEvent.OriginalDefinition) {
-                                continue
+                            if mapped != nil {
+                                targetEventDefs.Add(mapped)
                             }
-                            let rhs = Unparenthesize(assignment.Right)
-                            if rhs == nil || IsNullOrDefaultLiteral(rhs) {
-                                continue
-                            }
-                            if model.GetSymbolInfo(rhs).Symbol is IParameterSymbol rhsParam &&
-                                rhsParam.ContainingSymbol is IMethodSymbol rhsAccessor &&
-                                rhsAccessor.AssociatedSymbol is IEventSymbol rhsEvent &&
-                                targetEventDefs.Contains(rhsEvent.OriginalDefinition) {
-                                continue
-                            }
-                            if this.DelegateArgumentReturnsNullable(rhs, model, isAsync: true) {
-                                sawNullableSubscriber = true
-                            } else if this.DelegateArgumentHasFixedNonNullTaskReturn(rhs, model) {
-                                sawFixedNonNull = true
+                        }
+                        if targetEventDefs.Count == 0 {
+                            continue
+                        }
+                        for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
+                            if sawFixedNonNull {
                                 break
+                            }
+                            let model = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
+                            for assignment in TranslationContext.GetEffectiveNodes(root, comp)
+                                .OfType[AssignmentExpressionSyntax]() {
+                                if !assignment.IsKind(SyntaxKind.AddAssignmentExpression) && !assignment.IsKind(
+                                    SyntaxKind.SubtractAssignmentExpression
+                                ) {
+                                    continue
+                                }
+                                if model.GetSymbolInfo(assignment.Left).Symbol is not IEventSymbol targetEvent ||
+                                    !targetEventDefs.Contains(targetEvent.OriginalDefinition) {
+                                    continue
+                                }
+                                let rhs = Unparenthesize(assignment.Right)
+                                if rhs == nil || IsNullOrDefaultLiteral(rhs) {
+                                    continue
+                                }
+                                if model.GetSymbolInfo(rhs).Symbol is IParameterSymbol rhsParam &&
+                                    rhsParam.ContainingSymbol is IMethodSymbol rhsAccessor &&
+                                    rhsAccessor.AssociatedSymbol is IEventSymbol rhsEvent &&
+                                    targetEventDefs.Contains(rhsEvent.OriginalDefinition) {
+                                    continue
+                                }
+                                if this.DelegateArgumentReturnsNullable(rhs, model, isAsync: true) {
+                                    sawNullableSubscriber = true
+                                } else if this.DelegateArgumentHasFixedNonNullTaskReturn(rhs, model) {
+                                    sawFixedNonNull = true
+                                    break
+                                }
                             }
                         }
                     }
-                }
-                verdict = if !sawNullableSubscriber || sawFixedNonNull {
-                    (false, false)
-                } else if !groupCanChange {
-                    (false, true)
-                } else {
-                    (true, false)
-                }
-                cache.EventPromotion.TryAdd(eventKey, verdict)
-                for member in group {
-                    let memberKey = this.SignatureMemberKey(member)
-                    cache.EventPromotion.TryAdd(memberKey, verdict)
+                    verdict = if !sawNullableSubscriber || sawFixedNonNull {
+                        (false, false)
+                    } else if !groupCanChange {
+                        (false, true)
+                    } else {
+                        (true, false)
+                    }
+                    if canUseCache {
+                        cache.EventPromotion.TryAdd(eventKey, verdict)
+                        for member in group {
+                            let memberKey = this.SignatureMemberKey(member)
+                            cache.EventPromotion.TryAdd(memberKey, verdict)
+                        }
+                    }
+                } finally {
+                    this.activeEventPromotionKeys.Remove(eventKey)
                 }
             }
             if verdict.Unsupported && reportUnsupported {

@@ -2623,6 +2623,288 @@ namespace Corpus.Issue6351ImplicitInConflict
         )
     }
 
+    @Fact
+    func CustomEventAccessorBackingMethodWithMethodGroupConversion_ReportsUnsupported() {
+        let diagnostics = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351EventBackingMethodGroup
+{
+    public class Host
+    {
+        private Func<Task<string>> _saved;
+
+        public void Store(Func<Task<string>> handler)
+        {
+            _saved = handler;
+        }
+
+        public event Func<Task<string>> Changed
+        {
+            add { Store(value); }
+            remove { _saved = null; }
+        }
+
+        public void Drive()
+        {
+            Action<Func<Task<string>>> saved = Store;
+            saved(async () =>
+            {
+                await Task.Yield();
+                return "ok";
+            });
+            Changed += async () =>
+            {
+                await Task.Yield();
+                return null;
+            };
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious event 'Changed'",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func RecursiveAndMutuallyRecursiveDelegateForwarding_PromoteToFixedPointAndBind() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351RecursiveDelegateForwarding
+{
+    public class Host
+    {
+        public async Task<string> Run(Func<Task<string>> cb, int n)
+        {
+            if (n > 0)
+            {
+                return await Run(cb, n - 1);
+            }
+            return await cb();
+        }
+
+        public async Task<string> Ping(Func<Task<string>> cb, int n)
+        {
+            if (n > 0)
+            {
+                return await Pong(cb, n - 1);
+            }
+            return await cb();
+        }
+
+        public async Task<string> Pong(Func<Task<string>> cb, int n)
+        {
+            if (n > 0)
+            {
+                return await Ping(cb, n - 1);
+            }
+            return await cb();
+        }
+
+        public async Task Drive()
+        {
+            _ = await Run(async () =>
+            {
+                await Task.Yield();
+                return null;
+            }, 2);
+            _ = await Pong(async () =>
+            {
+                await Task.Yield();
+                return null;
+            }, 2);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Run(cb async () -> string?, n int32)", rendered, StringComparison.Ordinal)
+        Assert.Contains("func Ping(cb async () -> string?, n int32)", rendered, StringComparison.Ordinal)
+        Assert.Contains("func Pong(cb async () -> string?, n int32)", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+    }
+
+    @Fact
+    func ConditionalMemberBindingInvocation_AllowsDelegateAndArrayPromotion() {
+        let delegateRendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351ConditionalMemberBindingDelegate
+{
+    public class Host
+    {
+        public Task<string> Run(Func<Task<string>> cb) => cb();
+
+        public static void Drive(Host host)
+        {
+            _ = host?.Run(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Run(cb async () -> string?)", delegateRendered, StringComparison.Ordinal)
+        AssertBinds(delegateRendered)
+
+        let arrayRendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351ConditionalMemberBindingArray
+{
+    public class Receiver
+    {
+        public void Forward(string?[] items)
+        {
+            items[0] = "updated";
+        }
+
+        public static string Drive(Receiver? receiver)
+        {
+            var items = new string[] { "a" };
+            receiver?.Forward(items);
+            return items[0];
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", arrayRendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            arrayRendered,
+            "Console.WriteLine(Corpus.Issue6351ConditionalMemberBindingArray.Receiver.Drive(Corpus.Issue6351ConditionalMemberBindingArray.Receiver()))",
+            "updated"
+        )
+    }
+
+    @Fact
+    func StoredNullableAndFlowPromotedCallbackSubscribedToEvent_PromotesEventOrReportsUnsupported() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351StoredCallbackEvent
+{
+    public class Host
+    {
+        private Func<Task<string>> _saved;
+        private Func<Task<string>> _backing;
+        public Func<Task<string>> SavedProp { get; set; }
+
+        public event Func<Task<string>> ChangedField;
+        public event Func<Task<string>> ChangedProp;
+        public event Func<Task<string>> ChangedLocal;
+        public event Func<Task<string>> ChangedExplicit;
+        public event Func<Task<string>> ChangedCustom
+        {
+            add { _backing = value; }
+            remove { _backing = null; }
+        }
+
+        public void Store(Func<Task<string>> cb)
+        {
+            _saved = cb;
+            SavedProp = cb;
+            var localSaved = cb;
+            ChangedField += _saved;
+            ChangedProp += SavedProp;
+            ChangedLocal += localSaved;
+            ChangedCustom += _saved;
+        }
+
+#nullable enable
+        public void SubscribeExplicit(Func<Task<string?>> explicitHandler)
+        {
+            ChangedExplicit += explicitHandler;
+        }
+#nullable disable
+
+        public void Drive()
+        {
+            Store(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("event ChangedField Func[Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("event ChangedProp Func[Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("event ChangedLocal Func[Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("event ChangedExplicit Func[Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("event ChangedCustom Func[Task[string?]]", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+
+        let externalSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace ExternalFrozenEvent6351
+{
+    public interface IFrozenEvent
+    {
+        event Func<Task<string>>? Changed;
+    }
+}
+`
+        let localSource = `using System;
+using System.Threading.Tasks;
+using ExternalFrozenEvent6351;
+
+namespace LocalFrozenEvent6351
+{
+    public class Impl : IFrozenEvent
+    {
+        private Func<Task<string>> _saved;
+        public event Func<Task<string>> Changed;
+
+        public void Store(Func<Task<string>> cb)
+        {
+            _saved = cb;
+            Changed += _saved;
+        }
+
+        public void Drive()
+        {
+            Store(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExternalFrozenEvent6351", NullableContextOptions.Enable, nil)
+        let peStream = MemoryStream()
+        let emitResult = extProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "External frozen event PE emit must succeed.")
+        let extRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let localProject = LoadProject(
+            localSource,
+            "LocalFrozenEvent6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+        let doc = Assert.Single(localProject.Documents)
+        let context = TranslationContext(localProject.Compilation, doc.SemanticModel, doc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious event 'Changed'",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
     shared {
         private func TranslateDiagnostics(source string, nullable NullableContextOptions) IReadOnlyList[
             TranslationDiagnostic
