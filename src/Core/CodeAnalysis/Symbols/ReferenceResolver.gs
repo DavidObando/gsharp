@@ -2014,12 +2014,31 @@ class ReferenceResolver : IDisposable {
         ) ReferenceResolver {
             let runtimeContext = DriverReferenceLoadContext()
             let runtimeAssemblies = List[Assembly]()
+            let seenPaths = HashSet[string](StringComparer.Ordinal)
+            let explicitBytesByName = Dictionary[string, []uint8](StringComparer.OrdinalIgnoreCase)
+            let conflictingExplicitNames = HashSet[string](StringComparer.OrdinalIgnoreCase)
             if referencePaths != nil {
                 for path in referencePaths {
                     if string.IsNullOrWhiteSpace(path) {
                         continue
                     }
                     let fullPath = Path.GetFullPath(path)
+                    if !seenPaths.Add(fullPath) {
+                        continue
+                    }
+                    var explicitName string? = nil
+                    var explicitBytes[]?uint8 = nil
+                    if TryReadAssemblySimpleName(fullPath, out explicitName, out explicitBytes) &&
+                        explicitName != nil &&
+                        explicitBytes != nil {
+                        if explicitBytesByName.TryGetValue(explicitName, out var existingBytes) {
+                            if !existingBytes.AsSpan().SequenceEqual(explicitBytes) {
+                                conflictingExplicitNames.Add(explicitName)
+                            }
+                            runtimeContext.AddProbeDirectory(fullPath)
+                            continue
+                        }
+                    }
                     // Issue #3818: a reference the host has ALREADY loaded from
                     // this exact path must resolve to the host's instance, not to
                     // a second private copy. Loading it again into the driver
@@ -2040,6 +2059,9 @@ class ReferenceResolver : IDisposable {
                     let assembly = reused ?? runtimeContext.LoadReference(fullPath)
                     RegisterAssemblyOriginalPath(assembly, fullPath)
                     runtimeAssemblies.Add(assembly)
+                    if explicitName != nil && explicitBytes != nil {
+                        explicitBytesByName[explicitName] = explicitBytes
+                    }
                 }
             }
             let runtimeNames = HashSet[string?](StringComparer.OrdinalIgnoreCase)
@@ -2065,8 +2087,37 @@ class ReferenceResolver : IDisposable {
                 explicitReferenceAssemblies: ImmutableHashSet.CreateRange[Assembly](
                     ReferenceEqualityComparer.Instance,
                     runtimeAssemblies
+                ),
+                conflictingExplicitReferenceNames: conflictingExplicitNames.ToImmutableHashSet(
+                    StringComparer.OrdinalIgnoreCase
                 )
             )
+        }
+
+        private func TryReadAssemblySimpleName(fullPath string, out simpleName string?, out bytes[]?uint8) bool {
+            simpleName = nil
+            bytes = nil
+            if !File.Exists(fullPath) {
+                return false
+            }
+            try {
+                let image = FallbackMetadataAssemblyResolver.GetOrReadSharedReferenceBytes(fullPath)
+                using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image))
+                if !pe.HasMetadata {
+                    return false
+                }
+                let reader = pe.GetMetadataReader()
+                if !reader.IsAssembly {
+                    return false
+                }
+                simpleName = reader.GetString(reader.GetAssemblyDefinition().Name)
+                bytes = image
+                return true
+            } catch (ex Exception) when ex is IOException ||
+                ex is UnauthorizedAccessException ||
+                ex is BadImageFormatException {
+                return false
+            }
         }
 
         /// Issue #2215: the gsc host's trusted-platform (BCL) assembly paths, exposed

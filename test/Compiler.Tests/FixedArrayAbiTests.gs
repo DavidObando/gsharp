@@ -568,6 +568,19 @@ public class Claim { }
     @InlineData(false)
     @InlineData(true)
     func MissingCanonicalOwnerReportsSourceDiagnostic(marked bool) {
+        VerifyMissingCanonicalOwnerCase(marked)
+    }
+
+    @Fact
+    func MissingCanonicalOwnerHostSnapshotIsolatesEarlierFixtures() {
+        // Marked first, then unmarked, then marked again: earlier collectible fixtures
+        // must neither contaminate unmarked compilations nor duplicate GS0630 diagnostics.
+        VerifyMissingCanonicalOwnerCase(true)
+        VerifyMissingCanonicalOwnerCase(false)
+        VerifyMissingCanonicalOwnerCase(true)
+    }
+
+    private func VerifyMissingCanonicalOwnerCase(marked bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let contract = CompileClient(fixture, `
 using System.Reflection;
@@ -581,13 +594,9 @@ using System.Reflection;
 public class MissingOwnerClaim { }
 `, "MissingOwnerClaim")
         let loaded = EmittedFixture.Load(contract)
-        let hostWithoutValues = AppDomain
-            .CurrentDomain
-            .GetAssemblies()
-            .Where(
-            (assembly Assembly) -> !assembly.IsDynamic && !object.ReferenceEquals(assembly, loaded) &&
-                assembly.GetName().Name != NativeSliceTypes.AssemblyName
-        )
+        let hostWithoutValues = ReferenceResolver
+            .CaptureHostAssemblies()
+            .Where((assembly Assembly) -> assembly.GetName().Name != NativeSliceTypes.AssemblyName)
             .Append(loaded)
             .ToImmutableArray()
         using let resolver = ReferenceResolver.WithRuntimeReferences(nil, hostWithoutValues)
@@ -620,6 +629,252 @@ public class MissingOwnerClaim { }
             )
         } else {
             Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+        }
+    }
+
+    @Theory
+    @InlineData(true, false, "version")
+    @InlineData(true, true, "version")
+    @InlineData(true, false, "layout")
+    @InlineData(true, true, "layout")
+    @InlineData(true, false, "identical")
+    @InlineData(false, false, "version")
+    func RuntimeReferenceResolverHandlesConflictingAndIdenticalOwners(marked bool, conflictingFirst bool, kind string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let validDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "rt-valid")).FullName
+        let secondDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "rt-second")).FullName
+        let validOwner = Path.Combine(validDir, "Gsharp.Runtime.Values.dll")
+        File.Copy(typeof(Slice[_]).Assembly.Location, validOwner)
+        let secondOwner = Path.Combine(secondDir, "Gsharp.Runtime.Values.dll")
+        if kind == "identical" {
+            File.Copy(validOwner, secondOwner)
+        } else {
+            let expectedVersion = FixedArrayAbi.ExpectedOwnerVersion
+            let otherVersion = if kind == "version" {
+                Version(expectedVersion.Major, expectedVersion.Minor + 1, 0, 0)
+            } else {
+                expectedVersion
+            }
+            let layout = if kind == "layout" {
+                "LayoutKind.Auto"
+            } else {
+                "LayoutKind.Sequential"
+            }
+            let built = CompileClient(fixture, `
+using System.Reflection;
+using System.Runtime.InteropServices;
+[assembly: AssemblyVersion("` + otherVersion.ToString() + `")]
+[assembly: AssemblyMetadata("GSharp.FixedArrayAbi", "1")]
+namespace Gsharp.Values.FixedArrays.V1 {
+    [StructLayout(` + layout + `)] public struct Empty<T> { }
+    [StructLayout(` + layout + `)] public struct Leaf<T> { public T Item; }
+    [StructLayout(` + layout + `)] public struct Branch<T,L,R> where L:struct where R:struct { public L Left; public R Right; }
+}
+`, "Gsharp.Runtime.Values")
+            File.Move(built, secondOwner)
+        }
+        let claim = fixture.CompileCSharp(`
+using System.Reflection;
+` + (
+                if marked {
+                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                } else {
+                    ""
+                }
+            ) + `
+public class RuntimeClaim { }
+`, "RuntimeClaim")
+        let first = if conflictingFirst {
+            secondOwner
+        } else {
+            validOwner
+        }
+        let second = if conflictingFirst {
+            validOwner
+        } else {
+            secondOwner
+        }
+        let sourceFile = Path.Combine(fixture.Directory, "runtime-owner.gs")
+        File.WriteAllText(sourceFile, "package RuntimeOwner\nfunc Main() { }\n")
+        using let output = StringWriter()
+        let stdout = Console.Out
+        let stderr = Console.Error
+        Console.SetOut(output)
+        Console.SetError(output)
+        var code int32 = -1
+        try {
+            code = GSharp
+                .Compiler
+                .Program
+                .Main([]string{"/reference:" + first, "/reference:" + second, "/reference:" + claim, sourceFile})
+        } finally {
+            Console.SetOut(stdout)
+            Console.SetError(stderr)
+        }
+        let diagnostics = output.ToString()
+        if marked && kind != "identical" {
+            Assert.NotEqual(0, code)
+            Assert.Contains("runtime-owner.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
+        } else {
+            Assert.True(code == 0, diagnostics)
+        }
+    }
+
+    @Theory
+    @InlineData(true, "static-field", false)
+    @InlineData(true, "static-field", true)
+    @InlineData(true, "static-method", false)
+    @InlineData(true, "static-method", true)
+    @InlineData(true, "interface", false)
+    @InlineData(true, "interface", true)
+    @InlineData(true, "valid", false)
+    @InlineData(true, "valid", true)
+    @InlineData(false, "static-field", false)
+    @InlineData(false, "static-field", true)
+    func ForwardedCanonicalCarrierMembersAndRelationshipsAreValidated(
+        marked bool,
+        scenario string,
+        referenceAssembly bool
+    ) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let referenceDirectory = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ref")).FullName
+        let expectedVersion = FixedArrayAbi.ExpectedOwnerVersion
+        let leafExtra = switch scenario {
+            case "static-field": "public static Branch<int,Empty<int>,Leaf<int>> Bad;"
+            default: ""
+        }
+        let leafInterface = if scenario == "interface" {
+            " : IParent<Branch<int,Empty<int>,Leaf<int>>>"
+        } else {
+            ""
+        }
+        let branchExtra = if scenario == "static-method" {
+            "public static Branch<string,Leaf<string?>,Leaf<string?>> BadMethod() => default;"
+        } else {
+            ""
+        }
+        let parentInterface = if scenario == "interface" {
+            "public interface IParent<T> { }"
+        } else {
+            ""
+        }
+        let ownerRef = Path.Combine(referenceDirectory, "Gsharp.Runtime.Values.dll")
+        let owner = CompileClientWithReference(fixture, `
+using System.Reflection;
+using System.Runtime.InteropServices;
+[assembly: AssemblyVersion("` + expectedVersion.ToString() + `")]
+[assembly: AssemblyMetadata("GSharp.FixedArrayAbi", "1")]
+namespace Gsharp.Values.FixedArrays.V1 {
+    ` + parentInterface + `
+    [StructLayout(LayoutKind.Sequential)] public struct Empty<T> { }
+    [StructLayout(LayoutKind.Sequential)] public struct Leaf<T>` + leafInterface + ` { public T Item; ` + leafExtra + ` }
+    [StructLayout(LayoutKind.Sequential)] public struct Branch<T,L,R> where L:struct where R:struct { public L Left; public R Right; ` + branchExtra + ` }
+}
+`, "Gsharp.Runtime.Values", ownerRef)
+        let marker = if marked {
+            "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+        } else {
+            ""
+        }
+        let facadeRef = Path.Combine(referenceDirectory, "CarrierFacade.dll")
+        let facade = CompileClientWithReference(fixture, `
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Gsharp.Values.FixedArrays.V1;
+` + marker + `
+[assembly: TypeForwardedTo(typeof(Empty<>))]
+[assembly: TypeForwardedTo(typeof(Leaf<>))]
+[assembly: TypeForwardedTo(typeof(Branch<,,>))]
+`, "CarrierFacade", facadeRef, owner)
+        let importedOwner = if referenceAssembly {
+            ownerRef
+        } else {
+            owner
+        }
+        let importedFacade = if referenceAssembly {
+            facadeRef
+        } else {
+            facade
+        }
+        let outputDll = Path.Combine(fixture.Directory, "carrier-member-check.dll")
+        let (code, diagnostics) = fixture.TryCompile(
+            "package CarrierMemberCheck\nfunc Main() { }\n",
+            "carrier-member-check",
+            true,
+            "/reference:" + importedOwner,
+            "/reference:" + importedFacade
+        )
+        if marked && scenario != "valid" {
+            Assert.NotEqual(0, code)
+            Assert.False(File.Exists(outputDll))
+            Assert.Contains("carrier-member-check.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
+        } else {
+            Assert.True(code == 0, diagnostics)
+            Assert.True(File.Exists(outputDll))
+            IlVerifier.Verify(owner)
+            IlVerifier.Verify(ownerRef)
+            IlVerifier.Verify(facade, []string{owner})
+            IlVerifier.Verify(facadeRef, []string{ownerRef})
+            IlVerifier.Verify(outputDll, []string{owner, facade})
+        }
+    }
+
+    @Theory
+    @InlineData(true, 256, false)
+    @InlineData(true, 256, true)
+    @InlineData(true, 255, false)
+    @InlineData(true, 255, true)
+    @InlineData(false, 256, false)
+    func ForwardedNestedTypeDepthLimitFailsClosed(marked bool, depth int32, referenceAssembly bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let referenceDirectory = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ref")).FullName
+        let source = StringBuilder()
+        for var i = 0; i <= depth; i++ {
+            source.Append("public class N").Append(i).Append(" { ")
+        }
+        for var i = 0; i <= depth; i++ {
+            source.Append("} ")
+        }
+        let targetRef = Path.Combine(referenceDirectory, "DeepTarget.dll")
+        let target = fixture.CompileCSharpWithReference(source.ToString(), "DeepTarget", targetRef)
+        let marker = if marked {
+            "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+        } else {
+            ""
+        }
+        let facadeRef = Path.Combine(referenceDirectory, "DeepFacade.dll")
+        let facade = fixture.CompileCSharpWithReference(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+` + marker + `
+[assembly: TypeForwardedTo(typeof(N0))]
+`, "DeepFacade", facadeRef, target)
+        let importedTarget = if referenceAssembly {
+            targetRef
+        } else {
+            target
+        }
+        let importedFacade = if referenceAssembly {
+            facadeRef
+        } else {
+            facade
+        }
+        let outputDll = Path.Combine(fixture.Directory, "deep-forward.dll")
+        let (code, diagnostics) = fixture.TryCompile(
+            "package DeepForward\nfunc Main() { }\n",
+            "deep-forward",
+            true,
+            "/reference:" + importedFacade,
+            "/reference:" + importedTarget
+        )
+        if marked && depth >= 256 {
+            Assert.NotEqual(0, code)
+            Assert.False(File.Exists(outputDll))
+            Assert.Contains("deep-forward.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
+            Assert.Contains("exceeds the metadata complexity limit", diagnostics, StringComparison.Ordinal)
+        } else {
+            Assert.True(code == 0, diagnostics)
+            Assert.True(File.Exists(outputDll))
         }
     }
 

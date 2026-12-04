@@ -54,9 +54,6 @@ partial class Binder {
         private func ValidateFixedArraySignatures(assembly Assembly, abi FixedArrayAbi) {
             let mark = ClrNullability.MarkMetadataReadFailures()
             for type in CollectExportedAndForwardedTypes(assembly) {
-                if abi.IsCanonicalDefinition(type) {
-                    continue
-                }
                 let receiver = TypeSymbol.FromClrTypeWithoutNullability(type, NullabilityFreeReason.ResolvedTypeName)
                 ValidateFixedArrayRelationships(receiver, abi)
             }
@@ -171,7 +168,9 @@ partial class Binder {
                 if !seen.Add((type, flags)) {
                     continue
                 }
-                abi.ValidateSignature(signature)
+                if !abi.IsCanonicalDefinition(type) {
+                    abi.ValidateSignature(signature)
+                }
                 let fixedMembers = ValidateFixedArrayMembers(signature, abi)
                 if type.IsInterface && (FixedArrayAbi.ContainsCandidate(type) || fixedMembers) {
                     if interfaceAnnotations.TryGetValue(type, out var previous) && previous != flags {
