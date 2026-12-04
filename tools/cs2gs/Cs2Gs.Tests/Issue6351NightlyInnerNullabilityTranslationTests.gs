@@ -1631,6 +1631,325 @@ namespace Corpus.Issue6351UnaryOpUnsupported
         )
     }
 
+    @Fact
+    func DerivedClassInheritingBaseMethodAndEventForFrozenInterface_ReportsUnsupported() {
+        let externalIfaceSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace ExternalInheritedContract6351
+{
+    public interface IFrozenRunner
+    {
+        event Func<string, Task<string>> Changed;
+        Task RunAsync(Func<Task<string>> callback);
+    }
+}
+`
+        let implSource = `using System;
+using System.Threading.Tasks;
+using ExternalInheritedContract6351;
+
+namespace ImplInheritedContract6351
+{
+    public class BaseRunner
+    {
+        public event Func<string, Task<string>> Changed;
+
+        public async Task RunAsync(Func<Task<string>> callback)
+        {
+            _ = await callback();
+        }
+    }
+
+    public class DerivedRunner : BaseRunner, IFrozenRunner
+    {
+    }
+
+    public static class Driver
+    {
+        public static async Task DriveAsync(BaseRunner runner)
+        {
+            runner.Changed += async s =>
+            {
+                await Task.Yield();
+                return null;
+            };
+            await runner.RunAsync(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`
+        let extProject = LoadProject(
+            externalIfaceSource,
+            "ExternalInheritedContract6351",
+            NullableContextOptions.Enable,
+            nil
+        )
+        let peStream = MemoryStream()
+        let emitResult = extProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "External inherited contract PE emit must succeed.")
+        let extRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let implProject = LoadProject(
+            implSource,
+            "ImplInheritedContract6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+        let doc = Assert.Single(implProject.Documents)
+        let context = TranslationContext(implProject.Compilation, doc.SemanticModel, doc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious event 'Changed'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("unmodifiable member", StringComparison.Ordinal) == true
+        )
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'callback'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("unmodifiable member", StringComparison.Ordinal) == true
+        )
+    }
+
+    @Fact
+    func ByRefArrayElementConsumers_BlockIncompatiblePromotionAndAllowNullableByRef() {
+        let rendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351ByRefElemOk
+{
+    public static class Sample
+    {
+        public static void Set(string?[] x)
+        {
+            x[0] = "set";
+        }
+
+        public static void ResetNullable(ref string? x)
+        {
+            x = "reset";
+        }
+
+        public static string Run()
+        {
+            var a = new string[] { "a" };
+            Set(a);
+            ResetNullable(ref a[0]);
+            return a[0]!;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", rendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            rendered,
+            "Console.WriteLine(Corpus.Issue6351ByRefElemOk.Sample.Run())",
+            "reset"
+        )
+
+        let incompatibleDiag = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351ByRefElemConflict
+{
+    public static class Sample
+    {
+        public static void Set(string?[] x)
+        {
+            x[0] = "set";
+        }
+
+        public static void Reset(ref string x)
+        {
+            x = "reset";
+        }
+
+        public static string Run()
+        {
+            var a = new string[] { "a" };
+            Set(a);
+            Reset(ref a[0]);
+            return a[0];
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            incompatibleDiag,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func StringJoinWithStaticReadOnlyFieldLaterArgument_PreservesTypeInitializerOrderOrReportsUnsupported() {
+        let rendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351StaticReadOnlyOrder
+{
+    public static class Holder
+    {
+        public static string[]? Target;
+    }
+
+    public static class Indices
+    {
+        public static readonly int Start = Init();
+
+        private static int Init()
+        {
+            if (Holder.Target != null)
+            {
+                Holder.Target[0] = "changed";
+            }
+            return 0;
+        }
+    }
+
+    public static class Sample
+    {
+        public static string Run()
+        {
+            var values = new string[] { "before" };
+            Holder.Target = values;
+            return string.Join('/', values, Indices.Start, 1);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", rendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            rendered,
+            "Console.WriteLine(Corpus.Issue6351StaticReadOnlyOrder.Sample.Run())",
+            "changed"
+        )
+
+        let unpromotableDiag = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351StaticReadOnlyUnsupported
+{
+    public static class Indices
+    {
+        public static string[]? Target;
+        public static readonly int Start = Init();
+
+        private static int Init()
+        {
+            if (Target != null)
+            {
+                Target[0] = "changed";
+            }
+            return 0;
+        }
+    }
+
+    public static class Sample
+    {
+        public static string Run(string csv)
+        {
+            var values = csv.Split(',');
+            Indices.Target = values;
+            return string.Join('/', values, Indices.Start, 1);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            unpromotableDiag,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func StringJoinWithStringPlusObjectLaterArgument_PreservesToStringMutationOrReportsUnsupported() {
+        let rendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351StringConcatObjOrder
+{
+    public sealed class Mutator
+    {
+        private readonly string[] _values;
+
+        public Mutator(string[] values)
+        {
+            _values = values;
+        }
+
+        public override string ToString()
+        {
+            _values[0] = "changed";
+            return "";
+        }
+    }
+
+    public static class Sample
+    {
+        public static string Run()
+        {
+            var values = new string[] { "before" };
+            object m = new Mutator(values);
+            return string.Join('/', values, ("" + m).Length, 1);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray", rendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            rendered,
+            "Console.WriteLine(Corpus.Issue6351StringConcatObjOrder.Sample.Run())",
+            "changed"
+        )
+
+        let unpromotableDiag = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351StringConcatObjUnsupported
+{
+    public sealed class Mutator
+    {
+        private readonly string[] _values;
+        public Mutator(string[] values) { _values = values; }
+        public override string ToString() { _values[0] = "changed"; return ""; }
+    }
+
+    public static class Sample
+    {
+        public static string Run(string csv)
+        {
+            var values = csv.Split(',');
+            object m = new Mutator(values);
+            return string.Join('/', values, ("" + m).Length, 1);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            unpromotableDiag,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
     shared {
         private func TranslateDiagnostics(source string, nullable NullableContextOptions) IReadOnlyList[
             TranslationDiagnostic

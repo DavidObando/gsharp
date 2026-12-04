@@ -7432,8 +7432,12 @@ partial class CSharpToGSharpTranslator {
                 case _ is INameOfOperation: true
                 case _ is ILocalReferenceOperation: true
                 case _ is IParameterReferenceOperation: true
-                case fieldRef is IFieldReferenceOperation: (fieldRef.Field.IsConst || fieldRef.Field.IsReadOnly) &&
-                    (fieldRef.Instance == nil || this.OperationCannotMutateHeap(fieldRef.Instance))
+                case fieldRef is IFieldReferenceOperation: fieldRef.Field.IsConst ||
+                    (
+                    !fieldRef.Field.IsStatic && fieldRef.Field.IsReadOnly && this.OperationCannotMutateHeap(
+                        fieldRef.Instance
+                    )
+                )
                 case propRef is IPropertyReferenceOperation: propRef
                     .Property
                     .DeclaringSyntaxReferences
@@ -7452,10 +7456,18 @@ partial class CSharpToGSharpTranslator {
                         unary.OperatorKind == UnaryOperatorKind.BitwiseNegation
                 ) &&
                     this.OperationCannotMutateHeap(unary.Operand)
-                case binary is IBinaryOperation: binary.OperatorMethod == nil && this.OperationCannotMutateHeap(
-                    binary.LeftOperand
+                case binary is IBinaryOperation: binary.OperatorMethod == nil &&
+                    (
+                    binary.OperatorKind != BinaryOperatorKind.Add ||
+                        binary.Type?.SpecialType != SpecialType.System_String ||
+                        (
+                        binary.LeftOperand.Type?.SpecialType == SpecialType.System_String &&
+                            binary.RightOperand.Type?.SpecialType == SpecialType.System_String
+                    )
                 ) &&
-                    this.OperationCannotMutateHeap(binary.RightOperand)
+                    this.OperationCannotMutateHeap(binary.LeftOperand) && this.OperationCannotMutateHeap(
+                    binary.RightOperand
+                )
                 case conv is IConversionOperation: conv.OperatorMethod == nil &&
                     conv.Type is {} convType &&
                     convType.SpecialType != SpecialType.None &&

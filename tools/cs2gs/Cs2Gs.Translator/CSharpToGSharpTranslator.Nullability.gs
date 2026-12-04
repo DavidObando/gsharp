@@ -1333,6 +1333,17 @@ partial class CSharpToGSharpTranslator {
                                         }
                                     }
                                 }
+                            } else if declaredType.TypeKind != TypeKind.Interface {
+                                for iface in declaredType.AllInterfaces {
+                                    for ifaceMember in iface.GetMembers(remapped.Name).OfType[IMethodSymbol]() {
+                                        if declaredType.FindImplementationForInterfaceMember(
+                                            ifaceMember
+                                        ) is IMethodSymbol impl &&
+                                            SymbolEqualityComparer.Default.Equals(impl.OriginalDefinition, remapped) {
+                                            enqueue(ifaceMember)
+                                        }
+                                    }
+                                }
                             }
                             for member in declaredType.GetMembers(remapped.Name).OfType[IMethodSymbol]() {
                                 if member.OverriddenMethod is {} overridden && SymbolEqualityComparer.Default.Equals(
@@ -1479,6 +1490,17 @@ partial class CSharpToGSharpTranslator {
                                             ) is IEventSymbol impl {
                                                 enqueue(impl)
                                             }
+                                        }
+                                    }
+                                }
+                            } else if declaredType.TypeKind != TypeKind.Interface {
+                                for iface in declaredType.AllInterfaces {
+                                    for ifaceMember in iface.GetMembers(remapped.Name).OfType[IEventSymbol]() {
+                                        if declaredType.FindImplementationForInterfaceMember(
+                                            ifaceMember
+                                        ) is IEventSymbol impl &&
+                                            SymbolEqualityComparer.Default.Equals(impl.OriginalDefinition, remapped) {
+                                            enqueue(ifaceMember)
                                         }
                                     }
                                 }

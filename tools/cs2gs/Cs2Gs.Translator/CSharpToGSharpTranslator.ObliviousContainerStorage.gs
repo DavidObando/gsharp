@@ -4346,9 +4346,42 @@ partial class CSharpToGSharpTranslator {
                             break
                         }
                     }
+                    let elementAccessIsSafe = func (ea ElementAccessExpressionSyntax) bool {
+                        var elemExpr ExpressionSyntax = ea
+                        while elemExpr.Parent is ParenthesizedExpressionSyntax paren {
+                            elemExpr = paren
+                        }
+                        if elemExpr.Parent is ArgumentSyntax elemArg && !elemArg.RefKindKeyword.IsKind(
+                            SyntaxKind.None
+                        ) {
+                            return model.GetOperation(elemArg) is IArgumentOperation{Parameter: {} elemParam} &&
+                                elemParam.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        }
+                        if elemExpr.Parent is RefExpressionSyntax refExpr {
+                            var refOuter SyntaxNode = refExpr
+                            while refOuter.Parent is ParenthesizedExpressionSyntax paren {
+                                refOuter = paren
+                            }
+                            let refTargetType ITypeSymbol? = switch refOuter.Parent {
+                                case eq is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax decl}: (
+                                    model.GetDeclaredSymbol(decl) as ILocalSymbol
+                                )?.Type
+                                case ret is ReturnStatementSyntax: (
+                                    model.GetEnclosingSymbol(ret.SpanStart) as IMethodSymbol
+                                )?.ReturnType
+                                case arrow is ArrowExpressionClauseSyntax: (
+                                    model.GetEnclosingSymbol(arrow.Expression.SpanStart) as IMethodSymbol
+                                )?.ReturnType
+                                default: default(ITypeSymbol?)
+                            }
+                            return refTargetType != nil &&
+                                refTargetType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        }
+                        return true
+                    }
                     let parent = expr.Parent
                     let safeUse = switch parent {
-                        case ea is ElementAccessExpressionSyntax when ea.Expression == expr: true
+                        case ea is ElementAccessExpressionSyntax when ea.Expression == expr: elementAccessIsSafe(ea)
                         case assign is AssignmentExpressionSyntax when assign.IsKind(
                             SyntaxKind.SimpleAssignmentExpression
                         ): true
