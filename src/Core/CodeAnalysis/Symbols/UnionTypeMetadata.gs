@@ -942,36 +942,35 @@ internal shared class UnionTypeMetadata {
 
     private func MetadataImplementsInterfaceDefinition(unionDef MetadataTypeSymbol, ifaceDef MetadataTypeSymbol) bool {
         let unionArity = unionDef.GenericParameters.Length
-        let queue = Queue[MetadataTypeSymbol]()
-        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-        queue.Enqueue(unionDef)
-        visited.Add(unionDef)
+        let queue = Queue[(Owner MetadataTypeSymbol, TypeArgs ImmutableArray[TypeSymbol])]()
+        let visited = HashSet[string](StringComparer.Ordinal)
+        queue.Enqueue((unionDef, ImmutableArray[TypeSymbol].Empty))
+        visited.Add(MetadataTypeKeys.Of(unionDef))
         while queue.Count > 0 {
-            let current = queue.Dequeue()
-            let reader = current.Module.Reader
-            let context = MetadataGenericContext(
-                MetadataTypeParameters.CastUp(current.TypeParameters),
-                ImmutableArray[TypeSymbol].Empty
-            )
-            for implHandle in reader.GetTypeDefinition(current.Handle).GetInterfaceImplementations() {
-                let impl = reader.GetInterfaceImplementation(implHandle)
-                let decoded = current.Module.Decoder.Decode(impl.Interface, context)
-                if object.ReferenceEquals(current, unionDef) &&
-                    MatchesMetadataInterfaceDefinition(decoded, ifaceDef, unionArity) {
+            let (current, currentArgs) = queue.Dequeue()
+            for (ifaceSym, ifaceArgs, ifaceKey) in GetDirectMetadataInterfacesWithArgs(current, currentArgs) {
+                let candidate TypeSymbol = if ifaceArgs.IsDefaultOrEmpty {
+                    ifaceSym
+                } else {
+                    ConstructedMetadataTypeSymbol(ifaceSym, ifaceArgs)
+                }
+                if MatchesMetadataInterfaceDefinition(candidate, ifaceDef, unionArity) {
                     return true
                 }
-                if !object.ReferenceEquals(current, unionDef) &&
-                    unionArity == 0 &&
-                    MatchesMetadataInterfaceDefinition(decoded, ifaceDef, 0) {
-                    return true
-                }
-                if TryUnwrapMetadataTypeSymbol(decoded) is {} ifaceSym && visited.Add(ifaceSym) {
-                    queue.Enqueue(ifaceSym)
+                if visited.Add(ifaceKey) {
+                    queue.Enqueue((ifaceSym, ifaceArgs))
                 }
             }
-            if !current.IsInterface && current.BaseDefinition is {} resolvedBase && resolvedBase.IsResolved {
-                if current.Module.Set.GetTypeSymbol(resolvedBase) is {} baseSym && visited.Add(baseSym) {
-                    queue.Enqueue(baseSym)
+            if !current.IsInterface &&
+                TryGetDirectMetadataBaseWithArgs(current, currentArgs, out var baseDef, out var baseArgs) &&
+                baseDef is {} resolvedBaseDef {
+                let baseKey = if baseArgs.IsDefaultOrEmpty {
+                    MetadataTypeKeys.Of(resolvedBaseDef)
+                } else {
+                    MetadataTypeKeys.Of(ConstructedMetadataTypeSymbol(resolvedBaseDef, baseArgs))
+                }
+                if visited.Add(baseKey) {
+                    queue.Enqueue((resolvedBaseDef, baseArgs))
                 }
             }
         }
@@ -1539,17 +1538,6 @@ internal shared class UnionTypeMetadata {
             return true
         }
         return false
-    }
-
-    private func TryUnwrapMetadataTypeSymbol(type TypeSymbol) MetadataTypeSymbol? {
-        let unwrapped = UnwrapMetadataModifiers(type)
-        if unwrapped is MetadataTypeSymbol sym {
-            return sym
-        }
-        if unwrapped is ConstructedMetadataTypeSymbol constructed {
-            return constructed.Definition
-        }
-        return nil
     }
 
     private func UnwrapMetadataModifiers(type TypeSymbol) TypeSymbol {

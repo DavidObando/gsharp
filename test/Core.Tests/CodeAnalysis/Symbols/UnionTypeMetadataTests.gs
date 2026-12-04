@@ -153,6 +153,49 @@ namespace UnionMeta6366 {
         public InheritedGenericValueUnion(string value) { _value = value; }
     }
 
+    public interface IBridgeProvider<T> : InterfaceBridgedGenericUnion<T>.IUnionMembers { }
+
+    [Union]
+    public class InterfaceBridgedGenericUnion<T> : IBridgeProvider<T> {
+        private readonly object? _value;
+        private InterfaceBridgedGenericUnion(object? value) => _value = value;
+        public interface IUnionMembers {
+            public static InterfaceBridgedGenericUnion<T> Create(T value) => new InterfaceBridgedGenericUnion<T>(value);
+            public static InterfaceBridgedGenericUnion<T> Create(string value) => new InterfaceBridgedGenericUnion<T>(value);
+            public object? Value { get; }
+        }
+        public object? Value => _value;
+    }
+
+    public abstract class BaseBridgeProvider<T> : BaseBridgedGenericUnion<T>.IUnionMembers {
+        protected object? _value;
+        public object? Value => _value;
+    }
+
+    [Union]
+    public class BaseBridgedGenericUnion<T> : BaseBridgeProvider<T> {
+        private BaseBridgedGenericUnion(object? value) { _value = value; }
+        public interface IUnionMembers {
+            public static BaseBridgedGenericUnion<T> Create(T value) => new BaseBridgedGenericUnion<T>(value);
+            public static BaseBridgedGenericUnion<T> Create(int value) => new BaseBridgedGenericUnion<T>(value);
+            public object? Value { get; }
+        }
+    }
+
+    public interface IReversedBridge<A, B> : ReversedBridgeGenericUnion<B, A>.IUnionMembers { }
+
+    [Union]
+    public class ReversedBridgeGenericUnion<T, U> : IReversedBridge<T, U> {
+        private readonly object? _value;
+        public ReversedBridgeGenericUnion(int value) => _value = value;
+        private ReversedBridgeGenericUnion(object? value) => _value = value;
+        public interface IUnionMembers {
+            public static ReversedBridgeGenericUnion<T, U> Create(T value) => new ReversedBridgeGenericUnion<T, U>(value);
+            public object? Value { get; }
+        }
+        public object? Value => _value;
+    }
+
     public struct OnlyIUnion : IUnion {
         public OnlyIUnion(Cat c) => Value = c;
         public OnlyIUnion(Dog d) => Value = d;
@@ -272,10 +315,31 @@ namespace UnionMeta6366 {
             expectedCases: []string{"System.Int32", "System.String"},
             expectedTryGets: Array.Empty[string]()
         )
+        AssertUnionPair(
+            resolver,
+            imageSet,
+            "UnionMeta6366.InterfaceBridgedGenericUnion`1",
+            usesProvider: true,
+            hasValue: false,
+            expectedCases: []string{"!0", "System.String"},
+            expectedTryGets: Array.Empty[string]()
+        )
+        AssertUnionPair(
+            resolver,
+            imageSet,
+            "UnionMeta6366.BaseBridgedGenericUnion`1",
+            usesProvider: true,
+            hasValue: false,
+            expectedCases: []string{"!0", "System.Int32"},
+            expectedTryGets: Array.Empty[string]()
+        )
 
+        // ReversedBridgeGenericUnion<T, U> declares nested IUnionMembers but implements it with swapped <U, T> args,
+        // so both reflection and handle-backed readers must reject it as a union.
         for invalidName in[]string{
             "UnionMeta6366.OnlyIUnion",
             "UnionMeta6366.Cat",
+            "UnionMeta6366.ReversedBridgeGenericUnion`2",
             "UnionMetaInvalid6366.MissingMembersUnion",
             "UnionMetaInvalid6366.MissingValueUnion"
         } {

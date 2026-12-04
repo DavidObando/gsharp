@@ -710,7 +710,8 @@ internal sealed class RegionEffectScanner {
             case SyntaxKind.TypeOrConstantPattern {
                 let pattern = cast[TypeOrConstantPatternSyntax](node)
                 if pattern.PropertyPattern == nil {
-                    RecordPatternTest(pattern.Expression, TypeTest("", pattern.CandidateType, true))
+                    let declared = IsDeclared(FirstSegment(pattern.CandidateType.DottedName))
+                    RecordPatternTest(pattern.Expression, TypeTest("", pattern.CandidateType, true, declared))
                     constantPatternDepth++
                     Visit(pattern.Expression)
                     constantPatternDepth--

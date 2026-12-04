@@ -1004,12 +1004,21 @@ internal class PatternBinder {
         return false
     }
 
-    private func BindRelationalPattern(syntax RelationalPatternSyntax, discriminantType TypeSymbol) BoundPattern {
+    private func BindRelationalPattern(
+        syntax RelationalPatternSyntax,
+        discriminantType TypeSymbol
+    ) BoundPattern -> BindRelationalPatternCore(syntax, discriminantType, allowUnionUnwrap: true)
+
+    private func BindRelationalPatternCore(
+        syntax RelationalPatternSyntax,
+        discriminantType TypeSymbol,
+        allowUnionUnwrap bool
+    ) BoundPattern {
         let operatorKind = syntax.OperatorToken.Kind
         if operatorKind == SyntaxKind.EqualsEqualsToken || operatorKind == SyntaxKind.BangEqualsToken {
-            return BindRelationalEqualityPattern(syntax, discriminantType)
+            return BindRelationalEqualityPatternCore(syntax, discriminantType, allowUnionUnwrap)
         }
-        if UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) {
+        if allowUnionUnwrap && UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) {
             let probeValue = bindExpression(syntax.Expression)
             if probeValue.Type != TypeSymbol.Error && UnionTypeOperations.TryResolveCaseTypeForRelational(
                 discriminantType,
@@ -1017,7 +1026,7 @@ internal class PatternBinder {
                 operatorKind,
                 out var matchedCaseType
             ) {
-                let innerPattern = BindRelationalPattern(syntax, matchedCaseType)
+                let innerPattern = BindRelationalPatternCore(syntax, matchedCaseType, allowUnionUnwrap: false)
                 if innerPattern is BoundRelationalPattern innerRel {
                     innerRel.UnionUnwrap = UnionTypeOperations.TryCreateValuePatternPlan(
                         discriminantType,
@@ -1083,11 +1092,12 @@ internal class PatternBinder {
     // same operator decision in the pattern and in the expression. The value keeps its own type, as the right
     // operand of the expression does; only a target-dependent value (bare `default`, an untyped lambda) and a
     // method group take the input type.
-    private func BindRelationalEqualityPattern(
+    private func BindRelationalEqualityPatternCore(
         syntax RelationalPatternSyntax,
-        discriminantType TypeSymbol
+        discriminantType TypeSymbol,
+        allowUnionUnwrap bool
     ) BoundPattern {
-        if UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) {
+        if allowUnionUnwrap && UnionTypeOperations.TryGetUnionType(discriminantType, out _, out _, out _, out _) {
             let probeMark = Diagnostics.Count
             let probeValue = bindExpression(syntax.Expression)
             if probeValue.Type != TypeSymbol.Error && UnionTypeOperations.TryResolveCaseTypeForRelational(
@@ -1096,7 +1106,9 @@ internal class PatternBinder {
                 syntax.OperatorToken.Kind,
                 out var matchedCaseType
             ) {
-                let innerPattern = BindRelationalEqualityPattern(syntax, matchedCaseType)
+                // Skip union dispatch when binding the selected payload comparison so a recursive union
+                // declaring U(U) cannot re-enter union resolution infinitely (#6366).
+                let innerPattern = BindRelationalEqualityPatternCore(syntax, matchedCaseType, allowUnionUnwrap: false)
                 if innerPattern is BoundRelationalPattern innerRel {
                     innerRel.UnionUnwrap = UnionTypeOperations.TryCreateValuePatternPlan(
                         discriminantType,

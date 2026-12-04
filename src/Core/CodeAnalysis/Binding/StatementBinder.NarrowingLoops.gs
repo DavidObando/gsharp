@@ -3706,6 +3706,14 @@ internal partial class StatementBinder {
             for input in unionInputs {
                 if UnionTypeOperations.TryGetUnionType(input, out var unionType, out _, out _, out _) {
                     if test.Candidate is {} selfCandidate &&
+                        !(
+                        selfCandidate.MayBeConstant &&
+                            selfCandidate.TypeName is {} selfTypeName &&
+                            (
+                            selfCandidate.DeclaredInRegion ||
+                                TryLookupRegionVariableType(FirstNameSegment(selfTypeName)) != nil
+                        )
+                    ) &&
                         TestedType(selfCandidate, out _) is {} testedType &&
                         UnionTypeOperations.IsSameUnionCarrier(testedType, unionType) {
                         continue

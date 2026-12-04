@@ -1093,6 +1093,139 @@ Console.WriteLine("r6f5:" + (switch iv { case n is int32: n.ToString()  case s i
         )
     }
 
+    @Fact
+    func ImportedCSharp15Unions_Round7Findings_RecursiveRelObjectUnionShadowedLoopAndBridgedGeneric_Verified() {
+        using let env = UnionInteropEnv("round7-findings")
+        let csLib = env.CompileCSharp15(UnionFixtureSource, "UnionFixture6366")
+
+        let program = env.CompileGSharpNet11(`
+import System
+import UnionFixture6366
+
+// Round-7 Finding 1: recursive class union U(U) + U(int) with u is == otherU does not stack-overflow.
+let leaf = SelfRecursiveClassUnion(5)
+let wrapped = SelfRecursiveClassUnion(leaf)
+let other = SelfRecursiveClassUnion(6)
+Console.WriteLine(
+    "r7f1:" +
+        (wrapped is == leaf).ToString() +
+        ":" +
+        (wrapped is != other).ToString() +
+        ":" +
+        (leaf is == 5).ToString()
+)
+
+// Round-7 Finding 2: [Union] struct U(object) allows implicit assignment and imported call from object,
+// while explicit cast[U](obj) still unboxes.
+let rawObj object = "hello-obj"
+let fromAssign ObjectCaseStructUnion = rawObj
+let fromCall = ObjectCaseStructUnionApi.Take(rawObj)
+let boxedUnion object = ObjectCaseStructUnion(42)
+let unboxed = cast[ObjectCaseStructUnion](boxedUnion)
+Console.WriteLine(
+    "r7f2:" +
+        (fromAssign.Value?.ToString() ?? "nil") +
+        ":" +
+        fromCall +
+        ":" +
+        (unboxed.Value?.ToString() ?? "nil") +
+        ":" +
+        (unboxed.Value is ObjectCaseStructUnion).ToString()
+)
+
+// Round-7 Finding 4: generic union implementing IUnionMembers through a generic interface or base class.
+let ib InterfaceBridgedGenericUnion[int32] = 99
+let bb BaseBridgedGenericUnion[string] = "bridged"
+Console.WriteLine(
+    "r7f4:" +
+        (switch ib { case n is int32: n.ToString()  case s is string: s }) +
+        ":" +
+        (switch bb { case s is string: s  case n is int32: n.ToString() })
+)
+`, "consumer-round7-fixes", executable: true, []string{csLib})
+        IlVerifier.Verify(program, []string{csLib})
+        Assert.Equal(
+            "r7f1:True:True:True\nr7f2:hello-obj:hello-obj:42:False\nr7f4:99:bridged\n",
+            env.RunExecutable(program)
+        )
+
+        // Round-7 Finding 3: entry-scope int variable shadowing a global-namespace union type U in a loop `case U:`
+        // binds a constant pattern (calling the mutating union accessor) and must invalidate global narrowing (GS0158).
+        let shadowLib = env.CompileCSharp15(`#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+[Union]
+public struct ShadowedMutUnion {
+    private readonly int _v;
+    private readonly Action _onAccess;
+    public ShadowedMutUnion(int v, Action onAccess) { _v = v; _onAccess = onAccess; }
+    public ShadowedMutUnion(int v) { _v = v; _onAccess = () => { }; }
+    public object? Value {
+        get {
+            _onAccess();
+            return _v;
+        }
+    }
+}
+
+namespace ShadowHelper {
+    public static class ShadowFactory {
+        public static ShadowedMutUnion Make(int v) => new ShadowedMutUnion(v);
+    }
+}
+`, "ShadowedMutUnionLib")
+
+        let (shadowFailCode, shadowFailOutput) = env.TryCompileGSharpNet11(`
+import System
+import ShadowHelper
+
+var sharedText string? = "ok"
+
+func LoopShadowedBad() int32 {
+    let u = ShadowFactory.Make(1)
+    let ShadowedMutUnion = 1
+    var total = 0
+    if sharedText != nil {
+        for var i = 0; i < 2; i++ {
+            total += sharedText.Length
+            switch u {
+                case ShadowedMutUnion: { total += 1 }
+                default: { }
+            }
+        }
+    }
+    return total
+}
+let _ = LoopShadowedBad()
+`, "consumer-round7-shadow-fail", executable: true, []string{shadowLib})
+        Assert.NotEqual(0, shadowFailCode)
+        Assert.Contains("GS0158", shadowFailOutput)
+
+        // Non-shadowed self-type test in a loop preserves global narrowing cleanly.
+        let shadowOkExe = env.CompileGSharpNet11(`
+import System
+import UnionFixture6366
+
+var sharedText string? = "ok"
+
+func LoopSelfTypeOk(u CountingUnion) int32 {
+    var total = 0
+    if sharedText != nil {
+        for var i = 0; i < 2; i++ {
+            total += sharedText.Length
+            switch u {
+                case _ is CountingUnion: { total += 1 }
+            }
+        }
+    }
+    return total
+}
+let _ = LoopSelfTypeOk(1)
+`, "consumer-round7-shadow-ok", executable: true, []string{csLib})
+        IlVerifier.Verify(shadowOkExe, []string{csLib})
+    }
+
     private const UnionFixtureSource string = `#nullable enable
 using System;
 using System.Runtime.CompilerServices;
@@ -1538,6 +1671,53 @@ namespace UnionFixture6366 {
                 OrderLog.Add("accessor");
                 return _value;
             }
+        }
+    }
+
+    [Union]
+    public class SelfRecursiveClassUnion {
+        public SelfRecursiveClassUnion(SelfRecursiveClassUnion inner) => Value = inner;
+        public SelfRecursiveClassUnion(int n) => Value = n;
+        public object? Value { get; }
+    }
+
+    [Union]
+    public struct ObjectCaseStructUnion {
+        public ObjectCaseStructUnion(object value) => Value = value;
+        public ObjectCaseStructUnion(int value) => Value = value;
+        public object? Value { get; }
+    }
+
+    public static class ObjectCaseStructUnionApi {
+        public static string Take(ObjectCaseStructUnion u) => u.Value?.ToString() ?? "nil";
+    }
+
+    public interface IBridgeProvider<T> : InterfaceBridgedGenericUnion<T>.IUnionMembers { }
+
+    [Union]
+    public class InterfaceBridgedGenericUnion<T> : IBridgeProvider<T> {
+        private readonly object? _value;
+        private InterfaceBridgedGenericUnion(object? value) => _value = value;
+        public interface IUnionMembers {
+            public static InterfaceBridgedGenericUnion<T> Create(T value) => new InterfaceBridgedGenericUnion<T>(value);
+            public static InterfaceBridgedGenericUnion<T> Create(string value) => new InterfaceBridgedGenericUnion<T>(value);
+            public object? Value { get; }
+        }
+        public object? Value => _value;
+    }
+
+    public abstract class BaseBridgeProvider<T> : BaseBridgedGenericUnion<T>.IUnionMembers {
+        protected object? _value;
+        public object? Value => _value;
+    }
+
+    [Union]
+    public class BaseBridgedGenericUnion<T> : BaseBridgeProvider<T> {
+        private BaseBridgedGenericUnion(object? value) { _value = value; }
+        public interface IUnionMembers {
+            public static BaseBridgedGenericUnion<T> Create(T value) => new BaseBridgedGenericUnion<T>(value);
+            public static BaseBridgedGenericUnion<T> Create(int value) => new BaseBridgedGenericUnion<T>(value);
+            public object? Value { get; }
         }
     }
 }
