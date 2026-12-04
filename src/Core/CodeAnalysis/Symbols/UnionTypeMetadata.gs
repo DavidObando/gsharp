@@ -62,9 +62,11 @@ internal shared class UnionTypeMetadata {
         isValueType bool,
         usesMemberProvider bool,
         memberProviderDefinition Type?,
+        valueProperty PropertyInfo?,
         valueGetter MethodInfo?,
         valueGetterDeclaringType Type?,
         valueGetterDeclaringInterface Type?,
+        hasValueProperty PropertyInfo?,
         hasValueGetter MethodInfo?,
         hasValueGetterDeclaringType Type?,
         hasValueGetterDeclaringInterface Type?,
@@ -76,9 +78,11 @@ internal shared class UnionTypeMetadata {
         internal prop IsValueType bool -> isValueType
         internal prop UsesMemberProvider bool -> usesMemberProvider
         internal prop MemberProviderDefinition Type? -> memberProviderDefinition
+        internal prop ValueProperty PropertyInfo? -> valueProperty
         internal prop ValueGetter MethodInfo? -> valueGetter
         internal prop ValueGetterDeclaringType Type? -> valueGetterDeclaringType
         internal prop ValueGetterDeclaringInterface Type? -> valueGetterDeclaringInterface
+        internal prop HasValueProperty PropertyInfo? -> hasValueProperty
         internal prop HasValueGetter MethodInfo? -> hasValueGetter
         internal prop HasValueGetterDeclaringType Type? -> hasValueGetterDeclaringType
         internal prop HasValueGetterDeclaringInterface Type? -> hasValueGetterDeclaringInterface
@@ -168,9 +172,11 @@ internal shared class UnionTypeMetadata {
         isValueType: false,
         usesMemberProvider: false,
         memberProviderDefinition: nil,
+        valueProperty: nil,
         valueGetter: nil,
         valueGetterDeclaringType: nil,
         valueGetterDeclaringInterface: nil,
+        hasValueProperty: nil,
         hasValueGetter: nil,
         hasValueGetterDeclaringType: nil,
         hasValueGetterDeclaringInterface: nil,
@@ -259,6 +265,7 @@ internal shared class UnionTypeMetadata {
                 definingType,
                 ValuePropertyName,
                 expectBool: false,
+                out var resolvedValueProperty,
                 out var resolvedValueDeclaringType,
                 out var resolvedValueIface
             )
@@ -277,6 +284,7 @@ internal shared class UnionTypeMetadata {
                 definingType,
                 HasValuePropertyName,
                 expectBool: true,
+                out var hasValueProperty,
                 out var hasValueDeclaringType,
                 out var hasValueIface
             )
@@ -287,9 +295,11 @@ internal shared class UnionTypeMetadata {
                 isValueType,
                 usesMemberProvider,
                 providerDef,
+                resolvedValueProperty,
                 resolvedValueGetter,
                 resolvedValueDeclaringType,
                 resolvedValueIface,
+                hasValueProperty,
                 hasValueGetter,
                 hasValueDeclaringType,
                 hasValueIface,
@@ -363,9 +373,11 @@ internal shared class UnionTypeMetadata {
         definingType Type,
         propertyName string,
         expectBool bool,
+        out propertyInfo PropertyInfo?,
         out declaringType Type?,
         out declaringIface Type?
     ) MethodInfo? {
+        propertyInfo = nil
         declaringType = nil
         declaringIface = nil
         let flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
@@ -386,7 +398,14 @@ internal shared class UnionTypeMetadata {
                 } else {
                     Type.EmptyTypes
                 }
-                if TryGetReflectionPropertyGetterOnType(currentDef, propertyName, expectBool, flags) is {} getter {
+                if TryGetReflectionPropertyGetterOnType(
+                    currentDef,
+                    propertyName,
+                    expectBool,
+                    flags,
+                    out var matchedProp
+                ) is {} getter {
+                    propertyInfo = matchedProp
                     declaringType = current
                     declaringIface = current
                     return getter
@@ -413,7 +432,14 @@ internal shared class UnionTypeMetadata {
             } else {
                 Type.EmptyTypes
             }
-            if TryGetReflectionPropertyGetterOnType(currentDef, propertyName, expectBool, flags) is {} getter {
+            if TryGetReflectionPropertyGetterOnType(
+                currentDef,
+                propertyName,
+                expectBool,
+                flags,
+                out var matchedProp
+            ) is {} getter {
+                propertyInfo = matchedProp
                 declaringType = current
                 return getter
             }
@@ -430,8 +456,10 @@ internal shared class UnionTypeMetadata {
         owner Type,
         propertyName string,
         expectBool bool,
-        flags BindingFlags
+        flags BindingFlags,
+        out propertyInfo PropertyInfo?
     ) MethodInfo? {
+        propertyInfo = nil
         for prop in owner.GetProperties(flags) {
             if prop.Name != propertyName || prop.GetIndexParameters().Length != 0 {
                 continue
@@ -449,6 +477,7 @@ internal shared class UnionTypeMetadata {
                 IsSystemObjectReflectionType(getter.ReturnType)
             }
             if matchesType {
+                propertyInfo = prop
                 return getter
             }
         }
@@ -1380,12 +1409,35 @@ internal shared class UnionTypeMetadata {
             if !IsMetadataAttributeName(reader, attr, "System", "ObsoleteAttribute") {
                 continue
             }
+            if !HasTwoArgumentAttributeCtor(reader, attr) {
+                continue
+            }
             let blob = reader.GetBlobBytes(attr.Value)
             if IsObsoleteErrorBlob(blob) {
                 return true
             }
         }
         return false
+    }
+
+    private func HasTwoArgumentAttributeCtor(reader MetadataReader, attribute CustomAttribute) bool {
+        var sigHandle = default(BlobHandle)
+        if attribute.Constructor.Kind == HandleKind.MemberReference {
+            sigHandle = reader.GetMemberReference(cast[MemberReferenceHandle](attribute.Constructor)).Signature
+        } else if attribute.Constructor.Kind == HandleKind.MethodDefinition {
+            sigHandle = reader.GetMethodDefinition(cast[MethodDefinitionHandle](attribute.Constructor)).Signature
+        } else {
+            return false
+        }
+        let sigReader = reader.GetBlobReader(sigHandle)
+        if sigReader.RemainingBytes < 2 {
+            return false
+        }
+        let callingConvention = sigReader.ReadByte()
+        if (callingConvention & 0x10) != 0 {
+            let _ = sigReader.ReadCompressedInteger()
+        }
+        return sigReader.ReadCompressedInteger() == 2
     }
 
     private func IsObsoleteErrorBlob(blob[]uint8) bool {

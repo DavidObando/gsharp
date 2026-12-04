@@ -29,6 +29,7 @@ internal class UnionPatternUnwrapPlan {
         isReferenceUnion bool,
         declaringContainerType TypeSymbol,
         declaringInterfaceType TypeSymbol?,
+        accessProperty PropertyInfo?,
         accessMethod MethodInfo,
         outValueType TypeSymbol?,
         matchedCaseType TypeSymbol?,
@@ -43,6 +44,7 @@ internal class UnionPatternUnwrapPlan {
         IsReferenceUnion = isReferenceUnion
         DeclaringContainerType = declaringContainerType
         DeclaringInterfaceType = declaringInterfaceType
+        AccessProperty = accessProperty
         AccessMethod = accessMethod
         OutValueType = outValueType
         MatchedCaseType = matchedCaseType
@@ -58,6 +60,7 @@ internal class UnionPatternUnwrapPlan {
     internal prop IsReferenceUnion bool
     internal prop DeclaringContainerType TypeSymbol
     internal prop DeclaringInterfaceType TypeSymbol?
+    internal prop AccessProperty PropertyInfo?
     internal prop AccessMethod MethodInfo
     internal prop OutValueType TypeSymbol?
     internal prop MatchedCaseType TypeSymbol?
@@ -225,11 +228,11 @@ internal shared class UnionTypeOperations {
         wrapTargetNullableValue = isNullableValueWrapper && unionInfo.IsValueType
         info = unionInfo
         let cases = GetUnionCases(targetUnionType, unionInfo)
-        let candidates = List[(Case UnionCaseInfo, IsIdentity bool, IsConstantAdapted bool)]()
+        let candidates = List[(Case UnionCaseInfo, IsIdentity bool)]()
         for unionCase in cases {
             let conv = Conversion.ClassifyNonStructural(sourceType, unionCase.ParameterType)
             if conv.IsImplicit {
-                candidates.Add((unionCase, conv.IsIdentity, false))
+                candidates.Add((unionCase, conv.IsIdentity))
                 continue
             }
             if sourceExpression != nil && ExpressionBinder.TryAdaptConstantInteger(
@@ -238,7 +241,7 @@ internal shared class UnionTypeOperations {
                 out _,
                 out _
             ) {
-                candidates.Add((unionCase, false, true))
+                candidates.Add((unionCase, false))
             }
         }
         if candidates.Count == 0 {
@@ -491,6 +494,11 @@ internal shared class UnionTypeOperations {
         } else {
             default(TypeSymbol?)
         }
+        let openProperty = if useHasValue {
+            info.HasValueProperty
+        } else {
+            info.ValueProperty
+        }
         let targetClr = containerSymbol.ClrType ?? unionType.ClrType ?? info.UnionDefinition
         let resolvedMethod = ResolveClosedMethod(targetClr, openMethod)
         let inputLocal = LocalVariableSymbol("<union-null-input>", isReadOnly: true, discriminantType)
@@ -506,6 +514,7 @@ internal shared class UnionTypeOperations {
             isReferenceUnion: !info.IsValueType,
             containerSymbol,
             declaringIfaceSymbol,
+            openProperty,
             resolvedMethod,
             outValueType: nil,
             matchedCaseType: nil,
@@ -764,6 +773,7 @@ internal shared class UnionTypeOperations {
                 isReferenceUnion: !info.IsValueType,
                 containerSymbol,
                 declaringIfaceSymbol,
+                accessProperty: nil,
                 resolvedMethod,
                 bestOutType,
                 strippedTarget,
@@ -794,6 +804,7 @@ internal shared class UnionTypeOperations {
             isReferenceUnion: !info.IsValueType,
             valueContainer,
             valueIfaceSymbol,
+            info.ValueProperty,
             resolvedValueGetter,
             outValueType: nil,
             strippedTarget,
@@ -951,20 +962,12 @@ internal shared class UnionTypeOperations {
     }
 
     private func CompareUnionCaseConversion(
-        left(Case UnionCaseInfo, IsIdentity bool, IsConstantAdapted bool),
-        right(Case UnionCaseInfo, IsIdentity bool, IsConstantAdapted bool)
+        left(Case UnionCaseInfo, IsIdentity bool),
+        right(Case UnionCaseInfo, IsIdentity bool)
     ) int32 {
         // Exact identity beats non-identity.
         if left.IsIdentity != right.IsIdentity {
             return if left.IsIdentity {
-                -1
-            } else {
-                1
-            }
-        }
-        // Standard implicit conversion beats constant-adapted narrowing.
-        if left.IsConstantAdapted != right.IsConstantAdapted {
-            return if !left.IsConstantAdapted {
                 -1
             } else {
                 1

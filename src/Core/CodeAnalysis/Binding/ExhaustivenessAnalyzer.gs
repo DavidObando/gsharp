@@ -462,8 +462,9 @@ shared class ExhaustivenessAnalyzer {
             let coversUnionSelf = selfPatterns.Any(
                 (pattern ClosedTypeArg) -> IsClosedArgAssignableTo(unionArg, pattern, depth: 0)
             )
-            // A non-nullable struct union matches `case _ is U:` for every value, including `default(U)`.
-            let selfPatternCoversNil = coversUnionSelf && unionInfo.IsValueType && !isNullableValueWrapper
+            // A self-type pattern (`case _ is U:`) covers every instance of a non-nullable union carrier
+            // (struct or class), including instances whose payload is nil. Only a nullable/platform carrier needs `nil`.
+            let selfPatternCoversNil = coversUnionSelf && !isNullableOrPlatform
             let requiresNil = UnionTypeOperations.RequiresNilCoverage(discriminantType, isNullableOrPlatform, cases)
             if requiresNil && !selfPatternCoversNil && !nonNullPatterns.Any(MatchesNilPattern) {
                 AddMissingClosedName("nil", missing, missingSeen)

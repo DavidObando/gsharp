@@ -117,6 +117,26 @@ namespace UnionMeta6366 {
         public InheritedTryGetUnion(int i) { _value = i; }
     }
 
+    [Union]
+    public struct ObsoleteWarningUnion {
+        private readonly object? _value;
+        [Obsolete("warning only", DiagnosticId = "CUSTOM001")]
+        public ObsoleteWarningUnion(int value) => _value = value;
+        public ObsoleteWarningUnion(string value) => _value = value;
+        public object? Value => _value;
+        [Obsolete("warning only", DiagnosticId = "CUSTOM002")]
+        public bool TryGetValue(out int value) {
+            if (_value is int i) { value = i; return true; }
+            value = 0;
+            return false;
+        }
+        [Obsolete("hard error", true)]
+        public bool TryGetValue(out long value) {
+            value = 0;
+            return false;
+        }
+    }
+
     public struct OnlyIUnion : IUnion {
         public OnlyIUnion(Cat c) => Value = c;
         public OnlyIUnion(Dog d) => Value = d;
@@ -217,6 +237,15 @@ namespace UnionMeta6366 {
             hasValue: true,
             expectedCases: []string{"System.Int32", "System.String"},
             expectedTryGets: []string{"System.String"}
+        )
+        AssertUnionPair(
+            resolver,
+            imageSet,
+            "UnionMeta6366.ObsoleteWarningUnion",
+            usesProvider: false,
+            hasValue: false,
+            expectedCases: []string{"System.Int32", "System.String"},
+            expectedTryGets: []string{"System.Int32"}
         )
 
         for invalidName in[]string{

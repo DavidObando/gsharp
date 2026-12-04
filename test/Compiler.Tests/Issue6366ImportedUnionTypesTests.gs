@@ -671,6 +671,142 @@ Console.WriteLine("r2f4:" + TestAsyncConstOrder().GetAwaiter().GetResult())
         )
     }
 
+    @Fact
+    func ImportedCSharp15Unions_PreviouslyMissed5EdgeCases_Verified() {
+        using let env = UnionInteropEnv("cs15-round3-fixes")
+        let csLib = env.CompileCSharp15(UnionFixtureSource, "UnionFixture6366")
+
+        // Item 1 & Item 2: target specificity (U(byte) beats U(long) for literal 1), and non-nullable class self-type pattern exhaustive.
+        let program = env.CompileGSharpNet11(`import System
+import UnionFixture6366
+
+func ExhaustiveNonNullClassSelf(u NullablePayloadClassUnion) int32 -> switch u {
+    case _ is NullablePayloadClassUnion: 1
+}
+
+let small ByteOrLongUnion = 1
+let big ByteOrLongUnion = 1000
+Console.WriteLine("pm1:" + small.Tag + ":" + big.Tag)
+Console.WriteLine("pm2:" + ExhaustiveNonNullClassSelf(NullablePayloadClassUnion.Empty()).ToString())
+`, "consumer-round3-ok", executable: true, []string{csLib})
+        IlVerifier.Verify(program, []string{csLib})
+        Assert.Equal("pm1:byte:long\npm2:1\n", env.RunExecutable(program))
+
+        // Item 2 negative: nullable carrier NullablePayloadClassUnion? still requires explicit nil arm.
+        let (nullCarrierCode, nullCarrierOut) = env.TryCompileGSharpNet11(`import UnionFixture6366
+func Bad(u NullablePayloadClassUnion?) int32 -> switch u {
+    case _ is NullablePayloadClassUnion: 1
+}
+`, "pm2-nullable-carrier-fail", executable: false, []string{csLib})
+        Assert.NotEqual(0, nullCarrierCode)
+        Assert.Contains("GS0177", nullCarrierOut, StringComparison.Ordinal)
+        Assert.Contains("nil", nullCarrierOut, StringComparison.Ordinal)
+
+        // Item 3: RefStructAsyncLivenessAnalyzer treats union pattern unwraps as potentially throwing (GS0219 on live span in catch).
+        // Positive control: a non-throwing non-union `is int32` keeps the catch unreachable so `s` is not live across await.
+        let (livenessOkCode, livenessOkOut) = env.TryCompileGSharpNet11(`import System
+import System.Threading.Tasks
+
+async func OkSpanCatch(x int32) Task[int32] {
+    let arr = []int32{1, 2, 3}
+    let s = span[int32](arr)
+    var hit = 0
+    await Task.Yield()
+    try {
+        if x is int32 {
+            hit = 1
+        }
+    } catch (ex Exception) {
+        hit = s.Length
+    }
+    return hit
+}
+`, "pm3-span-liveness-ok", executable: false, []string{csLib})
+        Assert.True(livenessOkCode == 0, livenessOkOut)
+
+        // With an imported union, `u is Cat` calls an accessor that may throw, making the catch reachable -> GS0219.
+        let (livenessCode, livenessOut) = env.TryCompileGSharpNet11(`import System
+import System.Threading.Tasks
+import UnionFixture6366
+
+async func BadSpanCatch(u Pet) Task[int32] {
+    let arr = []int32{1, 2, 3}
+    let s = span[int32](arr)
+    var hit = 0
+    await Task.Yield()
+    try {
+        if u is Cat {
+            hit = 1
+        }
+    } catch (ex Exception) {
+        hit = s.Length
+    }
+    return hit
+}
+`, "pm3-span-liveness-fail", executable: false, []string{csLib})
+        Assert.NotEqual(0, livenessCode)
+        Assert.Contains("GS0219", livenessOut, StringComparison.Ordinal)
+
+        // Item 4: CompilerFeatureRequiredAnalyzer checks union pattern accessors (TryGetValue, Value, HasValue) for GS0644.
+        let cfrLib = env.CompileGSharpNet11(`package CfrUnionLib6366
+import System
+import System.Runtime.CompilerServices
+
+@Union
+public struct CfrTryGetUnion {
+    private let val object?
+    public init(x int32) { this.val = x }
+    public init(s string) { this.val = s }
+    public prop Value object? -> this.val
+    @CompilerFeatureRequired("UnknownTryGetFeature")
+    public func TryGetValue(out x int32) bool {
+        x = 0
+        return false
+    }
+}
+
+@Union
+public struct CfrValueUnion {
+    private let val object?
+    public init(x int32) { this.val = x }
+    public init(s string) { this.val = s }
+    @CompilerFeatureRequired("UnknownValueFeature")
+    public prop Value object? -> this.val
+}
+
+@Union
+public struct CfrHasValueUnion {
+    private let val object?
+    public init(x int32) { this.val = x }
+    public init(s string) { this.val = s }
+    public prop Value object? -> this.val
+    @CompilerFeatureRequired("UnknownHasValueFeature")
+    public prop HasValue bool -> this.val != nil
+}
+`, "CfrUnionLib6366", executable: false, Array.Empty[string]())
+
+        let (cfrTryGetCode, cfrTryGetOut) = env.TryCompileGSharpNet11(`import CfrUnionLib6366
+func Check(u CfrTryGetUnion) bool -> u is int32
+`, "pm4-cfr-tryget", executable: false, []string{cfrLib})
+        Assert.NotEqual(0, cfrTryGetCode)
+        Assert.Contains("GS0644", cfrTryGetOut, StringComparison.Ordinal)
+        Assert.Contains("UnknownTryGetFeature", cfrTryGetOut, StringComparison.Ordinal)
+
+        let (cfrValueCode, cfrValueOut) = env.TryCompileGSharpNet11(`import CfrUnionLib6366
+func Check(u CfrValueUnion) bool -> u is string
+`, "pm4-cfr-value", executable: false, []string{cfrLib})
+        Assert.NotEqual(0, cfrValueCode)
+        Assert.Contains("GS0644", cfrValueOut, StringComparison.Ordinal)
+        Assert.Contains("UnknownValueFeature", cfrValueOut, StringComparison.Ordinal)
+
+        let (cfrHasValCode, cfrHasValOut) = env.TryCompileGSharpNet11(`import CfrUnionLib6366
+func Check(u CfrHasValueUnion) bool -> u is nil
+`, "pm4-cfr-hasvalue", executable: false, []string{cfrLib})
+        Assert.NotEqual(0, cfrHasValCode)
+        Assert.Contains("GS0644", cfrHasValOut, StringComparison.Ordinal)
+        Assert.Contains("UnknownHasValueFeature", cfrHasValOut, StringComparison.Ordinal)
+    }
+
     private const UnionFixtureSource string = `#nullable enable
 using System;
 using System.Runtime.CompilerServices;
@@ -907,6 +1043,23 @@ namespace UnionFixture6366 {
             value = _strVal!;
             return _tag == 2;
         }
+    }
+
+    [Union]
+    public struct ByteOrLongUnion {
+        public ByteOrLongUnion(byte value) { Value = value; Tag = "byte"; }
+        public ByteOrLongUnion(long value) { Value = value; Tag = "long"; }
+        public object? Value { get; }
+        public string Tag { get; }
+    }
+
+    [Union]
+    public class NullablePayloadClassUnion {
+        private NullablePayloadClassUnion() => Value = null;
+        public NullablePayloadClassUnion(string? value) => Value = value;
+        public NullablePayloadClassUnion(int value) => Value = value;
+        public object? Value { get; }
+        public static NullablePayloadClassUnion Empty() => new NullablePayloadClassUnion();
     }
 
     [Union]
