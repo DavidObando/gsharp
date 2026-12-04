@@ -643,10 +643,17 @@ internal partial class ExpressionBinder {
             return false
         }
         if fieldAccess.Receiver == nil {
-            return IsReadOnlyFieldAssignmentAllowed(
-                fieldAccess.Field,
-                cast[TypeSymbol?](fieldAccess.StructType) ?? fieldAccess.InterfaceType,
-                receiverIsThis: false
+            if fieldAccess.Field.IsConst {
+                return false
+            }
+            let staticConstructorOwner = if function?.IsStaticInitializer == true {
+                function!!.StaticOwnerType as Symbol
+            } else {
+                default(Symbol?)
+            }
+            return fieldAccess.Field.IsStaticAddressLegal(
+                staticConstructorOwner,
+                cast[TypeSymbol?](fieldAccess.StructType) ?? fieldAccess.InterfaceType
             )
         }
         if fieldAccess.Field.IsReadOnly &&
