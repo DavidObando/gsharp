@@ -2045,6 +2045,118 @@ namespace ImplIndirectSink6351
         )
     }
 
+    @Fact
+    func PromotedDelegateParameter_PropagatesToStoredFieldAndForwardedHelperAndBinds() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351StoredCallback
+{
+    public class Host
+    {
+        private Func<Task<string>> _saved;
+
+        public void Store(Func<Task<string>> cb)
+        {
+            _saved = cb;
+            Forward(cb);
+        }
+
+        private void Forward(Func<Task<string>> next)
+        {
+            _saved = next;
+        }
+
+        public void Drive()
+        {
+            Store(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.DoesNotContain("async () -> string)", rendered, StringComparison.Ordinal)
+        Assert.Contains("async () -> string?", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+    }
+
+    @Fact
+    func OwningMethodConvertedToNonNullableDelegate_ReportsUnsupportedInsteadOfBreakingMethodGroup() {
+        let diagnostics = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351MethodGroupDelegateParam
+{
+    public class Host
+    {
+        public void Run(Func<Task<string>> cb)
+        {
+            _ = cb;
+        }
+
+        public void Drive()
+        {
+            Action<Func<Task<string>>> saved = Run;
+            saved(async () =>
+            {
+                await Task.Yield();
+                return "ok";
+            });
+            Run(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("method-group", StringComparison.Ordinal) == true
+        )
+    }
+
+    @Fact
+    func ValueProducingAssignmentToNullableArrayLocal_DoesNotUseCovariantEnumerableStorage() {
+        let source = `#nullable enable
+using System;
+using System.Reflection;
+
+namespace Corpus.Issue6351ValueAssignment
+{
+    public static class Sample
+    {
+        public static int ReadLength(Assembly asm)
+        {
+            Type?[] types;
+            return (types = asm.GetTypes()).Length;
+        }
+    }
+}
+`
+        let project = LoadProject(source, "Test6351ValueAssign", NullableContextOptions.Enable, nil)
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
+        let rendered = GSharpPrinter.Print(unit)
+        Assert.DoesNotContain("System.Collections.Generic.IEnumerable[Type?]", rendered, StringComparison.Ordinal)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
     shared {
         private func TranslateDiagnostics(source string, nullable NullableContextOptions) IReadOnlyList[
             TranslationDiagnostic

@@ -7564,7 +7564,8 @@ partial class CSharpToGSharpTranslator {
                 if expr.Parent is AssignmentExpressionSyntax assign && assign.IsKind(
                     SyntaxKind.SimpleAssignmentExpression
                 ) &&
-                    assign.Left == expr {
+                    assign.Left == expr &&
+                    assign.Parent is ExpressionStatementSyntax {
                     if !checkWrite(assign.Right) {
                         return false
                     }

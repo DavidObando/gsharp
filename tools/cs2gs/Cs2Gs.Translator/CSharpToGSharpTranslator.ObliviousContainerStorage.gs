@@ -2978,6 +2978,26 @@ partial class CSharpToGSharpTranslator {
                                 )
                             }
                         }
+                    } else if node is ParameterSyntax paramSyntax {
+                        if model.GetDeclaredSymbol(paramSyntax) is IParameterSymbol paramSym &&
+                            paramSym.Type is INamedTypeSymbol paramDelegate &&
+                            this.IsSystemFuncDelegate(paramDelegate) &&
+                            paramDelegate.DelegateInvokeMethod is {} paramInvoke &&
+                            paramInvoke.ReturnType is INamedTypeSymbol paramTask &&
+                            IsGenericTaskLike(paramTask) &&
+                            this.ShouldPromoteDelegateParameterReturn(
+                            paramSym,
+                            paramInvoke,
+                            isAsync: true,
+                            reportUnsupported: false
+                        ) {
+                            let pos = IndexPosition(paramDelegate.TypeArguments.Length - 1) + ".0"
+                            AddPositions(
+                                flow.Destinations,
+                                paramSym.OriginalDefinition,
+                                HashSet[string](System.StringComparer.Ordinal){pos}
+                            )
+                        }
                     } else if node is VariableDeclaratorSyntax{Initializer: {} declaratorInitializer} declarator {
                         let declared ISymbol? = model.GetDeclaredSymbol(declarator)
                         if declared is ILocalSymbol initializedLocal {
