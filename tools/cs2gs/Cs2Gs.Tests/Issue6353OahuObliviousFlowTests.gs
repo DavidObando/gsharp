@@ -1444,6 +1444,229 @@ namespace AnonConsumer6353
         Assert.Equal(1, dataClassCount)
     }
 
+    @Fact
+    func ReviewRound3Regressions_LeafCastFreeze_PerPositionFreeze_ConversionReturn_ArmProjection_AndEchoLambdaParam() {
+        // 1a. Enabled Func<Task<string>> parameters reaching oblivious Run only via conditional arms
+        // must be discovered as fixed contracts and report Unsupported when mixed with a null lambda.
+        let paramArmDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353ParamArms
+{
+    public class Host
+    {
+        public void Run(Func<Task<string>> cb) { _ = cb; }
+
+#nullable enable
+        public void Drive(bool flag, Func<Task<string>> a, Func<Task<string>> b)
+        {
+            Run(flag ? a : b);
+            Run(async () => { await Task.Yield(); return null!; });
+        }
+#nullable disable
+
+        public void DriveNull()
+        {
+            Run(async () => { await Task.Yield(); return null; });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            paramArmDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
+        )
+
+        // 1b. Identity/reference cast around a fixed enabled delegate `(Func<Task<string>>)fixedHandler`
+        // must be unwrapped in freeze discovery and conflict detection.
+        let castFixedDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353CastFixed
+{
+    public class Host
+    {
+        public void Run(Func<Task<string>> cb) { _ = cb; }
+
+#nullable enable
+        public void Drive(Func<Task<string>> fixedHandler)
+        {
+            Run((Func<Task<string>>)fixedHandler);
+        }
+#nullable disable
+
+        public void DriveNull()
+        {
+            Run(async () => { await Task.Yield(); return null; });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            castFixedDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
+        )
+
+        // 2. Per-position freeze: external Register(Func<Task<string?[]>>) freezes the non-null array
+        // position ("0.0") while allowing element promotion ("0.0.0") on an oblivious Func<Task<string[]>> source.
+        let extArraySinkSource = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace ExternalArraySink6353
+{
+    public static class Registry
+    {
+        public static void RegisterArray(Func<Task<string?[]>> callback) { _ = callback; }
+        public static void RegisterList(Func<Task<List<string?>>> callback) { _ = callback; }
+    }
+}
+`
+        let callerArraySinkSource = `using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using ExternalArraySink6353;
+
+namespace CallerArraySink6353
+{
+    public class Host
+    {
+        private Func<Task<string[]>> _arrCb;
+        private Func<Task<List<string>>> _listCb;
+
+        public void Drive()
+        {
+            _arrCb = async () =>
+            {
+                await Task.Yield();
+                return new string[] { null };
+            };
+            Registry.RegisterArray(_arrCb);
+
+            _listCb = async () =>
+            {
+                await Task.Yield();
+                return new List<string> { null };
+            };
+            Registry.RegisterList(_listCb);
+        }
+    }
+}
+`
+        let extArrayProj = LoadProject(extArraySinkSource, "ExternalArraySink6353", NullableContextOptions.Enable, nil)
+        let extArrayRef = EmitPeReference(extArrayProj)
+        let callerArrayProj = LoadProject(
+            callerArraySinkSource,
+            "CallerArraySink6353",
+            NullableContextOptions.Disable,
+            []MetadataReference{extArrayRef}
+        )
+        let callerArrayDoc = Assert.Single(callerArrayProj.Documents)
+        let callerArrayCtx = TranslationContext(
+            callerArrayProj.Compilation,
+            callerArrayDoc.SemanticModel,
+            callerArrayDoc.FilePath
+        )
+        let callerArrayGs = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(callerArrayDoc, callerArrayCtx)
+        )
+        Assert.DoesNotContain(
+            callerArrayCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.Contains("async () -> []string?", callerArrayGs, StringComparison.Ordinal)
+        Assert.Contains("async () -> List[string?]", callerArrayGs, StringComparison.Ordinal)
+
+        // 3. Enabled implicit conversion returning List<string?> passed via lambda to oblivious Func<List<string>>.
+        let convListRendered = Render(`using System;
+using System.Collections.Generic;
+
+namespace Corpus.Issue6353ConversionListReturn
+{
+#nullable enable
+    public sealed class Box
+    {
+        public static implicit operator List<string?>(Box box) => new List<string?> { null };
+    }
+#nullable disable
+
+    public class Host
+    {
+        public void Take(Func<List<string>> cb) { _ = cb(); }
+
+        public void Drive(Box box)
+        {
+            Take(() => box);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Take(cb () -> List[string?])", convListRendered, StringComparison.Ordinal)
+        AssertBinds(convListRendered)
+
+        // 4. Conditional arm projection before merge: `flag ? GetDict() : Enumerable.Empty<...>()`
+        // targeting oblivious Func<IEnumerable<KeyValuePair<string, string>>>.
+        let armProjRendered = Render(`using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Corpus.Issue6353ArmProjection
+{
+    public class Host
+    {
+#nullable enable
+        private static Dictionary<string, string?> GetDict() => new Dictionary<string, string?>();
+#nullable disable
+
+        public void Take(Func<IEnumerable<KeyValuePair<string, string>>> provider) { _ = provider(); }
+
+        public void Drive(bool flag)
+        {
+            Take(() => flag ? GetDict() : Enumerable.Empty<KeyValuePair<string, string>>());
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            "func Take(provider () -> IEnumerable[KeyValuePair[string, string?]])",
+            armProjRendered,
+            StringComparison.Ordinal
+        )
+        AssertBinds(armProjRendered)
+
+        // 5. Shared delegate input/return type parameter (`delegate T Echo<T>(T value)`):
+        // promoting Run(Echo<string> cb) to Echo<string?> must also promote the lambda parameter `value` to `string?`.
+        let echoLambdaRendered = Render(`using System;
+
+namespace Corpus.Issue6353EchoLambdaParam
+{
+    public delegate T Echo<T>(T value);
+
+    public class Host
+    {
+        public string Run(Echo<string> cb) => cb("ok");
+
+        public void Drive()
+        {
+            _ = Run(value => null);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Run(cb Echo[string?])", echoLambdaRendered, StringComparison.Ordinal)
+        Assert.Contains("(value string?) ->", echoLambdaRendered, StringComparison.Ordinal)
+        AssertBinds(echoLambdaRendered)
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()
