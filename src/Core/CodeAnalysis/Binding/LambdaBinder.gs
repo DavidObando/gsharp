@@ -608,6 +608,7 @@ internal class LambdaBinder {
             )
             hasInvalidGoto = FinalizeNestedFrameLabels()
             Diagnostics.PopPremiseIf(labelsPushed)
+            StatementBinder.ValidateRefReturnEscapes(body, synthetic, Diagnostics)
         } finally {
             bodyDiagnostics.PopCallFrame(bodyFramePushed)
             binderCtx.NarrowedVariables.Clear()
@@ -1681,6 +1682,7 @@ internal class LambdaBinder {
             )
             hasInvalidGoto = FinalizeNestedFrameLabels()
             Diagnostics.PopPremiseIf(labelsPushed)
+            StatementBinder.ValidateRefReturnEscapes(boundBody, placeholder, Diagnostics)
         } finally {
             bodyDiagnostics.PopCallFrame(bodyFramePushed)
             binderCtx.NarrowedVariables.Clear()
