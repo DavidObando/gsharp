@@ -22,6 +22,7 @@
     <Compile Include="..\Shared\IlVerifyFilterInFinallyRule.gs" Link="IlVerifyFilterInFinallyRule.cs" />
     <Compile Include="..\Shared\Issue3081CompositeLiteralCases.gs" Link="Issue3081CompositeLiteralCases.cs" />
     <Compile Include="..\Shared\Issue3785MixedInitializerCases.gs" Link="Issue3785MixedInitializerCases.cs" />
+    <Compile Include="..\Shared\Issue6365TargetingPackFixture.gs" Link="Issue6365TargetingPackFixture.cs" />
     <!-- Issue #2215: only this test project needs a real gsgen.dll build output
          (to resolve via /gsgentool:) plus Roslyn (to compile a fixture
          generator DLL for the /analyzer: end-to-end test). gsc itself
