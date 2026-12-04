@@ -309,7 +309,7 @@ shared class TypeMemberModel {
     ) bool {
         for c in GetHierarchy(type) {
             if c.TryGetStaticField(name, out field) {
-                if !object.ReferenceEquals(c, type) && field.Accessibility == Accessibility.Private {
+                if !object.ReferenceEquals(c, type) && field!!.Accessibility == Accessibility.Private {
                     break
                 }
                 declaringType = ResolveStaticMemberOwner(type, c)
@@ -1043,7 +1043,7 @@ shared class TypeMemberModel {
         for c in GetHierarchy(type) {
             let effective = ResolveStaticMemberOwner(type, c)
             if TryGetStaticProperty(effective, name, out property) {
-                if !object.ReferenceEquals(c, type) && property.Accessibility == Accessibility.Private {
+                if !object.ReferenceEquals(c, type) && property!!.Accessibility == Accessibility.Private {
                     break
                 }
                 declaringType = effective
@@ -1172,7 +1172,7 @@ shared class TypeMemberModel {
         for c in GetHierarchy(type) {
             let effective = ResolveStaticMemberOwner(type, c)
             if TryGetStaticEvent(effective, name, out event) {
-                if !object.ReferenceEquals(c, type) && event.Accessibility == Accessibility.Private {
+                if !object.ReferenceEquals(c, type) && event!!.Accessibility == Accessibility.Private {
                     break
                 }
                 declaringType = effective
