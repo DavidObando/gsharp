@@ -2422,6 +2422,12 @@ class Math {
         "later-type"
     )
     @InlineData(
+        "package P\n\nimport System.Text\n\nstruct Box {\n    var Value string\n    var Sb StringBuilder\n}\n\nfunc Use(b (Box)?) {\n    let ok bool = b.Value.Sb.Length\n    let done = 0\n",
+        "}\n",
+        "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
+        "later-type"
+    )
+    @InlineData(
         "package P\n\nimport System.Text\n\nstruct Box[T] {\n    var Value string\n    var Sb T\n}\n\nfunc Use(b Box[StringBuilder]?) {\n    let ok bool = b.Value.Sb.Length\n    let done = 0\n",
         "}\n",
         "}\n\nclass StringBuilder {\n    prop Length bool -> false\n}\n",
@@ -3013,6 +3019,137 @@ class Math {
         for d in h2PosTypeDiags {
             Assert.Equal(DiagnosticFinality.Final, d.Finality)
         }
+    }
+
+    /// #6247: open-self generic operators/conversions bring their owner type parameters into scope
+    /// (`DeclarationBinder.GetGenericOperatorOwnerTypeParameters`), `shared`-block members participate in
+    /// bare-name value lookup before switch type fallback, and grouped nullable `(Box)?` preserves the
+    /// same wrapper semantics as `Box?`.
+    @Fact
+    func GenericOperatorOwnerScopeSharedBlockMembersAndGroupedNullable_StaySound() {
+        let options = PrefixBindOptions(PrefixRemainder.Nothing, includeScope: false)
+
+        // 1a. Open-self extension operator `Box[string Stream]` brings `string` TP into scope before keyword `string`.
+        const opPrefix = "package P\n\nimport System.IO\n\nstruct Box[string Stream] {\n}\n\nfunc (b Box[string]) operator + (s string) Box[string] {\n    let bad bool = s.Length\n    return b\n"
+        const opCloser = "}\n"
+        const opSuffix = "}\n\nopen class Stream {\n    prop Length bool -> false\n}\n"
+        let opTree = SyntaxTree.Parse(SourceText.From(opPrefix, "op.gs"))
+        let opRes = Compilation(opTree).BindPrefix(opTree, opPrefix.Length, options)
+        AssertFutureDependent(opRes, "GS0155", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(opPrefix + opSuffix, "op.gs"))).GetDiagnostics())
+        let opComplete = SyntaxTree.Parse(SourceText.From(opPrefix + opCloser, "op.gs"))
+        let opComp = Compilation(opComplete)
+        let opBody = opComplete.Root.DescendantNodes().OfType[FunctionDeclarationSyntax]().First().Body!!
+        let opCuts = opBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        opCuts.Add(opPrefix.Length)
+        opCuts.Add(opCuts[0])
+        var opPrev PrefixBindResult? = nil
+        for cut in opCuts {
+            let scratch = opComp.BindPrefix(opComplete, cut, options)
+            let chained = opComp.BindPrefix(opComplete, cut, options, opPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            opPrev = chained
+        }
+
+        // 1b. Open-self conversion operator `func operator implicit (b Box[string]) int32` shares the same owner scope.
+        const convPrefix = "package P\n\nimport System.IO\n\nstruct Box[string Stream] {\n}\n\nfunc operator implicit (b Box[string]) int32 {\n    let s string = default(string)\n    let bad bool = s.Length\n    return 0\n"
+        let convTree = SyntaxTree.Parse(SourceText.From(convPrefix, "conv.gs"))
+        let convRes = Compilation(convTree).BindPrefix(convTree, convPrefix.Length, options)
+        AssertFutureDependent(convRes, "GS0155", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(convPrefix + opSuffix, "conv.gs"))).GetDiagnostics())
+
+        // 1c. Positive control: unconstrained open-self operator `Box[T]` with keyword `int32` stays `Final`.
+        const opPosPrefix = "package P\n\nstruct Box[T] {\n}\n\nfunc (b Box[T]) operator + (x int32) Box[T] {\n    let bad bool = x\n    return b\n"
+        let opPosRes = BindNothing(opPosPrefix, []string{"}\n", "}\n\nclass Int32 {\n}\n"})
+        let opPosDiag = Assert.Single(
+            opPosRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, opPosDiag.Finality)
+
+        // 2a. Closed class `shared { const string = Math.PI }` shadows `case string:` in switch (`GS0171` later-type).
+        const shPrefix = "package P\n\nimport System\n\nclass Holder {\n    shared {\n        const string = Math.PI\n    }\n\n    func Use() {\n        let v = switch true {\n            case string: 1\n            default: 0\n        }\n    }\n}\nlet done = 0\n"
+        const shSuffix = "\nclass Math {\n    shared {\n        const PI bool = true\n    }\n}\n"
+        let shTree = SyntaxTree.Parse(SourceText.From(shPrefix, "sh.gs"))
+        let shComp = Compilation(shTree)
+        let shRes = shComp.BindPrefix(shTree, shPrefix.Length, options)
+        AssertFutureDependent(shRes, "GS0171", "later-type")
+        Assert.Empty(Compilation(SyntaxTree.Parse(SourceText.From(shPrefix + shSuffix, "sh.gs"))).GetDiagnostics())
+        let shBody = shTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let shCuts = shBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        shCuts.Add(shPrefix.Length)
+        shCuts.Add(shCuts[0])
+        var shPrev PrefixBindResult? = nil
+        for cut in shCuts {
+            let scratch = shComp.BindPrefix(shTree, cut, options)
+            let chained = shComp.BindPrefix(shTree, cut, options, shPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            shPrev = chained
+        }
+
+        // 2b. Positive shared-block control: closed class `shared { const c = 1 }` pure literal keeps `GS0171` `Final`.
+        const shPosPrefix = "package P\n\nclass Holder {\n    shared {\n        const c = 1\n    }\n\n    func Use() {\n        let v = switch true {\n            case c: 1\n            default: 0\n        }\n    }\n}\nlet done = 0\n"
+        let shPosRes = BindNothing(shPosPrefix, []string{"\n", "\nclass Int32 {\n}\n"})
+        let shPosDiag = Assert.Single(
+            shPosRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0171")
+        )
+        Assert.Equal(DiagnosticFinality.Final, shPosDiag.Finality)
+
+        // 3. Positive grouped nullable reference-class control: `b (Box)?` with closed `class Box` stays `Final`.
+        const grpClassPrefix = "package P\n\nclass Box {\n    var Count int32\n}\n\nfunc Use(b (Box)?) {\n    let bad bool = b!!.Count\n    let done = 0\n"
+        let grpClassRes = BindNothing(grpClassPrefix, []string{"}\n", "}\n\nclass String {\n}\n"})
+        let grpClassDiag = Assert.Single(
+            grpClassRes.Diagnostics.Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155")
+        )
+        Assert.Equal(DiagnosticFinality.Final, grpClassDiag.Finality)
+
+        // 4a. R24 type-first `is`: `@Obsolete class Old {}` + `const Old = 0` + `1 is Old` selects type `Old`
+        //     (`GS0204`) and must NOT fall back to local `const Old = 0`; appending `class ObsoleteAttribute` removes `GS0204`.
+        const obsPrefix = "package P\n\nimport System\n\n@Obsolete\nclass Old {\n}\n\nfunc Use[T]() {\n    const Old = 0\n    let ok = 1 is Old\n    let done = 0\n"
+        const obsCloser = "}\n"
+        const obsSuffix = "}\n\nclass ObsoleteAttribute : Attribute {\n}\n"
+        let obsTree = SyntaxTree.Parse(SourceText.From(obsPrefix, "obs.gs"))
+        let obsRes = Compilation(obsTree).BindPrefix(obsTree, obsPrefix.Length, options)
+        AssertFutureDependent(obsRes, "GS0204", "later-type")
+        let obsWitnessDiags = Compilation(
+            SyntaxTree.Parse(SourceText.From(obsPrefix + obsSuffix, "obs.gs"))
+        ).GetDiagnostics()
+        Assert.DoesNotContain(obsWitnessDiags, (d Diagnostic) -> d.Id == "GS0204")
+        let obsComplete = SyntaxTree.Parse(SourceText.From(obsPrefix + obsCloser, "obs.gs"))
+        let obsComp = Compilation(obsComplete)
+        let obsBody = obsComplete
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Use")
+            .Body!!
+        let obsCuts = obsBody.Statements.Select((s StatementSyntax) -> s.Span.End).ToList()
+        obsCuts.Add(obsPrefix.Length)
+        obsCuts.Add(obsCuts[0])
+        var obsPrev PrefixBindResult? = nil
+        for cut in obsCuts {
+            let scratch = obsComp.BindPrefix(obsComplete, cut, options)
+            let chained = obsComp.BindPrefix(obsComplete, cut, options, obsPrev)
+            Assert.Equal(Classify(scratch), Classify(chained))
+            obsPrev = chained
+        }
+
+        // 4b. Type-first `is` with absent type (`const Foo = 1`, `true is Foo`): later `class Foo {}` hijacks
+        //     `is Foo` from value to type and removes `GS0171`, so `GS0171` stays `FutureDependent (later-type)`.
+        const isConstPrefix = "package P\n\nfunc Use() {\n    const Foo = 1\n    let ok = true is Foo\n    let done = 0\n"
+        const isConstSuffix = "}\n\nclass Foo {\n}\n"
+        let isConstTree = SyntaxTree.Parse(SourceText.From(isConstPrefix, "is_const.gs"))
+        let isConstRes = Compilation(isConstTree).BindPrefix(isConstTree, isConstPrefix.Length, options)
+        AssertFutureDependent(isConstRes, "GS0171", "later-type")
+        Assert.Empty(
+            Compilation(
+                SyntaxTree.Parse(SourceText.From(isConstPrefix + isConstSuffix, "is_const.gs"))
+            ).GetDiagnostics()
+        )
     }
 
     @Fact

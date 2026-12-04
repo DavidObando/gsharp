@@ -1919,7 +1919,7 @@ internal shared class PrefixBindingContext {
             return true
         }
         let index = cut.GetLaterTypeIndex(activeCode)
-        let typeParameters = CollectInScopeTypeParameters(tree, function ?? cast[SyntaxNode](statement))
+        let typeParameters = CollectInScopeTypeParameters(tree, function ?? cast[SyntaxNode](statement), index)
         let packageName = index.GetPackageName(tree.Root)
         var enclosingThisType StructDeclarationSyntax? = nil
         if function != nil &&
@@ -1950,11 +1950,14 @@ internal shared class PrefixBindingContext {
         return !IsIndependentOfLaterTypes(statement, context, 4, HashSet[object](ReferenceEqualityComparer.Instance))
     }
 
-    // Collects every type parameter in scope from [`start`](paramref) outward; innermost wins.
-    private func CollectInScopeTypeParameters(tree SyntaxTree, start SyntaxNode) Dictionary[
-        string,
-        TypeParameterSyntax
-    ] {
+    // Collects every type parameter in scope from [`start`](paramref) outward (including implicit generic
+    // owner type parameters brought into open-self operator and conversion-operator scope per
+    // `DeclarationBinder.GetGenericOperatorOwnerTypeParameters`); innermost wins (#6247).
+    private func CollectInScopeTypeParameters(
+        tree SyntaxTree,
+        start SyntaxNode,
+        index LaterTypeIndex? = nil
+    ) Dictionary[string, TypeParameterSyntax] {
         let result = Dictionary[string, TypeParameterSyntax](StringComparer.Ordinal)
         for var ancestor SyntaxNode? = start; ancestor != nil; ancestor = tree.GetParent(ancestor!!) {
             let list TypeParameterListSyntax? = switch ancestor {
@@ -1971,8 +1974,97 @@ internal shared class PrefixBindingContext {
                     }
                 }
             }
+            if ancestor is FunctionDeclarationSyntax fn && index != nil {
+                CollectImplicitOperatorOwnerTypeParameters(fn, index, result)
+            }
         }
         return result
+    }
+
+    // Matches `DeclarationBinder.GetGenericOperatorOwnerTypeParameters` / `TryGetOpenSelfTypeParameters`:
+    // an extension operator (`func (b Box[T]) operator + (...)`) or conversion operator
+    // (`func operator implicit (b Box[T]) ...`) brings its same-package generic owner's type parameters
+    // into scope before built-in keyword types (#6247).
+    private func CollectImplicitOperatorOwnerTypeParameters(
+        function FunctionDeclarationSyntax,
+        index LaterTypeIndex,
+        result Dictionary[string, TypeParameterSyntax]
+    ) {
+        let packageName = index.GetPackageName(function.SyntaxTree.Root)
+        if function.IsExtension && function.Identifier.ValueText.StartsWith("op_", StringComparison.Ordinal) {
+            if function.Receiver is {Type: {} receiverType} {
+                TryAddOpenSelfOwnerTypeParameters(receiverType, packageName, index, result)
+            }
+            return
+        }
+        if function.IsConversionOperator {
+            if function.Parameters.Count > 0 &&
+                TryAddOpenSelfOwnerTypeParameters(function.Parameters[0].Type, packageName, index, result) {
+                return
+            }
+            let _ = TryAddOpenSelfOwnerTypeParameters(function.Type, packageName, index, result)
+        }
+    }
+
+    private func TryAddOpenSelfOwnerTypeParameters(
+        clause TypeClauseSyntax?,
+        packageName string,
+        index LaterTypeIndex,
+        result Dictionary[string, TypeParameterSyntax]
+    ) bool {
+        if clause == nil ||
+            clause.HasQualifier ||
+            !clause.HasTypeArguments ||
+            clause.IsArray ||
+            clause.IsParenthesizedNullable ||
+            clause.Identifier is not{} ownerId ||
+            clause.TypeArguments is not{} typeArgs ||
+            typeArgs.Count == 0 {
+            return false
+        }
+        if index.TryLookupSamePackageType(
+            packageName,
+            ownerId.ValueText,
+            typeArgs.Count
+        ) is not StructDeclarationSyntax ownerStruct ||
+            ownerStruct.TypeParameterList is not{} ownerTpList ||
+            ownerTpList.Parameters.Count != typeArgs.Count {
+            return false
+        }
+        for var i = 0; i < typeArgs.Count; i++ {
+            let arg = typeArgs[i]
+            if arg.Identifier is not{} argId ||
+                arg.HasQualifier ||
+                arg.HasTypeArguments ||
+                arg.IsArray ||
+                arg.IsNullable ||
+                arg.IsParenthesizedNullable ||
+                arg.IsTuple ||
+                arg.IsFunction ||
+                arg.IsMap ||
+                arg.IsChannel ||
+                arg.IsPointer ||
+                arg.IsSequence ||
+                argId.ValueText != ownerTpList.Parameters[i].Identifier.ValueText {
+                return false
+            }
+        }
+        for var cursor SyntaxNode? = ownerStruct; cursor != nil; cursor = ownerStruct.SyntaxTree.GetParent(cursor!!) {
+            let list TypeParameterListSyntax? = switch cursor {
+                case s is StructDeclarationSyntax: s.TypeParameterList
+                case i is InterfaceDeclarationSyntax: i.TypeParameterList
+                default: default(TypeParameterListSyntax?)
+            }
+            if list != nil {
+                for tp in list.Parameters {
+                    let tpName = tp.Identifier.ValueText
+                    if !string.IsNullOrEmpty(tpName) && !result.ContainsKey(tpName) {
+                        result[tpName] = tp
+                    }
+                }
+            }
+        }
+        return true
     }
 
     private func HasOutParameter(function FunctionDeclarationSyntax) bool {
@@ -3032,16 +3124,15 @@ internal shared class PrefixBindingContext {
                     context.Index,
                     depth
                 )
-                let typeOk = if requireKeywordTypes {
+                // Never fall back to `toc.Expression` when type independence fails under `Nothing`:
+                // either `toc.CandidateType` already resolved to a dependent type (such as `@Obsolete class Old`),
+                // or type lookup was absent and a later `class Foo {}` after the cut will hijack `is Foo`
+                // away from any local constant `const Foo` (#6247).
+                return if requireKeywordTypes {
                     typeShape.Kind == LaterTypeKind.Keyword
                 } else {
                     typeShape.Kind != LaterTypeKind.Dependent
                 }
-                if typeOk {
-                    return true
-                }
-                return ResolveExpressionShape(toc.Expression, statement, context, depth, visited).Kind ==
-                LaterTypeKind.Keyword
             }
             if ResolveExpressionShape(
                 toc.Expression,
@@ -3183,20 +3274,138 @@ internal shared class PrefixBindingContext {
                     if IsIncompleteType(part, context.Cut) || part.HasBaseType {
                         return true
                     }
-                    for field in part.Fields {
-                        if context.ActiveCode.IsActive(field) && field.Identifier.ValueText == name {
-                            return true
-                        }
-                    }
-                    for propDecl in part.Properties {
-                        if context.ActiveCode.IsActive(propDecl) && propDecl.Identifier.ValueText == name {
-                            return true
-                        }
+                    if PartDeclaresActiveValueMember(part, name, context.ActiveCode) {
+                        return true
                     }
                 }
             }
         }
         return false
+    }
+
+    // Shared active instance + `shared`-block value-member check for a single `StructDeclarationSyntax` part (#6247).
+    private func PartDeclaresActiveValueMember(
+        part StructDeclarationSyntax,
+        name string,
+        activeCode ConditionalCompilationMap
+    ) bool {
+        for field in part.Fields {
+            if activeCode.IsActive(field) && field.Identifier.ValueText == name {
+                return true
+            }
+        }
+        for propDecl in part.Properties {
+            if activeCode.IsActive(propDecl) && propDecl.Identifier.ValueText == name {
+                return true
+            }
+        }
+        if part.SharedBlock is {} sharedBlock && activeCode.IsActive(sharedBlock) {
+            for field in sharedBlock.Fields {
+                if activeCode.IsActive(field) && field.Identifier.ValueText == name {
+                    return true
+                }
+            }
+            for propDecl in sharedBlock.Properties {
+                if activeCode.IsActive(propDecl) && propDecl.Identifier.ValueText == name {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // Resolves an unqualified active `shared`-block constant, field, or property on an enclosing closed
+    // non-partial type when its annotations and declared type or pure constant initializer are independent (#6247).
+    private func ResolveEnclosingSharedValueMemberShape(
+        name string,
+        context LaterTypeContext,
+        depth int32
+    ) LaterTypeShape {
+        if depth < 0 {
+            return LaterTypeShape.Dependent
+        }
+        for var cursor SyntaxNode? = context.EnclosingType; cursor != nil; cursor = context.Tree.GetParent(cursor!!) {
+            if cursor is not StructDeclarationSyntax structDecl {
+                continue
+            }
+            if context.Index.GetStructParts(structDecl) is not{} parts {
+                return LaterTypeShape.Dependent
+            }
+            let declPkg = context.Index.GetPackageName(structDecl.SyntaxTree.Root)
+            for part in parts {
+                if IsIncompleteType(part, context.Cut) || part.HasBaseType {
+                    return LaterTypeShape.Dependent
+                }
+                let partTypeParams = CollectInScopeTypeParameters(part.SyntaxTree, part, context.Index)
+                let partOuterScope = part.SyntaxTree.GetParent(part)
+                if !AnnotationsAreIndependent(
+                    part.Annotations,
+                    partTypeParams,
+                    nil,
+                    partOuterScope,
+                    declPkg,
+                    context.Index,
+                    depth - 1
+                ) {
+                    return LaterTypeShape.Dependent
+                }
+                if part.SharedBlock is not{} sharedBlock || !context.ActiveCode.IsActive(sharedBlock) {
+                    continue
+                }
+                for field in sharedBlock.Fields {
+                    if !context.ActiveCode.IsActive(field) || field.Identifier.ValueText != name {
+                        continue
+                    }
+                    if !AnnotationsAreIndependent(
+                        field.Annotations,
+                        partTypeParams,
+                        nil,
+                        part,
+                        declPkg,
+                        context.Index,
+                        depth - 1
+                    ) {
+                        return LaterTypeShape.Dependent
+                    }
+                    if field.Type is {} fieldType {
+                        return ResolveTypeClause(
+                            fieldType,
+                            partTypeParams,
+                            nil,
+                            part,
+                            declPkg,
+                            context.Index,
+                            depth - 1
+                        )
+                    }
+                    if field.Initializer is {} initExpr && IsPureConstantExpression(initExpr, context.ActiveCode) {
+                        return LaterTypeShape.Keyword
+                    }
+                    return LaterTypeShape.Dependent
+                }
+                for propDecl in sharedBlock.Properties {
+                    if !context.ActiveCode.IsActive(propDecl) || propDecl.Identifier.ValueText != name {
+                        continue
+                    }
+                    if !AnnotationsAreIndependent(
+                        propDecl.Annotations,
+                        partTypeParams,
+                        nil,
+                        part,
+                        declPkg,
+                        context.Index,
+                        depth - 1
+                    ) {
+                        return LaterTypeShape.Dependent
+                    }
+                    if propDecl.Type is not{} propType {
+                        return LaterTypeShape.Dependent
+                    }
+                    return ResolveTypeClause(propType, partTypeParams, nil, part, declPkg, context.Index, depth - 1)
+                }
+            }
+        }
+        return LaterTypeShape.Dependent
     }
 
     // Walks a right-associative accessor chain `left.right` on [`receiverShape`](paramref).
@@ -4130,6 +4339,12 @@ internal shared class PrefixBindingContext {
                 }
             }
         }
+        if context.EnclosingType != nil {
+            let sharedShape = ResolveEnclosingSharedValueMemberShape(name, context, depth - 1)
+            if sharedShape.Kind != LaterTypeKind.Dependent {
+                return sharedShape
+            }
+        }
         return LaterTypeShape.Dependent
     }
 
@@ -4831,19 +5046,28 @@ internal shared class PrefixBindingContext {
             index,
             depth
         )
+        return ApplyTypeClauseWrappers(clause, simple)
+    }
+
+    // Canonical effective nullability check covering both `T?` (`IsNullable`) and grouped `(T)?`
+    // (`IsParenthesizedNullable`), matching `Binder.BindTypeClause` (#6247).
+    private func IsEffectivelyNullable(clause TypeClauseSyntax) bool -> clause.IsNullable ||
+        clause.IsParenthesizedNullable
+
+    private func ApplyTypeClauseWrappers(clause TypeClauseSyntax, inner LaterTypeShape) LaterTypeShape {
         if clause.IsArray {
             // An array/slice of a Keyword type is Keyword; keep arrays of SourceStruct conservative so
             // element accesses cannot bypass source-member checks.
-            return if simple.Kind == LaterTypeKind.Keyword {
+            return if inner.Kind == LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
                 LaterTypeShape.Dependent
             }
         }
-        if clause.IsNullable {
-            return ApplyNullableWrapper(simple)
+        if IsEffectivelyNullable(clause) {
+            return ApplyNullableWrapper(inner)
         }
-        return simple
+        return inner
     }
 
     // Preserves nullability wrapper semantics across both explicit `T?` type clauses and null-conditional
