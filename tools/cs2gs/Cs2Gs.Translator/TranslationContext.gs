@@ -611,6 +611,17 @@ class TranslationContext {
         this.diagnostics.Add(diagnostic)
     }
 
+    private let reportedUnsupportedOnceKeys HashSet[string] = HashSet[string](StringComparer.Ordinal)
+
+    internal func ReportUnsupportedOnce(key string, node SyntaxNode?, message string?) {
+        if this.suppressDiagnosticsDepth > 0 {
+            return
+        }
+        if this.reportedUnsupportedOnceKeys.Add(key) {
+            this.ReportUnsupported(node, message)
+        }
+    }
+
     internal func SuspendDiagnostics() IDisposable {
         this.suppressDiagnosticsDepth++
         return RestoreDiagnosticsScope(this)

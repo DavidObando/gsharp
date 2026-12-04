@@ -2157,6 +2157,123 @@ namespace Corpus.Issue6351ValueAssignment
         )
     }
 
+    @Fact
+    func ValueProducingAssignmentEscapingArrayPromotion_BlocksPromotionAndReportsUnsupported() {
+        let diagnostics = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351AssignmentEscape
+{
+    public static class Sample
+    {
+        public static void Set(string?[] x)
+        {
+            x[0] = "changed";
+        }
+
+        public static void Run(Action<string[]> consume)
+        {
+            var a = new string[] { "a" };
+            Set(a);
+            consume(a = new string[] { "b" });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func CachedUnsupportedDelegateAndEventVerdicts_ReportOnEveryFreshTranslationContext() {
+        let externalIfaceSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace ExternalCachedReport6351
+{
+    public interface IFrozenRunner
+    {
+        event Func<string, Task<string>> Changed;
+        Task RunAsync(Func<Task<string>> callback);
+    }
+}
+`
+        let implSource = `using System;
+using System.Threading.Tasks;
+using ExternalCachedReport6351;
+
+namespace ImplCachedReport6351
+{
+    public class Runner : IFrozenRunner
+    {
+        public event Func<string, Task<string>> Changed;
+
+        public async Task RunAsync(Func<Task<string>> callback)
+        {
+            _ = await callback();
+        }
+
+        public async Task DriveAsync()
+        {
+            Changed += async s =>
+            {
+                await Task.Yield();
+                return null;
+            };
+            await RunAsync(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`
+        let extProject = LoadProject(
+            externalIfaceSource,
+            "ExternalCachedReport6351",
+            NullableContextOptions.Enable,
+            nil
+        )
+        let peStream = MemoryStream()
+        let emitResult = extProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "External PE emit must succeed.")
+        let extRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let implProject = LoadProject(
+            implSource,
+            "ImplCachedReport6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+        let doc = Assert.Single(implProject.Documents)
+        let firstContext = TranslationContext(implProject.Compilation, doc.SemanticModel, doc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(doc, firstContext)
+        let secondContext = TranslationContext(implProject.Compilation, doc.SemanticModel, doc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(doc, secondContext)
+        for ctx in[]TranslationContext{firstContext, secondContext} {
+            Assert.Contains(
+                ctx.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                    "oblivious event 'Changed'",
+                    StringComparison.Ordinal
+                ) == true
+            )
+            Assert.Contains(
+                ctx.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                    "oblivious delegate parameter 'callback'",
+                    StringComparison.Ordinal
+                ) == true
+            )
+        }
+    }
+
     shared {
         private func TranslateDiagnostics(source string, nullable NullableContextOptions) IReadOnlyList[
             TranslationDiagnostic

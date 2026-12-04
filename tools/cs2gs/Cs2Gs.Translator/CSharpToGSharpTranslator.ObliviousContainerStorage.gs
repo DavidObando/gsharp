@@ -4437,7 +4437,12 @@ partial class CSharpToGSharpTranslator {
                         case ea is ElementAccessExpressionSyntax when ea.Expression == expr: elementAccessIsSafe(ea)
                         case assign is AssignmentExpressionSyntax when assign.IsKind(
                             SyntaxKind.SimpleAssignmentExpression
-                        ): true
+                        ): assign.Parent is ExpressionStatementSyntax ||
+                            (
+                            assign.Parent is InitializerExpressionSyntax initExpr && initExpr.IsKind(
+                                SyntaxKind.ObjectInitializerExpression
+                            )
+                        )
                         case eq is EqualsValueClauseSyntax when eq.Value == expr: true
                         case arg is ArgumentSyntax when arg.Expression == expr: true
                         case ret is ReturnStatementSyntax when ret.Expression == expr: true

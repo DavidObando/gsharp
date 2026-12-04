@@ -34,7 +34,6 @@ internal class DelegatePromotionCacheState {
         this.EventPromotion = ConcurrentDictionary[string, (Promote bool, Unsupported bool)](
             System.StringComparer.Ordinal
         )
-        this.ReportedUnsupportedKeys = ConcurrentDictionary[string, bool](System.StringComparer.Ordinal)
     }
 
     prop DeclaredTypes ConcurrentDictionary[Compilation, List[INamedTypeSymbol]] {
@@ -54,10 +53,6 @@ internal class DelegatePromotionCacheState {
     }
 
     prop EventPromotion ConcurrentDictionary[string, (Promote bool, Unsupported bool)] {
-        get;
-    }
-
-    prop ReportedUnsupportedKeys ConcurrentDictionary[string, bool] {
         get;
     }
 }
@@ -2074,8 +2069,9 @@ partial class CSharpToGSharpTranslator {
                     cache.MethodParamPromotion.TryAdd(memberKey, verdict)
                 }
             }
-            if verdict.Unsupported && reportUnsupported && cache.ReportedUnsupportedKeys.TryAdd(paramKey, true) {
-                this.context.ReportUnsupported(
+            if verdict.Unsupported && reportUnsupported {
+                this.context.ReportUnsupportedOnce(
+                    "delegate-param:" + paramKey,
                     symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(),
                     "cannot promote oblivious delegate parameter '${symbol.Name}' to a nullable return contract because its override, interface, or method-group contract includes an unmodifiable member."
                 )
@@ -2338,8 +2334,9 @@ partial class CSharpToGSharpTranslator {
                     cache.EventPromotion.TryAdd(memberKey, verdict)
                 }
             }
-            if verdict.Unsupported && reportUnsupported && cache.ReportedUnsupportedKeys.TryAdd(eventKey, true) {
-                this.context.ReportUnsupported(
+            if verdict.Unsupported && reportUnsupported {
+                this.context.ReportUnsupportedOnce(
+                    "event:" + eventKey,
                     symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(),
                     "cannot promote oblivious event '${symbol.Name}' to a nullable task return contract because its override or interface group includes an unmodifiable member."
                 )
