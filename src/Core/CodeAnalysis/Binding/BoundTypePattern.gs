@@ -63,4 +63,10 @@ class BoundTypePattern : BoundPattern {
     prop PropertyPattern BoundPropertyPattern? {
         get;
     }
+
+    /// Gets or sets the imported C# 15 union unwrap plan when this pattern matches a union case (#6366).
+    internal prop UnionUnwrap UnionPatternUnwrapPlan? {
+        get;
+        set;
+    }
 }

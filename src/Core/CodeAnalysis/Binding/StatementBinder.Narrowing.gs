@@ -8203,15 +8203,28 @@ internal partial class StatementBinder {
             switch node.Kind {
                 case BoundNodeKind.DiscardPattern { }
                 case BoundNodeKind.TypePattern {
-                    PushPattern((cast[BoundTypePattern](node)).PropertyPattern)
+                    let pattern = cast[BoundTypePattern](node)
+                    if pattern.UnionUnwrap != nil {
+                        MarkMayMutateGlobalRoots()
+                        InvalidateCallableStateForUnknownClosure()
+                    }
+                    PushPattern(pattern.PropertyPattern)
                 }
                 case BoundNodeKind.ConstantPattern {
                     let pattern = cast[BoundConstantPattern](node)
+                    if pattern.UnionUnwrap != nil {
+                        MarkMayMutateGlobalRoots()
+                        InvalidateCallableStateForUnknownClosure()
+                    }
                     PushStep(WalkStepKind.ConstantPatternEnd, pattern)
                     PushExpression(pattern.Value)
                 }
                 case BoundNodeKind.RelationalPattern {
                     let pattern = cast[BoundRelationalPattern](node)
+                    if pattern.UnionUnwrap != nil {
+                        MarkMayMutateGlobalRoots()
+                        InvalidateCallableStateForUnknownClosure()
+                    }
                     PushExpression(pattern.Test ?? pattern.Value)
                 }
                 case BoundNodeKind.PropertyPattern {

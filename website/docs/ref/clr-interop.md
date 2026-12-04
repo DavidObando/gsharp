@@ -321,6 +321,14 @@ Imported CLR types, constructors, and members decorated with a non-optional `Sys
 
 When targeting a framework whose reference assemblies define `System.Runtime.CompilerServices.IsClosedTypeAttribute` (`net11.0+`), `gsc` emits `[IsClosedTypeAttribute(DerivedTypes = ...)]` on abstract `sealed class` bases and payload-bearing `enum` base classes (which are emitted `abstract`) and stamps `[CompilerFeatureRequired("ClosedClasses")]` on their constructors. C# 15 consumers receive exhaustive switch analysis and cross-assembly derivation rejection over G# closed hierarchies, while concrete (non-abstract) G# `sealed class` types remain directly constructible across assemblies.
 
+### C# 15 union types (`UnionAttribute` / `IUnion`)
+
+`gsc` imports C# 15 union types marked with `System.Runtime.CompilerServices.UnionAttribute` (including `union U(T1, T2);` declarations, custom `[Union]` structs/classes, generic unions, `IUnionMembers` member providers, and non-boxing `HasValue` / `TryGetValue` accessors) across both reflection and handle-backed metadata (ADR-0209):
+
+- **Implicit union conversions**: an expression implicitly converts to an imported union `U` (or `U?` for a struct union) when a standard implicit conversion reaches a unique best case parameter type via `U`'s single-parameter constructor (by-value or `in`) or `IUnionMembers.Create` factory method. Exact/standard conversions and user-defined conversion operators (`op_Implicit` / explicit `op_Explicit` casts) take precedence over union conversions, and ambiguous case conversions are rejected.
+- **Pattern matching**: `is`, `switch` expressions, and `switch` statements unwrap imported union scrutinees (`U`, `U?`, `U!`) for type, declaration, typed property, constant, relational, and `nil` patterns while evaluating the scrutinee once. When accessible non-boxing `TryGetValue(out T)` or `HasValue` members exist on the union-defining type, `gsc` emits calls to them instead of boxing through `Value`. Patterns matching the union type itself (`case _ is U:`) and untyped property patterns (`{ Value: ... }`) match the union carrier directly.
+- **Exhaustiveness**: `ExhaustivenessAnalyzer` treats imported union types as exhaustive discriminants (type parameters constrained to a union class are not treated as unions, per C# 15 rules). Covering every case type makes a `switch` exhaustive without `default`; nullable or platform discriminants (`U?`, `U!`) and unions with nullable or platform case types also require `case nil:`. Missing cases report `GS0177` (switch expression) or `GS0178` (switch statement).
+
 ### Scoped conditional symbols
 
 The development compiler implements scoped conditional symbols (ADR-0230) and

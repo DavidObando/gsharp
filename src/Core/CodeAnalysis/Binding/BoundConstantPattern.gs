@@ -40,6 +40,12 @@ class BoundConstantPattern : BoundPattern {
         get;
     }
 
+    /// Gets or sets the imported C# 15 union unwrap plan when this pattern matches a union scrutinee (#6366).
+    internal prop UnionUnwrap UnionPatternUnwrapPlan? {
+        get;
+        set;
+    }
+
     shared {
         /// ADR-0208 (#5593): the one decision of which test a constant pattern emits. The emitter emits it, and the
         /// narrowing effect collector counts an `ObjectEquals` test as a call when the input's `Equals` can be user

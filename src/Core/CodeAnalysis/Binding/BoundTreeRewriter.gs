@@ -912,7 +912,9 @@ abstract class BoundTreeRewriter {
                 return if value == constant.Value {
                     node
                 } else {
-                    cast[BoundPattern](BoundConstantPattern(node.Syntax, node.Type, value))
+                    cast[BoundPattern](
+                        BoundConstantPattern(node.Syntax, node.Type, value){UnionUnwrap = constant.UnionUnwrap}
+                    )
                 }
             }
             case BoundNodeKind.DiscardPattern {
@@ -929,7 +931,9 @@ abstract class BoundTreeRewriter {
                     node
                 } else {
                     cast[BoundPattern](
-                        BoundTypePattern(nil, node.Type, type.TargetType, type.Variable, type.HasBinding, typeProperty)
+                        BoundTypePattern(nil, node.Type, type.TargetType, type.Variable, type.HasBinding, typeProperty){
+                            UnionUnwrap = type.UnionUnwrap
+                        }
                     )
                 }
             }
@@ -949,7 +953,7 @@ abstract class BoundTreeRewriter {
                                 relational.Value,
                                 relational.InputVariable!!,
                                 relTest
-                            )
+                            ){UnionUnwrap = relational.UnionUnwrap}
                         )
                     }
                 }
@@ -957,7 +961,11 @@ abstract class BoundTreeRewriter {
                 return if relValue == relational.Value {
                     node
                 } else {
-                    cast[BoundPattern](BoundRelationalPattern(node.Syntax, node.Type, relational.Op, relValue))
+                    cast[BoundPattern](
+                        BoundRelationalPattern(node.Syntax, node.Type, relational.Op, relValue){
+                            UnionUnwrap = relational.UnionUnwrap
+                        }
+                    )
                 }
             }
             case BoundNodeKind.PropertyPattern {
