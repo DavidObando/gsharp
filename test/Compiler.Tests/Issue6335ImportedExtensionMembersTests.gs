@@ -1573,8 +1573,9 @@ func Main() {
         try {
             let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
 
-            // Finding 3 positive + Finding 4 positive: non-integer string extension indexer write works,
-            // and ordinary Box.PickTarget(int) wins target-typing of `{ default }` over static extension PickTarget(long).
+            // Finding 3 positive + Finding 4 positive (Round 19 + Round 20): non-integer string extension indexer write works,
+            // ordinary Box.PickTarget(int x) wins target-typing of `{ default }`, AND named `Box.PickTarget(y: { default })`
+            // falls back to static extension `PickTarget(long y)` when ordinary `x` does not match parameter name `y`.
             let okPath = Path.Combine(dir, "OkRound19.dll")
             const okSrc = `package OkRound196335
 import System
@@ -1585,15 +1586,42 @@ func Main() {
     s["ll"] = 42
     Console.WriteLine(StringIdxSink.Last)
     Console.WriteLine(Box.PickTarget({ default }))
+    Console.WriteLine(Box.PickTarget(y: { default }))
 }
 `
             let okLog = Compile(dir, "OkRound19.gs", okSrc, okPath, "/target:exe", "/reference:" + libPath)
             Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
-            Assert.True(File.Exists(okPath), "Round-19 positive cases must compile:\n" + okLog)
+            Assert.True(File.Exists(okPath), "Round-19/20 positive cases must compile:\n" + okLog)
             IlVerifier.Verify(okPath, []string{libPath})
             let (okExit, okOut) = RunDotnet(okPath)
             Assert.Equal(0, okExit)
-            Assert.Equal([]string{"hello:ll=42", "ordinary-int:0"}, NonEmptyLines(okOut))
+            Assert.Equal([]string{"hello:ll=42", "ordinary-int:0", "ext-long:0"}, NonEmptyLines(okOut))
+
+            // Round-20 negative: conflicting ordinary static overloads `Box.AmbigTarget(int)` / `Box.AmbigTarget(long)`
+            // must NOT fall back to static extension `AmbigTarget(string)` for `Box.AmbigTarget({ default })`.
+            let ambigTargetPath = Path.Combine(dir, "AmbigTarget.dll")
+            const ambigTargetSrc = `package AmbigTarget6335
+import System
+import ExtDemo6335
+
+func Main() {
+    Console.WriteLine(Box.AmbigTarget({ default }))
+}
+`
+            let ambigTargetLog = Compile(
+                dir,
+                "AmbigTarget.gs",
+                ambigTargetSrc,
+                ambigTargetPath,
+                "/target:exe",
+                "/reference:" + libPath
+            )
+            Assert.False(
+                File.Exists(ambigTargetPath),
+                "Conflicting ordinary static targets must not silently select static extension:\n" + ambigTargetLog
+            )
+            Assert.DoesNotContain("GS9998", ambigTargetLog, StringComparison.Ordinal)
+            Assert.NotEmpty(ErrorIds(ambigTargetLog))
 
             // Finding 1 negative: async iterator `b[cast[byte](0)] += { yield 0; 1 }` and `b.RefFirst += { yield 0; 1 }`
             // must be rejected cleanly with a managed-reference diagnostic, never crashing with InvalidOperationException.
@@ -1968,6 +1996,8 @@ public class Box
     public int RefIndexCalls { get; set; }
     public static string PickOverload(int x) => "ordinary:" + x;
     public static string PickTarget(int x) => "ordinary-int:" + x;
+    public static string AmbigTarget(int x) => "ordinary-int:" + x;
+    public static string AmbigTarget(long x) => "ordinary-long:" + x;
 }
 
 public static class StringIdxSink
@@ -2252,7 +2282,8 @@ public static class BasicExtensions
     {
         public static int TypeOnlySeed => 99;
         public static ref int StaticRefCounter => ref StaticRefStore.Counter;
-        public static string PickTarget(long x) => "ext-long:" + x;
+        public static string PickTarget(long y) => "ext-long:" + y;
+        public static string AmbigTarget(string s) => "ext-string:" + s;
     }
 
     extension(ConstNarrowBox cb)

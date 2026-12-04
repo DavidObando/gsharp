@@ -358,22 +358,6 @@ internal partial class ExpressionBinder {
         return result
     }
 
-    private func HasCandidateMatchingArgumentCount(candidates List[[]ParameterInfo], argumentCount int32) bool {
-        for parameters in candidates {
-            var required = 0
-            for p in parameters {
-                if !p.IsOptional && !p.HasDefaultValue && !ClrOverloadResolution.IsParamsArrayParameter(p) {
-                    required++
-                }
-            }
-            let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[^1])
-            if argumentCount >= required && (hasParams || argumentCount <= parameters.Length) {
-                return true
-            }
-        }
-        return false
-    }
-
     /// Issue #5569: the parameter lists of a probe's candidates, for (cref:BindLambdaWithCandidateTarget).
     /// @param methods The candidate methods.
     /// @returns Their parameter lists, in candidate order.
@@ -2090,7 +2074,7 @@ internal partial class ExpressionBinder {
                     } else {
                         argumentNames[argSlot]
                     }
-                    let resolvedBlockTarget = TryResolveTargetDependentBlockTarget(
+                    let resolvedOrdinaryBlockTarget = TryResolveTargetDependentBlockTarget(
                         Invariant.Required(
                             delegateTargetCandidateParams,
                             "target-dependent block resolution has collected candidate parameter lists",
@@ -2101,11 +2085,13 @@ internal partial class ExpressionBinder {
                         argSlot,
                         argumentName,
                         inner,
-                        out var blockTarget
-                    ) ||
+                        out var blockTarget,
+                        out var ordinaryBlockConflict
+                    )
+                    let resolvedBlockTarget = resolvedOrdinaryBlockTarget ||
                         (
-                        classSymbol != nil &&
-                            !HasCandidateMatchingArgumentCount(delegateTargetCandidateParams!!, ce.Arguments.Count) &&
+                        !ordinaryBlockConflict &&
+                            classSymbol != nil &&
                             TryResolveTargetDependentBlockTarget(
                             CollectStaticExtensionCandidateParameterLists(classSymbol, methodName),
                             parameterOffset: 0,
@@ -2113,7 +2099,8 @@ internal partial class ExpressionBinder {
                             argSlot,
                             argumentName,
                             inner,
-                            out blockTarget
+                            out blockTarget,
+                            out _
                         )
                     )
                     boundArguments.Add(
@@ -2171,9 +2158,10 @@ internal partial class ExpressionBinder {
                             target: out var target,
                             nominalTarget: out var nominalTarget,
                             blockedByOpenGenericParameter: out var blocked,
-                            sawOpenGenericParameter: out var sawOpen
+                            sawOpenGenericParameter: out var sawOpen,
+                            hadConflict: out var ordinaryDelegateConflict
                         )
-                        if !hasClosedTarget && !blocked && classSymbol != nil {
+                        if !hasClosedTarget && !blocked && !ordinaryDelegateConflict && classSymbol != nil {
                             let extCandidateParams = CollectStaticExtensionCandidateParameterLists(
                                 classSymbol,
                                 methodName
@@ -2187,7 +2175,8 @@ internal partial class ExpressionBinder {
                                     target: out target,
                                     nominalTarget: out nominalTarget,
                                     blockedByOpenGenericParameter: out blocked,
-                                    sawOpenGenericParameter: out sawOpen
+                                    sawOpenGenericParameter: out sawOpen,
+                                    hadConflict: out _
                                 )
                                 if hasClosedTarget || blocked {
                                     effectiveDelegateCandidateParams = extCandidateParams
@@ -2833,7 +2822,8 @@ internal partial class ExpressionBinder {
             let hasPriorArgumentError = arguments.Any(
                 (argument BoundExpression) -> argument.Type == TypeSymbol.Error &&
                     !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) &&
-                    !(argument is BoundDefaultExpression)
+                    !(argument is BoundDefaultExpression) &&
+                    !IsDeferredBranchyArgumentPlaceholder(argument, out _)
             )
             // Try imported static extension methods before terminal type-argument or named-argument diagnostics
             // on the receiver type while preserving precedence for resolved ordinary static members (#6335).
@@ -5954,9 +5944,11 @@ internal partial class ExpressionBinder {
             sourceArgumentIndex int32,
             argumentName string?,
             syntax ExpressionSyntax,
-            @NotNullWhen(true) out target TypeSymbol?
+            @NotNullWhen(true) out target TypeSymbol?,
+            out hadConflict bool
         ) bool {
             target = nil
+            hadConflict = false
             for parameters in candidateParameterLists {
                 let visibleParameterCount = parameters.Length - parameterOffset
                 let hasParams = parameters.Length > parameterOffset && ClrOverloadResolution.IsParamsArrayParameter(
@@ -6004,6 +5996,7 @@ internal partial class ExpressionBinder {
                     target = candidateTarget
                 } else if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(target, candidateTarget) {
                     target = nil
+                    hadConflict = true
                     return false
                 }
             }
