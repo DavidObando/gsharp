@@ -302,18 +302,7 @@ internal shared class UnionTypeOperations {
         if effectiveTarget.IsByRef {
             effectiveTarget = effectiveTarget.GetElementType()!!
         }
-        if NullableLifting.IsValueTypeNullableClr(effectiveTarget) {
-            let underlying = Nullable.GetUnderlyingType(effectiveTarget) ??
-                (
-                if effectiveTarget.IsGenericType && effectiveTarget.GetGenericArguments().Length == 1 {
-                    effectiveTarget.GetGenericArguments()[0]
-                } else {
-                    default(Type?)
-                }
-            )
-            if underlying == nil {
-                return false
-            }
+        if NullableLifting.GetValueTypeNullableUnderlyingClr(effectiveTarget) is {} underlying {
             effectiveTarget = underlying
         }
         if !UnionTypeMetadata.TryGetUnionInfo(effectiveTarget, out var unionInfo) {

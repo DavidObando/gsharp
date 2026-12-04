@@ -2,6 +2,8 @@
 
 package GSharp.Core.Tests.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
@@ -9,9 +11,11 @@ import System.Diagnostics
 import System.IO
 import System.Linq
 import System.Reflection
+import System.Reflection.Emit
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
+import System.Runtime.ExceptionServices
 import Xunit
 
 /// Verifies reflection and handle-backed C# 15 union metadata readers and ADR-0209 parity (#6366).
@@ -259,6 +263,37 @@ namespace UnionMeta6366 {
             Assert.False(UnionTypeMetadata.IsUnionType(clr), "Expected reflection not-union for " + invalidName)
             Assert.False(UnionTypeMetadata.IsUnionType(meta), "Expected metadata not-union for " + invalidName)
         }
+    }
+
+    @Fact
+    func TypeBuilderInstantiationAndMlcNullable_DoNotRaiseFirstChanceExceptions() {
+        let asmBuilder = AssemblyBuilder.DefineDynamicAssembly(
+            AssemblyName("UnionTypeBuilderProbe"),
+            AssemblyBuilderAccess.Run
+        )
+        let modBuilder = asmBuilder.DefineDynamicModule("UnionTypeBuilderProbe")
+        let openBuilder = modBuilder.DefineType("GenericHolder`1", TypeAttributes.Public | TypeAttributes.Class)
+        let _ = openBuilder.DefineGenericParameters("T")
+        let holderOfObject = openBuilder.MakeGenericType(typeof(object))
+        let comparerOfHolder = typeof(IComparer[object]).GetGenericTypeDefinition().MakeGenericType(holderOfObject)
+
+        let thrown = List[string]()
+        let handler EventHandler[FirstChanceExceptionEventArgs] = (_ object?, e FirstChanceExceptionEventArgs) -> {
+            if e.Exception is NotSupportedException {
+                thrown.Add(e.Exception.GetType().Name)
+            }
+        }
+        AppDomain.CurrentDomain.FirstChanceException += handler
+        try {
+            Assert.False(UnionTypeMetadata.IsUnionType(openBuilder))
+            Assert.False(UnionTypeMetadata.IsUnionType(holderOfObject))
+            Assert.False(UnionTypeMetadata.IsUnionType(comparerOfHolder))
+            Assert.False(UnionTypeOperations.HasImplicitClrUnionConversion(typeof(object), holderOfObject))
+            Assert.False(UnionTypeOperations.HasImplicitClrUnionConversion(typeof(IComparer[object]), comparerOfHolder))
+        } finally {
+            AppDomain.CurrentDomain.FirstChanceException -= handler
+        }
+        Assert.Empty(thrown)
     }
 
     private func AssertUnionPair(

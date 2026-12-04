@@ -196,15 +196,13 @@ internal shared class UnionTypeMetadata {
     )
 
     private func TryResolveUnionDefinition(type Type?) Type? {
-        if type == nil {
+        if type == nil || type is System.Reflection.Emit.TypeBuilder {
             return nil
         }
         try {
-            if type.IsInterface ||
-                type.IsGenericParameter ||
-                type.HasElementType ||
-                type.IsEnum ||
-                ClrTypeUtilities.IsDelegateType(type) {
+            // Unwrap constructed generics before inspecting IsEnum / IsDelegateType so TypeBuilderInstantiation
+            // never raises first-chance NotSupportedException (#5157, #6366).
+            if type.IsByRef || type.IsPointer || type.IsArray || type.IsGenericParameter {
                 return nil
             }
             let definition = if type.IsGenericType && !type.IsGenericTypeDefinition {
@@ -212,8 +210,16 @@ internal shared class UnionTypeMetadata {
             } else {
                 type
             }
+            if definition is System.Reflection.Emit.TypeBuilder || ClrTypeUtilities.IsTypeBuilderInstantiation(
+                definition
+            ) {
+                return nil
+            }
             if definition.IsInterface ||
+                definition.IsGenericParameter ||
+                definition.HasElementType ||
                 definition.IsEnum ||
+                ClrTypeUtilities.IsDelegateType(definition) ||
                 definition.FullName == "System.Object" ||
                 definition.FullName == "System.ValueType" ||
                 definition.FullName == "System.Enum" ||
