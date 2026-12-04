@@ -5,6 +5,7 @@
 package Cs2Gs.Tests
 
 import Cs2Gs.CodeModel.Printing
+import Cs2Gs.CodeModel.RoundTrip
 import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
@@ -134,14 +135,13 @@ open class Issue6376CheckedConversionOperatorDeclarationTests {
 `
         let (printed, context) = Translate("InterfaceCheckedConversion.cs", source)
         let unsupported = context.Diagnostics.Where((d TranslationDiagnostic) -> d.IsUnsupported).ToList()
-        Assert.Equal(2, unsupported.Count)
+        Assert.Equal(4, unsupported.Count)
         Assert.All(
             unsupported,
             (d TranslationDiagnostic) -> {
                 Assert.Equal(ExpectedDiagnosticId, d.DiagnosticId)
                 Assert.Equal("ConversionOperatorDeclaration", d.ConstructKind)
                 Assert.Equal(UnsupportedClassification.Gap, d.Classification)
-                Assert.Contains("explicit operator checked", d.Message!!, StringComparison.Ordinal)
                 Assert.NotNull(d.Location)
                 Assert.Equal("InterfaceCheckedConversion.cs", d.Location!!.GetLineSpan().Path)
                 Assert.Equal(9, d.Location!!.GetLineSpan().StartLinePosition.Character + 1)
@@ -151,10 +151,14 @@ open class Issue6376CheckedConversionOperatorDeclarationTests {
             (d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line + 1
         )
             .ToArray()
-        Assert.Equal([]int32{6, 14}, lines)
-        // Unchecked interface conversion emission is tracked in #6378.
-        // Verify that ExplicitByte emits only the unchecked sibling.
-        Assert.Equal(1, CountOccurrences(printed, "func operator explicit(value ExplicitByte) uint8"))
+        Assert.Equal([]int32{5, 6, 13, 14}, lines)
+        Assert.Contains("interface 'explicit operator'", unsupported[0].Message!!, StringComparison.Ordinal)
+        Assert.Contains("explicit operator checked", unsupported[1].Message!!, StringComparison.Ordinal)
+        Assert.Contains("explicit interface 'explicit operator'", unsupported[2].Message!!, StringComparison.Ordinal)
+        Assert.Contains("explicit operator checked", unsupported[3].Message!!, StringComparison.Ordinal)
+        Assert.Equal(0, CountOccurrences(printed, "func operator explicit("))
+        let roundTrip = GSharpRoundTrip.Validate(printed)
+        Assert.True(roundTrip.Success, string.Join(Environment.NewLine, roundTrip.Errors))
     }
 
     @Fact
