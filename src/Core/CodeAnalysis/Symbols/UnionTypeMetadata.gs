@@ -406,6 +406,7 @@ internal shared class UnionTypeMetadata {
                 }
                 if TryGetReflectionPropertyGetterOnType(
                     currentDef,
+                    currentArgs,
                     propertyName,
                     expectBool,
                     flags,
@@ -440,6 +441,7 @@ internal shared class UnionTypeMetadata {
             }
             if TryGetReflectionPropertyGetterOnType(
                 currentDef,
+                currentArgs,
                 propertyName,
                 expectBool,
                 flags,
@@ -460,6 +462,7 @@ internal shared class UnionTypeMetadata {
 
     private func TryGetReflectionPropertyGetterOnType(
         owner Type,
+        ownerArgs[]Type,
         propertyName string,
         expectBool bool,
         flags BindingFlags,
@@ -477,10 +480,11 @@ internal shared class UnionTypeMetadata {
             if IsBadReflectionMember(getter) {
                 continue
             }
+            let returnType = SubstituteReflectionTypeInUnionContext(getter.ReturnType, ownerArgs)
             let matchesType = if expectBool {
-                IsSystemBooleanReflectionType(getter.ReturnType)
+                IsSystemBooleanReflectionType(returnType)
             } else {
-                IsSystemObjectReflectionType(getter.ReturnType)
+                IsSystemObjectReflectionType(returnType)
             }
             if matchesType {
                 propertyInfo = prop
@@ -1005,34 +1009,44 @@ internal shared class UnionTypeMetadata {
         expectBool bool
     ) bool {
         if definingType.IsInterface {
-            let queue = Queue[MetadataTypeSymbol]()
-            let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-            queue.Enqueue(definingType)
-            visited.Add(definingType)
+            let queue = Queue[(Owner MetadataTypeSymbol, TypeArgs ImmutableArray[TypeSymbol])]()
+            let visited = HashSet[string](StringComparer.Ordinal)
+            queue.Enqueue((definingType, ImmutableArray[TypeSymbol].Empty))
+            visited.Add(MetadataTypeKeys.Of(definingType))
             while queue.Count > 0 {
-                let current = queue.Dequeue()
-                if HasMetadataPropertyGetterOnType(current, propertyName, expectBool) {
+                let (current, currentArgs) = queue.Dequeue()
+                if HasMetadataPropertyGetterOnType(current, currentArgs, propertyName, expectBool) {
                     return true
                 }
-                for parent in GetDirectMetadataInterfaces(current) {
-                    if visited.Add(parent) {
-                        queue.Enqueue(parent)
+                for (parentDef, parentArgs, parentKey) in GetDirectMetadataInterfacesWithArgs(current, currentArgs) {
+                    if visited.Add(parentKey) {
+                        queue.Enqueue((parentDef, parentArgs))
                     }
                 }
             }
             return false
         }
         var current MetadataTypeSymbol? = definingType
-        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-        while current is {} currentSym && visited.Add(currentSym) {
+        var currentArgs = ImmutableArray[TypeSymbol].Empty
+        let visited = HashSet[string](StringComparer.Ordinal)
+        while current is {} currentSym {
+            let visitKey = if currentArgs.IsDefaultOrEmpty {
+                MetadataTypeKeys.Of(currentSym)
+            } else {
+                MetadataTypeKeys.Of(ConstructedMetadataTypeSymbol(currentSym, currentArgs))
+            }
+            if !visited.Add(visitKey) {
+                break
+            }
             if currentSym.FullName == "System.Object" || currentSym.FullName == "System.ValueType" {
                 break
             }
-            if HasMetadataPropertyGetterOnType(currentSym, propertyName, expectBool) {
+            if HasMetadataPropertyGetterOnType(currentSym, currentArgs, propertyName, expectBool) {
                 return true
             }
-            if currentSym.BaseDefinition is {} resolvedBase && resolvedBase.IsResolved {
-                current = currentSym.Module.Set.GetTypeSymbol(resolvedBase)
+            if TryGetDirectMetadataBaseWithArgs(currentSym, currentArgs, out var baseDef, out var baseArgs) {
+                current = baseDef
+                currentArgs = baseArgs
             } else {
                 current = nil
             }
@@ -1040,7 +1054,12 @@ internal shared class UnionTypeMetadata {
         return false
     }
 
-    private func HasMetadataPropertyGetterOnType(owner MetadataTypeSymbol, propertyName string, expectBool bool) bool {
+    private func HasMetadataPropertyGetterOnType(
+        owner MetadataTypeSymbol,
+        ownerArgs ImmutableArray[TypeSymbol],
+        propertyName string,
+        expectBool bool
+    ) bool {
         for prop in owner.Properties {
             if prop.Name != propertyName || prop.Signature.Parameters.Length != 0 || prop.Getter.IsNil {
                 continue
@@ -1052,7 +1071,8 @@ internal shared class UnionTypeMetadata {
             if IsBadMetadataMethod(getter) {
                 continue
             }
-            let returnKey = MetadataTypeKeys.Of(getter.Signature.ReturnType)
+            let substReturn = SubstituteMetadataType(getter.Signature.ReturnType, ownerArgs)
+            let returnKey = MetadataTypeKeys.Of(substReturn)
             let matches = if expectBool {
                 returnKey == "System.Boolean"
             } else {
@@ -1519,23 +1539,6 @@ internal shared class UnionTypeMetadata {
             return true
         }
         return false
-    }
-
-    private func GetDirectMetadataInterfaces(type MetadataTypeSymbol) List[MetadataTypeSymbol] {
-        let result = List[MetadataTypeSymbol]()
-        let reader = type.Module.Reader
-        let context = MetadataGenericContext(
-            MetadataTypeParameters.CastUp(type.TypeParameters),
-            ImmutableArray[TypeSymbol].Empty
-        )
-        for implHandle in reader.GetTypeDefinition(type.Handle).GetInterfaceImplementations() {
-            let impl = reader.GetInterfaceImplementation(implHandle)
-            let decoded = type.Module.Decoder.Decode(impl.Interface, context)
-            if TryUnwrapMetadataTypeSymbol(decoded) is {} sym {
-                result.Add(sym)
-            }
-        }
-        return result
     }
 
     private func TryUnwrapMetadataTypeSymbol(type TypeSymbol) MetadataTypeSymbol? {

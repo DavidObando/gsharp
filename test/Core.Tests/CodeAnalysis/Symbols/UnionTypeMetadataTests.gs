@@ -141,6 +141,18 @@ namespace UnionMeta6366 {
         }
     }
 
+    public class GenericValueBase<TVal, THas> {
+        protected object? _value;
+        public TVal Value => (TVal)_value!;
+        public THas HasValue => (THas)(object)(_value != null);
+    }
+
+    [Union]
+    public class InheritedGenericValueUnion : GenericValueBase<object?, bool> {
+        public InheritedGenericValueUnion(int value) { _value = value; }
+        public InheritedGenericValueUnion(string value) { _value = value; }
+    }
+
     public struct OnlyIUnion : IUnion {
         public OnlyIUnion(Cat c) => Value = c;
         public OnlyIUnion(Dog d) => Value = d;
@@ -250,6 +262,15 @@ namespace UnionMeta6366 {
             hasValue: false,
             expectedCases: []string{"System.Int32", "System.String"},
             expectedTryGets: []string{"System.Int32"}
+        )
+        AssertUnionPair(
+            resolver,
+            imageSet,
+            "UnionMeta6366.InheritedGenericValueUnion",
+            usesProvider: false,
+            hasValue: true,
+            expectedCases: []string{"System.Int32", "System.String"},
+            expectedTryGets: Array.Empty[string]()
         )
 
         for invalidName in[]string{

@@ -577,7 +577,7 @@ internal shared class UnionTypeOperations {
                 expression.Type != caseType &&
                 ExpressionBinder.TryAdaptConstantInteger(expression, caseType, out var adaptedVal, out var intType) {
                 matches.Add(
-                    (caseType, BoundLiteralExpression.Adapt(expression.Syntax, adaptedVal, intType, expression), true)
+                    (caseType, BoundLiteralExpression.Adapt(expression.Syntax, adaptedVal, intType, expression), false)
                 )
                 continue
             }
@@ -669,7 +669,7 @@ internal shared class UnionTypeOperations {
                 out _,
                 out _
             ) {
-                matches.Add((caseType, true))
+                matches.Add((caseType, false))
                 continue
             }
             let conv = Conversion.ClassifyNonStructural(rhsExpression.Type, caseType)
@@ -843,6 +843,31 @@ internal shared class UnionTypeOperations {
     }
 
     internal func IsValueTypeCase(type TypeSymbol) bool -> IsValueTypeForConversion(type)
+
+    /// Reports whether `EmitConstantPatternCore` can compare two values of `type` directly without boxing through `Object.Equals` (#6366).
+    internal func SupportsDirectConstantComparison(type TypeSymbol) bool {
+        if type == TypeSymbol.String || type == TypeSymbol.Decimal {
+            return true
+        }
+        if type == TypeSymbol.Bool ||
+            type == TypeSymbol.Char ||
+            type == TypeSymbol.Int8 ||
+            type == TypeSymbol.UInt8 ||
+            type == TypeSymbol.Int16 ||
+            type == TypeSymbol.UInt16 ||
+            type == TypeSymbol.Int32 ||
+            type == TypeSymbol.UInt32 ||
+            type == TypeSymbol.Int64 ||
+            type == TypeSymbol.UInt64 ||
+            type == TypeSymbol.NInt ||
+            type == TypeSymbol.NUInt ||
+            type == TypeSymbol.Float32 ||
+            type == TypeSymbol.Float64 ||
+            type is EnumSymbol {
+            return true
+        }
+        return type.ClrType is {} clr && (clr.IsPrimitive || clr.IsEnum)
+    }
 
     internal func IsSameUnionCarrier(candidate TypeSymbol, unionType TypeSymbol) bool -> AreSameUnionCarrier(
         candidate,

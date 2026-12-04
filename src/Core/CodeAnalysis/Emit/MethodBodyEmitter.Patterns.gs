@@ -229,10 +229,9 @@ internal partial class MethodBodyEmitter {
             this.EmitUnionReceiverForAccess(unwrap, loadValue, valueType, onNullLabel: failLabel)
             this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
             this.il.Branch(ILOpCode.Brfalse, failLabel)
-            // Route type-parameter, non-string reference (for example IComparable or object), and broader reference
-            // outputs through the object comparison path so value/generic operands are boxed and boxed-float rules hold (#6366).
-            let compareType = if outType is TypeParameterSymbol ||
-                (!ReflectionMetadataEmitter.IsValueTypeSymbol(outType) && outType != TypeSymbol.String) ||
+            // Route non-primitive structs (for example Guid), type parameters, and non-string/broader references
+            // through the object comparison path so operands box cleanly and boxed-float rules hold (#6366).
+            let compareType = if !UnionTypeOperations.SupportsDirectConstantComparison(outType) ||
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, cp.Value.Type) {
                 TypeSymbol.Object
             } else {

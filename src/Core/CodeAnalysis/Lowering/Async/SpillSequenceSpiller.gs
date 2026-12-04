@@ -2547,10 +2547,8 @@ shared class SpillSequenceSpiller {
                         sideEffects.Add(
                             BoundConditionalGotoStatement(cp.Syntax, failLabel, isUnwrapped, jumpIfTrue: false)
                         )
-                        let innerCompareType = if matchedCaseType is TypeParameterSymbol ||
-                            (
-                            !UnionTypeOperations.IsValueTypeCase(matchedCaseType) &&
-                                matchedCaseType != TypeSymbol.String
+                        let innerCompareType = if !UnionTypeOperations.SupportsDirectConstantComparison(
+                            matchedCaseType
                         ) ||
                             !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
                             matchedCaseType,

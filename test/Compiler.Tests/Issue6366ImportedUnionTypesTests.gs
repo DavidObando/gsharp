@@ -997,6 +997,102 @@ Console.WriteLine(
         )
     }
 
+    @Fact
+    func ImportedCSharp15Unions_Round6Findings_ExprTreeGenericFactoryByteIntIdentityGuidConstAndInheritedValue_Verified() {
+        using let env = UnionInteropEnv("cs15-round6-fixes")
+        let csLib = env.CompileCSharp15(UnionFixtureSource, "UnionFixture6366")
+        let program = env.CompileGSharpNet11(`import System
+import System.Linq.Expressions
+import System.Threading.Tasks
+import UnionFixture6366
+
+func MakeProviderExpr[T]() Expression[Func[T, ProviderUnion[T]]] -> (x T) -> x
+
+async func GetGuidAsync(g Guid) Task[Guid] {
+    await Task.Yield()
+    return g
+}
+
+async func TestAsyncGuidConst() Task[string] {
+    let g1 GuidTryGetUnion = Guid.Empty
+    let g2 GuidTryGetUnion = "nope"
+    let v1 GuidValueOnlyUnion = Guid.Empty
+    let v2 GuidValueOnlyUnion = "nope"
+    let a1 = g1 is (await GetGuidAsync(Guid.Empty))
+    let a2 = g2 is (await GetGuidAsync(Guid.Empty))
+    let a3 = v1 is (await GetGuidAsync(Guid.Empty))
+    let a4 = v2 is (await GetGuidAsync(Guid.Empty))
+    return a1.ToString() + ":" + a2.ToString() + ":" + a3.ToString() + ":" + a4.ToString()
+}
+
+// Round-6 Finding 1: expression-tree lambda returning ProviderUnion[T] preserves generic container and exact selected factory.
+let intExpr = MakeProviderExpr[int32]()
+let intFn = intExpr.Compile()
+let intRes = intFn(55)
+let strExpr = MakeProviderExpr[string]()
+let strFn = strExpr.Compile()
+let strRes = strFn("hi")
+let exExpr = MakeProviderExpr[Exception]()
+let exFn = exExpr.Compile()
+let exRes = exFn(InvalidOperationException("boom"))
+Console.WriteLine(
+    "r6f1:" +
+        (switch intRes { case n is int32: n.ToString()  case ex is Exception: ex.Message }) +
+        ":" +
+        (switch strRes { case s is string: s  case ex is Exception: ex.Message }) +
+        ":" +
+        (switch exRes { case ex is Exception: ex.Message })
+)
+
+// Round-6 Findings 2 & 3: U(byte) + U(int) prefers int32 identity for is 1 and is > 0; U(byte) + U(string) still adapts.
+let biInt = ByteOrIntUnion(1)
+let biByte = ByteOrIntUnion(uint8(1))
+let bsByte = ByteOrStringUnion(uint8(1))
+Console.WriteLine(
+    "r6f23:" +
+        (biInt is 1).ToString() +
+        ":" +
+        (biInt is > 0).ToString() +
+        ":" +
+        (biByte is uint8(1)).ToString() +
+        ":" +
+        (bsByte is 1).ToString() +
+        ":" +
+        (bsByte is > 0).ToString()
+)
+
+// Round-6 Finding 4: non-primitive struct Guid constant patterns (TryGetValue and Value-only, sync and async, ILVerify clean).
+let gtHit GuidTryGetUnion = Guid.Empty
+let gtMiss GuidTryGetUnion = Guid.NewGuid()
+let gtStr GuidTryGetUnion = "str"
+let gvHit GuidValueOnlyUnion = Guid.Empty
+let gvMiss GuidValueOnlyUnion = Guid.NewGuid()
+Console.WriteLine(
+    "r6f4:" +
+        (gtHit is (Guid.Empty)).ToString() +
+        ":" +
+        (gtMiss is (Guid.Empty)).ToString() +
+        ":" +
+        (gtStr is (Guid.Empty)).ToString() +
+        ":" +
+        (gvHit is (Guid.Empty)).ToString() +
+        ":" +
+        (gvMiss is (Guid.Empty)).ToString() +
+        "|" +
+        TestAsyncGuidConst().GetAwaiter().GetResult()
+)
+
+// Round-6 Finding 5: inherited Value/HasValue declared as TVal/THas on GenericValueBase<object?, bool>.
+let iv InheritedGenericValueUnion = 77
+Console.WriteLine("r6f5:" + (switch iv { case n is int32: n.ToString()  case s is string: s }))
+`, "consumer-round6-fixes", executable: true, []string{csLib})
+        IlVerifier.Verify(program, []string{csLib})
+        Assert.Equal(
+            "r6f1:55:hi:boom\nr6f23:True:True:True:True:True\nr6f4:True:False:False:True:False|True:False:True:False\nr6f5:77\n",
+            env.RunExecutable(program)
+        )
+    }
+
     private const UnionFixtureSource string = `#nullable enable
 using System;
 using System.Runtime.CompilerServices;
@@ -1187,6 +1283,45 @@ namespace UnionFixture6366 {
         public object? Value { get; }
         public string Tag { get; }
         public static implicit operator AmbiguousWithImplicitOpUnion(ImplAB ab) => new AmbiguousWithImplicitOpUnion(ab, "from-op-implicit");
+    }
+
+    [Union]
+    public struct ByteOrIntUnion {
+        public ByteOrIntUnion(byte value) => Value = value;
+        public ByteOrIntUnion(int value) => Value = value;
+        public object? Value { get; }
+    }
+
+    [Union]
+    public struct GuidTryGetUnion {
+        private readonly int _tag;
+        private readonly Guid _guidVal;
+        private readonly string? _strVal;
+        public GuidTryGetUnion(Guid value) { _tag = 1; _guidVal = value; _strVal = null; }
+        public GuidTryGetUnion(string value) { _tag = 2; _guidVal = default; _strVal = value; }
+        public object? Value => _tag switch { 1 => _guidVal, 2 => _strVal, _ => null };
+        public bool HasValue => _tag != 0;
+        public bool TryGetValue(out Guid value) { value = _guidVal; return _tag == 1; }
+        public bool TryGetValue(out string value) { value = _strVal!; return _tag == 2; }
+    }
+
+    [Union]
+    public struct GuidValueOnlyUnion {
+        public GuidValueOnlyUnion(Guid value) => Value = value;
+        public GuidValueOnlyUnion(string value) => Value = value;
+        public object? Value { get; }
+    }
+
+    public class GenericValueBase<TVal, THas> {
+        protected object? _value;
+        public TVal Value => (TVal)_value!;
+        public THas HasValue => (THas)(object)(_value != null);
+    }
+
+    [Union]
+    public class InheritedGenericValueUnion : GenericValueBase<object?, bool> {
+        public InheritedGenericValueUnion(int value) { _value = value; }
+        public InheritedGenericValueUnion(string value) { _value = value; }
     }
 
     [Union]
