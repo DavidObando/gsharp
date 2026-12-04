@@ -1604,10 +1604,153 @@ partial class CSharpToGSharpTranslator {
                     !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(targetInner) {
                     return false
                 }
-                return !unreduced.DeclaringSyntaxReferences.IsDefaultOrEmpty && SymbolEqualityComparer.Default.Equals(
+                if unreduced.DeclaringSyntaxReferences.IsDefaultOrEmpty || !SymbolEqualityComparer.Default.Equals(
                     unreduced.ContainingAssembly,
                     ownerComp.Assembly
-                )
+                ) {
+                    return false
+                }
+                if unreduced is IParameterSymbol targetParam &&
+                    targetParam.ContainingSymbol is IMethodSymbol targetMethod {
+                    let paramGroup = this.CollectMethodSignatureGroup(targetMethod.OriginalDefinition, compilations)
+                    for groupMethod in paramGroup {
+                        if targetParam.Ordinal >= groupMethod.Parameters.Length {
+                            return false
+                        }
+                        let groupParam = groupMethod.Parameters[targetParam.Ordinal]
+                        if groupParam.Type is not INamedTypeSymbol groupDelegate || !this.IsSystemFuncDelegate(
+                            groupDelegate
+                        ) ||
+                            groupDelegate.DelegateInvokeMethod is not{} groupInvoke ||
+                            groupInvoke.ReturnType is not INamedTypeSymbol groupTask ||
+                            !IsGenericTaskLike(groupTask) {
+                            return false
+                        }
+                        let groupInner = groupTask.TypeArguments[0]
+                        if !groupInner.IsReferenceType {
+                            return false
+                        }
+                        if groupInner.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                            if groupMethod.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+                                !SymbolEqualityComparer.Default.Equals(
+                                groupMethod.ContainingAssembly,
+                                ownerComp.Assembly
+                            ) ||
+                                groupInner.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None ||
+                                !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(groupInner) ||
+                                !PartialPartnerAllowsObliviousPromotion(groupParam) {
+                                return false
+                            }
+                        }
+                    }
+                    return true
+                }
+                if unreduced is IPropertySymbol targetProp {
+                    let propGroup = List[IPropertySymbol]()
+                    let seenProps = HashSet[ISymbol](SymbolEqualityComparer.Default)
+                    let propQueue = Queue[IPropertySymbol]()
+                    let enqueueProp = func (candidate IPropertySymbol?) {
+                        if candidate != nil && seenProps.Add(candidate.OriginalDefinition) {
+                            propGroup.Add(candidate.OriginalDefinition)
+                            propQueue.Enqueue(candidate.OriginalDefinition)
+                        }
+                    }
+                    enqueueProp(targetProp)
+                    while propQueue.Count > 0 {
+                        let cur = propQueue.Dequeue()
+                        if cur.OverriddenProperty != nil {
+                            enqueueProp(cur.OverriddenProperty)
+                        }
+                        for explicitImpl in cur.ExplicitInterfaceImplementations {
+                            enqueueProp(explicitImpl)
+                        }
+                        if cur.ContainingType is {} curOwner {
+                            for iface in curOwner.AllInterfaces {
+                                for ifaceProp in iface.GetMembers(cur.Name).OfType[IPropertySymbol]() {
+                                    if curOwner.FindImplementationForInterfaceMember(
+                                        ifaceProp
+                                    ) is IPropertySymbol impl &&
+                                        SymbolEqualityComparer.Default.Equals(impl.OriginalDefinition, cur) {
+                                        enqueueProp(ifaceProp)
+                                    }
+                                }
+                            }
+                        }
+                        for comp in compilations {
+                            let remappedProp IPropertySymbol? = if SymbolEqualityComparer.Default.Equals(
+                                cur.ContainingAssembly,
+                                comp.Assembly
+                            ) &&
+                                !cur.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+                                cur
+                            } else {
+                                (
+                                    ObliviousNullabilityAnalyzer.RemapToCompilation(comp, cur) as IPropertySymbol
+                                )?.OriginalDefinition
+                            }
+                            if remappedProp == nil {
+                                continue
+                            }
+                            for root in TranslationContext.GetEffectiveSyntaxRoots(comp) {
+                                let propModel = TranslationContext.GetEffectiveSemanticModel(comp, root.SyntaxTree)
+                                for typeDecl in root.DescendantNodes().OfType[BaseTypeDeclarationSyntax]() {
+                                    if propModel.GetDeclaredSymbol(typeDecl) is not INamedTypeSymbol declType ||
+                                        declType.TypeKind == TypeKind.Interface {
+                                        continue
+                                    }
+                                    for iface in declType.AllInterfaces {
+                                        for ifaceProp in iface.GetMembers(remappedProp.Name).OfType[IPropertySymbol]() {
+                                            if declType.FindImplementationForInterfaceMember(
+                                                ifaceProp
+                                            ) is IPropertySymbol impl &&
+                                                SymbolEqualityComparer.Default.Equals(
+                                                impl.OriginalDefinition,
+                                                remappedProp
+                                            ) {
+                                                enqueueProp(ifaceProp)
+                                            }
+                                        }
+                                    }
+                                    for m in declType.GetMembers(remappedProp.Name).OfType[IPropertySymbol]() {
+                                        if m.OverriddenProperty is {} ov && SymbolEqualityComparer.Default.Equals(
+                                            ov.OriginalDefinition,
+                                            remappedProp
+                                        ) {
+                                            enqueueProp(m)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for groupProp in propGroup {
+                        if groupProp.Type is not INamedTypeSymbol groupDelegate || !this.IsSystemFuncDelegate(
+                            groupDelegate
+                        ) ||
+                            groupDelegate.DelegateInvokeMethod is not{} groupInvoke ||
+                            groupInvoke.ReturnType is not INamedTypeSymbol groupTask ||
+                            !IsGenericTaskLike(groupTask) {
+                            return false
+                        }
+                        let groupInner = groupTask.TypeArguments[0]
+                        if !groupInner.IsReferenceType {
+                            return false
+                        }
+                        if groupInner.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                            if groupProp.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+                                !SymbolEqualityComparer.Default.Equals(
+                                groupProp.ContainingAssembly,
+                                ownerComp.Assembly
+                            ) ||
+                                groupInner.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None ||
+                                !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(groupInner) {
+                                return false
+                            }
+                        }
+                    }
+                    return true
+                }
+                return true
             }
             let accessors = List[(Node AccessorDeclarationSyntax, Param IParameterSymbol)]()
             if eventDecl.AccessorList is {} accessorList {

@@ -1950,6 +1950,101 @@ namespace Corpus.Issue6351StringConcatObjUnsupported
         )
     }
 
+    @Fact
+    func CustomEventAccessorCallingSourceMethodImplementingFrozenInterface_ReportsUnsupported() {
+        let externalIfaceSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace ExternalIndirectSink6351
+{
+    public interface IFrozenStore
+    {
+        void Store(Func<Task<string>> handler);
+        Func<Task<string>>? Handler { get; set; }
+    }
+}
+`
+        let implSource = `using System;
+using System.Threading.Tasks;
+using ExternalIndirectSink6351;
+
+namespace ImplIndirectSink6351
+{
+    public class Host : IFrozenStore
+    {
+        public void Store(Func<Task<string>> handler)
+        {
+            _ = handler;
+        }
+
+        public Func<Task<string>> Handler { get; set; }
+
+        public event Func<Task<string>> StoredViaMethod
+        {
+            add { Store(value); }
+            remove { }
+        }
+
+        public event Func<Task<string>> StoredViaProperty
+        {
+            add { Handler = value; }
+            remove { Handler = null; }
+        }
+
+        public void Subscribe()
+        {
+            StoredViaMethod += async () =>
+            {
+                await Task.Yield();
+                return null;
+            };
+            StoredViaProperty += async () =>
+            {
+                await Task.Yield();
+                return null;
+            };
+        }
+    }
+}
+`
+        let extProject = LoadProject(
+            externalIfaceSource,
+            "ExternalIndirectSink6351",
+            NullableContextOptions.Enable,
+            nil
+        )
+        let peStream = MemoryStream()
+        let emitResult = extProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "External indirect sink PE emit must succeed.")
+        let extRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let implProject = LoadProject(
+            implSource,
+            "ImplIndirectSink6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+        let doc = Assert.Single(implProject.Documents)
+        let context = TranslationContext(implProject.Compilation, doc.SemanticModel, doc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious event 'StoredViaMethod'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("unmodifiable member", StringComparison.Ordinal) == true
+        )
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious event 'StoredViaProperty'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("unmodifiable member", StringComparison.Ordinal) == true
+        )
+    }
+
     shared {
         private func TranslateDiagnostics(source string, nullable NullableContextOptions) IReadOnlyList[
             TranslationDiagnostic
