@@ -22,7 +22,7 @@ import System.Text.RegularExpressions
 partial class CSharpToGSharpTranslator {
     shared {
         /// Diagnostic ID for a C# user-defined operator declaration that has no
-        /// G# declaration form (issue #6318).
+        /// G# declaration form (issues #6318, #6368).
         const UnsupportedOperatorDeclarationDiagnosticId string = "CS2GS-UNSUPPORTED-OPERATOR"
     }
 
@@ -2105,11 +2105,11 @@ partial class CSharpToGSharpTranslator {
         /// lifted to a top-level receiver-clause sibling.
         private func TranslateOperator(node OperatorDeclarationSyntax)(Member GMember?, IsStatic bool) {
             let operatorKind = node.OperatorToken.Kind()
-            if IsUnsupportedIncrementDecrementOperatorToken(operatorKind) {
+            if !IsSupportedOperatorDeclaration(node) {
                 let operatorSpelling = FormatOperatorDeclarationSpelling(node)
                 this.context.ReportUnsupported(
                     node,
-                    "user-defined '$operatorSpelling' declaration has no G# declaration form (issue #6318).",
+                    "user-defined '$operatorSpelling' declaration has no G# declaration form (issues #6318, #6368).",
                     CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId
                 )
                 return (nil, false)
@@ -3174,12 +3174,43 @@ partial class CSharpToGSharpTranslator {
                 return "${explicitInterfaceMember.ContainingType.Name}.${explicitInterfaceMember.Name}"
             }
 
-            /// Whether [`kind`](paramref) is an increment or decrement operator
-            /// token (`++` or `--`), which has no G# declaration form (issue #6318).
-            private func IsUnsupportedIncrementDecrementOperatorToken(
-                kind SyntaxKind
-            ) bool -> kind == SyntaxKind.PlusPlusToken ||
-                kind == SyntaxKind.MinusMinusToken
+            /// Indicates whether [`node`](paramref) has a G# operator declaration form
+            /// in `OperatorNames` (issues #6318, #6368). G# supports unchecked binary,
+            /// unary `+ - ! ~`, and C# 14 compound-assignment declarations only.
+            private func IsSupportedOperatorDeclaration(node OperatorDeclarationSyntax) bool {
+                if node.CheckedKeyword.IsKind(SyntaxKind.CheckedKeyword) {
+                    return false
+                }
+                let kind = node.OperatorToken.Kind()
+                return IsSupportedUnaryOrBinaryOperatorToken(kind) || IsCompoundAssignmentOperatorToken(kind)
+            }
+
+            /// Indicates whether [`kind`](paramref) matches an operator token in
+            /// `OperatorNames.TryGetBinaryName` or `OperatorNames.TryGetUnaryName`.
+            private func IsSupportedUnaryOrBinaryOperatorToken(kind SyntaxKind) bool {
+                return switch kind {
+                    case SyntaxKind.PlusToken: true
+                    case SyntaxKind.MinusToken: true
+                    case SyntaxKind.ExclamationToken: true
+                    case SyntaxKind.TildeToken: true
+                    case SyntaxKind.AsteriskToken: true
+                    case SyntaxKind.SlashToken: true
+                    case SyntaxKind.PercentToken: true
+                    case SyntaxKind.AmpersandToken: true
+                    case SyntaxKind.BarToken: true
+                    case SyntaxKind.CaretToken: true
+                    case SyntaxKind.LessThanLessThanToken: true
+                    case SyntaxKind.GreaterThanGreaterThanToken: true
+                    case SyntaxKind.GreaterThanGreaterThanGreaterThanToken: true
+                    case SyntaxKind.EqualsEqualsToken: true
+                    case SyntaxKind.ExclamationEqualsToken: true
+                    case SyntaxKind.LessThanToken: true
+                    case SyntaxKind.LessThanEqualsToken: true
+                    case SyntaxKind.GreaterThanToken: true
+                    case SyntaxKind.GreaterThanEqualsToken: true
+                    default: false
+                }
+            }
 
             /// Formats a C# operator declaration as `operator <op>` or
             /// `operator checked <op>` for diagnostics.
