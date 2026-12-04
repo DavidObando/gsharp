@@ -10149,6 +10149,7 @@ partial class Binder {
             Source ImmutableArray[FunctionSymbol],
             Imported ImmutableArray[MethodInfo],
             ImportedProperties ImmutableArray[ImportedExtensionProperty],
+            ImportedIndexers ImmutableArray[ImportedExtensionIndexer],
             ImportedStaticProperties ImmutableArray[
                 (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
             ],
@@ -10161,6 +10162,7 @@ partial class Binder {
                     ImmutableArray[FunctionSymbol].Empty,
                     ImmutableArray[MethodInfo].Empty,
                     ImmutableArray[ImportedExtensionProperty].Empty,
+                    ImmutableArray[ImportedExtensionIndexer].Empty,
                     ImmutableArray[
                         (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
                     ].Empty,
@@ -10198,6 +10200,16 @@ partial class Binder {
                         binder.memberLookup.CollectImportedExtensionProperties(name)
                     }
                     let importedProperties = FilterImportedExtensionProperties(propertyCandidates, receiverType)
+                    let allIndexerCandidates = binder.memberLookup.CollectImportedExtensionIndexers()
+                    let matchingIndexers = if name == nil {
+                        allIndexerCandidates
+                    } else {
+                        allIndexerCandidates.Where(
+                            (idx ImportedExtensionIndexer) -> string.Equals(idx.Name, name, StringComparison.Ordinal)
+                        )
+                            .ToList()
+                    }
+                    let importedIndexers = FilterImportedExtensionIndexers(matchingIndexers, receiverType)
                     let staticPropCandidates = if name == nil {
                         binder.memberLookup.CollectAllImportedStaticExtensionProperties()
                     } else {
@@ -10255,6 +10267,7 @@ partial class Binder {
                         source,
                         imported,
                         importedProperties,
+                        importedIndexers,
                         staticProps.ToImmutable(),
                         staticMethods.ToImmutable()
                     )
@@ -10268,12 +10281,55 @@ partial class Binder {
                     ImmutableArray[FunctionSymbol].Empty,
                     ImmutableArray[MethodInfo].Empty,
                     ImmutableArray[ImportedExtensionProperty].Empty,
+                    ImmutableArray[ImportedExtensionIndexer].Empty,
                     ImmutableArray[
                         (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
                     ].Empty,
                     ImmutableArray[(Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])].Empty
                 )
             }
+        }
+
+        /// Filters [`candidates`](paramref) to C# 15 imported extension indexers whose receiver accepts [`receiverType`](paramref) (#6335).
+        internal func FilterImportedExtensionIndexers(
+            candidates IEnumerable[ImportedExtensionIndexer],
+            receiverType TypeSymbol
+        ) ImmutableArray[ImportedExtensionIndexer] {
+            let probe = ImportedExtensionProbeReceiver(UnwrapReceiverNullability(receiverType))
+            if probe == nil {
+                return ImmutableArray[ImportedExtensionIndexer].Empty
+            }
+            let liftedProbe = if receiverType is NullableTypeSymbol && NullableLifting.GetEffectiveClrType(
+                receiverType
+            ) is {} liftedClr &&
+                (probe.ClrType == nil || !ClrTypeUtilities.AreSame(liftedClr, probe.ClrType)) {
+                ImportedTypeSymbol.GetWithoutNullability(liftedClr, NullabilityFreeReason.TypeStructure)
+            } else {
+                default(TypeSymbol?)
+            }
+            let imported = ImmutableArray.CreateBuilder[ImportedExtensionIndexer]()
+            for candidate in candidates {
+                let primaryAccessor = candidate.Getter ?? candidate.Setter
+                if primaryAccessor == nil {
+                    continue
+                }
+                try {
+                    if ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, probe, nil, nil) ||
+                        (
+                        liftedProbe != nil && ClrOverloadResolution.MayAcceptExtensionReceiver(
+                            primaryAccessor,
+                            liftedProbe,
+                            nil,
+                            nil
+                        )
+                    ) {
+                        imported.Add(candidate)
+                    }
+                } catch (ex Exception) when !(ex is OutOfMemoryException) {
+                    continue
+                }
+            }
+            return imported.ToImmutable()
         }
 
         /// Filters [`candidates`](paramref) to C# 14/15 imported extension properties whose receiver accepts [`receiverType`](paramref) (#6335).

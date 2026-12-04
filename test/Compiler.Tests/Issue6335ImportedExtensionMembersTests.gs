@@ -1399,6 +1399,65 @@ func Main() {
             )
             Assert.Contains("GS0159", ErrorIds(widenLog))
 
+            // Round-16 Finding 1: narrowed `object` field (`if h.Value is int64`) on `extension(ref long)` passes
+            // applicability as an lvalue while addressing `object` field storage, so `CheckByRefArgumentStorage`
+            // must emit explicit GS0154 instead of leaving an undiagnosed error node.
+            let narrowedFieldPath = Path.Combine(dir, "NarrowedFieldRefLong.dll")
+            const narrowedFieldSrc = `package NarrowedFieldRefLong6335
+import ExtDemo6335
+
+class Holder {
+    public let Value object = cast[int64](10)
+}
+
+func Main() {
+    let h = Holder()
+    if h.Value is int64 {
+        h.Value.BumpLong(5)
+    }
+}
+`
+            let narrowedFieldLog = Compile(
+                dir,
+                "NarrowedFieldRefLong.gs",
+                narrowedFieldSrc,
+                narrowedFieldPath,
+                "/target:exe",
+                "/reference:" + libPath
+            )
+            Assert.False(
+                File.Exists(narrowedFieldPath),
+                "Narrowed object field must fail with explicit GS0154 storage mismatch on extension(ref long):\n" +
+                    narrowedFieldLog
+            )
+            Assert.Contains("GS0154", ErrorIds(narrowedFieldLog))
+
+            // Value-type nullable local narrowed by `!= nil` unwraps to an rvalue and rejects `extension(ref long)` with GS9002.
+            let narrowedPath = Path.Combine(dir, "NarrowedRefLong.dll")
+            const narrowedSrc = `package NarrowedRefLong6335
+import ExtDemo6335
+
+func Main() {
+    var n int64? = 10
+    if n != nil {
+        n.BumpLong(5)
+    }
+}
+`
+            let narrowedLog = Compile(
+                dir,
+                "NarrowedRefLong.gs",
+                narrowedSrc,
+                narrowedPath,
+                "/target:exe",
+                "/reference:" + libPath
+            )
+            Assert.False(
+                File.Exists(narrowedPath),
+                "Narrowed int64? local must fail on extension(ref long):\n" + narrowedLog
+            )
+            Assert.Contains("GS9002", ErrorIds(narrowedLog))
+
             // Finding 1 nullability warning: Cell[string] calling extension(ref Cell<string?>) method must report GS0612.
             let warnPath = Path.Combine(dir, "WarnRefNullMethod.dll")
             const warnSrc = `package WarnRefNullMethod6335

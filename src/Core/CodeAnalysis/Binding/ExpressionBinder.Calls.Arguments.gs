@@ -3213,6 +3213,12 @@ internal partial class ExpressionBinder {
                     targetRecvType,
                     preparedRecv
                 ) {
+                    conversions.ReportByRefStorageMismatch(
+                        ce.Location,
+                        recvParamSymbol.Name,
+                        targetRecvType,
+                        ByRefStorageMatching.TryGetStorageType(preparedRecv, RefKind.Ref) ?? actualPointee
+                    )
                     preparedRecv = BoundErrorExpression(preparedRecv.Syntax)
                 }
             }

@@ -707,6 +707,7 @@ partial class SemanticModel {
             Source ImmutableArray[FunctionSymbol],
             Imported ImmutableArray[MethodInfo],
             ImportedProperties ImmutableArray[ImportedExtensionProperty],
+            ImportedIndexers ImmutableArray[ImportedExtensionIndexer],
             ImportedStaticProperties ImmutableArray[
                 (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
             ],
@@ -720,6 +721,7 @@ partial class SemanticModel {
             Source ImmutableArray[FunctionSymbol],
             Imported ImmutableArray[MethodInfo],
             ImportedProperties ImmutableArray[ImportedExtensionProperty],
+            ImportedIndexers ImmutableArray[ImportedExtensionIndexer],
             ImportedStaticProperties ImmutableArray[
                 (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
             ],
@@ -733,6 +735,7 @@ partial class SemanticModel {
         Source ImmutableArray[FunctionSymbol],
         Imported ImmutableArray[MethodInfo],
         ImportedProperties ImmutableArray[ImportedExtensionProperty],
+        ImportedIndexers ImmutableArray[ImportedExtensionIndexer],
         ImportedStaticProperties ImmutableArray[
             (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
         ],
@@ -808,6 +811,9 @@ partial class SemanticModel {
         }
         for extProperty in found.ImportedProperties {
             result.Add(ImportedExtensionPropertySymbol(receiver, extProperty))
+        }
+        for extIndexer in found.ImportedIndexers {
+            result.Add(ImportedExtensionIndexerSymbol(receiver, extIndexer))
         }
         for (staticExtProperty, staticSymArgs) in found.ImportedStaticProperties {
             result.Add(ImportedExtensionPropertySymbol(receiver, staticExtProperty, staticSymArgs))
@@ -1097,7 +1103,7 @@ partial class SemanticModel {
                     isInitOnly: false,
                     getterAccessibility: getterAccessibility,
                     setterAccessibility: setterAccessibility
-                )
+                ){IsIndexer = true}
                 let symbol = rawSymbol.WithSignature(rawSymbol.Type, paramBuilder.MoveToImmutable())
                 if extIndexer.Getter is {} refGetter {
                     symbol.ReturnRefKind = RefCapabilities.GetReturnRefKind(refGetter)

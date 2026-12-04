@@ -279,6 +279,32 @@ func Inspect(b Box) {
             Assert.Equal(TypeSymbol.Int32, refIdxWriteSym.Type)
             Assert.Equal(RefKind.Ref, refIdxWriteSym.ReturnRefKind)
 
+            // Round-16 Finding 2: LookupMembers exposes applicable extension indexers with correlated symbol identity.
+            let boxItemIndexers = model
+                .LookupMembers(offset, boxSymbol, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.NotEmpty(boxItemIndexers)
+            Assert.Contains(
+                boxItemIndexers,
+                (p PropertySymbol) -> SymbolEqualityComparer.Default.Equals(p, refIdxReadSym)
+            )
+            Assert.Contains(
+                boxItemIndexers,
+                (p PropertySymbol) -> SymbolEqualityComparer.Default.Equals(p, privGetIdxSym)
+            )
+            let allBoxIndexers = members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.IsIndexer).ToArray()
+            Assert.Contains(
+                allBoxIndexers,
+                (p PropertySymbol) -> SymbolEqualityComparer.Default.Equals(p, refIdxReadSym)
+            )
+            Assert.Contains(allBoxIndexers, (p PropertySymbol) -> p.Name == "CustomAt")
+            let customAtLookup = Assert.Single(
+                model.LookupMembers(offset, boxSymbol, "CustomAt").OfType[PropertySymbol]()
+            )
+            Assert.True(customAtLookup.IsIndexer)
+
             let blockRefReadOffset = source.IndexOf("MakeBox()[cast[byte](0)]", StringComparison.Ordinal)
             var blockRefReadNode SyntaxNode? = tree.Root.FindToken(blockRefReadOffset)?.Parent
             while blockRefReadNode != nil && !(blockRefReadNode is IndexExpressionSyntax) {
@@ -404,6 +430,57 @@ func Inspect(b Box) {
         }
     }
 
+    @Fact
+    func GenericFunctionPointerExtensionMembers_DiscoveredByReflectionAndHandleReaders() {
+        let dir = CreateWorkDir("fnptr")
+        try {
+            const fnPtrSrc = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtFnPtr6335;
+
+public static class FnPtrExtensions
+{
+    extension<T>(List<T> xs)
+    {
+        public static unsafe T ApplyManaged(delegate*<T, T> fn, T value) => fn(value);
+        public static unsafe T ApplyCdecl(delegate* unmanaged[Cdecl]<T, T> fn, T value) => fn(value);
+        public unsafe delegate*<T, T> ManagedFnProp => null;
+        public unsafe T this[delegate*<T, T> fn] => xs[0];
+    }
+}
+`
+            let assemblyPath = CompileCSharp15(dir, "ExtFnPtr6335", fnPtrSrc, allowUnsafe: true)
+            using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{assemblyPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("ExtFnPtr6335")!!
+
+            let disagreements = MetadataModelComparison.CompareFixture(resolver, set)
+            Assert.True(disagreements.Count == 0, MetadataModelComparison.FormatReport(disagreements))
+
+            Assert.True(resolver.TryResolveType("ExtFnPtr6335.FnPtrExtensions", out var holderType))
+            let reflMembers = resolver.GetExtensionBlockMembers(holderType)
+            Assert.Contains(reflMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "ApplyManaged")
+            Assert.Contains(reflMembers.AllStaticMethods, (m ImportedStaticExtensionMethod) -> m.Name == "ApplyCdecl")
+            Assert.Contains(
+                reflMembers.AllInstanceProperties,
+                (p ImportedExtensionProperty) -> p.Name == "ManagedFnProp"
+            )
+            Assert.Single(reflMembers.InstanceIndexers)
+
+            Assert.True(module.TryGetDefinition("ExtFnPtr6335.FnPtrExtensions", out var holderHandle))
+            let holderSymbol = module.GetTypeSymbol(holderHandle)
+            let handleMembers = set.GetExtensionBlockMembers(holderSymbol)
+            Assert.Equal(
+                ImportedExtensionBlockMetadata.Describe(reflMembers),
+                ImportedExtensionBlockMetadata.Describe(handleMembers)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
@@ -411,7 +488,7 @@ func Inspect(b Box) {
             return dir
         }
 
-        private func CompileCSharp15(dir string, assemblyName string, source string) string {
+        private func CompileCSharp15(dir string, assemblyName string, source string, allowUnsafe bool = false) string {
             let srcPath = Path.Combine(dir, assemblyName + ".cs")
             let outPath = Path.Combine(dir, assemblyName + ".dll")
             let rspPath = Path.Combine(dir, assemblyName + ".rsp")
@@ -422,6 +499,9 @@ func Inspect(b Box) {
             rsp.AppendLine("/langversion:15")
             rsp.AppendLine("/nullable:enable")
             rsp.AppendLine("/deterministic")
+            if allowUnsafe {
+                rsp.AppendLine("/unsafe")
+            }
             rsp.AppendLine("/out:\"" + outPath + "\"")
             for reference in ReferenceResolver.HostTrustedPlatformAssemblyPaths() {
                 rsp.AppendLine("/r:\"" + reference + "\"")

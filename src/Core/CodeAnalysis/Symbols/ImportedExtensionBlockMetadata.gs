@@ -914,7 +914,11 @@ internal shared class ImportedExtensionBlockMetadata {
                 let cp = candidateParams[receiverOffset + i]
                 if sp.IsIn != cp.IsIn ||
                     sp.IsOut != cp.IsOut ||
-                    !ReflectionSignatureTypesMatch(sp.ParameterType, cp.ParameterType, groupingArity) {
+                    !ReflectionSignatureTypesMatch(
+                    ClrNullability.GetSignatureType(sp),
+                    ClrNullability.GetSignatureType(cp),
+                    groupingArity
+                ) {
                     paramsMatch = false
                     break
                 }
@@ -922,7 +926,11 @@ internal shared class ImportedExtensionBlockMetadata {
             if !paramsMatch {
                 continue
             }
-            if !ReflectionSignatureTypesMatch(skeletonMethod.ReturnType, candidate.ReturnType, groupingArity) {
+            if !ReflectionSignatureTypesMatch(
+                ClrNullability.GetSignatureType(skeletonMethod.ReturnParameter),
+                ClrNullability.GetSignatureType(candidate.ReturnParameter),
+                groupingArity
+            ) {
                 continue
             }
             return candidate
@@ -931,53 +939,105 @@ internal shared class ImportedExtensionBlockMetadata {
     }
 
     private func ReflectionSignatureTypesMatch(skeletonType Type, implType Type, groupingArity int32) bool {
-        if skeletonType.IsByRef || implType.IsByRef {
-            return skeletonType.IsByRef && implType.IsByRef && skeletonType.GetElementType() is {} se &&
-                implType.GetElementType() is {} ie && ReflectionSignatureTypesMatch(se, ie, groupingArity)
+        let sType = if skeletonType.IsFunctionPointer {
+            skeletonType
+        } else {
+            skeletonType.UnderlyingSystemType
         }
-        if skeletonType.IsPointer || implType.IsPointer {
-            return skeletonType.IsPointer && implType.IsPointer && skeletonType.GetElementType() is {} se &&
-                implType.GetElementType() is {} ie && ReflectionSignatureTypesMatch(se, ie, groupingArity)
+        let iType = if implType.IsFunctionPointer {
+            implType
+        } else {
+            implType.UnderlyingSystemType
         }
-        if skeletonType.IsArray || implType.IsArray {
-            return skeletonType.IsArray && implType.IsArray && skeletonType.GetArrayRank() == implType.GetArrayRank() &&
-                skeletonType.IsSZArray == implType.IsSZArray &&
-                skeletonType.GetElementType() is {} se && implType.GetElementType() is {} ie &&
+        if sType.IsByRef || iType.IsByRef {
+            return sType.IsByRef && iType.IsByRef && sType.GetElementType() is {} se &&
+                iType.GetElementType() is {} ie && ReflectionSignatureTypesMatch(se, ie, groupingArity)
+        }
+        if sType.IsPointer || iType.IsPointer {
+            return sType.IsPointer && iType.IsPointer && sType.GetElementType() is {} se &&
+                iType.GetElementType() is {} ie && ReflectionSignatureTypesMatch(se, ie, groupingArity)
+        }
+        if sType.IsFunctionPointer || iType.IsFunctionPointer {
+            if !sType.IsFunctionPointer || !iType.IsFunctionPointer {
+                return false
+            }
+            if sType.IsUnmanagedFunctionPointer != iType.IsUnmanagedFunctionPointer {
+                return false
+            }
+            let sModified = !object.ReferenceEquals(sType, sType.UnderlyingSystemType)
+            let iModified = !object.ReferenceEquals(iType, iType.UnderlyingSystemType)
+            if sModified && iModified {
+                let sConvs = SafeGetFunctionPointerCallingConventions(sType)
+                let iConvs = SafeGetFunctionPointerCallingConventions(iType)
+                if sConvs.Length != iConvs.Length {
+                    return false
+                }
+                for var c = 0; c < sConvs.Length; c++ {
+                    if !ClrTypeUtilities.AreSame(sConvs[c], iConvs[c]) {
+                        return false
+                    }
+                }
+            }
+            let sRet = sType.GetFunctionPointerReturnType()
+            let iRet = iType.GetFunctionPointerReturnType()
+            if !ReflectionCustomModifiersMatch(sRet, iRet) {
+                return false
+            }
+            if !ReflectionSignatureTypesMatch(sRet, iRet, groupingArity) {
+                return false
+            }
+            let sParams = sType.GetFunctionPointerParameterTypes()
+            let iParams = iType.GetFunctionPointerParameterTypes()
+            if sParams.Length != iParams.Length {
+                return false
+            }
+            for var k = 0; k < sParams.Length; k++ {
+                if !ReflectionCustomModifiersMatch(sParams[k], iParams[k]) ||
+                    !ReflectionSignatureTypesMatch(sParams[k], iParams[k], groupingArity) {
+                    return false
+                }
+            }
+            return true
+        }
+        if sType.IsArray || iType.IsArray {
+            return sType.IsArray && iType.IsArray && sType.GetArrayRank() == iType.GetArrayRank() &&
+                sType.IsSZArray == iType.IsSZArray &&
+                sType.GetElementType() is {} se && iType.GetElementType() is {} ie &&
                 ReflectionSignatureTypesMatch(se, ie, groupingArity)
         }
-        if skeletonType.IsGenericParameter {
-            if !implType.IsGenericParameter || implType.DeclaringMethod == nil {
+        if sType.IsGenericParameter {
+            if !iType.IsGenericParameter || iType.DeclaringMethod == nil {
                 return false
             }
-            let expectedPosition = if skeletonType.DeclaringMethod == nil {
-                skeletonType.GenericParameterPosition
+            let expectedPosition = if sType.DeclaringMethod == nil {
+                sType.GenericParameterPosition
             } else {
-                groupingArity + skeletonType.GenericParameterPosition
+                groupingArity + sType.GenericParameterPosition
             }
-            return implType.GenericParameterPosition == expectedPosition
+            return iType.GenericParameterPosition == expectedPosition
         }
-        if implType.IsGenericParameter {
+        if iType.IsGenericParameter {
             return false
         }
-        if skeletonType.IsGenericType || implType.IsGenericType {
-            if !skeletonType.IsGenericType || !implType.IsGenericType {
+        if sType.IsGenericType || iType.IsGenericType {
+            if !sType.IsGenericType || !iType.IsGenericType {
                 return false
             }
-            let sDef = if skeletonType.IsGenericTypeDefinition {
-                skeletonType
+            let sDef = if sType.IsGenericTypeDefinition {
+                sType
             } else {
-                skeletonType.GetGenericTypeDefinition()
+                sType.GetGenericTypeDefinition()
             }
-            let iDef = if implType.IsGenericTypeDefinition {
-                implType
+            let iDef = if iType.IsGenericTypeDefinition {
+                iType
             } else {
-                implType.GetGenericTypeDefinition()
+                iType.GetGenericTypeDefinition()
             }
             if !ClrTypeUtilities.AreSame(sDef, iDef) {
                 return false
             }
-            let sArgs = skeletonType.GetGenericArguments()
-            let iArgs = implType.GetGenericArguments()
+            let sArgs = sType.GetGenericArguments()
+            let iArgs = iType.GetGenericArguments()
             if sArgs.Length != iArgs.Length {
                 return false
             }
@@ -988,7 +1048,60 @@ internal shared class ImportedExtensionBlockMetadata {
             }
             return true
         }
-        return ClrTypeUtilities.AreSame(skeletonType, implType)
+        return ClrTypeUtilities.AreSame(sType, iType)
+    }
+
+    private func SafeGetFunctionPointerCallingConventions(type Type)[]Type {
+        try {
+            return type.GetFunctionPointerCallingConventions()
+        } catch (ex Exception) when ex is InvalidOperationException or NotSupportedException {
+            return Array.Empty[Type]()
+        }
+    }
+
+    private func ReflectionCustomModifiersMatch(s Type, i Type) bool {
+        let sModified = !object.ReferenceEquals(s, s.UnderlyingSystemType)
+        let iModified = !object.ReferenceEquals(i, i.UnderlyingSystemType)
+        if !sModified && !iModified {
+            return true
+        }
+        let sOpt = if sModified {
+            s.GetOptionalCustomModifiers()
+        } else {
+            Array.Empty[Type]()
+        }
+        let iOpt = if iModified {
+            i.GetOptionalCustomModifiers()
+        } else {
+            Array.Empty[Type]()
+        }
+        if sOpt.Length != iOpt.Length {
+            return false
+        }
+        for var m = 0; m < sOpt.Length; m++ {
+            if !ClrTypeUtilities.AreSame(sOpt[m], iOpt[m]) {
+                return false
+            }
+        }
+        let sReq = if sModified {
+            s.GetRequiredCustomModifiers()
+        } else {
+            Array.Empty[Type]()
+        }
+        let iReq = if iModified {
+            i.GetRequiredCustomModifiers()
+        } else {
+            Array.Empty[Type]()
+        }
+        if sReq.Length != iReq.Length {
+            return false
+        }
+        for var m = 0; m < sReq.Length; m++ {
+            if !ClrTypeUtilities.AreSame(sReq[m], iReq[m]) {
+                return false
+            }
+        }
+        return true
     }
 
     private func HasCustomAttribute(member MemberInfo, fullName string) bool {
@@ -1200,6 +1313,36 @@ internal shared class ImportedExtensionBlockMetadata {
             return s is PointerTypeSymbol spt &&
                 i is PointerTypeSymbol ipt &&
                 MetadataSignatureTypesMatch(spt.PointeeType, ipt.PointeeType, groupingArity)
+        }
+        if s is MetadataFunctionPointerTypeSymbol || i is MetadataFunctionPointerTypeSymbol {
+            if s is not MetadataFunctionPointerTypeSymbol sfp || i is not MetadataFunctionPointerTypeSymbol ifp {
+                return false
+            }
+            if sfp.Header.RawValue != ifp.Header.RawValue || sfp.RequiredParameterCount != ifp.RequiredParameterCount {
+                return false
+            }
+            let sConvs = sfp.UnmanagedConventions
+            let iConvs = ifp.UnmanagedConventions
+            if sConvs.Length != iConvs.Length {
+                return false
+            }
+            for var c = 0; c < sConvs.Length; c++ {
+                if !MetadataSignatureTypesMatch(sConvs[c], iConvs[c], groupingArity) {
+                    return false
+                }
+            }
+            if !MetadataSignatureTypesMatch(sfp.ReturnType, ifp.ReturnType, groupingArity) {
+                return false
+            }
+            if sfp.ParameterTypes.Length != ifp.ParameterTypes.Length {
+                return false
+            }
+            for var k = 0; k < sfp.ParameterTypes.Length; k++ {
+                if !MetadataSignatureTypesMatch(sfp.ParameterTypes[k], ifp.ParameterTypes[k], groupingArity) {
+                    return false
+                }
+            }
+            return true
         }
         if s is MetadataArrayTypeSymbol || i is MetadataArrayTypeSymbol {
             return s is MetadataArrayTypeSymbol sar &&
