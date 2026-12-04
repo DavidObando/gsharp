@@ -4705,13 +4705,15 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 return false
             }
             case cp is BoundConstantPattern {
-                return !ExpressionCannotThrow(cp.Value) || ConstantPatternMayCallObjectEquals(cp)
+                return cp.UnionUnwrap != nil ||
+                    !ExpressionCannotThrow(cp.Value) ||
+                    ConstantPatternMayCallObjectEquals(cp)
             }
             case rp is BoundRelationalPattern {
-                return !ExpressionCannotThrow(rp.Test ?? rp.Value)
+                return rp.UnionUnwrap != nil || !ExpressionCannotThrow(rp.Test ?? rp.Value)
             }
             case tp is BoundTypePattern {
-                return tp.PropertyPattern != nil && PatternMayThrow(tp.PropertyPattern)
+                return tp.UnionUnwrap != nil || (tp.PropertyPattern != nil && PatternMayThrow(tp.PropertyPattern))
             }
             case pp is BoundPropertyPattern {
                 for field in pp.Fields {

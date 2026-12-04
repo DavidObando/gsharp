@@ -337,10 +337,34 @@ internal shared class ClrOverloadResolution {
     /// evaluating this argument; `null` when the call has no
     /// user-class arguments.
     /// @returns The conversion classification.
+    /// Classifies only standard implicit conversions, excluding user-defined implicit operators and union conversions (#6366).
+    func ClassifyStandardImplicit(
+        target Type?,
+        source Type?,
+        supplementaryInterfaceCheck((Type, Type) -> bool)? = nil
+    ) ImplicitConversionKind -> ClassifyImplicitCore(
+        target,
+        source,
+        supplementaryInterfaceCheck,
+        allowUserDefined: false
+    )
+
     func ClassifyImplicit(
         target Type?,
         source Type?,
         supplementaryInterfaceCheck((Type, Type) -> bool)? = nil
+    ) ImplicitConversionKind -> ClassifyImplicitCore(
+        target,
+        source,
+        supplementaryInterfaceCheck,
+        allowUserDefined: true
+    )
+
+    private func ClassifyImplicitCore(
+        target Type?,
+        source Type?,
+        supplementaryInterfaceCheck((Type, Type) -> bool)?,
+        allowUserDefined bool
     ) ImplicitConversionKind {
         var target = target
         if target == nil {
@@ -550,9 +574,11 @@ internal shared class ClrOverloadResolution {
         if supplementaryInterfaceCheck != nil && target.IsInterface && supplementaryInterfaceCheck(source, target) {
             return ImplicitConversionKind.Reference
         }
-        let udi Func[Type, Type, bool]? = UserDefinedImplicitConversionLookup
-        if udi != nil && udi(source, target) {
-            return ImplicitConversionKind.UserDefinedImplicit
+        if allowUserDefined {
+            let udi Func[Type, Type, bool]? = UserDefinedImplicitConversionLookup
+            if udi != nil && udi(source, target) {
+                return ImplicitConversionKind.UserDefinedImplicit
+            }
         }
         // Issue #889: a value-returning func/arrow literal (whose natural CLR
         // type is a Func<...>) is applicable to a void-returning delegate
