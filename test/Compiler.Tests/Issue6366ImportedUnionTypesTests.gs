@@ -807,6 +807,145 @@ func Check(u CfrHasValueUnion) bool -> u is nil
         Assert.Contains("UnknownHasValueFeature", cfrHasValOut, StringComparison.Ordinal)
     }
 
+    @Fact
+    func ImportedCSharp15Unions_Round4Findings_ObjectBoxedConstDupCasesLoopNarrowingAndClrCalls_Verified() {
+        using let env = UnionInteropEnv("cs15-round4-fixes")
+        let csLib = env.CompileCSharp15(UnionFixtureSource, "UnionFixture6366")
+
+        // Finding 3: loop reading a narrowed mutable global then running a union pattern accessor must invalidate across iterations (GS0158).
+        // Positive control: non-union `x is int32` in the loop keeps `globalText` narrowed across iterations.
+        let (loopOkCode, loopOkOut) = env.TryCompileGSharpNet11(`var globalText string? = "ok"
+func LoopOk(x int32) int32 {
+    if globalText != nil {
+        var total = 0
+        for var i = 0; i < 2; i++ {
+            total = total + globalText.Length
+            if x is int32 {
+                total = total + 1
+            }
+        }
+        return total
+    }
+    return 0
+}
+let _ = LoopOk(1)
+`, "r4f3-loop-ok", executable: true, []string{csLib})
+        Assert.True(loopOkCode == 0, loopOkOut)
+
+        // With an imported union `u is int32`, the accessor can clear `globalText` before the next loop iteration -> GS0158.
+        let (loopTypeCode, loopTypeOut) = env.TryCompileGSharpNet11(`import UnionFixture6366
+var globalText string? = "ok"
+func LoopBad(u CountingUnion) int32 {
+    if globalText != nil {
+        var total = 0
+        for var i = 0; i < 2; i++ {
+            total = total + globalText.Length
+            if u is int32 {
+                total = total + 1
+            }
+        }
+        return total
+    }
+    return 0
+}
+let _ = LoopBad(1)
+`, "r4f3-loop-type-fail", executable: true, []string{csLib})
+        Assert.NotEqual(0, loopTypeCode)
+        Assert.Contains("GS0158", loopTypeOut, StringComparison.Ordinal)
+
+        // Also verify `u is nil` in a loop invalidates `globalText` (calls HasValue / Value) -> GS0158.
+        let (loopNilCode, loopNilOut) = env.TryCompileGSharpNet11(`import UnionFixture6366
+var globalText string? = "ok"
+func LoopBadNil(u CountingUnion) int32 {
+    if globalText != nil {
+        var total = 0
+        for var i = 0; i < 2; i++ {
+            total = total + globalText.Length
+            if u is nil {
+                total = total + 1
+            }
+        }
+        return total
+    }
+    return 0
+}
+let _ = LoopBadNil(1)
+`, "r4f3-loop-nil-fail", executable: true, []string{csLib})
+        Assert.NotEqual(0, loopNilCode)
+        Assert.Contains("GS0158", loopNilOut, StringComparison.Ordinal)
+
+        // Findings 1, 2, 4, 5: runtime + ILVerify verification.
+        let program = env.CompileGSharpNet11(`import System
+import System.Threading.Tasks
+import UnionFixture6366
+
+async func GetDoubleAsync(v float64) Task[float64] {
+    await Task.Yield()
+    return v
+}
+
+async func GetIntAsync(v int32) Task[int32] {
+    await Task.Yield()
+    return v
+}
+
+async func RunAsyncChecks() Task[string] {
+    let oNan = ObjectOnlyUnion(float64.NaN)
+    let oZero = ObjectOnlyUnion(0.0)
+    let ic42 = IComparableOnlyUnion(42)
+    let a1 = oNan is (await GetDoubleAsync(float64.NaN))
+    let a2 = oZero is (await GetDoubleAsync(-0.0))
+    let a3 = ic42 is (await GetIntAsync(42))
+    let a4 = ic42 is (await GetIntAsync(99))
+    return a1.ToString() + ":" + a2.ToString() + ":" + a3.ToString() + ":" + a4.ToString()
+}
+
+// Finding 1: object-only union with NaN/-0.0 and IComparable-only union with TryGetValue(out IComparable) matching int 42.
+let objNan = ObjectOnlyUnion(float64.NaN)
+let objZero = ObjectOnlyUnion(0.0)
+let icOnly = IComparableOnlyUnion(42)
+Console.WriteLine(
+    "r4f1:" +
+        (objNan is float64.NaN).ToString() +
+        ":" +
+        (objZero is -0.0).ToString() +
+        ":" +
+        (icOnly is 42).ToString() +
+        ":" +
+        (icOnly is 99).ToString() +
+        "|" +
+        RunAsyncChecks().GetAwaiter().GetResult()
+)
+
+// Finding 2: duplicate case types U(byte) + U(in byte) and ByValOrInUnion with constant and relational patterns.
+let bOne ByteByValOrInUnion = 1
+let bvSeven ByValOrInUnion = 7
+Console.WriteLine(
+    "r4f2:" +
+        (bOne is 1).ToString() +
+        ":" +
+        (bOne is 2).ToString() +
+        ":" +
+        (bOne is > 0).ToString() +
+        ":" +
+        (bvSeven is > 0).ToString()
+)
+
+// Finding 4: imported Take(ByteOrStringUnion) accepts constant-adapted literal 1 -> byte.
+Console.WriteLine("r4f4:" + UnionApi.TakeByteOrString(1))
+
+// Finding 5: imported Take(ShortOrUShortUnion) selects short over ushort for a byte variable.
+let bVal uint8 = 5
+let suLocal ShortOrUShortUnion = bVal
+Console.WriteLine("r4f5:" + suLocal.Tag + ":" + UnionApi.TakeShortOrUShort(bVal))
+`, "consumer-round4-fixes", executable: true, []string{csLib})
+        IlVerifier.Verify(program, []string{csLib})
+        Assert.Equal(
+            "r4f1:False:True:True:False|False:True:True:False\nr4f2:True:False:True:True\nr4f4:byte:1\nr4f5:short:5:short:5\n",
+            env.RunExecutable(program)
+        )
+    }
+
     private const UnionFixtureSource string = `#nullable enable
 using System;
 using System.Runtime.CompilerServices;
@@ -984,6 +1123,52 @@ namespace UnionFixture6366 {
         public static string Overloaded(Pet p) => "union-pet";
         public static string TakeRecA(RecA a) => a.Value?.ToString() ?? "null";
         public static string TakeByValOrIn(ByValOrInUnion u) => u.Tag;
+        public static string TakeByteOrString(ByteOrStringUnion u) => u.Tag;
+        public static string TakeShortOrUShort(ShortOrUShortUnion u) => u.Tag;
+    }
+
+    [Union]
+    public struct ObjectOnlyUnion {
+        public ObjectOnlyUnion(object value) => Value = value;
+        public object? Value { get; }
+    }
+
+    [Union]
+    public struct IComparableOnlyUnion {
+        private readonly IComparable? _value;
+        public IComparableOnlyUnion(IComparable value) => _value = value;
+        public object? Value => _value;
+        public bool HasValue => _value != null;
+        public bool TryGetValue(out IComparable value) {
+            if (_value != null) { value = _value; return true; }
+            value = default!;
+            return false;
+        }
+    }
+
+    [Union]
+    public struct ByteByValOrInUnion {
+        public ByteByValOrInUnion(byte value) { Value = value; Tag = "by-val:" + value; }
+        public ByteByValOrInUnion(in byte value) { Value = value; Tag = "by-in:" + value; }
+        public ByteByValOrInUnion(string value) { Value = value; Tag = "str:" + value; }
+        public object? Value { get; }
+        public string Tag { get; }
+    }
+
+    [Union]
+    public struct ByteOrStringUnion {
+        public ByteOrStringUnion(byte value) { Value = value; Tag = "byte:" + value; }
+        public ByteOrStringUnion(string value) { Value = value; Tag = "str:" + value; }
+        public object? Value { get; }
+        public string Tag { get; }
+    }
+
+    [Union]
+    public struct ShortOrUShortUnion {
+        public ShortOrUShortUnion(short value) { Value = value; Tag = "short:" + value; }
+        public ShortOrUShortUnion(ushort value) { Value = value; Tag = "ushort:" + value; }
+        public object? Value { get; }
+        public string Tag { get; }
     }
 
     [Union]

@@ -4527,9 +4527,13 @@ internal partial class ExpressionBinder {
                     if hasRefKindOrReadOnlyMismatch {
                         return ClrOverloadResolution.ImplicitConversionKind.DelegateRefKindMismatch
                     }
+                    let inElementType = clrParameterType.GetElementType()
+                    let isInUnionTarget = parameter.IsIn && inElementType != nil && UnionTypeMetadata.IsUnionType(
+                        NullableLifting.GetValueTypeNullableUnderlyingClr(inElementType) ?? inElementType
+                    )
                     if !parameter.IsIn ||
                         (
-                        !ClrNullability.ContainsFunctionPointer(clrParameterType) &&
+                        !isInUnionTarget && !ClrNullability.ContainsFunctionPointer(clrParameterType) &&
                             !TypeSymbol.ContainsFunctionPointer(boundArguments[argIndex].Type)
                     ) {
                         return nil
@@ -4680,6 +4684,32 @@ internal partial class ExpressionBinder {
                         !symbolicConversion.IsImplicit &&
                         !Conversion.HasClrArgumentRuntimeRelation(sourceType, nativeTarget) &&
                         !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget) {
+                        return ClrOverloadResolution.ImplicitConversionKind.None
+                    }
+                }
+                if sourceType != TypeSymbol.Error && UnionTypeOperations.TryGetUnionType(
+                    nativeTarget,
+                    out _,
+                    out _,
+                    out _,
+                    out _
+                ) &&
+                    !Conversion.ClassifyNonStructural(sourceType, nativeTarget).IsImplicit &&
+                    !Conversion.ClassifyNonStructural(sourceType, nativeTarget.StripToBareShape()).IsImplicit {
+                    if UnionTypeOperations.TryResolveUnionConversion(
+                        sourceType,
+                        nativeTarget,
+                        boundArguments[argIndex],
+                        out _,
+                        out var unionStatus,
+                        out _,
+                        out _,
+                        out _
+                    ) &&
+                        unionStatus == UnionConversionStatus.Unique {
+                        return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
+                    }
+                    if unionStatus == UnionConversionStatus.Ambiguous {
                         return ClrOverloadResolution.ImplicitConversionKind.None
                     }
                 }

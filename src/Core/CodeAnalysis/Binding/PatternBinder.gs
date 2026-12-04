@@ -384,10 +384,26 @@ internal class PatternBinder {
                 out var matchedCaseType,
                 out var adaptedConstant
             ) {
-                let caseValue = if Conversion.ClassifyNonStructural(adaptedConstant.Type, matchedCaseType).IsIdentity {
+                // Preserve value-type runtime comparison types when matching against a broader non-string reference case
+                // (such as `object` or `IComparable`) so emission and async spilling apply BoxedFloatEquals / ObjectEquals (#6366).
+                let compareTarget = if matchedCaseType != TypeSymbol.String && !UnionTypeOperations.IsValueTypeCase(
+                    matchedCaseType
+                ) &&
+                    UnionTypeOperations.IsValueTypeCase(adaptedConstant.Type) {
+                    TypeSymbol.Object
+                } else {
+                    matchedCaseType
+                }
+                let caseValue = if Conversion.ClassifyNonStructural(adaptedConstant.Type, compareTarget).IsIdentity {
                     adaptedConstant
                 } else {
-                    conversions.BindConversion(syntax.Expression.Location, adaptedConstant, matchedCaseType)
+                    conversions.BindConversion(syntax.Expression.Location, adaptedConstant, compareTarget)
+                }
+                if caseValue is BoundConversionExpression inputConversion && !object.ReferenceEquals(
+                    caseValue,
+                    adaptedConstant
+                ) {
+                    inputConversion.IsPatternInputConversion = true
                 }
                 let valuePlan = UnionTypeOperations.TryCreateValuePatternPlan(discriminantType, matchedCaseType)
                 return BoundConstantPattern(syntax, discriminantType, caseValue){UnionUnwrap = valuePlan}

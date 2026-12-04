@@ -545,6 +545,7 @@ internal sealed class RegionEffectScanner {
             }
             case SyntaxKind.RelationalPattern {
                 let relational = cast[RelationalPatternSyntax](node)
+                RecordUnionPatternProbe(candidate: nil)
                 // The binder converts the operand to the subject's type, which a conversion operator can do (W4).
                 if Active() && relational.Expression !is LiteralExpressionSyntax {
                     current.Conversions.Add(RegionConversion(nil, nil, false))
@@ -694,6 +695,7 @@ internal sealed class RegionEffectScanner {
             }
             case SyntaxKind.TypePattern {
                 let pattern = cast[TypePatternSyntax](node)
+                RecordUnionPatternProbe(TypeTest("", pattern.Type, false))
                 // The typed kind (rule P7) is given where the binder scopes the variable (`RetypePatternNames`).
                 Declare(pattern.Identifier, "pattern")
                 Declare(pattern.Designation, "pattern")
@@ -712,6 +714,8 @@ internal sealed class RegionEffectScanner {
                     constantPatternDepth++
                     Visit(pattern.Expression)
                     constantPatternDepth--
+                } else {
+                    RecordUnionPatternProbe(TypeTest("", pattern.CandidateType, false))
                 }
                 let outer = patternSubject
                 let outerIsOperatorForm = patternSubjectIsOperatorForm
@@ -3222,6 +3226,22 @@ internal sealed class RegionEffectScanner {
                 return false
             }
         }
+    }
+
+    private func RecordUnionPatternProbe(candidate RegionTypeTest?) {
+        if !Active() {
+            return
+        }
+        current.PatternTests.Add(
+            RegionPatternTest(
+                patternSubject,
+                value: nil,
+                valueIsNull: false,
+                candidate: CandidateUnlessDeclared(candidate),
+                constantValue: nil,
+                isTypeOrRelationalUnionProbe: true
+            )
+        )
     }
 
     // ADR-0208 R19 (#5593): a constant pattern can call the `Equals` of the tested value; the consumer decides it

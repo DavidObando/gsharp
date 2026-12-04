@@ -560,8 +560,15 @@ internal shared class UnionTypeOperations {
         }
         let cases = GetUnionCases(unionType, info)
         let matches = List[(CaseType TypeSymbol, Expr BoundExpression, IsExact bool)]()
+        let seenCaseTypes = List[TypeSymbol]()
         for unionCase in cases {
             let caseType = unionCase.UnderlyingCaseType
+            if seenCaseTypes.Any(
+                (existing TypeSymbol) -> TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(existing, caseType)
+            ) {
+                continue
+            }
+            seenCaseTypes.Add(caseType)
             if expression.Type == caseType {
                 matches.Add((caseType, expression, true))
                 continue
@@ -638,8 +645,15 @@ internal shared class UnionTypeOperations {
         }
         let cases = GetUnionCases(unionType, info)
         let matches = List[(CaseType TypeSymbol, IsExact bool)]()
+        let seenCaseTypes = List[TypeSymbol]()
         for unionCase in cases {
             let caseType = unionCase.UnderlyingCaseType
+            if seenCaseTypes.Any(
+                (existing TypeSymbol) -> TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(existing, caseType)
+            ) {
+                continue
+            }
+            seenCaseTypes.Add(caseType)
             if operatorKind != SyntaxKind.EqualsEqualsToken &&
                 operatorKind != SyntaxKind.BangEqualsToken &&
                 BoundBinaryOperator.Bind(operatorKind, caseType, caseType) == nil {
@@ -827,6 +841,13 @@ internal shared class UnionTypeOperations {
         }
         return int32.MaxValue
     }
+
+    internal func IsValueTypeCase(type TypeSymbol) bool -> IsValueTypeForConversion(type)
+
+    internal func IsSameUnionCarrier(candidate TypeSymbol, unionType TypeSymbol) bool -> AreSameUnionCarrier(
+        candidate,
+        unionType
+    )
 
     private func IsValueTypeForConversion(type TypeSymbol) bool {
         if type is StructSymbol s {
@@ -1032,6 +1053,10 @@ internal shared class UnionTypeOperations {
         if rToL && !lToR {
             return 1
         }
+        let signTie = CompareRawClrSignednessTieBreak(left.ParamType, right.ParamType)
+        if signTie != 0 {
+            return signTie
+        }
         if left.IsIn != right.IsIn {
             return if !left.IsIn {
                 -1
@@ -1040,6 +1065,30 @@ internal shared class UnionTypeOperations {
             }
         }
         return 0
+    }
+
+    private func CompareRawClrSignednessTieBreak(left Type, right Type) int32 {
+        let leftSigned = IsRawClrSignedIntegral(left)
+        let rightSigned = IsRawClrSignedIntegral(right)
+        let leftUnsigned = IsRawClrUnsignedIntegral(left)
+        let rightUnsigned = IsRawClrUnsignedIntegral(right)
+        if leftSigned && rightUnsigned {
+            return -1
+        }
+        if leftUnsigned && rightSigned {
+            return 1
+        }
+        return 0
+    }
+
+    private func IsRawClrSignedIntegral(type Type) bool -> switch type.FullName {
+        case "System.SByte", "System.Int16", "System.Int32", "System.Int64": true
+        default: false
+    }
+
+    private func IsRawClrUnsignedIntegral(type Type) bool -> switch type.FullName {
+        case "System.Byte", "System.UInt16", "System.UInt32", "System.UInt64": true
+        default: false
     }
 
     private func SubstituteRawClrType(type Type, typeArgs[]Type) Type {

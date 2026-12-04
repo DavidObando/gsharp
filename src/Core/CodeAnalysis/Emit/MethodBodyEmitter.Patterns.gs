@@ -229,12 +229,15 @@ internal partial class MethodBodyEmitter {
             this.EmitUnionReceiverForAccess(unwrap, loadValue, valueType, onNullLabel: failLabel)
             this.EmitUnionAccessMethodCall(unwrap, pushExtraArg: () -> this.il.LoadLocalAddress(outSlot))
             this.il.Branch(ILOpCode.Brfalse, failLabel)
-            // Route broader reference outputs (for example IComparable or object) through the object comparison path
-            // so value-type constants are boxed and boxed-float rules are preserved (#6366).
-            let compareType = if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, cp.Value.Type) {
-                outType
-            } else {
+            // Route non-string reference outputs (for example IComparable or object) and broader reference outputs
+            // through the object comparison path so boxed values use Object.Equals and boxed floats use BoxedFloatEquals (#6366).
+            let compareType = if (
+                !ReflectionMetadataEmitter.IsValueTypeSymbol(outType) && outType != TypeSymbol.String
+            ) ||
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, cp.Value.Type) {
                 TypeSymbol.Object
+            } else {
+                outType
             }
             this.EmitConstantPatternCore(cp, () -> this.il.LoadLocal(outSlot), compareType, failLabel)
             return

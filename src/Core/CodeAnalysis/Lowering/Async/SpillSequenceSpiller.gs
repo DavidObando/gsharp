@@ -2547,9 +2547,33 @@ shared class SpillSequenceSpiller {
                         sideEffects.Add(
                             BoundConditionalGotoStatement(cp.Syntax, failLabel, isUnwrapped, jumpIfTrue: false)
                         )
+                        let innerCompareType = if (
+                            !UnionTypeOperations.IsValueTypeCase(matchedCaseType) &&
+                                matchedCaseType != TypeSymbol.String
+                        ) ||
+                            !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            matchedCaseType,
+                            cp.Value.Type
+                        ) {
+                            TypeSymbol.Object
+                        } else {
+                            matchedCaseType
+                        }
+                        let innerInput = if innerCompareType == TypeSymbol.Object &&
+                            matchedCaseType != TypeSymbol.Object {
+                            cast[BoundExpression](
+                                BoundConversionExpression(
+                                    nil,
+                                    TypeSymbol.Object,
+                                    BoundVariableExpression(nil, caseLocal)
+                                )
+                            )
+                        } else {
+                            cast[BoundExpression](BoundVariableExpression(nil, caseLocal))
+                        }
                         EmitSpilledPatternTest(
-                            BoundConstantPattern(cp.Syntax, matchedCaseType, cp.Value),
-                            BoundVariableExpression(nil, caseLocal),
+                            BoundConstantPattern(cp.Syntax, innerCompareType, cp.Value),
+                            innerInput,
                             locals,
                             sideEffects,
                             failLabel
