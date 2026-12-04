@@ -792,6 +792,23 @@ internal class DataStructSynthesizer {
             synthesizedRows.First
         )
         this.StampSynthesized(copyConstructor, synthesizedRows)
+        if structSym.IsClass &&
+            structSym.IsSealedHierarchy &&
+            structSym.IsAbstract &&
+            !this.wellKnown.GetIsClosedTypeAttributeCtorRef().IsNil {
+            let featureBlob = BlobBuilder()
+            featureBlob.WriteUInt16(0x0001)
+            featureBlob.WriteSerializedString(ClosedTypeMetadata.ClosedClassesFeatureName)
+            featureBlob.WriteUInt16(0)
+            this
+                .emitCtx
+                .Metadata
+                .AddCustomAttribute(
+                parent: copyConstructor,
+                constructor: this.wellKnown.GetCompilerFeatureRequiredAttributeCtorRef(),
+                value: this.emitCtx.Metadata.GetOrAddBlob(featureBlob)
+            )
+        }
         if this.cache.DataClassCopyConstructorHandles.TryGetValue(structSym, out var plannedCopyConstructor) &&
             copyConstructor != plannedCopyConstructor {
             throw InvalidOperationException(

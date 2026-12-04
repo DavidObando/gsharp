@@ -1,3 +1,15 @@
+The #6361 C# 15 closed-hierarchy emit interop changes only
+`samples/DiscriminatedUnion.gs` out of the 163-entry sample inventory. Its
+desugared payload-enum base class `Shape` is now emitted `abstract` with a
+`family` constructor and, when targeting `net11.0` where
+`System.Runtime.CompilerServices.IsClosedTypeAttribute` exists in the target
+reference pack, carries `[IsClosedType(DerivedTypes = [Circle, Empty, Square])]`
+on `Shape` and `[CompilerFeatureRequired("ClosedClasses")]` on `Shape..ctor()`.
+That adds two `TypeRef` rows, two `MemberRef` rows, and two `CustomAttribute`
+rows, relocating method-body member tokens with identical runtime output. The
+other 162 entries, five known-null entries, inventory, and hashing policy are
+unchanged.
+
 The #5765 move of default CI to .NET 11 and version-base bump to `0.6` updates
 all 158 compiled sample hashes and their `AssemblyRef` digests: BCL references
 move from `10.0.0.0` to `11.0.0.0` because `SampleReferences.CreateResolver()`

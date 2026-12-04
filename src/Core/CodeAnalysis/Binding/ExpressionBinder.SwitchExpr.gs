@@ -99,7 +99,9 @@ internal partial class ExpressionBinder {
                     switchType,
                     ImmutableArray[BoundSwitchExpressionArm].Empty,
                     $scope.GetDeclaredStructs(),
-                    Diagnostics
+                    Diagnostics,
+                    $scope.ConsumerAssemblyName,
+                    CanAccessProtectedClrNestedType
                 )
             } else {
                 Diagnostics.ReportSwitchExpressionMissingDefault(syntax.SwitchKeyword.Location)
@@ -286,7 +288,9 @@ internal partial class ExpressionBinder {
                     )
                 ) -> a.Pattern
             ),
-            $scope.GetDeclaredStructs()
+            $scope.GetDeclaredStructs(),
+            $scope.ConsumerAssemblyName,
+            CanAccessProtectedClrNestedType
         )
         JoinSwitchArmExpressionNarrowingFrames(armExits, boundArmBuilders, unmatchedExit, includeUnmatched)
         if armExitSnapshots.Count > 0 {
@@ -432,7 +436,9 @@ internal partial class ExpressionBinder {
             switchType,
             boundArms,
             $scope.GetDeclaredStructs(),
-            Diagnostics
+            Diagnostics,
+            $scope.ConsumerAssemblyName,
+            CanAccessProtectedClrNestedType
         )
         Diagnostics.PopPremiseIf(exhaustivenessPushed)
         return BoundSwitchExpression(nil, discriminant, boundArms, resultType)

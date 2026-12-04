@@ -586,6 +586,12 @@ partial class StructDeclarationSyntax : MemberSyntax {
     /// member).
     prop IsAbstract bool -> AbstractModifier != nil
 
+    /// Gets or sets whether this declaration is the synthesized base class of a payload-bearing enum (#6361).
+    internal prop IsPayloadEnumBase bool {
+        get;
+        set;
+    }
+
     /// Gets a value indicating whether this class was declared with the `shared` contextual modifier
     /// (ADR-0195 / issue #4674 — a class emitted `abstract sealed` whose members are all shared and sit
     /// directly in its body).

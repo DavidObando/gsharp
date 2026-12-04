@@ -295,6 +295,16 @@ Compiler-synthesized attributes such as `CompilerGenerated`, `Extension`, `Async
 
 Imported CLR types, constructors, and members decorated with a non-optional `System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute` (`IsOptional == false`) are checked against the compiler features `gsc` enforces (`RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1`). Any unsupported required feature—such as C# 15 `ClosedClasses` on constructors, `RequiredMembers` on constructors without `[SetsRequiredMembers]`, or unknown future features—reports `GS0644`. When `CompilerFeatureRequiredAttribute` appears only on constructors (as in C# 15 closed classes), referencing the type and calling its unmarked methods remain allowed while instantiation and derivation are rejected.
 
+### C# 15 closed hierarchies (`IsClosedTypeAttribute`)
+
+`gsc` imports C# 15 closed class hierarchies marked with `System.Runtime.CompilerServices.IsClosedTypeAttribute` across both reflection and handle-backed metadata (ADR-0209):
+
+- Exhaustive `switch` expressions and statements over an imported closed class (or a type parameter constrained to one) do not require a `default` arm when every possible direct or transitive closed subtype in the defining assembly is covered. Missing variants report `GS0177` (switch expression) or `GS0178` (switch statement).
+- Exhaustiveness obeys C# 15 closed-hierarchy semantics: closedness is non-transitive (an open intermediate subtype must be covered directly), inaccessible concrete subtypes prevent exhaustiveness without a `default` arm unless `[InternalsVisibleTo]` grants access, zero-subtype closed classes require covering the base or `default`, and generic closed hierarchies filter out impossible subtype instantiations while conservatively requiring coverage when an in-scope type parameter leaves a subtype unspeakable.
+- Cross-assembly derivation from an imported `[IsClosedType]` class is rejected with `GS0181` even if its constructors do not carry `[CompilerFeatureRequired("ClosedClasses")]`.
+
+When targeting a framework whose reference assemblies define `System.Runtime.CompilerServices.IsClosedTypeAttribute` (`net11.0+`), `gsc` emits `[IsClosedTypeAttribute(DerivedTypes = ...)]` on abstract `sealed class` bases and payload-bearing `enum` base classes (which are emitted `abstract`) and stamps `[CompilerFeatureRequired("ClosedClasses")]` on their constructors. C# 15 consumers receive exhaustive switch analysis and cross-assembly derivation rejection over G# closed hierarchies, while concrete (non-abstract) G# `sealed class` types remain directly constructible across assemblies.
+
 ### Scoped conditional symbols
 
 The development compiler implements scoped conditional symbols (ADR-0230) and

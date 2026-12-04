@@ -232,11 +232,12 @@ internal shared class ImportedAssemblySemantics {
         return nil
     }
 
-    /// Checks CLR eligibility and the declaring G# assembly's inheritance policy.
+    /// Checks CLR eligibility, C# 15 closed-type metadata, and the declaring G# assembly's inheritance policy.
     /// @param type The imported base class.
     /// @returns Whether a different compilation may derive from the class.
-    func IsInheritableClass(type Type) bool -> type.IsClass &&
-        !type.IsSealed &&
+    func IsInheritableClass(type Type) bool -> type.IsClass && !type.IsSealed && !ClosedTypeMetadata.IsClosedType(
+        type
+    ) &&
         (!TryGetTypeSemantics(type, out var semantics) || semantics.InheritanceMode == ImportedInheritanceMode.Open)
 
     /// Issue #3329: looks up [`type`](paramref)'s magic-collection-field
