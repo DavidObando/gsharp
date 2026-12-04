@@ -899,13 +899,83 @@ internal class SignatureEncoder {
     // TypeSpec. Any caller that still passes a type-parameter-bearing type
     // is a missed conversion site and worth surfacing.
     private func ResolveDelegateArgClrType(type TypeSymbol) Type {
-        // Issue #1518: a nullable value-type slot (T?) must materialise as
-        // Nullable<T> on the delegate shape, not the bare underlying T. The
-        // symbol's ClrType is the bare underlying, so lift through
-        // NullableLifting.GetEffectiveClrType (identity for everything else)
-        // to keep the emitted Func/Action delegate in agreement with the
-        // instantiation overload-resolution inferred.
-        return this.MapToReferenceClrType(NullableLifting.GetEffectiveClrType(type)) ?? this.emitCtx.CoreObjectType
+        // Issue #1518: lift nullable value-type slots (T?) to Nullable<T>.
+        // Issue #6386: reify constructed imported generics so delegate ctors and
+        // Invoke refs do not emit binding-time erased types such as Task<object>.
+        return this.MapToReferenceClrType(this.ResolveEffectiveDelegateArgClrType(type)) ?? this.emitCtx.CoreObjectType
+    }
+
+    private func ResolveEffectiveDelegateArgClrType(type TypeSymbol?) Type? {
+        return switch type {
+            case nil: default(Type?)
+            case imported is ImportedTypeSymbol: this.ResolveImportedDelegateArgClrType(imported)
+            case nullable is NullableTypeSymbol: this.ResolveNullableDelegateArgClrType(nullable)
+            case platform is PlatformTypeSymbol: this.ResolveEffectiveDelegateArgClrType(platform.UnderlyingType)
+            case annotated is NullabilityAnnotatedTypeSymbol: this.ResolveEffectiveDelegateArgClrType(
+                annotated.BaseType
+            )
+            case slice is SliceTypeSymbol: this.ResolveEffectiveDelegateArgClrType(slice.ElementType)?.MakeArrayType()
+            case array is ArrayTypeSymbol: this.ResolveEffectiveDelegateArgClrType(array.ElementType)?.MakeArrayType()
+            case rectangular is RectangularArrayTypeSymbol: this.ResolveEffectiveDelegateArgClrType(
+                rectangular.ElementType
+            )
+                ?.MakeArrayType(rectangular.Rank)
+            case fn is FunctionTypeSymbol when fn.ClrType != nil: this.ResolveDelegateClrType(fn)
+            default: NullableLifting.GetEffectiveClrType(type)
+        }
+    }
+
+    private func ResolveImportedDelegateArgClrType(imported ImportedTypeSymbol) Type {
+        if imported.OpenDefinition is {} openDef &&
+            !imported.TypeArguments.IsDefaultOrEmpty &&
+            !imported.HasTypeParameterArgument {
+            let openRef = this.MapToReferenceClrType(openDef) ?? openDef
+            let args = [imported.TypeArguments.Length]Type
+            var allResolved = true
+            for var i = 0; i < args.Length; i++ {
+                let argClr = this.MapToReferenceClrType(
+                    this.ResolveEffectiveDelegateArgClrType(imported.TypeArguments[i])
+                )
+                if argClr == nil {
+                    allResolved = false
+                    break
+                }
+                args[i] = argClr
+            }
+            if allResolved {
+                try {
+                    return openRef.MakeGenericType(args)
+                } catch (ex Exception) when ReferenceResolver.IsProjectionFailure(ex) { }
+            }
+        } else if imported.OpenDefinition == nil &&
+            imported.TypeArguments.Length == 1 &&
+            imported.ClrType is {IsArray: true} arrayClr {
+            let elementClr = this.ResolveEffectiveDelegateArgClrType(imported.TypeArguments[0])
+            if elementClr != nil {
+                return if arrayClr.IsSZArray {
+                    elementClr.MakeArrayType()
+                } else {
+                    elementClr.MakeArrayType(arrayClr.GetArrayRank())
+                }
+            }
+        }
+        return imported.ReifyClosedClrType()
+    }
+
+    private func ResolveNullableDelegateArgClrType(nullable NullableTypeSymbol) Type? {
+        let underlying = nullable.UnderlyingType
+        if !underlying.IsValueType {
+            return this.ResolveEffectiveDelegateArgClrType(underlying)
+        }
+        let underlyingClr = this.ResolveEffectiveDelegateArgClrType(underlying)
+        if underlyingClr != nil && NullableLifting.TryConstructNullable(
+            this.emitCtx.References,
+            underlyingClr,
+            out var nullableClr
+        ) {
+            return nullableClr
+        }
+        return NullableLifting.GetEffectiveClrType(nullable)
     }
 
     /// ADR-0087 §3 R6: encodes a (cref:FunctionTypeSymbol) whose
@@ -980,11 +1050,7 @@ internal class SignatureEncoder {
         let openDef = this.emitCtx.References.GetCoreType(typeName)
         let args = [arity + 1]Type
         for var i = 0; i < arity; i++ {
-            args[i] = this.MapToReferenceClrType(fnType.ParameterTypes[i].ClrType) ?? Invariant.Required(
-                fnType.ParameterTypes[i].ClrType,
-                "a function parameter has a CLR representation",
-                expression: "fnType.ParameterTypes[i].ClrType"
-            )
+            args[i] = this.ResolveDelegateArgClrType(fnType.ParameterTypes[i])
         }
         args[arity] = this.MapToReferenceClrType(taskClrType) ?? taskClrType
         return openDef.MakeGenericType(args)

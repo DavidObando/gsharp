@@ -117,6 +117,92 @@ func Main() {
     }
 
     @Fact
+    func AsyncDelegateAndEvent_ReifyNullableTaskReturn_VerifyAndExecute() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runtimeReferences = RuntimeReferences()
+        let refArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
+        const source = `import System
+import System.Threading.Tasks
+
+class Host {
+    event BrowseRequested Func[string, Task[string?]]
+
+    async func RunAsync() string {
+        let a = await InvokeDownload((url string?) -> DownloadAsync(url))
+        let handler = BrowseRequested
+        let b = if handler != nil {
+            await handler("dir")
+        } else {
+            default(string?)
+        }
+        let c = await InvokeSliceNullable((xs []int32?) -> FormatIntsAsync(xs))
+        let d = await InvokeAsyncNullableParam(
+            async (x int32?) -> {
+                await Task.Yield()
+                return (x ?? 0) + 1
+            }
+        )
+        return "$a|${b ?? "nil"}|${c ?? "nil"}|$d"
+    }
+
+    async func InvokeDownload(downloadFunc async (string?) -> []?uint8) string {
+        let empty = await downloadFunc(nil)
+        let data = await downloadFunc("hit")
+        let first = if empty == nil { "nil" } else { empty.Length.ToString() }
+        let second = if data == nil { "nil" } else { data.Length.ToString() }
+        return "$first|$second"
+    }
+
+    async func DownloadAsync(url string?) []?uint8 {
+        await Task.Yield()
+        return if url == nil { default([]?uint8) } else { []uint8{ 1, 2 } }
+    }
+
+    async func InvokeSliceNullable(formatter Func[[]int32?, Task[string?]]) string? {
+        return await formatter([]int32?{ 7, nil, 9 })
+    }
+
+    async func FormatIntsAsync(xs []int32?) string? {
+        await Task.Yield()
+        let sum = (xs[0] ?? 0) + (xs[1] ?? 0) + (xs[2] ?? 0)
+        return sum.ToString()
+    }
+
+    async func InvokeAsyncNullableParam(compute (int32?) -> Task[int32]) int32 {
+        let first = await compute(nil)
+        let second = await compute(4)
+        return first + second
+    }
+
+    async func BrowseAsync(title string) string? {
+        await Task.Yield()
+        return if title == "empty" { default(string?) } else { "ok" }
+    }
+
+    func Wire() {
+        BrowseRequested += BrowseAsync
+    }
+
+    func Unwire() {
+        BrowseRequested -= BrowseAsync
+    }
+}
+
+func Main() {
+    let host = Host()
+    let before = host.RunAsync().GetAwaiter().GetResult()
+    host.Wire()
+    let after = host.RunAsync().GetAwaiter().GetResult()
+    host.Unwire()
+    let unwired = host.RunAsync().GetAwaiter().GetResult()
+    Console.Write("$before|$after|$unwired")
+}`
+        let dll = fixture.Compile(source, "ReifiedAsyncDelegate6386", executable: true, refArgs)
+        IlVerifier.Verify(dll, runtimeReferences)
+        Assert.Equal(Encoding.UTF8.GetBytes("nil|2|nil|16|6|nil|2|ok|16|6|nil|2|nil|16|6"), fixture.RunBytes(dll))
+    }
+
+    @Fact
     func SwitchTupleNameMerge_DropsCrossPositionDuplicateNames() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let runtimeReferences = RuntimeReferences()
