@@ -13,9 +13,13 @@ import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics
 import System.IO
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
 import System.Runtime.Loader
 import System.Security.Cryptography
 import System.Text
@@ -875,6 +879,258 @@ using System.Runtime.CompilerServices;
         } else {
             Assert.True(code == 0, diagnostics)
             Assert.True(File.Exists(outputDll))
+        }
+    }
+
+    @Fact
+    func RuntimeReferenceResolverPreservesNonValuesDuplicateException() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let firstDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "other-first")).FullName
+        let secondDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "other-second")).FullName
+        let firstLib = Path.Combine(firstDir, "NonValuesDup.dll")
+        let secondLib = Path.Combine(secondDir, "NonValuesDup.dll")
+        File.Move(
+            CompileClient(fixture, "public static class A { public static int X => 1; }", "NonValuesDup"),
+            firstLib
+        )
+        File.Move(
+            CompileClient(fixture, "public static class A { public static int X => 2; }", "NonValuesDup"),
+            secondLib
+        )
+        Assert.Throws[FileLoadException](() -> ReferenceResolver.WithRuntimeReferences([]string{firstLib, secondLib}))
+        let sourceFile = Path.Combine(fixture.Directory, "non-values-dup.gs")
+        File.WriteAllText(sourceFile, "package NonValuesDupConsumer\nfunc Main() { }\n")
+        using let output = StringWriter()
+        let stdout = Console.Out
+        let stderr = Console.Error
+        Console.SetOut(output)
+        Console.SetError(output)
+        var code int32 = -1
+        try {
+            code = GSharp
+                .Compiler
+                .Program
+                .Main([]string{"/reference:" + firstLib, "/reference:" + secondLib, sourceFile})
+        } finally {
+            Console.SetOut(stdout)
+            Console.SetError(stderr)
+        }
+        let diagnostics = output.ToString()
+        Assert.NotEqual(0, code)
+        Assert.Contains("GS9997", diagnostics, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func CyclicMarkedForwardersFailClosedWithoutStackOverflow(marked bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        // Synthetic malformed-metadata fixture: mutual type-forwarding cycle (CycleA <-> CycleB).
+        let cycleA = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "CycleA.dll"),
+            "CycleA",
+            "CycleB",
+            "CycleNs",
+            "Loop",
+            marked
+        )
+        let cycleB = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "CycleB.dll"),
+            "CycleB",
+            "CycleA",
+            "CycleNs",
+            "Loop",
+            marked
+        )
+        let sourceFile = Path.Combine(fixture.Directory, "cycle-forward.gs")
+        File.WriteAllText(sourceFile, "package CycleForwardConsumer\nfunc Main() { }\n")
+        let outputDll = Path.Combine(fixture.Directory, "cycle-forward.dll")
+        let (code, diagnostics) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{
+                "/out:" + outputDll,
+                "/target:exe",
+                "/targetframework:net10.0",
+                "/reference:" + cycleA,
+                "/reference:" + cycleB,
+                sourceFile
+            }
+        )
+        if marked {
+            Assert.NotEqual(0, code)
+            Assert.False(File.Exists(outputDll))
+            Assert.Contains("cycle-forward.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
+            Assert.Contains("cyclic fixed-array type forwarder", diagnostics, StringComparison.Ordinal)
+        } else {
+            Assert.True(code == 0, diagnostics)
+            Assert.True(File.Exists(outputDll))
+        }
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func DeepMetadataForwardedHierarchyFailsClosedBeforeReflection(marked bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        // Synthetic deep-metadata fixture: 4000 nested public TypeDefs forwarded from a facade.
+        let deepTarget = EmitSyntheticDeepNestedAssembly(
+            Path.Combine(fixture.Directory, "DeepMetaTarget.dll"),
+            "DeepMetaTarget",
+            "DeepNs",
+            4000
+        )
+        let deepFacade = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "DeepMetaFacade.dll"),
+            "DeepMetaFacade",
+            "DeepMetaTarget",
+            "DeepNs",
+            "N0",
+            marked
+        )
+        let sourceFile = Path.Combine(fixture.Directory, "deep-meta-forward.gs")
+        File.WriteAllText(sourceFile, "package DeepMetaForwardConsumer\nfunc Main() { }\n")
+        let outputDll = Path.Combine(fixture.Directory, "deep-meta-forward.dll")
+        let (code, diagnostics) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{
+                "/out:" + outputDll,
+                "/target:exe",
+                "/targetframework:net10.0",
+                "/reference:" + deepFacade,
+                "/reference:" + deepTarget,
+                sourceFile
+            }
+        )
+        if marked {
+            Assert.NotEqual(0, code)
+            Assert.False(File.Exists(outputDll))
+            Assert.Contains("deep-meta-forward.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
+            Assert.Contains("exceeds the metadata complexity limit", diagnostics, StringComparison.Ordinal)
+        } else {
+            Assert.True(code == 0, diagnostics)
+            Assert.True(File.Exists(outputDll))
+        }
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func LongMarkedForwarderChainOverBudgetFailsClosed(marked bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        // Synthetic deep-forwarder-chain fixture: 40 hops (Hop0 -> ... -> Hop39 -> HopEnd), exceeding 32-hop budget.
+        let hopCount = 40
+        let references = List[string]()
+        let endDll = EmitSyntheticDeepNestedAssembly(
+            Path.Combine(fixture.Directory, "HopEnd.dll"),
+            "HopEnd",
+            "ChainNs",
+            0
+        )
+        references.Add("/reference:" + endDll)
+        for var i = hopCount - 1; i >= 0; i-- {
+            let name = "Hop" + i.ToString()
+            let nextName = if i == hopCount - 1 {
+                "HopEnd"
+            } else {
+                "Hop" + (i + 1).ToString()
+            }
+            let hopDll = EmitSyntheticForwarderAssembly(
+                Path.Combine(fixture.Directory, name + ".dll"),
+                name,
+                nextName,
+                "ChainNs",
+                "N0",
+                marked && i == 0
+            )
+            references.Add("/reference:" + hopDll)
+        }
+        let sourceFile = Path.Combine(fixture.Directory, "long-chain.gs")
+        File.WriteAllText(sourceFile, "package LongChainConsumer\nfunc Main() { }\n")
+        let outputDll = Path.Combine(fixture.Directory, "long-chain.dll")
+        let args = List[string]{"/out:" + outputDll, "/target:exe", "/targetframework:net10.0"}
+        args.AddRange(references)
+        args.Add(sourceFile)
+        let (code, diagnostics) = RunIsolatedCompilerChild(fixture.Directory, args.ToArray())
+        if marked {
+            Assert.NotEqual(0, code)
+            Assert.False(File.Exists(outputDll))
+            Assert.Contains("long-chain.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
+            Assert.Contains(
+                "type-forwarder chain exceeds the metadata complexity limit",
+                diagnostics,
+                StringComparison.Ordinal
+            )
+        } else {
+            Assert.True(code == 0, diagnostics)
+            Assert.True(File.Exists(outputDll))
+        }
+    }
+
+    @Theory
+    @InlineData(true, false)
+    @InlineData(true, true)
+    @InlineData(false, false)
+    @InlineData(false, true)
+    func MultiHopAcyclicMarkedForwarderChainIsValidated(valid bool, referenceAssembly bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let referenceDirectory = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ref")).FullName
+        let shape = if valid {
+            "Branch<string?,Leaf<string?>,Leaf<string?>>"
+        } else {
+            "Branch<string,Leaf<string?>,Leaf<string?>>"
+        }
+        let targetRef = Path.Combine(referenceDirectory, "HopTarget.dll")
+        let target = fixture.CompileCSharpWithReference(`
+using Gsharp.Values.FixedArrays.V1;
+public static class HopApi {
+    public static ` + shape + ` Value;
+}
+`, "HopTarget", targetRef)
+        let middleRef = Path.Combine(referenceDirectory, "HopMiddle.dll")
+        let middle = fixture.CompileCSharpWithReference(`
+using System.Runtime.CompilerServices;
+[assembly: TypeForwardedTo(typeof(HopApi))]
+`, "HopMiddle", middleRef, target)
+        // Emit HopOuter pointing explicitly to HopMiddle (Roslyn short-circuits TypeForwardedTo directly to HopTarget),
+        // exercising a genuine 2-hop forwarder chain (HopOuter -> HopMiddle -> HopTarget) across impl and ref outputs.
+        let outer = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "HopOuter.dll"),
+            "HopOuter",
+            "HopMiddle",
+            "",
+            "HopApi",
+            marked: true
+        )
+        let importedMiddle = if referenceAssembly {
+            middleRef
+        } else {
+            middle
+        }
+        let importedTarget = if referenceAssembly {
+            targetRef
+        } else {
+            target
+        }
+        let outputDll = Path.Combine(fixture.Directory, "multihop-consumer.dll")
+        let (code, diagnostics) = fixture.TryCompile(
+            "package MultiHopConsumer\nfunc Main() { }\n",
+            "multihop-consumer",
+            true,
+            "/reference:" + outer,
+            "/reference:" + importedMiddle,
+            "/reference:" + importedTarget
+        )
+        if valid {
+            Assert.True(code == 0, diagnostics)
+            Assert.True(File.Exists(outputDll))
+            IlVerifier.Verify(target)
+            IlVerifier.Verify(targetRef)
+            IlVerifier.Verify(middle, []string{target})
+            IlVerifier.Verify(outputDll, []string{outer, middle, target})
+        } else {
+            Assert.NotEqual(0, code)
+            Assert.False(File.Exists(outputDll))
+            Assert.Contains("multihop-consumer.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
         }
     }
 
@@ -2395,6 +2651,200 @@ public static class FixedClient {
             name string,
             references ...string
         ) string -> CompileClientWithReference(fixture, source, name, nil, references)
+
+        private func RunIsolatedCompilerChild(workingDirectory string, gscArgs[]string)(Code int32, Output string) {
+            let gscDll = typeof(GSharp.Compiler.Program).Assembly.Location
+            let dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet"
+            let psi = ProcessStartInfo(dotnet){
+                WorkingDirectory = workingDirectory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+            psi.ArgumentList.Add(gscDll)
+            for arg in gscArgs {
+                psi.ArgumentList.Add(arg)
+            }
+            using let process = Process.Start(psi)!!
+            let stdoutTask = process.StandardOutput.ReadToEndAsync()
+            let stderrTask = process.StandardError.ReadToEndAsync()
+            if !process.WaitForExit(30_000) {
+                try {
+                    process.Kill(entireProcessTree: true)
+                } catch { }
+                return (-1, "isolated gsc child timed out")
+            }
+            return (process.ExitCode, stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult())
+        }
+
+        private func EmitSyntheticForwarderAssembly(
+            outputPath string,
+            assemblyName string,
+            targetAssemblyName string,
+            typeNamespace string,
+            typeName string,
+            marked bool
+        ) string {
+            let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString(assemblyName + ".dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let asmHandle = metadata.AddAssembly(
+                metadata.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.Sha1
+            )
+            let mscorlib = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let targetRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString(targetAssemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            metadata.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                metadata.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            if marked {
+                let attrType = metadata.AddTypeReference(
+                    mscorlib,
+                    metadata.GetOrAddString("System.Reflection"),
+                    metadata.GetOrAddString("AssemblyMetadataAttribute")
+                )
+                let ctorSig = BlobBuilder()
+                let sigEncoder = BlobEncoder(ctorSig)
+                sigEncoder.MethodSignature(isInstanceMethod: true).Parameters(
+                    2,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> {
+                        p.AddParameter().Type().String()
+                        p.AddParameter().Type().String()
+                    }
+                )
+                let ctorRef = metadata.AddMemberReference(
+                    attrType,
+                    metadata.GetOrAddString(".ctor"),
+                    metadata.GetOrAddBlob(ctorSig)
+                )
+                let valueBlob = BlobBuilder()
+                valueBlob.WriteUInt16(1)
+                valueBlob.WriteSerializedString("GSharp.FixedArrays")
+                valueBlob.WriteSerializedString("1")
+                valueBlob.WriteUInt16(0)
+                metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(valueBlob))
+            }
+            metadata.AddExportedType(
+                TypeAttributes.Public | cast[TypeAttributes](0x00200000),
+                metadata.GetOrAddString(typeNamespace),
+                metadata.GetOrAddString(typeName),
+                targetRef,
+                0
+            )
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            peBuilder.Serialize(peBlob)
+            File.WriteAllBytes(outputPath, peBlob.ToArray())
+            return outputPath
+        }
+
+        private func EmitSyntheticDeepNestedAssembly(
+            outputPath string,
+            assemblyName string,
+            typeNamespace string,
+            nestingDepth int32
+        ) string {
+            let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString(assemblyName + ".dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.Sha1
+            )
+            let runtimeRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtimeRef,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            metadata.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                metadata.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            var previous = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                metadata.GetOrAddString(typeNamespace),
+                metadata.GetOrAddString("N0"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            for var i = 1; i <= nestingDepth; i++ {
+                let current = metadata.AddTypeDefinition(
+                    TypeAttributes.NestedPublic | TypeAttributes.Class,
+                    default(StringHandle),
+                    metadata.GetOrAddString("N" + i.ToString()),
+                    objectRef,
+                    MetadataTokens.FieldDefinitionHandle(1),
+                    MetadataTokens.MethodDefinitionHandle(1)
+                )
+                metadata.AddNestedType(current, previous)
+                previous = current
+            }
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            peBuilder.Serialize(peBlob)
+            File.WriteAllBytes(outputPath, peBlob.ToArray())
+            return outputPath
+        }
 
         private func CompileClientWithReference(
             fixture NativeSliceLanguageTests.Fixture,

@@ -173,13 +173,14 @@ internal shared class MetadataTypeNameReader {
         definedHandles List[TypeDefinitionHandle]?,
         spellEscaped bool
     ) bool {
+        let spelledByHandle = Dictionary[TypeDefinitionHandle, string]()
         for handle in reader.TypeDefinitions {
             // Row 1 is the `<Module>` pseudo-type that holds global members;
             // reflection does not list it.
             if MetadataTokens.GetRowNumber(handle) == 1 {
                 continue
             }
-            let name = SpellDefinition(reader, handle, spellEscaped)
+            let name = SpellDefinition(reader, handle, spellEscaped, spelledByHandle)
             if name == nil {
                 return false
             }
@@ -190,7 +191,7 @@ internal shared class MetadataTypeNameReader {
             let visibility = definition.Attributes & TypeAttributes.VisibilityMask
             if !declaring.IsNil && visibility == TypeAttributes.NestedPublic {
                 // The enclosing name is spelled again: a '+' inside an escaped name is not a separator.
-                let outer = SpellDefinition(reader, declaring, spellEscaped)
+                let outer = SpellDefinition(reader, declaring, spellEscaped, spelledByHandle)
                 if outer == nil {
                     return false
                 }
@@ -228,22 +229,51 @@ internal shared class MetadataTypeNameReader {
 
     // Returns the reflection spelling of a type definition, or null when a name
     // needs escaping and the caller does not spell escaped names.
-    private func SpellDefinition(reader MetadataReader, handle TypeDefinitionHandle, spellEscaped bool) string? {
-        let definition = reader.GetTypeDefinition(handle)
-        let typeName = Identifier(reader.GetString(definition.Name), spellEscaped)
-        if typeName == nil {
-            return nil
+    // Iterative + memoized so deep or cyclic NestedClass chains cannot overflow the stack.
+    private func SpellDefinition(
+        reader MetadataReader,
+        handle TypeDefinitionHandle,
+        spellEscaped bool,
+        cache Dictionary[TypeDefinitionHandle, string]
+    ) string? {
+        if cache.TryGetValue(handle, out var cached) {
+            return cached
         }
-        let declaring = definition.GetDeclaringType()
-        if !declaring.IsNil {
-            let outer = SpellDefinition(reader, declaring, spellEscaped)
-            return if outer == nil {
-                nil
-            } else {
-                outer + "+" + typeName
+        let chain = List[(Handle TypeDefinitionHandle, Name string)]()
+        let visiting = HashSet[TypeDefinitionHandle]()
+        var current = handle
+        var prefix string? = nil
+        while true {
+            if cache.TryGetValue(current, out var existing) {
+                prefix = existing
+                break
             }
+            if !visiting.Add(current) {
+                return nil
+            }
+            let definition = reader.GetTypeDefinition(current)
+            let typeName = Identifier(reader.GetString(definition.Name), spellEscaped)
+            if typeName == nil {
+                return nil
+            }
+            let declaring = definition.GetDeclaringType()
+            if declaring.IsNil {
+                prefix = Qualify(reader.GetString(definition.Namespace), typeName, spellEscaped)
+                if prefix == nil {
+                    return nil
+                }
+                cache[current] = prefix
+                break
+            }
+            chain.Add((current, typeName))
+            current = declaring
         }
-        return Qualify(reader.GetString(definition.Namespace), typeName, spellEscaped)
+        var spelled = prefix ?? string.Empty
+        for var i = chain.Count - 1; i >= 0; i-- {
+            spelled = spelled + "+" + chain[i].Name
+            cache[chain[i].Handle] = spelled
+        }
+        return spelled
     }
 
     // Returns the reflection spelling of a top-level exported type, or null when

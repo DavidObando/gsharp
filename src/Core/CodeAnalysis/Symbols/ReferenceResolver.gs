@@ -2112,12 +2112,18 @@ class ReferenceResolver : IDisposable {
                     }
                     var explicitName string? = nil
                     var explicitBytes[]?uint8 = nil
-                    if TryReadAssemblySimpleName(fullPath, out explicitName, out explicitBytes) &&
+                    let isCanonicalValuesOwner = TryReadAssemblySimpleName(
+                        fullPath,
+                        out explicitName,
+                        out explicitBytes
+                    ) &&
                         explicitName != nil &&
-                        explicitBytes != nil {
-                        if explicitBytesByName.TryGetValue(explicitName, out var existingBytes) {
-                            if !existingBytes.AsSpan().SequenceEqual(explicitBytes) {
-                                conflictingExplicitNames.Add(explicitName)
+                        explicitBytes != nil &&
+                        string.Equals(explicitName, NativeSliceTypes.AssemblyName, StringComparison.OrdinalIgnoreCase)
+                    if isCanonicalValuesOwner {
+                        if explicitBytesByName.TryGetValue(explicitName!!, out var existingBytes) {
+                            if !existingBytes.AsSpan().SequenceEqual(explicitBytes!!) {
+                                conflictingExplicitNames.Add(explicitName!!)
                             }
                             runtimeContext.AddProbeDirectory(fullPath)
                             continue
@@ -2143,8 +2149,8 @@ class ReferenceResolver : IDisposable {
                     let assembly = reused ?? runtimeContext.LoadReference(fullPath)
                     RegisterAssemblyOriginalPath(assembly, fullPath)
                     runtimeAssemblies.Add(assembly)
-                    if explicitName != nil && explicitBytes != nil {
-                        explicitBytesByName[explicitName] = explicitBytes
+                    if isCanonicalValuesOwner {
+                        explicitBytesByName[explicitName!!] = explicitBytes!!
                     }
                 }
             }
@@ -3393,10 +3399,19 @@ class ReferenceResolver : IDisposable {
         }
 
         private func AddWithPublicNestedTypes(declaring AssemblyTypeNames, name string, destination List[string]) {
-            destination.Add(name)
-            if declaring.PublicNested.TryGetValue(name, out var children) {
-                for child in children {
-                    AddWithPublicNestedTypes(declaring, child, destination)
+            let stack = Stack[string]()
+            let seen = HashSet[string](StringComparer.Ordinal)
+            stack.Push(name)
+            while stack.Count > 0 {
+                let current = stack.Pop()
+                if !seen.Add(current) {
+                    continue
+                }
+                destination.Add(current)
+                if declaring.PublicNested.TryGetValue(current, out var children) {
+                    for var i = children.Count - 1; i >= 0; i-- {
+                        stack.Push(children[i])
+                    }
                 }
             }
         }
