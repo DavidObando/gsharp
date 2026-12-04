@@ -4379,9 +4379,19 @@ partial class CSharpToGSharpTranslator {
             }
 
             // Step 2: Scan all syntax occurrences of candidate symbols (and method groups of
-            // methods owning candidate parameters/returns) to block any non-edge usage that
-            // could become incompatible if the element type changes from T to T?.
+            // methods owning candidate parameters/returns, including every override/interface
+            // member in the signature group) to block any non-edge usage that could become
+            // incompatible if the element type changes from T to T?.
             let candidateOwners = Dictionary[ISymbol, List[ISymbol]](SymbolEqualityComparer.Default)
+            let addCandidateOwner = func (owner ISymbol, key ISymbol) {
+                if !candidateOwners.TryGetValue(owner, out var list) {
+                    list = List[ISymbol]()
+                    candidateOwners.Add(owner, list)
+                }
+                if !list.Contains(key) {
+                    list.Add(key)
+                }
+            }
             for key in knownCandidates {
                 let owner ISymbol? = if key is IParameterSymbol p {
                     p.ContainingSymbol?.OriginalDefinition
@@ -4391,11 +4401,13 @@ partial class CSharpToGSharpTranslator {
                     nil
                 }
                 if owner != nil {
-                    if !candidateOwners.TryGetValue(owner, out var list) {
-                        list = List[ISymbol]()
-                        candidateOwners.Add(owner, list)
+                    addCandidateOwner(owner, key)
+                    if flow.Groups is {} groups {
+                        let rootOwner = groups.Find(owner)
+                        for groupMember in groups.Members(rootOwner) {
+                            addCandidateOwner(groupMember.OriginalDefinition, key)
+                        }
                     }
-                    list.Add(key)
                 }
             }
             for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {

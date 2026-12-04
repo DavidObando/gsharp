@@ -7321,6 +7321,14 @@ partial class CSharpToGSharpTranslator {
                 if targetRequiresNullableElement &&
                     sourceElement.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
                     !this.TranslatedArrayAlreadyHasNullableElement(expression, translated) {
+                    if !inExpressionTree && sameElementType && this.TryPromoteEnumerableToArrayCall(
+                        expression,
+                        translated,
+                        targetElement,
+                        this.context.SemanticModel
+                    ) is {} promotedToArray {
+                        return promotedToArray
+                    }
                     if !inExpressionTree &&
                         sameElementType &&
                         (
@@ -7608,6 +7616,72 @@ partial class CSharpToGSharpTranslator {
             return sawNonNullArrayWrite
         }
 
+        private func TryPromoteEnumerableToArrayCall(
+            expression ExpressionSyntax?,
+            translated GExpression?,
+            targetElement ITypeSymbol,
+            model SemanticModel
+        ) GExpression? {
+            let unwrapped = Unparenthesize(expression)
+            var innerTranslated = translated
+            while innerTranslated is ParenthesizedExpression paren {
+                innerTranslated = paren.Inner
+            }
+            if unwrapped is ConditionalExpressionSyntax cond && innerTranslated is IfExpression ifExpr {
+                let promotedThen GExpression? = if IsNullOrDefaultLiteral(cond.WhenTrue) ||
+                    this.TranslatedArrayAlreadyHasNullableElement(cond.WhenTrue, ifExpr.ThenExpression) {
+                    ifExpr.ThenExpression
+                } else {
+                    this.TryPromoteEnumerableToArrayCall(cond.WhenTrue, ifExpr.ThenExpression, targetElement, model)
+                }
+                let promotedElse GExpression? = if IsNullOrDefaultLiteral(cond.WhenFalse) ||
+                    this.TranslatedArrayAlreadyHasNullableElement(cond.WhenFalse, ifExpr.ElseExpression) {
+                    ifExpr.ElseExpression
+                } else {
+                    this.TryPromoteEnumerableToArrayCall(cond.WhenFalse, ifExpr.ElseExpression, targetElement, model)
+                }
+                if promotedThen != nil && promotedElse != nil {
+                    return IfExpression(
+                        ifExpr.Condition,
+                        promotedThen,
+                        promotedElse,
+                        ifExpr.ThenStatements,
+                        ifExpr.ElseStatements
+                    )
+                }
+                return nil
+            }
+            if unwrapped is not InvocationExpressionSyntax invocation || model.GetSymbolInfo(invocation)
+                .Symbol is not IMethodSymbol method {
+                return nil
+            }
+            let unreduced = method.ReducedFrom ?? method
+            let original = unreduced.OriginalDefinition
+            if !original.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
+                original.ContainingType?.OriginalDefinition.ToDisplayString() != "System.Linq.Enumerable" ||
+                original.Name != "ToArray" ||
+                original.TypeParameters.Length != 1 ||
+                original.Parameters.Length != 1 ||
+                original.Parameters[0].Type is not INamedTypeSymbol{Name: "IEnumerable"} {
+                return nil
+            }
+            if innerTranslated is not InvocationExpression inv {
+                return nil
+            }
+            var targetElementRef GTypeReference? = this.typeMapper.Map(
+                targetElement,
+                this.context,
+                expression!!.GetLocation()
+            )
+            if targetElementRef == nil {
+                return nil
+            }
+            if !targetElementRef.IsNullable {
+                targetElementRef = MakeNullable(targetElementRef)
+            }
+            return InvocationExpression(inv.Target, inv.Arguments, List[GTypeReference]{targetElementRef!!})
+        }
+
         private func IsFreshUnaliasedSameElementArrayValue(expression ExpressionSyntax?, model SemanticModel) bool {
             var unwrapped = Unparenthesize(expression)
             while unwrapped is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
@@ -7633,8 +7707,7 @@ partial class CSharpToGSharpTranslator {
                 return (method.ContainingType.SpecialType == SpecialType.System_String && method.Name == "Split") ||
                     (
                     method.Name == "ToArray" &&
-                        owner is "System.Linq.Enumerable" or
-                        "System.Linq.ImmutableArrayExtensions" or
+                        owner is "System.Linq.ImmutableArrayExtensions" or
                         "System.Collections.Immutable.ImmutableArray<T>" or
                         "System.Collections.Generic.List<T>"
                 )

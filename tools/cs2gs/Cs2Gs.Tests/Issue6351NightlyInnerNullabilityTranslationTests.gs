@@ -2905,6 +2905,201 @@ namespace LocalFrozenEvent6351
         )
     }
 
+    @Fact
+    func ArrayMethodGroupOnNonRepresentativeOverrideOrInterfaceMember_BlocksPromotionAndReportsUnsupported() {
+        let baseMethodGroupDiag = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351NonRepOverrideMethodGroup
+{
+    public class Base
+    {
+        public virtual void Run(string[] items)
+        {
+            Set(items);
+        }
+
+        private static void Set(string?[] xs)
+        {
+            xs[0] = "changed";
+        }
+    }
+
+    public class Derived : Base
+    {
+        public override void Run(string[] items)
+        {
+            base.Run(items);
+        }
+
+        public static void Drive(Base baseTypedReceiver, Derived derivedReceiver)
+        {
+            Action<string[]> saved = baseTypedReceiver.Run;
+            saved(new string[] { "a" });
+            derivedReceiver.Run(new string[] { "b" });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            baseMethodGroupDiag,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+
+        let derivedMethodGroupDiag = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351NonRepDerivedMethodGroup
+{
+    public class Base
+    {
+        public virtual void Run(string[] items)
+        {
+            Set(items);
+        }
+
+        private static void Set(string?[] xs)
+        {
+            xs[0] = "changed";
+        }
+    }
+
+    public class Derived : Base
+    {
+        public override void Run(string[] items)
+        {
+            base.Run(items);
+        }
+
+        public static void Drive(Base baseTypedReceiver, Derived derivedReceiver)
+        {
+            Action<string[]> saved = derivedReceiver.Run;
+            saved(new string[] { "a" });
+            baseTypedReceiver.Run(new string[] { "b" });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            derivedMethodGroupDiag,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+
+        let ifaceMethodGroupDiag = TranslateDiagnostics(`#nullable enable
+using System;
+
+namespace Corpus.Issue6351NonRepInterfaceMethodGroup
+{
+    public interface IRunner
+    {
+        void Run(string[] items);
+    }
+
+    public class Impl : IRunner
+    {
+        public void Run(string[] items)
+        {
+            Set(items);
+        }
+
+        private static void Set(string?[] xs)
+        {
+            xs[0] = "changed";
+        }
+
+        public static void Drive(IRunner ifaceReceiver, Impl implReceiver)
+        {
+            Action<string[]> saved = ifaceReceiver.Run;
+            saved(new string[] { "a" });
+            implReceiver.Run(new string[] { "b" });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains(
+            ifaceMethodGroupDiag,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "cannot preserve array reference identity",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func EnumerableToArrayOnCapturingCollection_PreservesRetainedAliasWithoutExtraCopy() {
+        let rendered = Render(`#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Corpus.Issue6351EnumerableToArrayAlias
+{
+    public sealed class CapturingCollection : ICollection<string>
+    {
+        public string[]? Captured;
+        public int Count => 1;
+        public bool IsReadOnly => true;
+        public void Add(string item) => throw new NotSupportedException();
+        public void Clear() => throw new NotSupportedException();
+        public bool Contains(string item) => item == "a";
+        public void CopyTo(string[] array, int arrayIndex)
+        {
+            Captured = array;
+            array[arrayIndex] = "a";
+        }
+        public bool Remove(string item) => throw new NotSupportedException();
+        public IEnumerator<string> GetEnumerator()
+        {
+            yield return "a";
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    public static class Sample
+    {
+        public static string RunStatic()
+        {
+            var capturingCollection = new CapturingCollection();
+            string?[] items = Enumerable.ToArray<string>(capturingCollection);
+            items[0] = "changed-static";
+            return capturingCollection.Captured?[0] ?? "none";
+        }
+
+        public static string RunExtension()
+        {
+            var capturingCollection = new CapturingCollection();
+            string?[] items = capturingCollection.ToArray();
+            items[0] = "changed-ext";
+            return capturingCollection.Captured?[0] ?? "none";
+        }
+
+        public static string RunConditional(bool flag)
+        {
+            var capturingCollection = new CapturingCollection();
+            string?[]? items = flag ? Enumerable.ToArray<string>(capturingCollection) : null;
+            items![0] = "changed-cond";
+            return capturingCollection.Captured?[0] ?? "none";
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.DoesNotContain("System.Linq.Enumerable.ToArray[string?]", rendered, StringComparison.Ordinal)
+        Assert.Contains("Enumerable.ToArray[string?](capturingCollection)", rendered, StringComparison.Ordinal)
+        Assert.Contains("capturingCollection.ToArray[string?]()", rendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            rendered,
+            "Console.WriteLine(Corpus.Issue6351EnumerableToArrayAlias.Sample.RunStatic() + \"|\" + Corpus.Issue6351EnumerableToArrayAlias.Sample.RunExtension() + \"|\" + Corpus.Issue6351EnumerableToArrayAlias.Sample.RunConditional(true))",
+            "changed-static|changed-ext|changed-cond"
+        )
+    }
+
     shared {
         private func TranslateDiagnostics(source string, nullable NullableContextOptions) IReadOnlyList[
             TranslationDiagnostic
