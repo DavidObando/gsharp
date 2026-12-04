@@ -88,6 +88,48 @@ namespace Consumer {
         Assert.DoesNotContain("!!", printed, StringComparison.Ordinal)
     }
 
+    @Fact
+    func ImportedObliviousLambdaReturn_BlockNullableOperatorPromotes_NonNullOperatorStaysNonNull() {
+        const Library = `
+#nullable enable
+using System;
+namespace Imported {
+    public class NullableBox {
+        public static int Calls;
+        public static implicit operator NullableBox?(string value) { Calls++; return null; }
+    }
+    public class StrictBox {
+        public static int Calls;
+        public static implicit operator StrictBox(string value) { Calls++; return new StrictBox(); }
+    }
+#nullable disable
+    public static class CallbackSink {
+        public static bool RunNullable(Func<NullableBox> callback) => callback() == null;
+        public static bool RunStrict(Func<StrictBox> callback) => callback() != null;
+    }
+}`
+        const Source = `
+#nullable enable
+using System;
+using Imported;
+namespace Consumer {
+    public class Program {
+        public static void Main() {
+            Console.WriteLine(
+                CallbackSink.RunNullable(() => { return "x"; }) + "|" + NullableBox.Calls + "|" +
+                CallbackSink.RunStrict(() => "y") + "|" + StrictBox.Calls);
+        }
+    }
+}`
+        let (printed, image) = TranslateAgainstLibraryWithImage(Library, Source, OutputKind.ConsoleApplication)
+        Assert.Contains("func () NullableBox?", printed, StringComparison.Ordinal)
+        Assert.Contains("func () StrictBox {", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("!!", printed, StringComparison.Ordinal)
+        let (exit, stdout) = CompileAndRun(printed, image)
+        Assert.True(exit == 0, "Translated callbacks must run:\n" + stdout)
+        Assert.Equal("True|1|True|1", stdout.Trim())
+    }
+
     @Theory
     @InlineData(NullableContextOptions.Enable)
     @InlineData(NullableContextOptions.Disable)
