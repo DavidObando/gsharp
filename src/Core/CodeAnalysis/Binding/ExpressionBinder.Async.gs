@@ -902,6 +902,15 @@ internal partial class ExpressionBinder {
                     receiverClrType = resolvedImportedEventTarget?.ClrType
                 }
                 if eventInfo == nil {
+                    if boundReceiver != nil &&
+                        TryBindImportedExtensionPropertyCompoundAssignment(
+                        boundReceiver,
+                        eventNameSyntax,
+                        syntax,
+                        baseOpSyntaxKind
+                    ) is {} extPropCompound {
+                        return extPropCompound
+                    }
                     ReportUnableToFindMemberOrNilableReceiver(
                         boundReceiver,
                         eventNameSyntax,
@@ -1000,6 +1009,15 @@ internal partial class ExpressionBinder {
                 }
             }
             if eventInfo == nil {
+                if boundReceiver != nil &&
+                    TryBindImportedExtensionPropertyCompoundAssignment(
+                    boundReceiver,
+                    eventNameSyntax,
+                    syntax,
+                    baseOpSyntaxKind
+                ) is {} clrExtPropCompound {
+                    return clrExtPropCompound
+                }
                 Diagnostics.ReportUnableToFindMember(
                     eventNameSyntax.Location,
                     eventName,

@@ -10145,9 +10145,29 @@ partial class Binder {
             name string?,
             referencingTree SyntaxTree,
             defaultPackageName string
-        )(Source ImmutableArray[FunctionSymbol], Imported ImmutableArray[MethodInfo]) {
+        )(
+            Source ImmutableArray[FunctionSymbol],
+            Imported ImmutableArray[MethodInfo],
+            ImportedProperties ImmutableArray[ImportedExtensionProperty],
+            ImportedIndexers ImmutableArray[ImportedExtensionIndexer],
+            ImportedStaticProperties ImmutableArray[
+                (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ],
+            ImportedStaticMethods ImmutableArray[
+                (Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ]
+        ) {
             if globalScope == nil {
-                return (ImmutableArray[FunctionSymbol].Empty, ImmutableArray[MethodInfo].Empty)
+                return (
+                    ImmutableArray[FunctionSymbol].Empty,
+                    ImmutableArray[MethodInfo].Empty,
+                    ImmutableArray[ImportedExtensionProperty].Empty,
+                    ImmutableArray[ImportedExtensionIndexer].Empty,
+                    ImmutableArray[
+                        (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+                    ].Empty,
+                    ImmutableArray[(Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])].Empty
+                )
             }
             try {
                 let parentScope = CreateParentScope(
@@ -10163,10 +10183,41 @@ partial class Binder {
                 )
                 let previousTree = parentScope.SetCurrentReferencingSyntaxTree(referencingTree)
                 try {
-                    let source = if name == nil {
+                    let unwrappedReceiver = UnwrapReceiverNullability(receiverType)
+                    let directSource = if name == nil {
                         binder.$scope.TryLookupAllExtensionFunctions(receiverType)
                     } else {
                         binder.$scope.TryLookupExtensionFunctions(receiverType, name)
+                    }
+                    let source = if !object.ReferenceEquals(unwrappedReceiver, receiverType) {
+                        let extraSource = if name == nil {
+                            binder.$scope.TryLookupAllExtensionFunctions(unwrappedReceiver)
+                        } else {
+                            binder.$scope.TryLookupExtensionFunctions(unwrappedReceiver, name)
+                        }
+                        if extraSource.IsEmpty {
+                            directSource
+                        } else if directSource.IsEmpty {
+                            extraSource
+                        } else {
+                            let merged = ImmutableArray.CreateBuilder[FunctionSymbol](
+                                directSource.Length + extraSource.Length
+                            )
+                            let seen = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                            for fn in directSource {
+                                if seen.Add(fn) {
+                                    merged.Add(fn)
+                                }
+                            }
+                            for fn in extraSource {
+                                if seen.Add(fn) {
+                                    merged.Add(fn)
+                                }
+                            }
+                            merged.ToImmutable()
+                        }
+                    } else {
+                        directSource
                     }
                     let candidates = if name == nil {
                         binder.memberLookup.CollectAllImportedExtensionMethods()
@@ -10174,15 +10225,271 @@ partial class Binder {
                         binder.memberLookup.CollectImportedExtensionMethods(name)
                     }
                     let imported = FilterImportedExtensionMethods(candidates, receiverType)
-                    return (source, imported)
+                    let propertyCandidates = if name == nil {
+                        binder.memberLookup.CollectAllImportedExtensionProperties()
+                    } else {
+                        binder.memberLookup.CollectImportedExtensionProperties(name)
+                    }
+                    let importedProperties = FilterImportedExtensionProperties(propertyCandidates, receiverType)
+                    let allIndexerCandidates = binder.memberLookup.CollectImportedExtensionIndexers()
+                    let matchingIndexers = if name == nil {
+                        allIndexerCandidates
+                    } else {
+                        allIndexerCandidates.Where(
+                            (idx ImportedExtensionIndexer) -> string.Equals(idx.Name, name, StringComparison.Ordinal)
+                        )
+                            .ToList()
+                    }
+                    let importedIndexers = FilterImportedExtensionIndexers(matchingIndexers, receiverType)
+                    let staticPropCandidates = if name == nil {
+                        binder.memberLookup.CollectAllImportedStaticExtensionProperties()
+                    } else {
+                        binder.memberLookup.CollectImportedStaticExtensionProperties(name)
+                    }
+                    let staticProps = ImmutableArray.CreateBuilder[
+                        (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+                    ]()
+                    for candidate in staticPropCandidates {
+                        let primaryAccessor = candidate.Getter ?? candidate.Setter
+                        if primaryAccessor == nil {
+                            continue
+                        }
+                        try {
+                            if binder.expressions.TryMatchStaticExtensionMemberForLookup(
+                                candidate.GroupingType,
+                                candidate.MarkerMethod,
+                                primaryAccessor,
+                                receiverType,
+                                out _,
+                                out var symArgs
+                            ) {
+                                staticProps.Add((candidate, symArgs))
+                            } else if !object.ReferenceEquals(unwrappedReceiver, receiverType) &&
+                                binder.expressions.TryMatchStaticExtensionMemberForLookup(
+                                candidate.GroupingType,
+                                candidate.MarkerMethod,
+                                primaryAccessor,
+                                unwrappedReceiver,
+                                out _,
+                                out var unwrappedSymArgs
+                            ) {
+                                staticProps.Add((candidate, unwrappedSymArgs))
+                            }
+                        } catch (ex Exception) when !(ex is OutOfMemoryException) {
+                            continue
+                        }
+                    }
+                    let staticMethodCandidates = if name == nil {
+                        binder.memberLookup.CollectAllImportedStaticExtensionMethods()
+                    } else {
+                        binder.memberLookup.CollectImportedStaticExtensionMethods(name)
+                    }
+                    let staticMethods = ImmutableArray.CreateBuilder[
+                        (Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])
+                    ]()
+                    for candidate in staticMethodCandidates {
+                        try {
+                            if binder.expressions.TryMatchStaticExtensionMemberForLookup(
+                                candidate.GroupingType,
+                                candidate.MarkerMethod,
+                                candidate.Implementation,
+                                receiverType,
+                                out var resolvedMethod,
+                                out var symArgs
+                            ) &&
+                                resolvedMethod != nil {
+                                staticMethods.Add((resolvedMethod, candidate.HolderType, symArgs))
+                            } else if !object.ReferenceEquals(unwrappedReceiver, receiverType) &&
+                                binder.expressions.TryMatchStaticExtensionMemberForLookup(
+                                candidate.GroupingType,
+                                candidate.MarkerMethod,
+                                candidate.Implementation,
+                                unwrappedReceiver,
+                                out var unwrappedResolved,
+                                out var unwrappedSymArgs
+                            ) &&
+                                unwrappedResolved != nil {
+                                staticMethods.Add((unwrappedResolved, candidate.HolderType, unwrappedSymArgs))
+                            }
+                        } catch (ex Exception) when !(ex is OutOfMemoryException) {
+                            continue
+                        }
+                    }
+                    return (
+                        source,
+                        imported,
+                        importedProperties,
+                        importedIndexers,
+                        staticProps.ToImmutable(),
+                        staticMethods.ToImmutable()
+                    )
                 } finally {
                     parentScope.SetCurrentDeclaringPackage(previousPackage)
                     parentScope.SetCurrentReferencingSyntaxTree(previousTree)
                 }
             } catch (Exception) {
                 // The query must never throw into the editor pipeline.
-                return (ImmutableArray[FunctionSymbol].Empty, ImmutableArray[MethodInfo].Empty)
+                return (
+                    ImmutableArray[FunctionSymbol].Empty,
+                    ImmutableArray[MethodInfo].Empty,
+                    ImmutableArray[ImportedExtensionProperty].Empty,
+                    ImmutableArray[ImportedExtensionIndexer].Empty,
+                    ImmutableArray[
+                        (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+                    ].Empty,
+                    ImmutableArray[(Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])].Empty
+                )
             }
+        }
+
+        /// Filters [`candidates`](paramref) to C# 15 imported extension indexers whose receiver accepts [`receiverType`](paramref) (#6335).
+        internal func FilterImportedExtensionIndexers(
+            candidates IEnumerable[ImportedExtensionIndexer],
+            receiverType TypeSymbol
+        ) ImmutableArray[ImportedExtensionIndexer] {
+            let probe = ImportedExtensionProbeReceiver(UnwrapReceiverNullability(receiverType))
+            if probe == nil {
+                return ImmutableArray[ImportedExtensionIndexer].Empty
+            }
+            let liftedProbe = if receiverType is NullableTypeSymbol && NullableLifting.GetEffectiveClrType(
+                receiverType
+            ) is {} liftedClr &&
+                (probe.ClrType == nil || !ClrTypeUtilities.AreSame(liftedClr, probe.ClrType)) {
+                ImportedTypeSymbol.GetWithoutNullability(liftedClr, NullabilityFreeReason.TypeStructure)
+            } else {
+                default(TypeSymbol?)
+            }
+            let imported = ImmutableArray.CreateBuilder[ImportedExtensionIndexer]()
+            for candidate in candidates {
+                let primaryAccessor = candidate.Getter ?? candidate.Setter
+                if primaryAccessor == nil {
+                    continue
+                }
+                try {
+                    let matchedDirect = ClrOverloadResolution.MayAcceptExtensionReceiver(
+                        primaryAccessor,
+                        probe,
+                        nil,
+                        nil
+                    ) &&
+                        AcceptsSymbolicExtensionReceiver(primaryAccessor, receiverType, matchedLifted: false)
+                    let matchedLifted = !matchedDirect &&
+                        liftedProbe != nil &&
+                        ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, liftedProbe, nil, nil) &&
+                        AcceptsSymbolicExtensionReceiver(primaryAccessor, receiverType, matchedLifted: true)
+                    if matchedDirect || matchedLifted {
+                        imported.Add(candidate)
+                    }
+                } catch (ex Exception) when !(ex is OutOfMemoryException) {
+                    continue
+                }
+            }
+            return imported.ToImmutable()
+        }
+
+        /// Filters [`candidates`](paramref) to C# 14/15 imported extension properties whose receiver accepts [`receiverType`](paramref) (#6335).
+        internal func FilterImportedExtensionProperties(
+            candidates IEnumerable[ImportedExtensionProperty],
+            receiverType TypeSymbol
+        ) ImmutableArray[ImportedExtensionProperty] {
+            let probe = ImportedExtensionProbeReceiver(UnwrapReceiverNullability(receiverType))
+            if probe == nil {
+                return ImmutableArray[ImportedExtensionProperty].Empty
+            }
+            let liftedProbe = if receiverType is NullableTypeSymbol && NullableLifting.GetEffectiveClrType(
+                receiverType
+            ) is {} liftedClr &&
+                (probe.ClrType == nil || !ClrTypeUtilities.AreSame(liftedClr, probe.ClrType)) {
+                ImportedTypeSymbol.GetWithoutNullability(liftedClr, NullabilityFreeReason.TypeStructure)
+            } else {
+                default(TypeSymbol?)
+            }
+            let imported = ImmutableArray.CreateBuilder[ImportedExtensionProperty]()
+            for candidate in candidates {
+                let primaryAccessor = candidate.Getter ?? candidate.Setter
+                if primaryAccessor == nil {
+                    continue
+                }
+                try {
+                    let matchedDirect = ClrOverloadResolution.MayAcceptExtensionReceiver(
+                        primaryAccessor,
+                        probe,
+                        nil,
+                        nil
+                    ) &&
+                        AcceptsSymbolicExtensionReceiver(primaryAccessor, receiverType, matchedLifted: false)
+                    let matchedLifted = !matchedDirect &&
+                        liftedProbe != nil &&
+                        ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, liftedProbe, nil, nil) &&
+                        AcceptsSymbolicExtensionReceiver(primaryAccessor, receiverType, matchedLifted: true)
+                    if matchedDirect || matchedLifted {
+                        imported.Add(candidate)
+                    }
+                } catch (ex Exception) when !(ex is OutOfMemoryException) {
+                    continue
+                }
+            }
+            return imported.ToImmutable()
+        }
+
+        /// Validates the original symbolic [`receiverType`](paramref) against [`primaryAccessor`](paramref)'s
+        /// receiver parameter so erased CLR matches (e.g. `Cell[MyItem]` against `ref Cell<object>`) do not leak
+        /// into `LookupMembers` (#6335).
+        private func AcceptsSymbolicExtensionReceiver(
+            primaryAccessor MethodInfo,
+            receiverType TypeSymbol,
+            matchedLifted bool
+        ) bool {
+            let parameters = primaryAccessor.GetParameters()
+            if parameters.Length == 0 {
+                return false
+            }
+            let effectiveReceiver = if matchedLifted {
+                receiverType
+            } else {
+                UnwrapReceiverNullability(receiverType)
+            }
+            var symTypeArgs = default(ImmutableArray[TypeSymbol?])
+            if primaryAccessor.IsGenericMethodDefinition {
+                let probeArgs = ImmutableArray.CreateBuilder[TypeSymbol?](parameters.Length)
+                probeArgs.Add(effectiveReceiver)
+                for var i = 1; i < parameters.Length; i++ {
+                    probeArgs.Add(nil)
+                }
+                let inferred = MemberLookup.InferSymbolicMethodTypeArguments(
+                    primaryAccessor,
+                    probeArgs.MoveToImmutable()
+                )
+                if inferred.Length == 0 || inferred.Any(
+                    (t TypeSymbol?) -> t == nil || t == TypeSymbol.Error || MemberLookup.IsSymbolicInferenceConflict(t)
+                ) {
+                    return false
+                }
+                symTypeArgs = ImmutableArray.CreateRange(inferred)
+                let clrTypeArgs = [symTypeArgs.Length]Type
+                for var i = 0; i < symTypeArgs.Length; i++ {
+                    clrTypeArgs[i] = symTypeArgs[i]?.ClrType ?? typeof(object)
+                }
+                if !ClrOverloadResolution.SatisfiesGenericConstraints(primaryAccessor, clrTypeArgs, symTypeArgs) {
+                    return false
+                }
+            }
+            var targetParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                effectiveReceiver,
+                primaryAccessor,
+                0,
+                symTypeArgs
+            )
+            if targetParamType is ByRefTypeSymbol byRef && parameters[0].ParameterType.IsByRef {
+                targetParamType = byRef.PointeeType
+            }
+            if targetParamType == TypeSymbol.Error {
+                return false
+            }
+            if RefCapabilities.GetParameterRefKind(parameters[0]) == RefKind.Ref {
+                return ByRefStorageMatching.AreSameStorageType(effectiveReceiver, targetParamType, out _, out _, out _)
+            }
+            return Conversion.Classify(effectiveReceiver, targetParamType).IsImplicit
         }
 
         /// Filters [`candidates`](paramref) to the imported extension methods whose first parameter can take

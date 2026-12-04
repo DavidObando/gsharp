@@ -78,23 +78,19 @@ shared class IteratorRewriter {
         protected override func VisitAddressOfExpression(node BoundAddressOfExpression) {
             if node.Operand is BoundVariableExpression variable &&
                 !(variable.Variable is ParameterSymbol) &&
-                !TypeSymbol.IsByRefLike(variable.Variable.Type) {
+                !TypeSymbol.IsByRefLike(variable.Variable.Type) && !(variable.Variable.Type is ByRefTypeSymbol) {
                 Add(variable.Variable)
             }
             base.VisitAddressOfExpression(node)
         }
 
         private func Add(variable VariableSymbol) {
-            // Issue #4222: a native `let ref`/`var ref` alias local
-            // (RefKind != None) is excluded from hoisting for the same
-            // reason a by-ref-like local is — its CLR local slot is a
-            // managed pointer (see SlotPlanner), which the CLR forbids as a
-            // state-machine field. RefStructAsyncLivenessAnalyzer proves at
-            // bind time that it is never live across a `yield`, so leaving
-            // it un-hoisted (a plain MoveNext-body local) is safe.
-            let isNativeRefAlias = variable is LocalVariableSymbol local &&
-                (local.RefKind != RefKind.None || local.IsManagedPointerSlot)
-            if !TypeSymbol.IsByRefLike(variable.Type) && !isNativeRefAlias && !Locals.Contains(variable) {
+            // Issue #4222 / #6335: exclude managed pointers (ByRefTypeSymbol, native `let ref`/`var ref`
+            // alias locals, and IsManagedPointerSlot) from iterator state-machine field hoisting because
+            // the CLR forbids managed-pointer instance fields.
+            let isManagedPointer = variable.Type is ByRefTypeSymbol ||
+                (variable is LocalVariableSymbol local && (local.RefKind != RefKind.None || local.IsManagedPointerSlot))
+            if !TypeSymbol.IsByRefLike(variable.Type) && !isManagedPointer && !Locals.Contains(variable) {
                 Locals.Add(variable)
             }
         }

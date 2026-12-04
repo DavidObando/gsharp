@@ -6571,7 +6571,8 @@ internal shared class ClrOverloadResolution {
                 deferredInferenceArgs,
                 methodGroupInference,
                 methodGroupArgumentCheck,
-                out typeArgs
+                out typeArgs,
+                trailingParameterCountToIgnore: trailingParameterCountToIgnore?(mi) ?? 0
             ) &&
                 !TryRecoverErasedTypeArguments(mi, symbolicTypeArgs, projectTypeArgument, out typeArgs) {
                 return
@@ -6820,10 +6821,14 @@ internal shared class ClrOverloadResolution {
         deferredInferenceArgs IReadOnlyList[bool]?,
         methodGroupInference((int32, IReadOnlyList[Type]) -> (Parameters[]Type, Return Type)?)?,
         methodGroupArgumentCheck((int32) -> bool)?,
-        @NotNullWhen(true) out typeArgs[]?Type
+        @NotNullWhen(true) out typeArgs[]?Type,
+        trailingParameterCountToIgnore int32 = 0
     ) bool {
         typeArgs = nil
-        let parameters = openMethod.GetParameters()
+        var parameters = openMethod.GetParameters()
+        if trailingParameterCountToIgnore > 0 {
+            parameters = parameters[.. ^Math.Min(trailingParameterCountToIgnore, parameters.Length)]
+        }
         if parameters.Length == 0 {
             return false
         }
@@ -7836,7 +7841,7 @@ internal shared class ClrOverloadResolution {
         default: 2
     }
 
-    private func CompareConversions(
+    internal func CompareConversions(
         ka ImplicitConversionKind,
         paramA Type,
         kb ImplicitConversionKind,
@@ -8112,7 +8117,7 @@ internal shared class ClrOverloadResolution {
     /// constraint checks see through the `object` erasure of
     /// same-compilation user value types.
     /// @returns `true` when every constraint is satisfied.
-    private func SatisfiesGenericConstraints(
+    internal func SatisfiesGenericConstraints(
         openMethod MethodInfo?,
         typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
@@ -8123,6 +8128,23 @@ internal shared class ClrOverloadResolution {
         var typeParams[]Type
         try {
             typeParams = openMethod.GetGenericArguments()
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+        return SatisfiesDeclaredConstraints(typeParams, typeArgs, typeArgSymbols, out _, out _)
+    }
+
+    internal func SatisfiesGenericTypeConstraints(
+        openType Type?,
+        typeArgs[]?Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+    ) bool {
+        if openType == nil || typeArgs == nil || !openType.IsGenericTypeDefinition {
+            return true
+        }
+        var typeParams[]Type
+        try {
+            typeParams = openType.GetGenericArguments()
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true
         }

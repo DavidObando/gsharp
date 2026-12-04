@@ -66,6 +66,12 @@ internal class ReferenceImageSet {
         MissingTypeKey,
         MissingTypeSymbol
     ]()
+    private let extensionBlockMembers ConcurrentDictionary[MetadataTypeSymbol, MetadataExtensionBlockMembers] =
+    ConcurrentDictionary[MetadataTypeSymbol, MetadataExtensionBlockMembers](ReferenceEqualityComparer.Instance)
+
+    /// Returns cached handle-backed C# 14/15 extension-block members for [`holder`](paramref) (ADR-0209, #6335).
+    internal func GetExtensionBlockMembers(holder MetadataTypeSymbol) MetadataExtensionBlockMembers ->
+    extensionBlockMembers.GetOrAdd(holder, ImportedExtensionBlockMetadata.Read)
 
     /// Creates a set. The searched images must come before the others.
     /// @param images The images in reference order.

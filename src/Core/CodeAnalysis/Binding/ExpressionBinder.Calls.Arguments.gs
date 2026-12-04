@@ -2955,11 +2955,10 @@ internal partial class ExpressionBinder {
                 ),
                 openLiteralArgumentCheck: MakeOpenLiteralArgumentCheck(arguments, argumentOffset: 1),
                 symbolicArgTypes: extensionSymbolicArgs,
-                symbolicArgumentConversionClassifier: MakeSymbolicArgumentConversionClassifier(
+                symbolicArgumentConversionClassifier: MakeExtensionReceiverAndArgumentClassifier(
+                    receiver.Type,
                     arguments,
                     argumentOffset: 1,
-                    nativeConversions: conversions,
-                    receiverType: receiver.Type,
                     explicitMethodTypeArguments: typeArgSymbols
                 )
             )
@@ -3163,6 +3162,68 @@ internal partial class ExpressionBinder {
             )
         }
         let refKinds = ComputeArgumentRefKinds(parameters)
+        // Lower an addressable lvalue receiver for a C# 14 `ref` extension receiver parameter (#6335).
+        // Preserve storage read-only permissions and run shared by-ref storage/nullability validation.
+        if !refKinds.IsDefaultOrEmpty && refKinds[0] == RefKind.Ref && !bound.IsDefaultOrEmpty {
+            let rawRecv = bound[0]
+            let actualPointee = if rawRecv.Type is ByRefTypeSymbol rb {
+                rb.PointeeType
+            } else if rawRecv is BoundAddressOfExpression addrRecv {
+                ByRefStorageMatching.TryGetStorageType(addrRecv, RefKind.Ref) ?? addrRecv.Operand.Type
+            } else if TryGetAddressedStorageType(rawRecv, out var declaredRefStorage, useEffectiveNullability: false) &&
+                declaredRefStorage != TypeSymbol.Error {
+                declaredRefStorage
+            } else {
+                rawRecv.Type
+            }
+            let mergedRecvTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(
+                best,
+                extensionTypeArgSymbolsForCall
+            )
+            var targetRecvType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                receiver.Type,
+                best,
+                0,
+                mergedRecvTypeArgs
+            )
+            if targetRecvType is ByRefTypeSymbol byRefTarget && parameters[0].ParameterType.IsByRef {
+                targetRecvType = byRefTarget.PointeeType
+            }
+            var preparedRecv = rawRecv
+            if !(preparedRecv is BoundAddressOfExpression) &&
+                !(preparedRecv.Type is ByRefTypeSymbol) &&
+                IsLvalue(preparedRecv) {
+                preparedRecv = BoundAddressOfExpression(
+                    preparedRecv.Syntax,
+                    preparedRecv,
+                    unmanaged: false,
+                    isReadOnly: RefCapabilities.IsReadOnlyStorage(preparedRecv)
+                )
+            }
+            if preparedRecv is BoundAddressOfExpression || preparedRecv.Type is ByRefTypeSymbol {
+                let recvParamSymbol = RefCapabilities.CreateParameterSymbol(
+                    parameters[0],
+                    targetRecvType,
+                    parameters[0].Name ?? "this"
+                )
+                if !conversions.CheckByRefArgumentStorage(
+                    ce.Location,
+                    recvParamSymbol,
+                    actualPointee,
+                    targetRecvType,
+                    preparedRecv
+                ) {
+                    conversions.ReportByRefStorageMismatch(
+                        ce.Location,
+                        recvParamSymbol.Name,
+                        targetRecvType,
+                        ByRefStorageMatching.TryGetStorageType(preparedRecv, RefKind.Ref) ?? actualPointee
+                    )
+                    preparedRecv = BoundErrorExpression(preparedRecv.Syntax)
+                }
+            }
+            bound = bound.SetItem(0, preparedRecv)
+        }
         overloads.ValidateRefArguments(bound, refKinds, methodName, ce.Location, parameters)
         // ADR-0174 D4: an imported `[Suspending]` extension — the batch surface
         // of D10 is written this way — is completed at the call site like any
