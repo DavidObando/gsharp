@@ -112,10 +112,47 @@ internal shared class DefiniteAssignmentAnalyzer {
     /// finally, switch-arm, fixed or await-for body; an enclosing region's fixed point repeats the probe
     /// with an unchanged input state on later iterations. One instance serves one (cref:AnalyzeWithCaptured)
     /// call on one thread, so nothing here is shared between threads.
+    internal class ReadInitializationState {
+        internal init(
+            definitelyAssignedReads HashSet[BoundVariableExpression],
+            unassignedReads HashSet[BoundVariableExpression]
+        ) {
+            this.definitelyAssignedReads = definitelyAssignedReads
+            this.unassignedReads = unassignedReads
+        }
+
+        private let definitelyAssignedReads HashSet[BoundVariableExpression]
+        private let unassignedReads HashSet[BoundVariableExpression]
+
+        internal func IsDefinitelyAssigned(read BoundVariableExpression) bool -> definitelyAssignedReads.Contains(
+            read
+        ) &&
+            !unassignedReads.Contains(read)
+    }
+
     internal class TrackedLocals : HashSet[VariableSymbol] {
+        internal var WantsReadRecording bool
+        internal var RecordingReads bool
+        internal let DefinitelyAssignedReads HashSet[BoundVariableExpression] = HashSet[BoundVariableExpression](
+            ReferenceEqualityComparer.Instance
+        )
+        internal let UnassignedReads HashSet[BoundVariableExpression] = HashSet[BoundVariableExpression](
+            ReferenceEqualityComparer.Instance
+        )
         private let probes Dictionary[object, List[NestedRegionResult]] = Dictionary[object, List[NestedRegionResult]](
             ReferenceEqualityComparer.Instance
         )
+
+        internal func RecordVariableRead(read BoundVariableExpression, assigned HashSet[VariableSymbol]) {
+            if !RecordingReads {
+                return
+            }
+            if assigned.Contains(read.Variable) {
+                DefinitelyAssignedReads.Add(read)
+            } else {
+                UnassignedReads.Add(read)
+            }
+        }
 
         /// Replays the earlier probe of [`region`](paramref) that started from exactly [`input`](paramref) with the
         /// same tracked locals. [`exit`](paramref) is a copy the caller may change, or null when the region never
@@ -342,6 +379,54 @@ internal shared class DefiniteAssignmentAnalyzer {
         capturedTracked: nil
     )
 
+    /// Computes, for every `BoundVariableExpression` evaluated in [`body`](paramref)
+    /// (both value reads and addressed-local reads such as `return ref alias`), whether
+    /// its variable is definitely assigned on every incoming control-flow path at that
+    /// read site. Fails closed (empty state) when the body cannot be analyzed as a CFG.
+    internal func CollectDefinitelyAssignedReads(
+        body BoundBlockStatement?,
+        function FunctionSymbol?
+    ) ReadInitializationState {
+        let empty = ReadInitializationState(
+            HashSet[BoundVariableExpression](ReferenceEqualityComparer.Instance),
+            HashSet[BoundVariableExpression](ReferenceEqualityComparer.Instance)
+        )
+        if body == nil || function == nil || !ControlFlowGraph.CanCreate(body) {
+            return empty
+        }
+        let initialAssigned = HashSet[VariableSymbol]()
+        for p in function.Parameters {
+            if p.RefKind != RefKind.Out {
+                initialAssigned.Add(p)
+            }
+        }
+        if function.ThisParameter != nil && function.Name != ".ctor" {
+            initialAssigned.Add(function.ThisParameter)
+        }
+        let outParams = function.Parameters.Where((p ParameterSymbol) -> p.RefKind == RefKind.Out).ToImmutableArray()
+        let pointerAliases = Dictionary[VariableSymbol, VariableSymbol]()
+        let tracked = TrackedLocals(){WantsReadRecording = true}
+        for op in outParams {
+            tracked.Add(op)
+        }
+        try {
+            AnalyzeRegion(
+                body,
+                initialAssigned,
+                outParams,
+                function,
+                diagnostics: nil,
+                pointerAliases,
+                tracked,
+                FindMethodExitLabel(body),
+                isFunctionBody: true
+            )
+            return ReadInitializationState(tracked.DefinitelyAssignedReads, tracked.UnassignedReads)
+        } catch {
+            return empty
+        }
+    }
+
     private func AnalyzeWithCaptured(
         body BoundBlockStatement?,
         function FunctionSymbol?,
@@ -470,6 +555,7 @@ internal shared class DefiniteAssignmentAnalyzer {
         if isFunctionBody ||
             diagnostics != nil ||
             cache == nil ||
+            cache.RecordingReads ||
             mode == NestedRegionCacheOff ||
             object.ReferenceEquals(key, NotCacheable) {
             return AnalyzeRegionUncached(
@@ -576,122 +662,140 @@ internal shared class DefiniteAssignmentAnalyzer {
         }
         // Published entry, exit and conditional states remain unchanged.
         // Reuse only the scratch set or a state removed from its dictionary.
-        var scratch = HashSet[VariableSymbol]()
-        var changed = true
-        var safety = 0
-        while changed && safety++ < 10000 {
-            changed = false
-            for block in graph.Blocks {
-                if block.IsEnd {
-                    continue
-                }
-                scratch.Clear()
-                if block.IsStart {
-                    scratch.UnionWith(initialAssigned)
-                } else {
-                    var hasEntry = false
-                    for incoming in block.Incoming {
-                        let predExit HashSet[VariableSymbol]? = EdgeExit(incoming, exitAssigned, conditionalExits)
-                        if predExit == nil {
-                            continue
-                        }
-                        if !hasEntry {
-                            scratch.UnionWith(predExit)
-                            hasEntry = true
-                        } else {
-                            scratch.IntersectWith(predExit)
-                        }
-                    }
-                    // Wait until at least one reachable predecessor has been
-                    // simulated. Seeding an unvisited loop cycle with the
-                    // function-entry state can permanently intersect away
-                    // assignments made before the loop.
-                    if !hasEntry {
+        let readTracker = tracked as TrackedLocals
+        let shouldRecordFinalPass = readTracker != nil &&
+            (readTracker.RecordingReads || (isFunctionBody && readTracker.WantsReadRecording))
+        let savedRecording = readTracker?.RecordingReads ?? false
+        if readTracker != nil {
+            readTracker.RecordingReads = false
+        }
+        try {
+            var scratch = HashSet[VariableSymbol]()
+            var changed = true
+            var safety = 0
+            while changed && safety++ < 10000 {
+                changed = false
+                for block in graph.Blocks {
+                    if block.IsEnd {
                         continue
                     }
-                }
-                let prevEntry HashSet[VariableSymbol]? = entryAssigned[block]
-                if prevEntry == nil || !SetsEqual(prevEntry, scratch) {
-                    entryAssigned[block] = scratch
-                    scratch = prevEntry ?? HashSet[VariableSymbol]()
-                    changed = true
-                }
-                let currentEntry HashSet[VariableSymbol]? = entryAssigned[block]
-                if currentEntry == nil {
-                    continue
-                }
-                scratch.Clear()
-                scratch.UnionWith(currentEntry)
-                let exit = SimulateBlock(
-                    block,
-                    scratch,
-                    outParams,
-                    function,
-                    nil,
-                    pointerAliases,
-                    tracked,
-                    methodExitLabel
-                )
-                let prevExit HashSet[VariableSymbol]? = exitAssigned[block]
-                if prevExit == nil || !SetsEqual(prevExit, exit) {
-                    exitAssigned[block] = exit
-                    scratch = prevExit ?? HashSet[VariableSymbol]()
-                    changed = true
-                }
-                if block.Statements.LastOrDefault() is BoundConditionalGotoStatement conditionalGoto {
+                    scratch.Clear()
+                    if block.IsStart {
+                        scratch.UnionWith(initialAssigned)
+                    } else {
+                        var hasEntry = false
+                        for incoming in block.Incoming {
+                            let predExit HashSet[VariableSymbol]? = EdgeExit(incoming, exitAssigned, conditionalExits)
+                            if predExit == nil {
+                                continue
+                            }
+                            if !hasEntry {
+                                scratch.UnionWith(predExit)
+                                hasEntry = true
+                            } else {
+                                scratch.IntersectWith(predExit)
+                            }
+                        }
+                        // Wait until at least one reachable predecessor has been
+                        // simulated. Seeding an unvisited loop cycle with the
+                        // function-entry state can permanently intersect away
+                        // assignments made before the loop.
+                        if !hasEntry {
+                            continue
+                        }
+                    }
+                    let prevEntry HashSet[VariableSymbol]? = entryAssigned[block]
+                    if prevEntry == nil || !SetsEqual(prevEntry, scratch) {
+                        entryAssigned[block] = scratch
+                        scratch = prevEntry ?? HashSet[VariableSymbol]()
+                        changed = true
+                    }
+                    let currentEntry HashSet[VariableSymbol]? = entryAssigned[block]
+                    if currentEntry == nil {
+                        continue
+                    }
                     scratch.Clear()
                     scratch.UnionWith(currentEntry)
-                    let beforeCondition = scratch
-                    for var i = 0; i < block.Statements.Count - 1; i++ {
-                        ProcessStatement(
-                            block.Statements[i],
-                            beforeCondition,
-                            outParams,
-                            function,
-                            nil,
-                            pointerAliases,
-                            tracked,
-                            methodExitLabel
-                        )
-                    }
-                    let (whenTrue, _, whenFalse, _) = ClassifyConditionAssignments(
-                        conditionalGoto.Condition,
-                        beforeCondition,
-                        pointerAliases,
+                    let exit = SimulateBlock(
+                        block,
+                        scratch,
+                        outParams,
+                        function,
                         nil,
+                        pointerAliases,
                         tracked,
-                        ExpressionFlowContext(outParams, function, methodExitLabel)
+                        methodExitLabel
                     )
-                    if !conditionalExits.TryGetValue(block, out var previous) ||
-                        !SetsEqual(previous.WhenTrue, whenTrue) ||
-                        !SetsEqual(previous.WhenFalse, whenFalse) {
-                        conditionalExits[block] = (whenTrue, whenFalse)
+                    let prevExit HashSet[VariableSymbol]? = exitAssigned[block]
+                    if prevExit == nil || !SetsEqual(prevExit, exit) {
+                        exitAssigned[block] = exit
+                        scratch = prevExit ?? HashSet[VariableSymbol]()
                         changed = true
+                    }
+                    if block.Statements.LastOrDefault() is BoundConditionalGotoStatement conditionalGoto {
+                        scratch.Clear()
+                        scratch.UnionWith(currentEntry)
+                        let beforeCondition = scratch
+                        for var i = 0; i < block.Statements.Count - 1; i++ {
+                            ProcessStatement(
+                                block.Statements[i],
+                                beforeCondition,
+                                outParams,
+                                function,
+                                nil,
+                                pointerAliases,
+                                tracked,
+                                methodExitLabel
+                            )
+                        }
+                        let (whenTrue, _, whenFalse, _) = ClassifyConditionAssignments(
+                            conditionalGoto.Condition,
+                            beforeCondition,
+                            pointerAliases,
+                            nil,
+                            tracked,
+                            ExpressionFlowContext(outParams, function, methodExitLabel)
+                        )
+                        if !conditionalExits.TryGetValue(block, out var previous) ||
+                            !SetsEqual(previous.WhenTrue, whenTrue) ||
+                            !SetsEqual(previous.WhenFalse, whenFalse) {
+                            conditionalExits[block] = (whenTrue, whenFalse)
+                            changed = true
+                        }
                     }
                 }
             }
-        }
-        // Final reporting pass — only performed once the caller actually wants
-        // diagnostics (nested regions get re-analyzed without diagnostics
-        // while probing a parent's dataflow; see e.g. ProcessTryStatement).
-        if diagnostics != nil {
-            for block in graph.Blocks {
-                if block.IsStart || block.IsEnd {
-                    continue
+            // Final reporting / read-recording pass — only performed once the caller
+            // wants diagnostics or read-initialization facts.
+            if diagnostics != nil || shouldRecordFinalPass {
+                if readTracker != nil {
+                    readTracker.RecordingReads = shouldRecordFinalPass
                 }
-                let entry = entryAssigned[block] ?? initialAssigned
-                scratch.Clear()
-                scratch.UnionWith(entry)
-                SimulateBlock(
-                    block,
-                    scratch,
-                    outParams,
-                    function,
-                    diagnostics,
-                    pointerAliases,
-                    tracked,
-                    methodExitLabel
-                )
+                for block in graph.Blocks {
+                    if block.IsStart || block.IsEnd {
+                        continue
+                    }
+                    if diagnostics == nil && entryAssigned[block] == nil {
+                        continue
+                    }
+                    let entry = entryAssigned[block] ?? initialAssigned
+                    scratch.Clear()
+                    scratch.UnionWith(entry)
+                    SimulateBlock(
+                        block,
+                        scratch,
+                        outParams,
+                        function,
+                        diagnostics,
+                        pointerAliases,
+                        tracked,
+                        methodExitLabel
+                    )
+                }
+            }
+        } finally {
+            if readTracker != nil {
+                readTracker.RecordingReads = savedRecording
             }
         }
         if isFunctionBody {
@@ -1504,6 +1608,9 @@ internal shared class DefiniteAssignmentAnalyzer {
         diagnostics DiagnosticBag?,
         fallbackSyntax SyntaxNode? = nil
     ) {
+        if tracked is TrackedLocals readTracker && readTracker.RecordingReads && read.Variable != nil {
+            readTracker.RecordVariableRead(read, assigned)
+        }
         if diagnostics == nil || read.Variable == nil || !tracked.Contains(read.Variable) || assigned.Contains(
             read.Variable
         ) {
@@ -2767,7 +2874,11 @@ internal shared class DefiniteAssignmentAnalyzer {
             } when IsValueTypeFieldReceiverChain(clrFieldReceiver) {
                 ProcessAddressEvaluation(clrFieldReceiver, assigned, diagnostics, pointerAliases, tracked, flowContext)
             }
-            case BoundVariableExpression { }
+            case read is BoundVariableExpression {
+                if tracked is TrackedLocals readTracker && readTracker.RecordingReads && read.Variable != nil {
+                    readTracker.RecordVariableRead(read, assigned)
+                }
+            }
             default {
                 ProcessExpression(expression, assigned, diagnostics, pointerAliases, tracked, flowContext)
             }

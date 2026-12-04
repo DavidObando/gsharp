@@ -2420,6 +2420,8 @@ internal partial class StatementBinder {
         expr,
         function,
         callerSafeLocals: nil,
+        poisonedLocals: nil,
+        definiteReads: nil,
         visited: nil
     )
 
@@ -2427,6 +2429,8 @@ internal partial class StatementBinder {
         expr,
         function,
         callerSafeLocals: nil,
+        poisonedLocals: nil,
+        definiteReads: nil,
         visited: nil
     )
 
@@ -2446,57 +2450,6 @@ internal partial class StatementBinder {
             ReferenceEqualityComparer.Instance
         )
 
-        protected override func VisitBlockStatement(node BoundBlockStatement) {
-            VisitStatementListWithUserLabelGuard(node.Statements)
-        }
-
-        protected override func VisitBlockExpression(node BoundBlockExpression) {
-            VisitStatementListWithUserLabelGuard(node.Statements)
-            VisitExpression(node.Expression)
-        }
-
-        private func VisitStatementListWithUserLabelGuard(statements ImmutableArray[BoundStatement]) {
-            var blockDeclared List[LocalVariableSymbol]? = nil
-            for statement in statements {
-                if statement is BoundVariableDeclaration decl &&
-                    decl.Variable is LocalVariableSymbol local &&
-                    local is not ParameterSymbol &&
-                    local.RefKind == RefKind.None &&
-                    TypeSymbol.IsByRefLike(local.Type) {
-                    blockDeclared ??= List[LocalVariableSymbol]()
-                    blockDeclared.Add(local)
-                }
-                if blockDeclared != nil && ContainsUserLabel(statement) {
-                    for local in blockDeclared {
-                        PoisonedLocals.Add(local)
-                    }
-                    blockDeclared.Clear()
-                }
-                VisitStatement(statement)
-            }
-        }
-
-        private func ContainsUserLabel(node BoundStatement) bool {
-            let detector = UserLabelDetector()
-            detector.VisitStatement(node)
-            return detector.Found
-        }
-
-        private sealed class UserLabelDetector : BoundTreeWalker {
-            internal var Found bool
-
-            override func VisitStatement(node BoundStatement?) {
-                if Found || node == nil {
-                    return
-                }
-                if node is BoundLabelStatement && node.Syntax is LabeledStatementSyntax {
-                    Found = true
-                    return
-                }
-                base.VisitStatement(node)
-            }
-        }
-
         protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
             if node.Variable is LocalVariableSymbol local &&
                 local is not ParameterSymbol &&
@@ -2515,20 +2468,40 @@ internal partial class StatementBinder {
         }
 
         protected override func VisitAssignmentExpression(node BoundAssignmentExpression) {
-            if node.Variable is LocalVariableSymbol local &&
-                local is not ParameterSymbol &&
+            if node.Variable is ParameterSymbol param && TypeSymbol.IsByRefLike(param.Type) {
+                PoisonedLocals.Add(param)
+            } else if node.Variable is LocalVariableSymbol local &&
                 local.RefKind == RefKind.None &&
                 TypeSymbol.IsByRefLike(local.Type) {
                 RecordWrite(local, node.Expression)
+            } else if node.Variable is LocalVariableSymbol alias &&
+                alias.RefKind != RefKind.None &&
+                alias.ManagedReferenceOrigin is {} origin {
+                PoisonValueTypeRoot(origin)
             }
             base.VisitAssignmentExpression(node)
         }
 
         protected override func VisitAddressOfExpression(node BoundAddressOfExpression) {
             if !node.IsReadOnly {
-                PoisonValueTypeRoot(node.Operand, requireMutable: false)
+                PoisonValueTypeRoot(node.Operand)
             }
             base.VisitAddressOfExpression(node)
+        }
+
+        protected override func VisitConditionalAddressExpression(node BoundConditionalAddressExpression) {
+            if !node.IsReadOnly {
+                PoisonValueTypeRoot(node.WhenTrueOperand)
+                PoisonValueTypeRoot(node.WhenFalseOperand)
+            }
+            base.VisitConditionalAddressExpression(node)
+        }
+
+        protected override func VisitManagedReferenceExpression(node BoundManagedReferenceExpression) {
+            if !node.IsReadOnly {
+                PoisonValueTypeRoot(node.Location)
+            }
+            base.VisitManagedReferenceExpression(node)
         }
 
         protected override func VisitFieldAssignmentExpression(node BoundFieldAssignmentExpression) {
@@ -2536,21 +2509,21 @@ internal partial class StatementBinder {
                 PoisonVariable(receiverVar)
             }
             if node.ReceiverExpression is {} receiverExpr {
-                PoisonValueTypeRoot(receiverExpr, requireMutable: false)
+                PoisonValueTypeRoot(receiverExpr)
             }
             base.VisitFieldAssignmentExpression(node)
         }
 
         protected override func VisitPropertyAssignmentExpression(node BoundPropertyAssignmentExpression) {
             if node.Receiver is {} receiver {
-                PoisonValueTypeRoot(receiver, requireMutable: false)
+                PoisonValueTypeRoot(receiver)
             }
             base.VisitPropertyAssignmentExpression(node)
         }
 
         protected override func VisitClrPropertyAssignmentExpression(node BoundClrPropertyAssignmentExpression) {
             if node.Receiver is {} receiver {
-                PoisonValueTypeRoot(receiver, requireMutable: false)
+                PoisonValueTypeRoot(receiver)
             }
             base.VisitClrPropertyAssignmentExpression(node)
         }
@@ -2560,7 +2533,7 @@ internal partial class StatementBinder {
                 PoisonVariable(targetVar)
             }
             if node.TargetExpression is {} targetExpr {
-                PoisonValueTypeRoot(targetExpr, requireMutable: false)
+                PoisonValueTypeRoot(targetExpr)
             }
             base.VisitIndexAssignmentExpression(node)
         }
@@ -2572,22 +2545,103 @@ internal partial class StatementBinder {
                     PoisonVariable(targetVar)
                 }
                 if node.TargetExpression is {} targetExpr {
-                    PoisonValueTypeRoot(targetExpr, requireMutable: false)
+                    PoisonValueTypeRoot(targetExpr)
                 }
             }
             base.VisitClrIndexAssignmentExpression(node)
         }
 
+        protected override func VisitIndirectAssignmentExpression(node BoundIndirectAssignmentExpression) {
+            PoisonValueTypeRoot(node.Pointer)
+            base.VisitIndirectAssignmentExpression(node)
+        }
+
+        protected override func VisitFixedStatement(node BoundFixedStatement) {
+            PoisonValueTypeRoot(node.PinnedSource)
+            base.VisitFixedStatement(node)
+        }
+
         protected override func VisitUserInstanceCallExpression(node BoundUserInstanceCallExpression) {
-            PoisonValueTypeRoot(node.Receiver, requireMutable: true)
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
             base.VisitUserInstanceCallExpression(node)
         }
 
         protected override func VisitImportedInstanceCallExpression(node BoundImportedInstanceCallExpression) {
-            if !RefCapabilities.IsReadOnlyMethod(node.Method) {
-                PoisonValueTypeRoot(node.Receiver, requireMutable: true)
-            }
+            // Never gate mutation detection on RefSafetyRulesAttribute(11): legacy-module
+            // methods can mutate a value-type receiver even without updated escape metadata.
+            CheckReceiverMutation(node.Receiver, RefCapabilities.IsReadOnlyMethod(node.Method))
             base.VisitImportedInstanceCallExpression(node)
+        }
+
+        protected override func VisitPropertyAccessExpression(node BoundPropertyAccessExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: node.Property.IsAutoProperty)
+            base.VisitPropertyAccessExpression(node)
+        }
+
+        protected override func VisitClrPropertyAccessExpression(node BoundClrPropertyAccessExpression) {
+            if node.Member is PropertyInfo property {
+                let isReadOnlyGetter = property.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter)
+                CheckReceiverMutation(node.Receiver, isReadOnlyGetter)
+            }
+            base.VisitClrPropertyAccessExpression(node)
+        }
+
+        protected override func VisitClrIndexExpression(node BoundClrIndexExpression) {
+            let isReadOnlyGetter = node.Indexer.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter)
+            CheckReceiverMutation(node.Target, isReadOnlyGetter)
+            base.VisitClrIndexExpression(node)
+        }
+
+        protected override func VisitBaseClassCallExpression(node BoundBaseClassCallExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            base.VisitBaseClassCallExpression(node)
+        }
+
+        protected override func VisitBaseInterfaceCallExpression(node BoundBaseInterfaceCallExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            base.VisitBaseInterfaceCallExpression(node)
+        }
+
+        protected override func VisitEventSubscriptionExpression(node BoundEventSubscriptionExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            base.VisitEventSubscriptionExpression(node)
+        }
+
+        protected override func VisitClrEventSubscriptionExpression(node BoundClrEventSubscriptionExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            base.VisitClrEventSubscriptionExpression(node)
+        }
+
+        protected override func VisitForRangeStatement(node BoundForRangeStatement) {
+            CheckReceiverMutation(node.Collection, RefCapabilities.IsReadOnlyType(node.Collection.Type))
+            base.VisitForRangeStatement(node)
+        }
+
+        protected override func VisitIsExpression(node BoundIsExpression) {
+            if PatternReadsMemberOrElement(node.Pattern) {
+                CheckReceiverMutation(node.Expression, RefCapabilities.IsReadOnlyType(node.Expression.Type))
+            }
+            base.VisitIsExpression(node)
+        }
+
+        protected override func VisitPatternSwitchStatement(node BoundPatternSwitchStatement) {
+            for arm in node.Arms {
+                if PatternReadsMemberOrElement(arm.Pattern) {
+                    CheckReceiverMutation(node.Discriminant, RefCapabilities.IsReadOnlyType(node.Discriminant.Type))
+                    break
+                }
+            }
+            base.VisitPatternSwitchStatement(node)
+        }
+
+        protected override func VisitSwitchExpression(node BoundSwitchExpression) {
+            for arm in node.Arms {
+                if PatternReadsMemberOrElement(arm.Pattern) {
+                    CheckReceiverMutation(node.Discriminant, RefCapabilities.IsReadOnlyType(node.Discriminant.Type))
+                    break
+                }
+            }
+            base.VisitSwitchExpression(node)
         }
 
         protected override func VisitReturnStatement(node BoundReturnStatement) {
@@ -2604,12 +2658,28 @@ internal partial class StatementBinder {
                 }
                 if expr is BoundBlockExpression block && block.Expression is BoundAddressOfExpression blockAddr {
                     RefReturns.Add((BoundBlockExpression(block.Syntax, block.Statements, blockAddr.Operand), location))
-                    VisitStatementListWithUserLabelGuard(block.Statements)
+                    for s in block.Statements {
+                        VisitStatement(s)
+                    }
                     VisitExpression(blockAddr.Operand)
                     return
                 }
             }
             base.VisitReturnStatement(node)
+        }
+
+        private func CheckReceiverMutation(receiver BoundExpression?, isReadOnlyMember bool) {
+            if receiver != nil && RefCapabilities.ReceiverMayBeMutatedByMemberAccess(receiver, isReadOnlyMember) {
+                PoisonValueTypeRoot(receiver)
+            }
+        }
+
+        private func PatternReadsMemberOrElement(pattern BoundPattern?) bool -> switch pattern {
+            case BoundPropertyPattern, BoundListPattern: true
+            case binary is BoundBinaryPattern: PatternReadsMemberOrElement(binary.Left) ||
+                PatternReadsMemberOrElement(binary.Right)
+            case negated is BoundNotPattern: PatternReadsMemberOrElement(negated.Pattern)
+            default: false
         }
 
         private func RecordWrite(local LocalVariableSymbol, expression BoundExpression) {
@@ -2621,43 +2691,62 @@ internal partial class StatementBinder {
         }
 
         private func PoisonVariable(variable VariableSymbol) {
-            if variable is LocalVariableSymbol local &&
-                local is not ParameterSymbol &&
-                local.RefKind == RefKind.None &&
-                TypeSymbol.IsByRefLike(local.Type) {
-                PoisonedLocals.Add(local)
+            if variable is LocalVariableSymbol local {
+                if local.RefKind != RefKind.None && local.ManagedReferenceOrigin is {} origin {
+                    PoisonValueTypeRoot(origin)
+                } else if TypeSymbol.IsByRefLike(local.Type) {
+                    PoisonedLocals.Add(local)
+                }
             }
         }
 
-        private func PoisonValueTypeRoot(expression BoundExpression, requireMutable bool) {
+        private func PoisonValueTypeRoot(expression BoundExpression, visited HashSet[LocalVariableSymbol]? = nil) {
             switch expression {
                 case v is BoundVariableExpression {
-                    if v.Variable is LocalVariableSymbol local &&
-                        local is not ParameterSymbol &&
-                        local.RefKind == RefKind.None &&
-                        TypeSymbol.IsByRefLike(local.Type) && (!requireMutable || !local.IsReadOnly) {
-                        PoisonedLocals.Add(local)
+                    if v.Variable is LocalVariableSymbol local {
+                        if local.RefKind != RefKind.None && local.ManagedReferenceOrigin is {} origin {
+                            let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
+                            if seen.Add(local) {
+                                try {
+                                    PoisonValueTypeRoot(origin, seen)
+                                } finally {
+                                    seen.Remove(local)
+                                }
+                            }
+                        } else if TypeSymbol.IsByRefLike(local.Type) {
+                            PoisonedLocals.Add(local)
+                        }
                     }
                 }
                 case fa is BoundFieldAccessExpression when fa.Receiver != nil && !Binder.IsReferenceTypeForConstraint(
                     fa.Receiver.Type
                 ) {
-                    PoisonValueTypeRoot(fa.Receiver, requireMutable)
+                    PoisonValueTypeRoot(fa.Receiver, visited)
                 }
                 case clrField is BoundClrPropertyAccessExpression when clrField.Member is FieldInfo &&
                     clrField.Receiver != nil &&
                     !Binder.IsReferenceTypeForConstraint(clrField.Receiver.Type) {
-                    PoisonValueTypeRoot(clrField.Receiver, requireMutable)
+                    PoisonValueTypeRoot(clrField.Receiver, visited)
                 }
                 case tuple is BoundTupleElementAccessExpression {
-                    PoisonValueTypeRoot(tuple.Receiver, requireMutable)
+                    PoisonValueTypeRoot(tuple.Receiver, visited)
                 }
                 case block is BoundBlockExpression {
-                    PoisonValueTypeRoot(block.Expression, requireMutable)
+                    PoisonValueTypeRoot(block.Expression, visited)
+                }
+                case addr is BoundAddressOfExpression {
+                    PoisonValueTypeRoot(addr.Operand, visited)
+                }
+                case deref is BoundDereferenceExpression {
+                    PoisonValueTypeRoot(deref.Operand, visited)
                 }
                 case condAddr is BoundConditionalAddressExpression {
-                    PoisonValueTypeRoot(condAddr.WhenTrueOperand, requireMutable)
-                    PoisonValueTypeRoot(condAddr.WhenFalseOperand, requireMutable)
+                    PoisonValueTypeRoot(condAddr.WhenTrueOperand, visited)
+                    PoisonValueTypeRoot(condAddr.WhenFalseOperand, visited)
+                }
+                case conditional is BoundConditionalExpression {
+                    PoisonValueTypeRoot(conditional.WhenTrue, visited)
+                    PoisonValueTypeRoot(conditional.WhenFalse, visited)
                 }
             }
         }
@@ -3011,10 +3100,15 @@ internal partial class StatementBinder {
         }
 
         /// Validates every `return ref` escape boundary over a complete bound body using
-        /// whole-body referent-origin proof for by-ref-like locals (ADR-0211 §6 / #5242).
-        /// Runs after the full body is bound so loop back-edges, backward gotos, branches,
-        /// and mutable address writes are all visible before any local is proved caller-safe.
-        internal func ValidateRefReturnEscapes(body BoundNode?, function FunctionSymbol?, diagnostics DiagnosticBag) {
+        /// whole-body referent-origin proof and CFG definite-initialization facts
+        /// (ADR-0211 §6 / #5242). Runs after lowering so `DefiniteAssignmentAnalyzer`
+        /// proves all-path initialization for both ordinary locals and ref-alias locals.
+        internal func ValidateRefReturnEscapes(
+            body BoundNode?,
+            lowered BoundBlockStatement?,
+            function FunctionSymbol?,
+            diagnostics DiagnosticBag
+        ) {
             if body == nil || function == nil || function.ReturnRefKind == RefKind.None {
                 return
             }
@@ -3023,7 +3117,8 @@ internal partial class StatementBinder {
             if collector.RefReturns.Count == 0 {
                 return
             }
-            let callerSafeLocals = ComputeCallerSafeReferentLocals(collector, function)
+            let definiteReads = DefiniteAssignmentAnalyzer.CollectDefinitelyAssignedReads(lowered, function)
+            let callerSafeLocals = ComputeCallerSafeReferentLocals(collector, function, definiteReads)
             for entry in collector.RefReturns {
                 let target = entry.Target
                 if target.Type == TypeSymbol.Error ||
@@ -3031,7 +3126,14 @@ internal partial class StatementBinder {
                     (function.ReturnRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyStorage(target)) {
                     continue
                 }
-                if HasFunctionLocalRefScope(target, function, callerSafeLocals, visited: nil) {
+                if HasFunctionLocalRefScope(
+                    target,
+                    function,
+                    callerSafeLocals,
+                    collector.PoisonedLocals,
+                    definiteReads,
+                    visited: nil
+                ) {
                     if IsRootedAtCapturedReceiver(target, function) {
                         diagnostics.ReportRefReturnEscapesLocalScope(entry.Location)
                     } else if IsRootedAtReceiver(target) {
@@ -3049,7 +3151,8 @@ internal partial class StatementBinder {
         /// encapsulated referent is proven caller-safe on every initialization and write.
         private func ComputeCallerSafeReferentLocals(
             collector RefReturnEscapeCollector,
-            function FunctionSymbol
+            function FunctionSymbol,
+            definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState
         ) HashSet[LocalVariableSymbol] {
             let callerSafe = HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
             for local in collector.EligibleLocals {
@@ -3073,7 +3176,14 @@ internal partial class StatementBinder {
                     }
                     let writes = collector.LocalWrites[local]
                     for write in writes {
-                        if HasFunctionLocalReferentScope(write, function, callerSafe, visited: nil) {
+                        if HasFunctionLocalReferentScope(
+                            write,
+                            function,
+                            callerSafe,
+                            collector.PoisonedLocals,
+                            definiteReads,
+                            visited: nil
+                        ) {
                             callerSafe.Remove(local)
                             changed = true
                             break
@@ -3091,6 +3201,8 @@ internal partial class StatementBinder {
             expr BoundExpression,
             function FunctionSymbol?,
             callerSafeLocals HashSet[LocalVariableSymbol]?,
+            poisonedLocals HashSet[LocalVariableSymbol]?,
+            definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
             visited HashSet[LocalVariableSymbol]?
         ) bool {
             switch expr {
@@ -3112,13 +3224,23 @@ internal partial class StatementBinder {
                         if IsExplicitlyScopedLocal(local) {
                             return true
                         }
+                        if definiteReads != nil && !definiteReads.IsDefinitelyAssigned(v) {
+                            return true
+                        }
                         if local.ManagedReferenceOrigin is {} origin {
                             let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
                             if !seen.Add(local) {
                                 return true
                             }
                             try {
-                                return HasFunctionLocalRefScope(origin, function, callerSafeLocals, seen)
+                                return HasFunctionLocalRefScope(
+                                    origin,
+                                    function,
+                                    callerSafeLocals,
+                                    poisonedLocals,
+                                    definiteReads,
+                                    seen
+                                )
                             } finally {
                                 seen.Remove(local)
                             }
@@ -3128,7 +3250,14 @@ internal partial class StatementBinder {
                     return false
                 }
                 case tuple is BoundTupleElementAccessExpression {
-                    return HasFunctionLocalRefScope(tuple.Receiver, function, callerSafeLocals, visited)
+                    return HasFunctionLocalRefScope(
+                        tuple.Receiver,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 case fa is BoundFieldAccessExpression {
                     if fa.Receiver is {Type: StructSymbol s} && s.IsClass {
@@ -3137,14 +3266,28 @@ internal partial class StatementBinder {
                     if fa.Receiver == nil {
                         return false
                     }
-                    return HasFunctionLocalRefScope(fa.Receiver, function, callerSafeLocals, visited)
+                    return HasFunctionLocalRefScope(
+                        fa.Receiver,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 case idx is BoundIndexExpression {
                     return false
                 }
                 case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
                     return field.Receiver != nil && !Binder.IsReferenceTypeForConstraint(field.Receiver.Type) &&
-                        HasFunctionLocalRefScope(field.Receiver, function, callerSafeLocals, visited)
+                        HasFunctionLocalRefScope(
+                        field.Receiver,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 case clrIndex is BoundClrIndexExpression {
                     if NativeSliceTypes.TryGetElement(clrIndex.Target.Type, out _, out _) {
@@ -3155,10 +3298,24 @@ internal partial class StatementBinder {
                     }
                     return if TypeSymbol.IsByRefLike(clrIndex.Target.Type) &&
                         !RefCapabilities.IsUnscopedRefIndexerGetter(clrIndex.Indexer) {
-                        HasFunctionLocalReferentScope(clrIndex.Target, function, callerSafeLocals, visited)
+                        HasFunctionLocalReferentScope(
+                            clrIndex.Target,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
                     } else {
                         !Binder.IsReferenceTypeForConstraint(clrIndex.Target.Type) &&
-                            HasFunctionLocalRefScope(clrIndex.Target, function, callerSafeLocals, visited)
+                            HasFunctionLocalRefScope(
+                            clrIndex.Target,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
                     }
                 }
                 case call is BoundImportedInstanceCallExpression when ManagedReferenceOrigins.IsHandleBorrow(call) {
@@ -3168,19 +3325,61 @@ internal partial class StatementBinder {
                     return if deref.Operand is BoundVariableExpression{Variable: ParameterSymbol pointerParameter} {
                         pointerParameter.IsScoped
                     } else {
-                        HasFunctionLocalRefScope(deref.Operand, function, callerSafeLocals, visited)
+                        HasFunctionLocalRefScope(
+                            deref.Operand,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
                     }
                 }
                 case block is BoundBlockExpression {
-                    return HasFunctionLocalRefScope(block.Expression, function, callerSafeLocals, visited)
+                    return HasFunctionLocalRefScope(
+                        block.Expression,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 case condAddr is BoundConditionalAddressExpression {
-                    return HasFunctionLocalRefScope(condAddr.WhenTrueOperand, function, callerSafeLocals, visited) ||
-                        HasFunctionLocalRefScope(condAddr.WhenFalseOperand, function, callerSafeLocals, visited)
+                    return HasFunctionLocalRefScope(
+                        condAddr.WhenTrueOperand,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    ) ||
+                        HasFunctionLocalRefScope(
+                        condAddr.WhenFalseOperand,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 case conditional is BoundConditionalExpression {
-                    return HasFunctionLocalRefScope(conditional.WhenTrue, function, callerSafeLocals, visited) ||
-                        HasFunctionLocalRefScope(conditional.WhenFalse, function, callerSafeLocals, visited)
+                    return HasFunctionLocalRefScope(
+                        conditional.WhenTrue,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    ) ||
+                        HasFunctionLocalRefScope(
+                        conditional.WhenFalse,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 default {
                     if RefCapabilities.TryGetRefReturnEscapeSources(
@@ -3194,21 +3393,49 @@ internal partial class StatementBinder {
                         }
                         if callReceiver != nil && !Binder.IsReferenceTypeForConstraint(callReceiver.Type) {
                             if RefCapabilities.ReceiverContributesRefScope(expr, callReceiver) {
-                                if HasFunctionLocalRefScope(callReceiver, function, callerSafeLocals, visited) {
+                                if HasFunctionLocalRefScope(
+                                    callReceiver,
+                                    function,
+                                    callerSafeLocals,
+                                    poisonedLocals,
+                                    definiteReads,
+                                    visited
+                                ) {
                                     return true
                                 }
                             } else if TypeSymbol.IsByRefLike(callReceiver.Type) &&
-                                HasFunctionLocalReferentScope(callReceiver, function, callerSafeLocals, visited) {
+                                HasFunctionLocalReferentScope(
+                                callReceiver,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
                                 return true
                             }
                         }
                         for argument in byRefArguments {
-                            if HasFunctionLocalRefScope(argument, function, callerSafeLocals, visited) {
+                            if HasFunctionLocalRefScope(
+                                argument,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
                                 return true
                             }
                         }
                         for argument in byValueByRefLikeArguments {
-                            if HasFunctionLocalReferentScope(argument, function, callerSafeLocals, visited) {
+                            if HasFunctionLocalReferentScope(
+                                argument,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
                                 return true
                             }
                         }
@@ -3221,13 +3448,15 @@ internal partial class StatementBinder {
 
         /// Canonical proof for the encapsulated referent scope of a by-value byref-like
         /// expression (ADR-0211 §6 / #4265 / #5242). Fails closed (`true`) unless every
-        /// contributing origin is proven caller-safe (static RVA literal, caller-scoped
-        /// parameter, proven local alias, or derived call/conversion/member/join over
-        /// proven inputs).
+        /// contributing origin is proven caller-safe (static RVA literal, unmutated
+        /// caller-scoped parameter, definitely-initialized proven local alias, or derived
+        /// call/conversion/member/join over proven inputs).
         private func HasFunctionLocalReferentScope(
             expr BoundExpression,
             function FunctionSymbol?,
             callerSafeLocals HashSet[LocalVariableSymbol]?,
+            poisonedLocals HashSet[LocalVariableSymbol]?,
+            definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
             visited HashSet[LocalVariableSymbol]?
         ) bool {
             switch expr {
@@ -3236,12 +3465,16 @@ internal partial class StatementBinder {
                 }
                 case v is BoundVariableExpression {
                     if v.Variable is ParameterSymbol p {
-                        return p.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal
+                        return p.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal ||
+                            (poisonedLocals != nil && poisonedLocals.Contains(p))
                     }
                     if v.Variable is GlobalVariableSymbol {
                         return false
                     }
                     if v.Variable is LocalVariableSymbol local {
+                        if definiteReads != nil && !definiteReads.IsDefinitelyAssigned(v) {
+                            return true
+                        }
                         if local.RefKind != RefKind.None {
                             if IsExplicitlyScopedLocal(local) {
                                 return true
@@ -3252,7 +3485,14 @@ internal partial class StatementBinder {
                                     return true
                                 }
                                 try {
-                                    return HasFunctionLocalReferentScope(origin, function, callerSafeLocals, seen)
+                                    return HasFunctionLocalReferentScope(
+                                        origin,
+                                        function,
+                                        callerSafeLocals,
+                                        poisonedLocals,
+                                        definiteReads,
+                                        seen
+                                    )
                                 } finally {
                                     seen.Remove(local)
                                 }
@@ -3265,21 +3505,74 @@ internal partial class StatementBinder {
                 }
                 case conv is BoundConversionExpression {
                     return !TypeSymbol.IsByRefLike(conv.Expression.Type) ||
-                        HasFunctionLocalReferentScope(conv.Expression, function, callerSafeLocals, visited)
+                        HasFunctionLocalReferentScope(
+                        conv.Expression,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 case block is BoundBlockExpression {
-                    return HasFunctionLocalReferentScope(block.Expression, function, callerSafeLocals, visited)
+                    return HasFunctionLocalReferentScope(
+                        block.Expression,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                case condAddr is BoundConditionalAddressExpression {
+                    return HasFunctionLocalReferentScope(
+                        condAddr.WhenTrueOperand,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    ) ||
+                        HasFunctionLocalReferentScope(
+                        condAddr.WhenFalseOperand,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 case conditional is BoundConditionalExpression {
-                    return HasFunctionLocalReferentScope(conditional.WhenTrue, function, callerSafeLocals, visited) ||
-                        HasFunctionLocalReferentScope(conditional.WhenFalse, function, callerSafeLocals, visited)
+                    return HasFunctionLocalReferentScope(
+                        conditional.WhenTrue,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    ) ||
+                        HasFunctionLocalReferentScope(
+                        conditional.WhenFalse,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 case selection is BoundSwitchExpression {
                     if selection.Arms.IsDefaultOrEmpty {
                         return true
                     }
                     for arm in selection.Arms {
-                        if HasFunctionLocalReferentScope(arm.Result, function, callerSafeLocals, visited) {
+                        if HasFunctionLocalReferentScope(
+                            arm.Result,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        ) {
                             return true
                         }
                     }
@@ -3290,9 +3583,23 @@ internal partial class StatementBinder {
                         return false
                     }
                     return if TypeSymbol.IsByRefLike(receiver.Type) {
-                        HasFunctionLocalReferentScope(receiver, function, callerSafeLocals, visited)
+                        HasFunctionLocalReferentScope(
+                            receiver,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
                     } else {
-                        HasFunctionLocalRefScope(receiver, function, callerSafeLocals, visited)
+                        HasFunctionLocalRefScope(
+                            receiver,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
                     }
                 }
                 case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
@@ -3300,20 +3607,48 @@ internal partial class StatementBinder {
                         return false
                     }
                     return if TypeSymbol.IsByRefLike(receiver.Type) {
-                        HasFunctionLocalReferentScope(receiver, function, callerSafeLocals, visited)
+                        HasFunctionLocalReferentScope(
+                            receiver,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
                     } else {
-                        HasFunctionLocalRefScope(receiver, function, callerSafeLocals, visited)
+                        HasFunctionLocalRefScope(
+                            receiver,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
                     }
                 }
                 case deref is BoundDereferenceExpression {
                     return if deref.Operand is BoundVariableExpression{Variable: ParameterSymbol pointerParameter} {
                         pointerParameter.IsScoped
                     } else {
-                        HasFunctionLocalReferentScope(deref.Operand, function, callerSafeLocals, visited)
+                        HasFunctionLocalReferentScope(
+                            deref.Operand,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
                     }
                 }
                 case lit is BoundStructLiteralExpression when TypeSymbol.IsByRefLike(lit.Type) {
-                    return HasFunctionLocalStructLiteralReferentScope(lit, function, callerSafeLocals, visited)
+                    return HasFunctionLocalStructLiteralReferentScope(
+                        lit,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
                 }
                 default {
                     if RefCapabilities.TryGetByRefLikeValueEscapeSources(
@@ -3334,29 +3669,64 @@ internal partial class StatementBinder {
                                     callReceiver,
                                     isReadOnlyMember
                                 ) ||
-                                    HasFunctionLocalRefScope(callReceiver, function, callerSafeLocals, visited) {
+                                    HasFunctionLocalRefScope(
+                                    callReceiver,
+                                    function,
+                                    callerSafeLocals,
+                                    poisonedLocals,
+                                    definiteReads,
+                                    visited
+                                ) {
                                     return true
                                 }
                                 hasProvenSource = true
                             } else if TypeSymbol.IsByRefLike(callReceiver.Type) {
-                                if HasFunctionLocalReferentScope(callReceiver, function, callerSafeLocals, visited) {
+                                if HasFunctionLocalReferentScope(
+                                    callReceiver,
+                                    function,
+                                    callerSafeLocals,
+                                    poisonedLocals,
+                                    definiteReads,
+                                    visited
+                                ) {
                                     return true
                                 }
                                 hasProvenSource = true
                             }
                         }
                         for argument in byRefArguments {
-                            if HasFunctionLocalRefScope(argument, function, callerSafeLocals, visited) ||
+                            if HasFunctionLocalRefScope(
+                                argument,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) ||
                                 (
                                 TypeSymbol.IsByRefLike(argument.Type) &&
-                                    HasFunctionLocalReferentScope(argument, function, callerSafeLocals, visited)
+                                    HasFunctionLocalReferentScope(
+                                    argument,
+                                    function,
+                                    callerSafeLocals,
+                                    poisonedLocals,
+                                    definiteReads,
+                                    visited
+                                )
                             ) {
                                 return true
                             }
                             hasProvenSource = true
                         }
                         for argument in byValueByRefLikeArguments {
-                            if HasFunctionLocalReferentScope(argument, function, callerSafeLocals, visited) {
+                            if HasFunctionLocalReferentScope(
+                                argument,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
                                 return true
                             }
                             hasProvenSource = true
@@ -3376,11 +3746,20 @@ internal partial class StatementBinder {
             lit BoundStructLiteralExpression,
             function FunctionSymbol?,
             callerSafeLocals HashSet[LocalVariableSymbol]?,
+            poisonedLocals HashSet[LocalVariableSymbol]?,
+            definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
             visited HashSet[LocalVariableSymbol]?
         ) bool {
             var hasProvenSource = false
             if lit.CopySource is {} copySource {
-                if HasFunctionLocalReferentScope(copySource, function, callerSafeLocals, visited) {
+                if HasFunctionLocalReferentScope(
+                    copySource,
+                    function,
+                    callerSafeLocals,
+                    poisonedLocals,
+                    definiteReads,
+                    visited
+                ) {
                     return true
                 }
                 hasProvenSource = true
@@ -3388,7 +3767,14 @@ internal partial class StatementBinder {
             let initializedMembers = HashSet[string](StringComparer.Ordinal)
             for init in lit.Initializers {
                 if TypeSymbol.IsByRefLike(init.MemberType) {
-                    if HasFunctionLocalReferentScope(init.Value, function, callerSafeLocals, visited) {
+                    if HasFunctionLocalReferentScope(
+                        init.Value,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    ) {
                         return true
                     }
                     initializedMembers.Add(init.MemberName)

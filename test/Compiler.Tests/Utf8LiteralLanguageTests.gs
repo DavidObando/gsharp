@@ -554,6 +554,29 @@ func ViaWrapper() ref readonly byte {
     return ref wrapped.Data[0]
 }
 
+ref struct GuardedHolder {
+    var Data readonly span[byte]
+    func Replace(other readonly span[byte]) {
+        this.Data = other
+    }
+}
+
+func ReadInSpan(in value readonly span[byte]) int32 -> value.Length
+
+func ViaConditionalIn(flag bool) ref readonly byte {
+    let left = u8"A"
+    let right = u8"B"
+    let _ = ReadInSpan(in flag ? left : right)
+    return ref left[0]
+}
+
+func ViaDefensivelyCopiedAlias() ref readonly byte {
+    let holder = GuardedHolder{Data: u8"A"}
+    let ref readonly ro = holder
+    ro.Replace(u8"Z")
+    return ref holder.Data[0]
+}
+
 func NextOffset(ref calls int32) int32 {
     calls++
     return 1
@@ -597,6 +620,9 @@ func Main() {
     Console.WriteLine(int32(holder.ViaProp))
     Console.WriteLine(int32(ViaLocalFunc()))
     Console.WriteLine(int32(ViaWrapper()))
+    Console.WriteLine(int32(ViaConditionalIn(true)))
+    Console.WriteLine(int32(ViaConditionalIn(false)))
+    Console.WriteLine(int32(ViaDefensivelyCopiedAlias()))
     var calls = 0
     let ref readonly once = ViaOnceEval(ref calls)
     Console.WriteLine(int32(once))
@@ -624,7 +650,7 @@ func Main() {
 }`, "Utf8CallerSafePropagation", true)
         IlVerifier.Verify(assembly)
         Assert.Equal(
-            "65\n66\n67\n67\n90\n66\n65\n67\n65\n69\n65\n67\n67\n65\n66\n66\n66\n66\n66\n66\n66\n1\nTrue\nTrue\nTrue\n0\nTrue\nTrue\n",
+            "65\n66\n67\n67\n90\n66\n65\n67\n65\n69\n65\n67\n67\n65\n66\n66\n66\n66\n66\n66\n65\n65\n65\n66\n1\nTrue\nTrue\nTrue\n0\nTrue\nTrue\n",
             fixture.Run(assembly)
         )
     }
@@ -648,18 +674,31 @@ func ViaRefLocalElement() ref readonly byte {
     return ref element
 }
 
+func ViaDominatedRefLocal(flag bool) ref readonly byte {
+    if flag {
+        return ref u8"A"[0]
+    }
+    let ref readonly element = u8"AB".Slice(1, 1)[0]
+    return ref element
+}
+
 func Main() {
     let ref readonly fromHelper = ViaHelper()
     let ref readonly fromRefLocal = ViaRefLocalElement()
+    let ref readonly fromDominatedTrue = ViaDominatedRefLocal(true)
+    let ref readonly fromDominatedFalse = ViaDominatedRefLocal(false)
     GC.Collect()
     GC.WaitForPendingFinalizers()
     GC.Collect()
     Console.WriteLine(int32(fromHelper))
     Console.WriteLine(int32(fromRefLocal))
+    Console.WriteLine(int32(fromDominatedTrue))
+    Console.WriteLine(int32(fromDominatedFalse))
     Console.WriteLine(Unsafe.AreSame(u8"AB"[1], fromHelper))
     Console.WriteLine(Unsafe.AreSame(u8"AB"[1], fromRefLocal))
+    Console.WriteLine(Unsafe.AreSame(u8"AB"[1], fromDominatedFalse))
 }`, "Utf8CallerSafeRuntimeOnly", true)
-        Assert.Equal("66\n66\nTrue\nTrue\n", fixture.Run(assembly))
+        Assert.Equal("66\n66\n65\n66\nTrue\nTrue\nTrue\n", fixture.Run(assembly))
     }
 
     @Theory
@@ -783,6 +822,75 @@ func Bad(scoped other readonly span[byte]) ref readonly byte {
     holder.Replace(other)
     return ref holder.Data[0]
 }`, "GS0254", 11)
+    @InlineData(`ref struct MutableHolder {
+    var Data readonly span[byte]
+    func Replace(scoped other readonly span[byte]) {
+        this.Data = other
+    }
+}
+func Bad(scoped other readonly span[byte]) ref readonly byte {
+    let holder = MutableHolder{Data: u8"A"}
+    holder.Replace(other)
+    return ref holder.Data[0]
+}`, "GS0254", 11)
+    @InlineData(`ref struct MutableHolder {
+    var Data readonly span[byte]
+    func Replace(scoped other readonly span[byte]) {
+        this.Data = other
+    }
+}
+func Bad(holder MutableHolder, scoped other readonly span[byte]) ref readonly byte {
+    holder.Replace(other)
+    return ref holder.Data[0]
+}`, "GS0254", 10)
+    @InlineData(`ref struct MutatingPropHolder {
+    var Data readonly span[byte]
+    prop Clobber byte {
+        get {
+            this.Data = default(readonly span[byte])
+            return 0
+        }
+    }
+}
+func Bad() ref readonly byte {
+    let holder = MutatingPropHolder{Data: u8"A"}
+    let _ = holder.Clobber
+    return ref holder.Data[0]
+}`, "GS0254", 14)
+    @InlineData(`func Bad(flag bool) ref readonly byte {
+    if flag {
+        goto after
+    }
+    let ref readonly element = u8"AB".Slice(1, 1)[0]
+after:
+    return ref element
+}`, "GS0254", 8)
+    @InlineData(`func Bad(flag bool) ref readonly byte {
+    if flag {
+        goto skip
+    }
+    let value = u8"A"
+skip:
+    let ref readonly element = value[0]
+    return ref element
+}`, "GS0254", 9)
+    @InlineData(`func Clobber(out target readonly span[byte]) {
+    target = default(readonly span[byte])
+}
+func Bad(flag bool) ref readonly byte {
+    var value = u8"A"
+    Clobber(out flag ? value : value)
+    return ref value[0]
+}`, "GS0254", 8)
+    @InlineData(`func Mutate(ref target readonly span[byte], scoped other readonly span[byte]) {
+    target = other
+}
+func Bad(flag bool, scoped other readonly span[byte]) ref readonly byte {
+    var left = u8"A"
+    var right = u8"B"
+    Mutate(ref flag ? left : right, other)
+    return ref right[0]
+}`, "GS0254", 9)
     @InlineData(`ref struct Pair {
     var A readonly span[byte]
     var B readonly span[byte]
@@ -837,6 +945,27 @@ namespace Utf8ImportContracts {
         [UnscopedRef]
         public ReadOnlySpan<byte> SelfSpan() => MemoryMarshal.CreateReadOnlySpan(ref _value, 1);
     }
+
+    public ref struct MutableImportHolder {
+        public ReadOnlySpan<byte> Data;
+        public MutableImportHolder(ReadOnlySpan<byte> data) => Data = data;
+
+        public byte this[ReadOnlySpan<byte> next] {
+            get {
+                Data = next;
+                return 0;
+            }
+        }
+
+        public byte MutatingProp {
+            get {
+                Data = default;
+                return 0;
+            }
+        }
+
+        public readonly int ReadOnlyLen => Data.Length;
+    }
 }`, "Utf8UpdatedContracts")
         let legacyPath = Path.Combine(fixture.Directory, "Utf8LegacyContracts.dll")
         let legacyReferences = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
@@ -851,6 +980,12 @@ namespace Utf8Legacy {
     public static class Legacy {
         public static ReadOnlySpan<byte> SliceTail(ReadOnlySpan<byte> value) => value.Slice(1);
     }
+
+    public ref struct LegacyMutator {
+        public ReadOnlySpan<byte> Data;
+        public LegacyMutator(ReadOnlySpan<byte> data) => Data = data;
+        public void Store(ReadOnlySpan<byte> next) { Data = next; }
+    }
 }`, legacyParse)}, legacyReferences, CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)).Emit(legacyPath)
         Assert.True(legacyEmit.Success, string.Join(Environment.NewLine, legacyEmit.Diagnostics))
 
@@ -864,7 +999,21 @@ func Bad() ref readonly byte {
 func Bad(in holder UnscopedHolder) ref readonly byte {
     return ref holder.SelfSpan()[0]
 }`, `import Utf8Legacy
-func Bad() ref readonly byte { return ref Legacy.SliceTail(u8"AB")[0] }`}
+func Bad() ref readonly byte { return ref Legacy.SliceTail(u8"AB")[0] }`, `import Utf8ImportContracts
+func Bad(scoped other readonly span[byte]) ref readonly byte {
+    let holder = MutableImportHolder(u8"A")
+    let _ = holder[other]
+    return ref holder.Data[0]
+}`, `import Utf8ImportContracts
+func Bad() ref readonly byte {
+    let holder = MutableImportHolder(u8"A")
+    let _ = holder.MutatingProp
+    return ref holder.Data[0]
+}`, `import Utf8Legacy
+func Bad(holder LegacyMutator, scoped other readonly span[byte]) ref readonly byte {
+    holder.Store(other)
+    return ref holder.Data[0]
+}`}
         Assert.NotEmpty(rejectedCases)
         for var i = 0; i < rejectedCases.Length; i++ {
             let name = "Utf8ImportReject" + i.ToString()
@@ -885,9 +1034,24 @@ func Bad() ref readonly byte { return ref Legacy.SliceTail(u8"AB")[0] }`}
 import System
 import Utf8ImportContracts
 func ViaImported() ref readonly byte { return ref Updated.DropFirst(u8"AB")[0] }
-func Main() { Console.WriteLine(int32(ViaImported())) }`, "Utf8ImportAllowed", true, "/r:" + updated)
+func ViaReadOnlyGetter() ref readonly byte {
+    let holder = MutableImportHolder(u8"A")
+    let _ = holder.ReadOnlyLen
+    return ref holder.Data[0]
+}
+func ViaDefCopyIndexer() ref readonly byte {
+    let holder = MutableImportHolder(u8"A")
+    let ref readonly ro = holder
+    let _ = ro[u8"Z"]
+    return ref holder.Data[0]
+}
+func Main() {
+    Console.WriteLine(int32(ViaImported()))
+    Console.WriteLine(int32(ViaReadOnlyGetter()))
+    Console.WriteLine(int32(ViaDefCopyIndexer()))
+}`, "Utf8ImportAllowed", true, "/r:" + updated)
         IlVerifier.Verify(allowed, []string{updated})
-        Assert.Equal("66\n", fixture.Run(allowed))
+        Assert.Equal("66\n65\n65\n", fixture.Run(allowed))
     }
 
     @Fact

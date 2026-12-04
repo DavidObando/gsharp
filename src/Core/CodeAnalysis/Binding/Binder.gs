@@ -1235,8 +1235,13 @@ partial class Binder {
             )
             child.statements.FinalizeUserLabels()
             child.Diagnostics.PopPremiseIf(labelsPushed)
-            StatementBinder.ValidateRefReturnEscapes(body, bindingMethod, child.Diagnostics)
             var lowered = Lowerer.Lower(body, classSymbol)
+            StatementBinder.ValidateRefReturnEscapes(
+                body,
+                lowered.PreEmitAnalysisBody ?? lowered,
+                bindingMethod,
+                child.Diagnostics
+            )
             if bindingParameterMap.Count > 0 {
                 let rebound = cast[BoundBlockStatement](
                     RichBindingParameterRewriter(bindingParameterMap).RewriteStatement(lowered)
@@ -9439,7 +9444,6 @@ partial class Binder {
             )
             binder.statements.FinalizeUserLabels()
             binder.Diagnostics.PopPremiseIf(labelsPushed)
-            StatementBinder.ValidateRefReturnEscapes(body, member, binder.Diagnostics)
             // ADR-0065 §2 Rule 3: a `convenience init` body must begin
             // with a `init(args)` self-delegation expression-statement.
             if convenienceConstructor != nil && convenienceConstructor.IsConvenience {
@@ -9450,6 +9454,12 @@ partial class Binder {
             } else {
                 Lowerer.Lower(body, owner)
             }
+            StatementBinder.ValidateRefReturnEscapes(
+                body,
+                lowered.PreEmitAnalysisBody ?? lowered,
+                member,
+                binder.Diagnostics
+            )
             if allPathsReturnLocation != nil &&
                 !IsIteratorReturnType(member.Type) &&
                 !binder.statements.HasInvalidUserGoto &&

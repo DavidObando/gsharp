@@ -596,6 +596,28 @@ internal shared class RefCapabilities {
     ) bool -> !isReadOnlyMember &&
         IsReadOnlyReference(receiver)
 
+    /// Returns whether invoking a member with [`isReadOnlyMember`](paramref) on
+    /// [`receiver`](paramref) can mutate the receiver's own value-type storage in place.
+    /// Mirrors `MethodBodyEmitter.EmitInstanceReceiver`: ordinary `let`/`var` locals and
+    /// by-value parameters are not `IsReadOnlyReference`, so non-readonly calls, property
+    /// getters, and indexer getters pass their actual address unless a defensive copy
+    /// shields the storage. Never gated on `RefSafetyRulesAttribute(11)`.
+    internal func ReceiverMayBeMutatedByMemberAccess(
+        receiver BoundExpression?,
+        isReadOnlyMember bool
+    ) bool -> receiver != nil &&
+        !Binder.IsReferenceTypeForConstraint(receiver.Type) &&
+        !isReadOnlyMember &&
+        !RequiresReadOnlyReceiverDefensiveCopy(receiver, isReadOnlyMember)
+
+    /// Returns whether [`type`](paramref) is an imported `readonly struct`.
+    internal func IsReadOnlyType(type TypeSymbol?) bool -> type?.StripToBareShape().ClrType is {} clrType &&
+        SafeGetCustomAttributesData(clrType).Any(
+        (attribute CustomAttributeData) -> attribute
+            .AttributeType
+            .FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+    )
+
     internal func IsReadOnlyMethod(method MethodInfo) bool {
         let metadataMethod = UnwrapMetadataMethod(method)
         return SafeGetCustomAttributesData(metadataMethod).Any(
@@ -1054,7 +1076,9 @@ internal shared class RefCapabilities {
             if parameter.GetEffectiveRefScope() == ParameterRefScope.FunctionLocal {
                 continue
             }
-            if parameter.RefKind != RefKind.None {
+            if parameter.RefKind != RefKind.None ||
+                parameter.Type is ByRefTypeSymbol ||
+                arguments[i].Type is ByRefTypeSymbol {
                 refBuilder.Add(
                     if arguments[i] is BoundAddressOfExpression addr {
                         addr.Operand

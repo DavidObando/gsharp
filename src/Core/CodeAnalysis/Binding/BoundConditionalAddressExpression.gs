@@ -22,17 +22,20 @@ class BoundConditionalAddressExpression : BoundExpression {
     /// @param whenTrueOperand The lvalue operand for the true branch (its address is taken at emit).
     /// @param whenFalseOperand The lvalue operand for the false branch (its address is taken at emit).
     /// @param pointeeType The common pointee type of the two branches.
+    /// @param isReadOnly When `true`, the conditional address is read-only (`in`), not writable (`ref`/`out`/`&`).
     init(
         syntax SyntaxNode?,
         condition BoundExpression,
         whenTrueOperand BoundExpression,
         whenFalseOperand BoundExpression,
-        pointeeType TypeSymbol
+        pointeeType TypeSymbol,
+        isReadOnly bool = false
     ) : base(syntax) {
         Condition = condition
         WhenTrueOperand = whenTrueOperand
         WhenFalseOperand = whenFalseOperand
         PointeeType = pointeeType
+        IsReadOnly = isReadOnly
         _type = ByRefTypeSymbol.Get(pointeeType)
     }
 
@@ -65,6 +68,11 @@ class BoundConditionalAddressExpression : BoundExpression {
 
     /// Gets the common pointee type of the two branches.
     prop PointeeType TypeSymbol {
+        get;
+    }
+
+    /// Gets a value indicating whether this conditional address is read-only (`in`).
+    prop IsReadOnly bool {
         get;
     }
 }
