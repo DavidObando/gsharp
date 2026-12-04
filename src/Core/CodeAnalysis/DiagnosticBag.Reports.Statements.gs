@@ -549,9 +549,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location of the offending case value.
     /// @param caseType The case value type.
     /// @param switchType The switched-on discriminant type.
-    func ReportSwitchCaseTypeMismatch(location TextLocation, caseType TypeSymbol, switchType TypeSymbol) -> Report(
+    func ReportSwitchCaseTypeMismatch(
+        location TextLocation,
+        caseType TypeSymbol,
+        switchType TypeSymbol
+    ) -> ReportConversion(
         location,
         DiagnosticDescriptors.SwitchCaseTypeMismatch,
+        caseType,
+        switchType,
         caseType,
         switchType
     )

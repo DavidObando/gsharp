@@ -771,7 +771,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         fromType TypeSymbol,
         toType TypeSymbol,
         reason string
-    ) -> Report(location, DiagnosticDescriptors.StructuralProjectionFailure, fromType, toType, reason)
+    ) -> ReportConversion(
+        location,
+        DiagnosticDescriptors.StructuralProjectionFailure,
+        fromType,
+        toType,
+        fromType,
+        toType,
+        reason
+    )
 
     /// Reports that there's no implicit conversion from one type to the other.
     /// @param location The text location where the error was found.
