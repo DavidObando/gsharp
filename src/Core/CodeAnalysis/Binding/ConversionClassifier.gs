@@ -6447,9 +6447,14 @@ internal class ConversionClassifier {
                         candidate.Parameters.Length != 1 {
                         continue
                     }
-                    let parameterType = owner.SubstituteMemberType(candidate.Parameters[0].Type)
+                    let rawParameterType = owner.SubstituteMemberType(candidate.Parameters[0].Type)!!
+                    let parameterType = if candidate.Parameters[0].AllowsNullArgument {
+                        NullabilityImportRule.ApplyAllowNullInput(rawParameterType)
+                    } else {
+                        rawParameterType
+                    }
                     let resultType = owner.SubstituteMemberType(candidate.Type)
-                    let sourceConversion = Conversion.ClassifyNonStructural(sourceType, parameterType!!)
+                    let sourceConversion = Conversion.ClassifyNonStructural(sourceType, parameterType)
                     if !sourceConversion.Exists || !sourceConversion.IsImplicit {
                         continue
                     }
@@ -7511,9 +7516,14 @@ internal class ConversionClassifier {
                 ) {
                     continue
                 }
-                let parameterType = owner.SubstituteMemberType(candidate.Parameters[0].Type)
+                let rawParameterType = owner.SubstituteMemberType(candidate.Parameters[0].Type)!!
+                let parameterType = if candidate.Parameters[0].AllowsNullArgument {
+                    NullabilityImportRule.ApplyAllowNullInput(rawParameterType)
+                } else {
+                    rawParameterType
+                }
                 let resultType = owner.SubstituteMemberType(candidate.Type)
-                let sourceConversion = Conversion.ClassifyNonStructural(source, parameterType!!)
+                let sourceConversion = Conversion.ClassifyNonStructural(source, parameterType)
                 let targetConversion = Conversion.ClassifyNonStructural(resultType!!, target)
                 if !sourceConversion.Exists ||
                     !sourceConversion.IsImplicit ||

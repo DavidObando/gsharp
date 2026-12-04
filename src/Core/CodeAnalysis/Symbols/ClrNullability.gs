@@ -34,6 +34,7 @@ shared class ClrNullability {
     private const MemberNotNullAttributeFullName string = "System.Diagnostics.CodeAnalysis.MemberNotNullAttribute"
     private const MemberNotNullWhenAttributeFullName string = "System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute"
     private const NotNullIfNotNullAttributeFullName string = "System.Diagnostics.CodeAnalysis.NotNullIfNotNullAttribute"
+    private const AllowNullAttributeFullName string = "System.Diagnostics.CodeAnalysis.AllowNullAttribute"
 
     /// Issue #3802: cache of the parameter names carried by
     /// `[return: NotNullIfNotNull(...)]` per method. Reading custom
@@ -454,6 +455,32 @@ shared class ClrNullability {
 
     internal func TryGetMaybeNullWhen(parameter ParameterInfo, out returnValue bool) bool {
         return TryGetBoolAttributeValue(parameter, MaybeNullWhenAttributeFullName, out returnValue)
+    }
+
+    /// Checks whether an imported parameter carries `[AllowNull]`, consulting the
+    /// open metadata definition first so constructed generic members keep the attribute.
+    /// @param parameter The imported parameter to inspect.
+    /// @returns `true` when `[AllowNull]` is present.
+    internal func HasAllowNull(parameter ParameterInfo) bool {
+        let openParameter = GetOpenParameterDefinition(parameter)
+        if HasAttributeByFullName(openParameter, AllowNullAttributeFullName) {
+            return true
+        }
+        return !object.ReferenceEquals(openParameter, parameter) &&
+            HasAttributeByFullName(parameter, AllowNullAttributeFullName)
+    }
+
+    private func HasAttributeByFullName(provider ICustomAttributeProvider, fullName string) bool {
+        let attrs IList[CustomAttributeData]? = SafeGetCustomAttributesData(provider)
+        if attrs == nil {
+            return false
+        }
+        for ad in attrs {
+            if string.Equals(ad.AttributeType?.FullName, fullName, StringComparison.Ordinal) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Collects all member names from every `[MemberNotNull]` attribute

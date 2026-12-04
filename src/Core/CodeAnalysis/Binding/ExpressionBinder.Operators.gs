@@ -4634,16 +4634,16 @@ internal partial class ExpressionBinder {
                 // Issue #4321 / #6311: let valid covariant overloads (such as `string.Join(string?, IEnumerable<string?>)`)
                 // beat an incompatible invariant container or wrong-result operator overload while still resolving a
                 // sole mismatched overload so argument lowering reports GS0154.
-                if !clrParameterType.IsByRef &&
-                    sourceType != TypeSymbol.Error &&
-                    (
-                    ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) ||
-                        ConversionClassifier.IsUserDefinedImplicitConversionNullabilityRejection(
+                if !clrParameterType.IsByRef && sourceType != TypeSymbol.Error {
+                    if ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
+                        return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
+                    }
+                    if ConversionClassifier.IsUserDefinedImplicitConversionNullabilityRejection(
                         sourceType,
                         nativeTarget
-                    )
-                ) {
-                    return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
+                    ) {
+                        return ClrOverloadResolution.ImplicitConversionKind.UserDefinedConversionNullabilityMismatch
+                    }
                 }
                 // A CLR erasure can invent identity just as it can hide a valid conversion.
                 // Function arguments retain the contextual delegate classifier's return-conversion rank.

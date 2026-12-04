@@ -65,7 +65,7 @@ internal shared class ConditionalReturnNarrowing {
     }
 
     /// Applies `[return: NotNullIfNotNull]` for a single-parameter imported operator
-    /// when its operand type is statically known non-null.
+    /// when its operand type is statically proven non-null.
     /// @param method The imported conversion operator.
     /// @param operandType The operand's static type.
     /// @param declaredReturn The declared (reader-derived) return type.
@@ -78,10 +78,7 @@ internal shared class ConditionalReturnNarrowing {
         if method == nil || declaredReturn is not NullableTypeSymbol nullableReturn {
             return declaredReturn
         }
-        if operandType is NullableTypeSymbol or PlatformTypeSymbol || object.ReferenceEquals(
-            operandType,
-            TypeSymbol.Null
-        ) {
+        if !IsKnownNonNullType(operandType) {
             return declaredReturn
         }
         let names = ClrNullability.GetNotNullIfNotNullParameters(method)
@@ -119,15 +116,19 @@ internal shared class ConditionalReturnNarrowing {
             widened.UnderlyingType == conversion.Expression.Type {
             argument = conversion.Expression
         }
-        var type TypeSymbol? = argument.Type
+        return IsKnownNonNullType(argument.Type)
+    }
+
+    private func IsKnownNonNullType(type TypeSymbol?) bool {
+        var current = type
         // A `ref`/`out` argument's nullability is the POINTEE's — issue #3727's
         // `Volatile.Read(&r)` is annotated `[return: NotNullIfNotNull(nameof(location))]`
         // and passes `ref Result?`, which must NOT narrow: the location holds
         // nil. Reading the byref wrapper as "not a NullableTypeSymbol" would
         // narrow every such call and re-break `Volatile.Read(&r) != nil`.
-        while type is ByRefTypeSymbol byRef {
-            type = byRef.PointeeType
+        while current is ByRefTypeSymbol byRef {
+            current = byRef.PointeeType
         }
-        return type != nil && !(type is NullableTypeSymbol) && !object.ReferenceEquals(type, TypeSymbol.Null)
+        return Binder.SatisfiesNotNullConstraint(current)
     }
 }

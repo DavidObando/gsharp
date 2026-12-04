@@ -297,6 +297,19 @@ internal shared class NullabilityImportRule {
     /// value-type normalisation share, so the two cannot disagree about what a
     /// value type is.
     /// @param type The type to classify.
+    /// Widens only the top-level input contract to nullable for `[AllowNull]`
+    /// on a non-value parameter while preserving all inner nullability and
+    /// rejecting value-type `Nullable<V>` storage mismatches (issue #3907).
+    /// @param type The declared parameter type.
+    /// @returns The effective input contract type.
+    internal func ApplyAllowNullInput(type TypeSymbol) TypeSymbol -> if ClassifyArgument(
+        type
+    ) == TypeArgumentKind.Value {
+        type
+    } else {
+        NullableTypeSymbol.Get(type)
+    }
+
     /// @returns What is known about its kind.
     internal func ClassifyArgument(type TypeSymbol) TypeArgumentKind {
         switch type {

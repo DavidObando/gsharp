@@ -46,7 +46,8 @@ internal shared class ClrOverloadResolution {
         ConstantNarrowing,
         StructuralProjection,
         DelegateRefKindMismatch,
-        ContainerNullabilityMismatch
+        ContainerNullabilityMismatch,
+        UserDefinedConversionNullabilityMismatch
     }
 
     /// Outcome of an overload-resolution attempt.
@@ -814,7 +815,7 @@ internal shared class ClrOverloadResolution {
         // only ever considered as a fallback so that a normal-form candidate
         // always beats an expanded-form one (C# §7.5.3.2 better-function-member
         // rule).
-        if !HasCandidateWithoutDelegateRefKindMismatch(applicable) {
+        if !HasCandidateWithoutDiagnosticOnlyMismatch(applicable) {
             for rawCandidate in candidateList {
                 if object.ReferenceEquals(rawCandidate, nil) {
                     continue
@@ -864,6 +865,20 @@ internal shared class ClrOverloadResolution {
             if refKindMatched.Count > 0 && refKindMatched.Count < applicable.Count {
                 applicable.Clear()
                 applicable.AddRange(refKindMatched)
+            }
+        }
+        if HasCandidateWithoutUserDefinedConversionNullabilityMismatch(applicable) {
+            let operatorMatched = List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ](applicable.Count)
+            for candidate in applicable {
+                if !HasUserDefinedConversionNullabilityMismatch(candidate.Conversions) {
+                    operatorMatched.Add(candidate)
+                }
+            }
+            if operatorMatched.Count > 0 && operatorMatched.Count < applicable.Count {
+                applicable.Clear()
+                applicable.AddRange(operatorMatched)
             }
         }
         if HasCandidateWithoutContainerNullabilityMismatch(applicable) {
@@ -925,6 +940,42 @@ internal shared class ClrOverloadResolution {
     ) bool {
         for candidate in candidates {
             if !HasContainerNullabilityMismatch(candidate.Conversions) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func HasUserDefinedConversionNullabilityMismatch(conversions[]ImplicitConversionKind) bool {
+        for conversion in conversions {
+            if conversion == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func HasCandidateWithoutUserDefinedConversionNullabilityMismatch[T MethodBase](
+        candidates List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ]
+    ) bool {
+        for candidate in candidates {
+            if !HasUserDefinedConversionNullabilityMismatch(candidate.Conversions) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func HasCandidateWithoutDiagnosticOnlyMismatch[T MethodBase](
+        candidates List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ]
+    ) bool {
+        for candidate in candidates {
+            if !HasDelegateRefKindMismatch(candidate.Conversions) &&
+                !HasUserDefinedConversionNullabilityMismatch(candidate.Conversions) {
                 return true
             }
         }
@@ -6143,7 +6194,13 @@ internal shared class ClrOverloadResolution {
                         }
                         conv = ImplicitConversionKind.DelegateRefKindMismatch
                     } else if symbolicConversion == ImplicitConversionKind.ContainerNullabilityMismatch {
+                        if conv == ImplicitConversionKind.None {
+                            ok = false
+                            break
+                        }
                         conv = ImplicitConversionKind.ContainerNullabilityMismatch
+                    } else if symbolicConversion == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch {
+                        conv = ImplicitConversionKind.UserDefinedConversionNullabilityMismatch
                     } else {
                         conv = symbolicConversion
                     }
@@ -6686,7 +6743,12 @@ internal shared class ClrOverloadResolution {
                     }
                     conv = ImplicitConversionKind.DelegateRefKindMismatch
                 } else if symbolicConversion == ImplicitConversionKind.ContainerNullabilityMismatch {
+                    if conv == ImplicitConversionKind.None {
+                        return
+                    }
                     conv = ImplicitConversionKind.ContainerNullabilityMismatch
+                } else if symbolicConversion == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch {
+                    conv = ImplicitConversionKind.UserDefinedConversionNullabilityMismatch
                 } else {
                     conv = symbolicConversion
                 }
@@ -7784,7 +7846,9 @@ internal shared class ClrOverloadResolution {
         if ka == ImplicitConversionKind.DelegateRefKindMismatch ||
             kb == ImplicitConversionKind.DelegateRefKindMismatch ||
             ka == ImplicitConversionKind.ContainerNullabilityMismatch ||
-            kb == ImplicitConversionKind.ContainerNullabilityMismatch {
+            kb == ImplicitConversionKind.ContainerNullabilityMismatch ||
+            ka == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch ||
+            kb == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch {
             return (int32(ka)).CompareTo(int32(kb))
         }
         // Issue #377 sub-item 4: when one candidate offers a Tier-4

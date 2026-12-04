@@ -148,6 +148,9 @@ class BoundClrConversionCallExpression : BoundExpression {
                     openDeclaring,
                     symbolicOwner.TypeArguments
                 )
+                if ClrNullability.HasAllowNull(parameters[0]) {
+                    declaredParameter = NullabilityImportRule.ApplyAllowNullInput(declaredParameter)
+                }
                 declaredResult = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
                     method,
                     openDeclaring,
@@ -160,11 +163,17 @@ class BoundClrConversionCallExpression : BoundExpression {
                     TryFindMatchingClosedOwner(target, closedDeclaring)
                 if owner != nil {
                     declaredParameter = MemberLookup.GetClrMethodParameterTypeSymbol(owner, method, 0)
+                    if ClrNullability.HasAllowNull(parameters[0]) {
+                        declaredParameter = NullabilityImportRule.ApplyAllowNullInput(declaredParameter)
+                    }
                     declaredResult = MemberLookup.GetClrMethodReturnTypeSymbol(owner, method)
                     return true
                 }
             }
             declaredParameter = ClrNullability.GetParameterTypeSymbol(parameters[0])
+            if ClrNullability.HasAllowNull(parameters[0]) {
+                declaredParameter = NullabilityImportRule.ApplyAllowNullInput(declaredParameter)
+            }
             declaredResult = ClrNullability.GetReturnTypeSymbol(method)
             return true
         }
