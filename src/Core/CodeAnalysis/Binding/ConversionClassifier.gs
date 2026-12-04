@@ -4759,7 +4759,10 @@ internal class ConversionClassifier {
         methodOwner StructSymbol,
         allowExplicit bool
     ) BoundExpression {
-        let parameterType = methodOwner.SubstituteMemberType(method.Parameters[0].Type)
+        let parameterType = GetUserConversionEffectiveInputType(
+            method.Parameters[0],
+            methodOwner.SubstituteMemberType(method.Parameters[0].Type)!!
+        )
         let resultType = methodOwner.SubstituteMemberType(method.Type)
         let operand = BindConversion(
             diagnosticLocation,
@@ -6447,12 +6450,10 @@ internal class ConversionClassifier {
                         candidate.Parameters.Length != 1 {
                         continue
                     }
-                    let rawParameterType = owner.SubstituteMemberType(candidate.Parameters[0].Type)!!
-                    let parameterType = if candidate.Parameters[0].AllowsNullArgument {
-                        NullabilityImportRule.ApplyAllowNullInput(rawParameterType)
-                    } else {
-                        rawParameterType
-                    }
+                    let parameterType = GetUserConversionEffectiveInputType(
+                        candidate.Parameters[0],
+                        owner.SubstituteMemberType(candidate.Parameters[0].Type)!!
+                    )
                     let resultType = owner.SubstituteMemberType(candidate.Type)
                     let sourceConversion = Conversion.ClassifyNonStructural(sourceType, parameterType)
                     if !sourceConversion.Exists || !sourceConversion.IsImplicit {
@@ -7495,6 +7496,15 @@ internal class ConversionClassifier {
             return type as StructSymbol
         }
 
+        private func GetUserConversionEffectiveInputType(
+            parameter ParameterSymbol,
+            substitutedParameterType TypeSymbol
+        ) TypeSymbol -> if parameter.AllowsNullArgument {
+            NullabilityImportRule.ApplyAllowNullInput(substitutedParameterType)
+        } else {
+            substitutedParameterType
+        }
+
         private func CollectUserConversions(
             owner StructSymbol?,
             opName string,
@@ -7516,12 +7526,10 @@ internal class ConversionClassifier {
                 ) {
                     continue
                 }
-                let rawParameterType = owner.SubstituteMemberType(candidate.Parameters[0].Type)!!
-                let parameterType = if candidate.Parameters[0].AllowsNullArgument {
-                    NullabilityImportRule.ApplyAllowNullInput(rawParameterType)
-                } else {
-                    rawParameterType
-                }
+                let parameterType = GetUserConversionEffectiveInputType(
+                    candidate.Parameters[0],
+                    owner.SubstituteMemberType(candidate.Parameters[0].Type)!!
+                )
                 let resultType = owner.SubstituteMemberType(candidate.Type)
                 let sourceConversion = Conversion.ClassifyNonStructural(source, parameterType)
                 let targetConversion = Conversion.ClassifyNonStructural(resultType!!, target)

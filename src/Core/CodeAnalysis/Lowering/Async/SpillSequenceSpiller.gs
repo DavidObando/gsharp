@@ -980,26 +980,7 @@ shared class SpillSequenceSpiller {
                         clrConv,
                         clrConv.Source,
                         func (src BoundExpression) BoundExpression {
-                            return if clrConv.Function != nil {
-                                BoundClrConversionCallExpression(
-                                    nil,
-                                    src,
-                                    clrConv.Function,
-                                    clrConv.FunctionOwnerType,
-                                    clrConv.Type
-                                )
-                            } else {
-                                BoundClrConversionCallExpression(
-                                    nil,
-                                    src,
-                                    Invariant.Required(
-                                        clrConv.Method,
-                                        "an imported conversion carries a CLR method",
-                                        expression: "clrConv.Method"
-                                    ),
-                                    clrConv.Type
-                                )
-                            }
+                            return clrConv.WithSource(src)
                         }
                     )
                 }

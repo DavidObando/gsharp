@@ -292,11 +292,6 @@ internal shared class NullabilityImportRule {
         )
     }
 
-    /// Classifies a (cref:TypeSymbol) into (cref:TypeArgumentKind).
-    /// The one classifier the appliers and (cref:PlatformTypeSymbol.Get)'s
-    /// value-type normalisation share, so the two cannot disagree about what a
-    /// value type is.
-    /// @param type The type to classify.
     /// Widens only the top-level input contract to nullable for `[AllowNull]`
     /// on a non-value parameter while preserving all inner nullability and
     /// rejecting value-type `Nullable<V>` storage mismatches (issue #3907).
@@ -310,6 +305,11 @@ internal shared class NullabilityImportRule {
         NullableTypeSymbol.Get(type)
     }
 
+    /// Classifies a (cref:TypeSymbol) into (cref:TypeArgumentKind).
+    /// The one classifier the appliers and (cref:PlatformTypeSymbol.Get)'s
+    /// value-type normalisation share, so the two cannot disagree about what a
+    /// value type is.
+    /// @param type The type to classify.
     /// @returns What is known about its kind.
     internal func ClassifyArgument(type TypeSymbol) TypeArgumentKind {
         switch type {

@@ -963,6 +963,16 @@ namespace Review6364Contracts
             new AllowNullIntTarget(value);
     }
 
+    public sealed class NullableIntBox
+    {
+        public readonly int Value;
+        private NullableIntBox(int value) => Value = value;
+
+        [return: NotNullIfNotNull(nameof(value))]
+        public static implicit operator NullableIntBox?(int? value) =>
+            value.HasValue ? new NullableIntBox(value.Value) : null;
+    }
+
     public sealed class ImportedStrictOther
     {
         public readonly List<string> Held = new List<string>();
@@ -1026,7 +1036,9 @@ namespace Review6364Contracts
 
         const validSource = `import System
 import System.Collections.Generic
+import System.Diagnostics.CodeAnalysis
 import System.IO
+import System.Threading.Tasks
 import Review6364Contracts
 
 class Other {
@@ -1049,6 +1061,55 @@ func WrapClass[T class](value T) Box[T] -> value
 func WrapStruct[T struct](value T) Box[T] -> value
 func ReadToken(t Token?) int32 -> t
 func ReadAllowNullList(xs List[string]?) AllowNullListTarget -> xs
+
+open class SrcToken {
+    var Code int32
+    init(code int32) { Code = code }
+}
+
+class DerivedSrcToken : SrcToken {
+    init(code int32) : base(code) { }
+}
+
+func operator implicit(@AllowNull value SrcToken) int32 {
+    Console.Write("srcOp|")
+    if value == nil {
+        return -1
+    }
+    return value.Code
+}
+
+class SrcAllowNullListTarget {
+    var Count int32
+    init(count int32) { Count = count }
+}
+
+func operator implicit(@AllowNull value List[string]) SrcAllowNullListTarget {
+    if value == nil {
+        return SrcAllowNullListTarget(-1)
+    }
+    return SrcAllowNullListTarget(value.Count)
+}
+
+func MakeSrcToken(code int32) SrcToken? {
+    Console.Write("srcTok|")
+    return DerivedSrcToken(code)
+}
+
+func ReadSrcToken(t SrcToken?) int32 -> t
+func ReadSrcAllowNullList(xs List[string]?) SrcAllowNullListTarget -> xs
+
+func MakeInt(n int32) int32 {
+    Console.Write("intSrc|")
+    return n
+}
+
+func WrapIntDirect(value int32) NullableIntBox -> value
+func WrapIntNullable(value int32?) NullableIntBox? -> value
+async func WrapIntAsync(value int32) Task[NullableIntBox] {
+    let b NullableIntBox = await Task.FromResult(value)
+    return b
+}
 
 func TakeLocalExpanded(xs List[string?]) string -> "list"
 func TakeLocalExpanded(xs ...object) string -> "params:" + xs.Length.ToString()
@@ -1098,14 +1159,24 @@ func Main() {
     )
     let obChanged string = Path.ChangeExtension(ObliviousStringSource.GetObliviousPath(), ".gs")
 
-    Console.Write("${wnNull == nil}|${wnVal?.Value}|${wNotNull.Value}|${wClass.Value}|${wStruct.Value}|${tokNil}|${tokVal}|${listNil.Count}|${listVal.Count}|${expRes}|${normRes}|${impExpRes}|${localExpRes}|${localImpExpRes}|${openCount}|${openList.Count}|${obChanged}")
+    let srcTokNil = ReadSrcToken(nil)
+    let srcTokDerived = ReadSrcToken(MakeSrcToken(88))
+    let srcListNil = ReadSrcAllowNullList(nil)
+    let srcListVal = ReadSrcAllowNullList(nonNullList)
+
+    let boxDirect = WrapIntDirect(MakeInt(5))
+    let boxAsync = WrapIntAsync(9).GetAwaiter().GetResult()
+    let boxNull = WrapIntNullable(nil)
+    let boxNullVal = WrapIntNullable(11)
+
+    Console.Write("${wnNull == nil}|${wnVal?.Value}|${wNotNull.Value}|${wClass.Value}|${wStruct.Value}|${tokNil}|${tokVal}|${listNil.Count}|${listVal.Count}|${expRes}|${normRes}|${impExpRes}|${localExpRes}|${localImpExpRes}|${openCount}|${openList.Count}|${obChanged}|${srcTokNil}|${srcTokDerived}|${srcListNil.Count}|${srcListVal.Count}|${boxDirect.Value}|${boxAsync.Value}|${boxNull == nil}|${boxNullVal?.Value}")
 }
 `
         let validDll = fixture.Compile(validSource, "ValidReview6364", executable: true, refArgs)
         IlVerifier.Verify(validDll, verifyRefs)
         Assert.Equal(
             Encoding.UTF8.GetBytes(
-                "src|params|src|obj|params|src|srcU|opU|csink|True|ok|nn|cls|7|-1|42|-1|1|params:1|obj|params:1|params:1|params:1|2|2|file.gs"
+                "src|params|src|obj|params|src|srcU|opU|csink|srcOp|srcTok|srcOp|intSrc|True|ok|nn|cls|7|-1|42|-1|1|params:1|obj|params:1|params:1|params:1|2|2|file.gs|-1|88|-1|1|5|9|True|11"
             ),
             fixture.RunBytes(validDll)
         )
@@ -1114,43 +1185,61 @@ func Main() {
             (
                 "unconstrained-tp-notnullifnotnull",
                 `func Wrap[T](value T) Box[T] -> value`,
-                "(8,33,8,38): error GS0155:"
+                "(9,33,9,38): error GS0155:"
             ),
             (
                 "nullable-class-tp-notnullifnotnull",
                 `func Wrap[T class?](value T) Box[T] -> value`,
-                "(8,40,8,45): error GS0155:"
+                "(9,40,9,45): error GS0155:"
             ),
             (
                 "allownull-list-wrong-inner-nonnull-outer",
                 `func Check(xs List[string?]) AllowNullListTarget -> xs`,
-                "(8,53,8,55): error GS0155:"
+                "(9,53,9,55): error GS0155:"
             ),
             (
                 "allownull-list-wrong-inner-nullable-outer",
                 `func Check(xs List[string?]?) AllowNullListTarget -> xs`,
-                "(8,54,8,56): error GS0155:"
+                "(9,54,9,56): error GS0155:"
             ),
-            ("strict-token-nullable-rejected", `func Check(t StrictToken?) int32 -> t`, "(8,37,8,38): error GS0155:"),
+            ("strict-token-nullable-rejected", `func Check(t StrictToken?) int32 -> t`, "(9,37,9,38): error GS0155:"),
             (
                 "allownull-value-type-nullable-rejected",
                 `func Check(x int32?) AllowNullIntTarget -> x`,
-                "(8,44,8,45): error GS0155:"
+                "(9,44,9,45): error GS0155:"
             ),
             (
                 "sole-wrong-operator-still-gs0154",
                 `func Check(o Other) string -> ExpandedSink.TakeSole(o)`,
-                "(8,53,8,54): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'."
+                "(9,53,9,54): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[string?]' but was given a value of type 'Other'."
             ),
             ("constrained-open-wrong-operator-gs0154", `class BadOpenOther[U class] {
     var Held List[U] = List[U]()
     func operator implicit(value BadOpenOther[U]) List[U] -> value.Held
 }
-func Run[U class, S IConstrainedSink[U]](s S, o BadOpenOther[U]) int32 -> s.Take(o)`, "(12,82,12,83): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[U?]' but was given a value of type 'BadOpenOther[U]'.")
+func Run[U class, S IConstrainedSink[U]](s S, o BadOpenOther[U]) int32 -> s.Take(o)`, "(13,82,13,83): error GS0154: Parameter 'xs' requires a value of type 'System.Collections.Generic.List[U?]' but was given a value of type 'BadOpenOther[U]'."),
+            ("source-allownull-wrong-inner-nonnull-outer", `class SrcListTarget { }
+func operator implicit(@AllowNull value List[string]) SrcListTarget -> SrcListTarget()
+func Check(xs List[string?]) SrcListTarget -> xs`, "(11,47,11,49): error GS0155:"),
+            ("source-allownull-wrong-inner-nullable-outer", `class SrcListTarget { }
+func operator implicit(@AllowNull value List[string]) SrcListTarget -> SrcListTarget()
+func Check(xs List[string?]?) SrcListTarget -> xs`, "(11,48,11,50): error GS0155:"),
+            ("source-non-allownull-nullable-rejected", `class SrcStrict { }
+func operator implicit(value SrcStrict) int32 -> 1
+func Check(s SrcStrict?) int32 -> s`, "(11,35,11,36): error GS0155:"),
+            ("source-allownull-value-type-nullable-rejected", `class SrcIntTarget { }
+func operator implicit(@AllowNull value int32) SrcIntTarget -> SrcIntTarget()
+func Check(x int32?) SrcIntTarget -> x`, "(11,38,11,39): error GS0155:"),
+            (
+                "nullable-value-operand-notnullifnotnull-rejected",
+                `func Wrap(value int32?) NullableIntBox -> value`,
+                "(9,43,9,48): error GS0155:"
+            ),
+            ("nil-operand-notnullifnotnull-rejected", `func Wrap() NullableIntBox -> nil`, "(9,31,9,34): error GS0155:")
         }
         Assert.NotEmpty(rejectedCases)
         for (name, body, expected) in rejectedCases {
-            let source = "import System.Collections.Generic\nimport Review6364Contracts\n\nclass Other {\n    var Held List[string] = List[string]()\n}\nfunc operator implicit(value Other) List[string] -> value.Held\n" +
+            let source = "import System.Collections.Generic\nimport System.Diagnostics.CodeAnalysis\nimport Review6364Contracts\n\nclass Other {\n    var Held List[string] = List[string]()\n}\nfunc operator implicit(value Other) List[string] -> value.Held\n" +
                 body +
                 "\n"
             let (code, output) = fixture.TryCompile(source, "RejectedReview6364_" + name, executable: false, refArgs)
