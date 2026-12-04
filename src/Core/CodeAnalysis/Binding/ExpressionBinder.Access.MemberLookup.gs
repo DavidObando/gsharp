@@ -1288,6 +1288,17 @@ internal partial class ExpressionBinder {
                             )
                         )
                     }
+                    if MemberLookup.GetInterfaceImportedBaseInstanceProperty(
+                        ifaceSym,
+                        ifaceMemberName,
+                        out _,
+                        requireReadable: false
+                    ) != nil {
+                        // Reject an unreadable inherited imported interface property (write-only or private getter)
+                        // instead of falling through to an imported extension property (#6335).
+                        ReportUnableToFindMemberOrNilableReceiver(receiver, ne, receiverSyntax, receiverStart)
+                        return BoundErrorExpression.ForFailedMemberAccess(receiver, receiverSyntax)
+                    }
                     for clrBaseIface in MemberLookup.GetTransitiveClrBaseInterfaces(ifaceSym) {
                         let clrFld FieldInfo? = ClrTypeUtilities.SafeGetField(
                             clrBaseIface,

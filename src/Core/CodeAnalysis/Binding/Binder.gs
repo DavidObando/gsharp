@@ -10366,15 +10366,18 @@ partial class Binder {
                     continue
                 }
                 try {
-                    if ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, probe, nil, nil) ||
-                        (
-                        liftedProbe != nil && ClrOverloadResolution.MayAcceptExtensionReceiver(
-                            primaryAccessor,
-                            liftedProbe,
-                            nil,
-                            nil
-                        )
-                    ) {
+                    let matchedDirect = ClrOverloadResolution.MayAcceptExtensionReceiver(
+                        primaryAccessor,
+                        probe,
+                        nil,
+                        nil
+                    ) &&
+                        AcceptsSymbolicExtensionReceiver(primaryAccessor, receiverType, matchedLifted: false)
+                    let matchedLifted = !matchedDirect &&
+                        liftedProbe != nil &&
+                        ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, liftedProbe, nil, nil) &&
+                        AcceptsSymbolicExtensionReceiver(primaryAccessor, receiverType, matchedLifted: true)
+                    if matchedDirect || matchedLifted {
                         imported.Add(candidate)
                     }
                 } catch (ex Exception) when !(ex is OutOfMemoryException) {
@@ -10408,15 +10411,18 @@ partial class Binder {
                     continue
                 }
                 try {
-                    if ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, probe, nil, nil) ||
-                        (
-                        liftedProbe != nil && ClrOverloadResolution.MayAcceptExtensionReceiver(
-                            primaryAccessor,
-                            liftedProbe,
-                            nil,
-                            nil
-                        )
-                    ) {
+                    let matchedDirect = ClrOverloadResolution.MayAcceptExtensionReceiver(
+                        primaryAccessor,
+                        probe,
+                        nil,
+                        nil
+                    ) &&
+                        AcceptsSymbolicExtensionReceiver(primaryAccessor, receiverType, matchedLifted: false)
+                    let matchedLifted = !matchedDirect &&
+                        liftedProbe != nil &&
+                        ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, liftedProbe, nil, nil) &&
+                        AcceptsSymbolicExtensionReceiver(primaryAccessor, receiverType, matchedLifted: true)
+                    if matchedDirect || matchedLifted {
                         imported.Add(candidate)
                     }
                 } catch (ex Exception) when !(ex is OutOfMemoryException) {
@@ -10424,6 +10430,59 @@ partial class Binder {
                 }
             }
             return imported.ToImmutable()
+        }
+
+        /// Validates the original symbolic [`receiverType`](paramref) against [`primaryAccessor`](paramref)'s
+        /// receiver parameter so erased CLR matches (e.g. `Cell[MyItem]` against `ref Cell<object>`) do not leak
+        /// into `LookupMembers` (#6335).
+        private func AcceptsSymbolicExtensionReceiver(
+            primaryAccessor MethodInfo,
+            receiverType TypeSymbol,
+            matchedLifted bool
+        ) bool {
+            let parameters = primaryAccessor.GetParameters()
+            if parameters.Length == 0 {
+                return false
+            }
+            let effectiveReceiver = if matchedLifted {
+                receiverType
+            } else {
+                UnwrapReceiverNullability(receiverType)
+            }
+            var symTypeArgs = default(ImmutableArray[TypeSymbol?])
+            if primaryAccessor.IsGenericMethodDefinition {
+                let probeArgs = ImmutableArray.CreateBuilder[TypeSymbol?](parameters.Length)
+                probeArgs.Add(effectiveReceiver)
+                for var i = 1; i < parameters.Length; i++ {
+                    probeArgs.Add(nil)
+                }
+                let inferred = MemberLookup.InferSymbolicMethodTypeArguments(
+                    primaryAccessor,
+                    probeArgs.MoveToImmutable()
+                )
+                if inferred.Length == 0 || inferred.Any(
+                    (t TypeSymbol?) -> t == nil || t == TypeSymbol.Error || MemberLookup.IsSymbolicInferenceConflict(t)
+                ) {
+                    return false
+                }
+                symTypeArgs = ImmutableArray.CreateRange(inferred)
+            }
+            var targetParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                effectiveReceiver,
+                primaryAccessor,
+                0,
+                symTypeArgs
+            )
+            if targetParamType is ByRefTypeSymbol byRef && parameters[0].ParameterType.IsByRef {
+                targetParamType = byRef.PointeeType
+            }
+            if targetParamType == TypeSymbol.Error {
+                return false
+            }
+            if RefCapabilities.GetParameterRefKind(parameters[0]) == RefKind.Ref {
+                return ByRefStorageMatching.AreSameStorageType(effectiveReceiver, targetParamType, out _, out _, out _)
+            }
+            return Conversion.Classify(effectiveReceiver, targetParamType).IsImplicit
         }
 
         /// Filters [`candidates`](paramref) to the imported extension methods whose first parameter can take

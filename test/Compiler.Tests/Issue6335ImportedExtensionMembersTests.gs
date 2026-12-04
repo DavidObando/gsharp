@@ -1587,15 +1587,20 @@ func Main() {
     Console.WriteLine(StringIdxSink.Last)
     Console.WriteLine(Box.PickTarget({ default }))
     Console.WriteLine(Box.PickTarget(y: { default }))
+    Console.WriteLine(Box.MultiBlock({ default }, 7))
+    Console.WriteLine(Box.MultiBlock({ default }, "ok"))
 }
 `
             let okLog = Compile(dir, "OkRound19.gs", okSrc, okPath, "/target:exe", "/reference:" + libPath)
             Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
-            Assert.True(File.Exists(okPath), "Round-19/20 positive cases must compile:\n" + okLog)
+            Assert.True(File.Exists(okPath), "Round-19/20/21 positive cases must compile:\n" + okLog)
             IlVerifier.Verify(okPath, []string{libPath})
             let (okExit, okOut) = RunDotnet(okPath)
             Assert.Equal(0, okExit)
-            Assert.Equal([]string{"hello:ll=42", "ordinary-int:0", "ext-long:0"}, NonEmptyLines(okOut))
+            Assert.Equal(
+                []string{"hello:ll=42", "ordinary-int:0", "ext-long:0", "ordinary:0:7", "ext-bool:False:ok"},
+                NonEmptyLines(okOut)
+            )
 
             // Round-20 negative: conflicting ordinary static overloads `Box.AmbigTarget(int)` / `Box.AmbigTarget(long)`
             // must NOT fall back to static extension `AmbigTarget(string)` for `Box.AmbigTarget({ default })`.
@@ -1674,6 +1679,33 @@ func Main() {
                 )
                 Assert.Contains("GS0158", ErrorIds(log))
             }
+
+            // Round-21 Finding 2 negative: G# interface inheriting imported `IWriteOnlyProp.Value { set; }`
+            // must reject reading `x.Value` with GS0158 instead of selecting the extension getter.
+            let ifaceWriteOnlyPath = Path.Combine(dir, "IfaceWriteOnly.dll")
+            const ifaceWriteOnlySrc = `package IfaceWriteOnly6335
+import ExtDemo6335
+
+interface IGsWriteOnly : IWriteOnlyProp { }
+
+func ReadValue(x IGsWriteOnly) int32 -> x.Value
+
+func Main() { }
+`
+            let ifaceWriteOnlyLog = Compile(
+                dir,
+                "IfaceWriteOnly.gs",
+                ifaceWriteOnlySrc,
+                ifaceWriteOnlyPath,
+                "/target:exe",
+                "/reference:" + libPath
+            )
+            Assert.False(
+                File.Exists(ifaceWriteOnlyPath),
+                "G# interface inheriting write-only CLR property must not fall through to extension getter:\n" +
+                    ifaceWriteOnlyLog
+            )
+            Assert.Contains("GS0158", ErrorIds(ifaceWriteOnlyLog))
 
             // Finding 3 negative: `string` built-in read-only char indexer blocks writable integer/default extension indexers.
             for (tag, writeStmt) in[](string, string){
@@ -1998,6 +2030,7 @@ public class Box
     public static string PickTarget(int x) => "ordinary-int:" + x;
     public static string AmbigTarget(int x) => "ordinary-int:" + x;
     public static string AmbigTarget(long x) => "ordinary-long:" + x;
+    public static string MultiBlock(int x, int tag) => "ordinary:" + x + ":" + tag;
 }
 
 public static class StringIdxSink
@@ -2111,6 +2144,11 @@ public class WriteOnlyPropBox
     public int Last;
     public int WriteOnlyProp { set => Last = value; }
     public int PrivateGetProp { private get => Last; set => Last = value; }
+}
+
+public interface IWriteOnlyProp
+{
+    int Value { set; }
 }
 
 public class KeywordCollisionBox { }
@@ -2284,6 +2322,7 @@ public static class BasicExtensions
         public static ref int StaticRefCounter => ref StaticRefStore.Counter;
         public static string PickTarget(long y) => "ext-long:" + y;
         public static string AmbigTarget(string s) => "ext-string:" + s;
+        public static string MultiBlock(bool x, string tag) => "ext-bool:" + x + ":" + tag;
     }
 
     extension(ConstNarrowBox cb)
@@ -2455,6 +2494,11 @@ public static class BasicExtensions
     {
         public int WriteOnlyProp => 999;
         public int PrivateGetProp => 888;
+    }
+
+    extension(IWriteOnlyProp w)
+    {
+        public int Value => 777;
     }
 
     extension(ArrayIdxOverlapBox b)

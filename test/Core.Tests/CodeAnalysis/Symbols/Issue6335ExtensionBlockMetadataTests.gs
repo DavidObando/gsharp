@@ -149,9 +149,13 @@ import System
 import System.Collections.Generic
 import ExtMeta6335
 
+class MyGsItem { }
+
 func MakeBox() Box -> Box()
 
 func Inspect(b Box) {
+    let itemCell = Cell[MyGsItem]()
+    let _ = itemCell
     let v = b.Doubled
     b.MutableValue = v
     Box.StaticWriteOnly = v
@@ -483,6 +487,31 @@ func Inspect(b Box) {
             Assert.NotNull(refIdxCompoundNode)
             let refIdxCompoundSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refIdxCompoundNode!!).Symbol)
             Assert.True(SymbolEqualityComparer.Default.Equals(refIdxReadSym, refIdxCompoundSym))
+
+            // Round-21 Finding 1: LookupMembers validates the original symbolic receiver so `Cell[MyGsItem]`
+            // (erased to `Cell<object>`) omits properties and indexers from `extension(ref Cell<object>)`,
+            // while `Cell[object]` still exposes them.
+            let itemCellTok = tree.Root.FindToken(source.IndexOf("let _ = itemCell", StringComparison.Ordinal) + 8)!!
+            let itemCellVar = Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(itemCellTok).Symbol)
+            let itemCellMembers = model.LookupMembers(offset, itemCellVar.Type)
+            Assert.DoesNotContain(itemCellMembers, (m Symbol) -> m.Name == "RefObjWriteOnly")
+            Assert.DoesNotContain(
+                itemCellMembers.OfType[PropertySymbol](),
+                (p PropertySymbol) -> p.IsIndexer && p.Name == "Item"
+            )
+            Assert.True(resolver.TryResolveType("ExtMeta6335.Cell`1", out var openCellClr))
+            let objClr = resolver.GetCoreType("System.Object")
+            let cellOfObject = ImportedTypeSymbol.GetConstructed(
+                openCellClr.MakeGenericType([]Type{objClr}),
+                openCellClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Object)
+            )
+            let objCellMembers = model.LookupMembers(offset, cellOfObject)
+            Assert.Contains(objCellMembers.OfType[PropertySymbol](), (p PropertySymbol) -> p.Name == "RefObjWriteOnly")
+            Assert.Contains(
+                objCellMembers.OfType[PropertySymbol](),
+                (p PropertySymbol) -> p.IsIndexer && p.Name == "Item"
+            )
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -699,6 +728,11 @@ public struct Point
     public int Y;
 }
 
+public struct Cell<T>
+{
+    public T Value;
+}
+
 public static class BasicExtensions
 {
     extension(Box b)
@@ -767,6 +801,12 @@ public static class BasicExtensions
             get => p.X;
             set => p.X = value;
         }
+    }
+
+    extension(ref Cell<object> c)
+    {
+        public object? RefObjWriteOnly { set => c.Value = value!; }
+        public object? this[string key] { set => c.Value = value!; }
     }
 
     extension<T>(T? value) where T : struct

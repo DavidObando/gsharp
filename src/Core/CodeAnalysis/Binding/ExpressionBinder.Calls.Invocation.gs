@@ -358,6 +358,159 @@ internal partial class ExpressionBinder {
         return result
     }
 
+    /// Retries imported static-extension resolution when target-dependent block arguments were prematurely
+    /// target-typed against ordinary static candidates whose other arguments did not match the call (#6335).
+    private func TryRetryStaticExtensionCallWithRetargetedBlocks(
+        classSymbol ImportedClassSymbol,
+        methodName string,
+        arguments ImmutableArray[BoundExpression],
+        ce CallExpressionSyntax,
+        explicitTypeArgs[]?Type,
+        typeArgSymbols ImmutableArray[TypeSymbol],
+        argumentNames ImmutableArray[string],
+        ordinaryTargetTypedBlockSlots List[(Slot int32, Syntax ExpressionSyntax, ArgName string?, HadConflict bool)],
+        @NotNullWhen(true) out staticExtCall BoundExpression?
+    ) bool {
+        staticExtCall = nil
+        let blockSlotSet = HashSet[int32]()
+        var anyOrdinaryConflict = false
+        for entry in ordinaryTargetTypedBlockSlots {
+            blockSlotSet.Add(entry.Slot)
+            if entry.HadConflict {
+                anyOrdinaryConflict = true
+            }
+        }
+        if anyOrdinaryConflict &&
+            HasOrdinaryStaticCandidateApplicableOnNonBlockArguments(
+            classSymbol,
+            methodName,
+            arguments,
+            argumentNames,
+            blockSlotSet
+        ) {
+            return false
+        }
+        let extParams = CollectStaticExtensionCandidateParameterLists(classSymbol, methodName)
+        if extParams.Count == 0 {
+            return false
+        }
+        let diagMark = Diagnostics.Count
+        let preRetryNarrowing = CaptureNarrowingBindSnapshot()
+        let reboundBuilder = arguments.ToBuilder()
+        var reboundAny = false
+        for entry in ordinaryTargetTypedBlockSlots {
+            if entry.Slot < 0 || entry.Slot >= reboundBuilder.Count {
+                continue
+            }
+            if TryResolveTargetDependentBlockTarget(
+                extParams,
+                parameterOffset: 0,
+                ce.Arguments.Count,
+                entry.Slot,
+                entry.ArgName,
+                entry.Syntax,
+                out var extTarget,
+                out _
+            ) &&
+                extTarget != nil {
+                reboundBuilder[entry.Slot] = BindExpression(entry.Syntax, extTarget)
+                reboundAny = true
+            }
+        }
+        if reboundAny &&
+            TryBindImportedStaticExtensionCall(
+            classSymbol,
+            methodName,
+            reboundBuilder.MoveToImmutable(),
+            ce,
+            explicitTypeArgs,
+            typeArgSymbols,
+            argumentNames,
+            out var boundCall
+        ) {
+            staticExtCall = boundCall
+            return true
+        }
+        Diagnostics.TruncateTo(diagMark)
+        RestoreNarrowingBindSnapshot(preRetryNarrowing)
+        return false
+    }
+
+    private func HasOrdinaryStaticCandidateApplicableOnNonBlockArguments(
+        classSymbol ImportedClassSymbol,
+        methodName string,
+        arguments ImmutableArray[BoundExpression],
+        argumentNames ImmutableArray[string],
+        blockSlotSet HashSet[int32]
+    ) bool {
+        let ordinaryCandidates = CollectDelegateTargetCandidateParameterLists(receiver: nil, classSymbol, methodName)
+        for parameters in ordinaryCandidates {
+            let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(parameters[^1])
+            var requiredCount = 0
+            let visibleEnd = if hasParams {
+                parameters.Length - 1
+            } else {
+                parameters.Length
+            }
+            for var i = 0; i < visibleEnd; i++ {
+                if !parameters[i].IsOptional {
+                    requiredCount++
+                }
+            }
+            if arguments.Length < requiredCount || (!hasParams && arguments.Length > parameters.Length) {
+                continue
+            }
+            var allNonBlockMatch = true
+            for var slot = 0; slot < arguments.Length; slot++ {
+                if blockSlotSet.Contains(slot) {
+                    continue
+                }
+                let argName = if !argumentNames.IsDefault && slot < argumentNames.Length {
+                    argumentNames[slot]
+                } else {
+                    default(string?)
+                }
+                var paramIndex = slot
+                if !string.IsNullOrEmpty(argName) {
+                    paramIndex = -1
+                    for var p = 0; p < parameters.Length; p++ {
+                        if string.Equals(parameters[p].Name, argName, StringComparison.Ordinal) {
+                            paramIndex = p
+                            break
+                        }
+                    }
+                }
+                if paramIndex < 0 || (paramIndex >= parameters.Length && !hasParams) {
+                    allNonBlockMatch = false
+                    break
+                }
+                let effectiveParam = if paramIndex >= parameters.Length {
+                    parameters[^1]
+                } else {
+                    parameters[paramIndex]
+                }
+                if effectiveParam.ParameterType.ContainsGenericParameters {
+                    continue
+                }
+                var paramSym = ClrNullability.GetParameterTypeSymbol(effectiveParam)
+                if paramIndex >= parameters.Length && hasParams && paramSym.GetElementPositions() is [var elemSym] {
+                    paramSym = elemSym
+                }
+                if paramSym is ByRefTypeSymbol byRef && effectiveParam.ParameterType.IsByRef {
+                    paramSym = byRef.PointeeType
+                }
+                if !Conversion.Classify(arguments[slot].Type, paramSym).IsImplicit {
+                    allNonBlockMatch = false
+                    break
+                }
+            }
+            if allNonBlockMatch {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Issue #5569: the parameter lists of a probe's candidates, for (cref:BindLambdaWithCandidateTarget).
     /// @param methods The candidate methods.
     /// @returns Their parameter lists, in candidate order.
@@ -2049,6 +2202,10 @@ internal partial class ExpressionBinder {
         let bindArgumentsAndDispatch = func () BoundExpression {
             let boundArguments = ImmutableArray.CreateBuilder[BoundExpression]()
             let deferredArrowLambdaIndices = List[int32]()
+            var ordinaryTargetTypedBlockSlots List[
+                (Slot int32, Syntax ExpressionSyntax, ArgName string?, HadConflict bool)
+            ]? =
+            nil
             var delegateTargetCandidateParams List[[]ParameterInfo]? = nil
             var delegateTargetCandidatesComputed = false
             var argSlot = 0
@@ -2088,6 +2245,12 @@ internal partial class ExpressionBinder {
                         out var blockTarget,
                         out var ordinaryBlockConflict
                     )
+                    if classSymbol != nil && (resolvedOrdinaryBlockTarget || ordinaryBlockConflict) {
+                        ordinaryTargetTypedBlockSlots ??= List[
+                            (Slot int32, Syntax ExpressionSyntax, ArgName string?, HadConflict bool)
+                        ]()
+                        ordinaryTargetTypedBlockSlots.Add((argSlot, inner, argumentName, ordinaryBlockConflict))
+                    }
                     let resolvedBlockTarget = resolvedOrdinaryBlockTarget ||
                         (
                         !ordinaryBlockConflict &&
@@ -2269,7 +2432,8 @@ internal partial class ExpressionBinder {
                     initialArguments,
                     receiverSyntax,
                     receiverStart,
-                    hasUnresolvedTypeArguments
+                    hasUnresolvedTypeArguments,
+                    ordinaryTargetTypedBlockSlots
                 )
                 if layoutOk && !hasUnresolvedTypeArguments && conversions.TryRefreshReboundArguments(
                     initialArguments,
@@ -2287,7 +2451,8 @@ internal partial class ExpressionBinder {
                         refreshedArguments,
                         receiverSyntax,
                         receiverStart,
-                        hasUnresolvedTypeArguments
+                        hasUnresolvedTypeArguments,
+                        ordinaryTargetTypedBlockSlots
                     )
                 }
                 return bound
@@ -2496,7 +2661,10 @@ internal partial class ExpressionBinder {
         arguments ImmutableArray[BoundExpression],
         receiverSyntax ExpressionSyntax?,
         receiverStart int32?,
-        hasUnresolvedTypeArguments bool = false
+        hasUnresolvedTypeArguments bool = false,
+        ordinaryTargetTypedBlockSlots List[
+            (Slot int32, Syntax ExpressionSyntax, ArgName string?, HadConflict bool)
+        ]? = nil
     ) BoundExpression {
         var receiver = receiver
         var arguments = arguments
@@ -2827,19 +2995,35 @@ internal partial class ExpressionBinder {
             )
             // Try imported static extension methods before terminal type-argument or named-argument diagnostics
             // on the receiver type while preserving precedence for resolved ordinary static members (#6335).
-            if !hasUnresolvedTypeArguments &&
-                !hasPriorArgumentError &&
-                TryBindImportedStaticExtensionCall(
-                classSymbol,
-                methodName,
-                arguments,
-                ce,
-                explicitTypeArgs,
-                typeArgSymbols,
-                argumentNames,
-                out var staticExtCall
-            ) {
-                return staticExtCall
+            if !hasUnresolvedTypeArguments && !hasPriorArgumentError {
+                if TryBindImportedStaticExtensionCall(
+                    classSymbol,
+                    methodName,
+                    arguments,
+                    ce,
+                    explicitTypeArgs,
+                    typeArgSymbols,
+                    argumentNames,
+                    out var staticExtCall
+                ) {
+                    return staticExtCall
+                }
+                if ordinaryTargetTypedBlockSlots != nil &&
+                    ordinaryTargetTypedBlockSlots.Count > 0 &&
+                    TryRetryStaticExtensionCallWithRetargetedBlocks(
+                    classSymbol,
+                    methodName,
+                    arguments,
+                    ce,
+                    explicitTypeArgs,
+                    typeArgSymbols,
+                    argumentNames,
+                    ordinaryTargetTypedBlockSlots,
+                    out var retargetedStaticExtCall
+                ) &&
+                    retargetedStaticExtCall != nil {
+                    return retargetedStaticExtCall
+                }
             }
             // Issue #1833: a value-type-erased type argument (a concrete
             // non-enum struct, or a bare `[T struct]` type parameter) explicitly
