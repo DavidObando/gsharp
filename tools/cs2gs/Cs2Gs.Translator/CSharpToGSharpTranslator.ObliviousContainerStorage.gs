@@ -2995,6 +2995,17 @@ partial class CSharpToGSharpTranslator {
                                 edges.Add((destination, assignment.Right, model, "", 0))
                             }
                         }
+                    } else if node is EventFieldDeclarationSyntax eventFieldDecl {
+                        for eventVar in eventFieldDecl.Declaration.Variables {
+                            if model.GetDeclaredSymbol(eventVar) is IEventSymbol eventSym &&
+                                eventSym.Type is INamedTypeSymbol eventDelegate &&
+                                this.IsSystemFuncDelegate(eventDelegate) &&
+                                eventDelegate.DelegateInvokeMethod is {} eventInvoke &&
+                                eventInvoke.ReturnType is INamedTypeSymbol eventTask &&
+                                IsGenericTaskLike(eventTask) {
+                                customTaskEvents.Add((eventSym, eventDelegate))
+                            }
+                        }
                     } else if node is EventDeclarationSyntax eventDecl {
                         if model.GetDeclaredSymbol(eventDecl) is IEventSymbol eventSym &&
                             eventSym.Type is INamedTypeSymbol eventDelegate &&
@@ -3300,6 +3311,11 @@ partial class CSharpToGSharpTranslator {
                     if this.ObliviousTaskEventHasPromotedNullableResult(eventSym) {
                         seededCustomEvents.Add(eventSym.OriginalDefinition)
                         let pos = IndexPosition(eventDelegate.TypeArguments.Length - 1) + ".0"
+                        added |= AddPositions(
+                            flow.Destinations,
+                            eventSym.OriginalDefinition,
+                            HashSet[string](System.StringComparer.Ordinal){pos}
+                        )
                         if eventSym.AddMethod?.Parameters.FirstOrDefault() is {} addParam {
                             added |= AddPositions(
                                 flow.Destinations,
@@ -6149,6 +6165,7 @@ partial class CSharpToGSharpTranslator {
                 case property is IPropertySymbol: property.Type
                 case parameter is IParameterSymbol: parameter.Type
                 case method is IMethodSymbol: method.ReturnType
+                case eventSymbol is IEventSymbol: eventSymbol.Type
                 default: default(ITypeSymbol?)
             }
 

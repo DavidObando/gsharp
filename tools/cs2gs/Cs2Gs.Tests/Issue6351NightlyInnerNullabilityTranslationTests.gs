@@ -703,6 +703,15 @@ namespace Provider6351
             _ = img.Length;
         }
 
+        public async Task SeedCoverAsync()
+        {
+            await AddCoversAsync(async (string url) =>
+            {
+                await Task.Yield();
+                return url.Length > 0 ? new byte[1] : null;
+            });
+        }
+
         public async Task BrowseAsync()
         {
             if (BrowseRequested != null)
@@ -755,7 +764,8 @@ namespace Consumer6351
             providerProject.Compilation,
             doc.SemanticModel,
             doc.FilePath,
-            siblingCompilations: allCompilations
+            siblingCompilations: []CSharpCompilation{providerProject.Compilation},
+            repositoryCompilations: allCompilations
         )
         let unit = CSharpToGSharpTranslator().TranslateDocument(doc, context)
         Assert.DoesNotContain(
@@ -1420,6 +1430,15 @@ namespace PeProvider6351
                 if (updated != null) _ = updated.Length;
             }
         }
+
+        public static async Task SeedBaseAsync(BaseRunner runner)
+        {
+            await runner.RunAsync(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
     }
 }
 `
@@ -1472,13 +1491,14 @@ namespace PeConsumer6351
             []MetadataReference{providerRef}
         )
         let allCompilations = []CSharpCompilation{providerProject.Compilation, consumerProject.Compilation}
-        let TranslateOne = func (project LoadedCSharpProject) string {
+        let TranslateOne = func (project LoadedCSharpProject, deps[]CSharpCompilation) string {
             let doc = Assert.Single(project.Documents)
             let context = TranslationContext(
                 project.Compilation,
                 doc.SemanticModel,
                 doc.FilePath,
-                siblingCompilations: allCompilations
+                siblingCompilations: deps,
+                repositoryCompilations: allCompilations
             )
             let unit = CSharpToGSharpTranslator().TranslateDocument(doc, context)
             Assert.DoesNotContain(
@@ -1487,8 +1507,8 @@ namespace PeConsumer6351
             )
             return GSharpPrinter.Print(unit)
         }
-        let providerGs = TranslateOne(providerProject)
-        let consumerGs = TranslateOne(consumerProject)
+        let providerGs = TranslateOne(providerProject, []CSharpCompilation{providerProject.Compilation})
+        let consumerGs = TranslateOne(consumerProject, allCompilations)
         Assert.Contains("async () -> string?", providerGs, StringComparison.Ordinal)
         Assert.Contains("Func[string, Task[string?]]", providerGs, StringComparison.Ordinal)
         Assert.Contains("async () -> string?", consumerGs, StringComparison.Ordinal)
@@ -3098,6 +3118,318 @@ namespace Corpus.Issue6351EnumerableToArrayAlias
             "Console.WriteLine(Corpus.Issue6351EnumerableToArrayAlias.Sample.RunStatic() + \"|\" + Corpus.Issue6351EnumerableToArrayAlias.Sample.RunExtension() + \"|\" + Corpus.Issue6351EnumerableToArrayAlias.Sample.RunConditional(true))",
             "changed-static|changed-ext|changed-cond"
         )
+    }
+
+    @Fact
+    func DownstreamNullableCallback_DoesNotRewriteUpstreamLibraryParameterAndReportsUnsupported() {
+        let libSource = `using System;
+using System.Threading.Tasks;
+
+namespace UpstreamLib6351
+{
+    public class Runner
+    {
+        public Task<string> Run(Func<Task<string>> cb) => cb();
+    }
+}
+`
+        let consumerSource = `using System;
+using System.Threading.Tasks;
+using UpstreamLib6351;
+
+namespace DownstreamConsumer6351
+{
+    public static class Driver
+    {
+        public static Task<string> Call(Runner runner) => runner.Run(async () =>
+        {
+            await Task.Yield();
+            return null;
+        });
+    }
+}
+`
+        let libProject = LoadProject(libSource, "UpstreamLib6351", NullableContextOptions.Disable, nil)
+        let peStream = MemoryStream()
+        let emitResult = libProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "UpstreamLib6351 PE emit must succeed.")
+        let libRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let consumerProject = LoadProject(
+            consumerSource,
+            "DownstreamConsumer6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{libRef}
+        )
+        let libDoc = Assert.Single(libProject.Documents)
+        let standaloneCtx = TranslationContext(libProject.Compilation, libDoc.SemanticModel, libDoc.FilePath)
+        let standaloneGs = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(libDoc, standaloneCtx))
+
+        let repoCompilations = []CSharpCompilation{libProject.Compilation, consumerProject.Compilation}
+        let repoCtx = TranslationContext(
+            libProject.Compilation,
+            libDoc.SemanticModel,
+            libDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{libProject.Compilation},
+            repositoryCompilations: repoCompilations
+        )
+        let repoGs = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(libDoc, repoCtx))
+
+        Assert.Equal(standaloneGs, repoGs)
+        Assert.Contains("func Run(cb async () -> string)", repoGs, StringComparison.Ordinal)
+        Assert.DoesNotContain("async () -> string?", repoGs, StringComparison.Ordinal)
+
+        let consumerDoc = Assert.Single(consumerProject.Documents)
+        let consumerCtx = TranslationContext(
+            consumerProject.Compilation,
+            consumerDoc.SemanticModel,
+            consumerDoc.FilePath,
+            siblingCompilations: repoCompilations,
+            repositoryCompilations: repoCompilations
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(consumerDoc, consumerCtx)
+        Assert.Contains(
+            consumerCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "upstream oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func SameSignatureLocalFunctionsInDifferentBlocks_DoNotSharePromotionCache() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351LocalFunctionKeys
+{
+    public static class Sample
+    {
+        public static async Task Drive(bool flag)
+        {
+            if (flag)
+            {
+                async Task<string> Run(Func<Task<string>> cb) => await cb();
+                _ = await Run(async () =>
+                {
+                    await Task.Yield();
+                    return flag ? "ok" : null;
+                });
+            }
+            else
+            {
+                async Task<string> Run(Func<Task<string>> cb) => await cb();
+                _ = await Run(() => Task.FromResult("ok"));
+            }
+        }
+
+        public static async Task Other()
+        {
+            async Task<string> Run(Func<Task<string>> cb) => await cb();
+            _ = await Run(() => Task.FromResult("fixed"));
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("async () -> string?", rendered, StringComparison.Ordinal)
+        Assert.Contains("async () -> string)", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+    }
+
+    @Fact
+    func FactoryReturnedNullableCallbackSubscribedToEvent_PromotesEventAndBinds() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351FactoryHandlerEvent
+{
+    public class Host
+    {
+        private Func<Task<string>> _saved;
+        public event Func<Task<string>> Changed;
+        public event Func<Task<string>> ChangedFlow;
+
+#nullable enable
+        private static Func<Task<string?>> MakeHandler() => async () =>
+        {
+            await Task.Yield();
+            return null;
+        };
+#nullable disable
+
+        private Func<Task<string>> MakeFlowHandler() => _saved;
+
+        public void Store(Func<Task<string>> cb)
+        {
+            _saved = cb;
+            Changed += MakeHandler();
+            ChangedFlow += MakeFlowHandler();
+        }
+
+        public void Drive()
+        {
+            Store(async () =>
+            {
+                await Task.Yield();
+                return null;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("event Changed Func[Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("event ChangedFlow Func[Task[string?]]", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
+
+        let externalSource = `#nullable enable
+using System;
+using System.Threading.Tasks;
+
+namespace ExternalFactoryEvent6351
+{
+    public interface IFrozenFactoryEvent
+    {
+        event Func<Task<string>>? Changed;
+    }
+}
+`
+        let localSource = `using System;
+using System.Threading.Tasks;
+using ExternalFactoryEvent6351;
+
+namespace LocalFactoryEvent6351
+{
+    public class Impl : IFrozenFactoryEvent
+    {
+        public event Func<Task<string>> Changed;
+
+#nullable enable
+        private static Func<Task<string?>> MakeHandler() => async () =>
+        {
+            await Task.Yield();
+            return null;
+        };
+#nullable disable
+
+        public void Wire()
+        {
+            Changed += MakeHandler();
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExternalFactoryEvent6351", NullableContextOptions.Enable, nil)
+        let peStream = MemoryStream()
+        let emitResult = extProject.Compilation.Emit(peStream)
+        Assert.True(emitResult.Success, "External factory event PE emit must succeed.")
+        let extRef = MetadataReference.CreateFromImage(peStream.ToArray())
+        let localProject = LoadProject(
+            localSource,
+            "LocalFactoryEvent6351",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+        let doc = Assert.Single(localProject.Documents)
+        let context = TranslationContext(localProject.Compilation, doc.SemanticModel, doc.FilePath)
+        let _ = CSharpToGSharpTranslator().TranslateDocument(doc, context)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious event 'Changed'",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    @Fact
+    func CyclicEventForwarding_PromotesOrderIndependentlyInBothDeclarationOrders() {
+        let abRendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351CyclicEventsAB
+{
+    public class Host
+    {
+        public event Func<Task<string>> A;
+        public event Func<Task<string>> B;
+
+        public void Wire()
+        {
+            A += B;
+            B += A;
+            B += async () =>
+            {
+                await Task.Yield();
+                return null;
+            };
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("event A Func[Task[string?]]", abRendered, StringComparison.Ordinal)
+        Assert.Contains("event B Func[Task[string?]]", abRendered, StringComparison.Ordinal)
+        AssertBinds(abRendered)
+
+        let baRendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351CyclicEventsBA
+{
+    public class Host
+    {
+        public event Func<Task<string>> B;
+        public event Func<Task<string>> A;
+
+        public void Wire()
+        {
+            A += B;
+            B += A;
+            B += async () =>
+            {
+                await Task.Yield();
+                return null;
+            };
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("event B Func[Task[string?]]", baRendered, StringComparison.Ordinal)
+        Assert.Contains("event A Func[Task[string?]]", baRendered, StringComparison.Ordinal)
+        AssertBinds(baRendered)
+    }
+
+    @Fact
+    func CopiedPromotedFieldLikeEventIntoDelegateStorage_PromotesStorageAndBinds() {
+        let rendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6351EventCopyToStorage
+{
+    public class Host
+    {
+        private Func<Task<string>> _saved;
+        public Func<Task<string>> SavedProp { get; set; }
+        public event Func<Task<string>> Changed;
+
+        public void Copy()
+        {
+            Changed += async () =>
+            {
+                await Task.Yield();
+                return null;
+            };
+            _saved = Changed;
+            SavedProp = Changed;
+            var local = Changed;
+            _saved = local;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("event Changed Func[Task[string?]]", rendered, StringComparison.Ordinal)
+        Assert.Contains("var _saved async () -> string?", rendered, StringComparison.Ordinal)
+        Assert.Contains("prop SavedProp async () -> string?", rendered, StringComparison.Ordinal)
+        AssertBinds(rendered)
     }
 
     shared {

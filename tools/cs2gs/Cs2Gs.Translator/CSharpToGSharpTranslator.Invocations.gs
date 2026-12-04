@@ -2218,6 +2218,7 @@ partial class CSharpToGSharpTranslator {
             // CoerceNumericArgumentToConverted (issue #1281) emits the bare operand
             // when gsc accepts the conversion on its own and keeps the explicit
             // `T(x)` wrap only where gsc still needs it.
+            this.ReportUnsupportedDownstreamNullableCallback(argument, targetParameter)
             let exactCallable GExpression? = this.TranslateExactCallableArgument(argument)
             var translated GExpression? = this.CoerceCovariantArrayConversion(
                 argument.Expression,
