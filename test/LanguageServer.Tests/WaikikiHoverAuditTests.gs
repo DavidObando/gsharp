@@ -698,6 +698,95 @@ open class WaikikiHoverAuditTests {
     }
 
     @Fact
+    async func ReadLspResponseForIdAsync_IgnoresSameIdServerRequestsAndNotifications_ReturnsResultResponse() {
+        let expectedResponse =
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"contents\":\"prop Calls System.Collections.Generic.List[RunnerCall]\"}}"
+        using let stream = MemoryStream()
+        await WriteLspFrameAsync(
+            stream,
+            "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///Consumer.gs\",\"diagnostics\":[]}}"
+        )
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"workspace/diagnostic/refresh\"}")
+        await WriteLspFrameAsync(
+            stream,
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"window/showMessageRequest\",\"params\":{\"type\":3,\"message\":\"hi\"}}"
+        )
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"custom/request\",\"result\":true}")
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"result\":{\"wrong\":\"string-id\"}}")
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2.5,\"result\":{\"wrong\":\"non-int32-id\"}}")
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":99,\"result\":{\"wrong\":\"other-id\"}}")
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2}")
+        await WriteLspFrameAsync(
+            stream,
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null,\"error\":{\"code\":-32600,\"message\":\"both\"}}"
+        )
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null,\"error\":null}")
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true},\"error\":\"bad\"}")
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":null}")
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":\"bad\"}")
+        await WriteLspFrameAsync(stream, "[1,2,3]")
+        await WriteLspFrameAsync(stream, expectedResponse)
+        stream.Position = 0
+
+        let reply = await ReadLspResponseForIdAsync(stream, 2, TimeSpan.FromSeconds(5))
+        Assert.Equal(expectedResponse, reply)
+    }
+
+    @Theory
+    @InlineData("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null,\"error\":null}")
+    @InlineData("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true},\"error\":\"bad\"}")
+    @InlineData("{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":null}")
+    @InlineData("{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":\"bad\"}")
+    async func ReadLspResponseForIdAsync_IgnoresMalformedResultOrErrorFrames_BeforeValidResponse(
+        malformedFrame string
+    ) {
+        let expectedResponse = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}"
+        using let stream = MemoryStream()
+        await WriteLspFrameAsync(stream, malformedFrame)
+        await WriteLspFrameAsync(stream, expectedResponse)
+        stream.Position = 0
+
+        let reply = await ReadLspResponseForIdAsync(stream, 2, TimeSpan.FromSeconds(5))
+        Assert.Equal(expectedResponse, reply)
+    }
+
+    @Theory
+    @InlineData("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":null}", "result")
+    @InlineData("{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}", "error")
+    async func ReadLspResponseForIdAsync_IgnoresSameIdRequest_ReturnsNullResultOrErrorResponse(
+        expectedResponse string,
+        expectedMember string
+    ) {
+        using let stream = MemoryStream()
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"workspace/diagnostic/refresh\"}")
+        await WriteLspFrameAsync(stream, expectedResponse)
+        stream.Position = 0
+
+        let reply = await ReadLspResponseForIdAsync(stream, 3, TimeSpan.FromSeconds(5))
+        Assert.Equal(expectedResponse, reply)
+        using let doc = JsonDocument.Parse(reply)
+        Assert.False(doc.RootElement.TryGetProperty("method", out _))
+        Assert.True(doc.RootElement.TryGetProperty(expectedMember, out _))
+    }
+
+    @Fact
+    async func ReadLspResponseForIdAsync_TimesOutWhenOnlySameIdServerRequestArrives() {
+        let (writer, reader) = FullDuplexStream.CreatePair()
+        using let writerStream = writer
+        using let readerStream = reader
+        await WriteLspFrameAsync(
+            writerStream,
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"workspace/diagnostic/refresh\"}"
+        )
+
+        await Assert.ThrowsAnyAsync[OperationCanceledException](
+            func () Task {
+                return ReadLspResponseForIdAsync(readerStream, 2, TimeSpan.FromMilliseconds(150))
+            }
+        )
+    }
+
+    @Fact
     async func PinnedWaikikiCorpus_FullHeadlessAudit() {
         guard let corpusRoot = ResolveConfiguredWaikikiCorpusRoot(
             Environment.GetEnvironmentVariable("GSHARP_WAIKIKI_CORPUS_ROOT")
@@ -2438,14 +2527,29 @@ class Consumer {
             await stream.FlushAsync()
         }
 
+        private func IsJsonRpcResponseForId(root JsonElement, expectedId int32) bool {
+            if root.ValueKind != JsonValueKind.Object || root.TryGetProperty("method", out _) {
+                return false
+            }
+            if !root.TryGetProperty("id", out var idProp) ||
+                idProp.ValueKind != JsonValueKind.Number ||
+                !idProp.TryGetInt32(out var id) || id != expectedId {
+                return false
+            }
+            let hasResult = root.TryGetProperty("result", out _)
+            let hasError = root.TryGetProperty("error", out var errorProp)
+            if hasResult == hasError {
+                return false
+            }
+            return hasResult || errorProp.ValueKind == JsonValueKind.Object
+        }
+
         private async func ReadLspResponseForIdAsync(stream Stream, expectedId int32, timeout TimeSpan) string {
             using let cts = CancellationTokenSource(timeout)
             while true {
                 let frame = await ReadLspFrameAsync(stream, cts.Token)
                 using let doc = JsonDocument.Parse(frame)
-                if doc.RootElement.TryGetProperty("id", out var idProp) &&
-                    idProp.ValueKind == JsonValueKind.Number &&
-                    idProp.GetInt32() == expectedId {
+                if IsJsonRpcResponseForId(doc.RootElement, expectedId) {
                     return frame
                 }
             }
