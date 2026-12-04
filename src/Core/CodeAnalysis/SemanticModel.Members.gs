@@ -706,21 +706,39 @@ partial class SemanticModel {
         (
             Source ImmutableArray[FunctionSymbol],
             Imported ImmutableArray[MethodInfo],
-            ImportedProperties ImmutableArray[ImportedExtensionProperty]
+            ImportedProperties ImmutableArray[ImportedExtensionProperty],
+            ImportedStaticProperties ImmutableArray[
+                (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ],
+            ImportedStaticMethods ImmutableArray[
+                (Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ]
         )
     ] = ConcurrentDictionary[
         (Receiver TypeSymbol, Name string, All bool, Package string, Generation int64),
         (
             Source ImmutableArray[FunctionSymbol],
             Imported ImmutableArray[MethodInfo],
-            ImportedProperties ImmutableArray[ImportedExtensionProperty]
+            ImportedProperties ImmutableArray[ImportedExtensionProperty],
+            ImportedStaticProperties ImmutableArray[
+                (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ],
+            ImportedStaticMethods ImmutableArray[
+                (Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ]
         )
     ]()
 
     private func CollectExtensionMembers(receiver TypeSymbol, name string?, function FunctionSymbol?)(
         Source ImmutableArray[FunctionSymbol],
         Imported ImmutableArray[MethodInfo],
-        ImportedProperties ImmutableArray[ImportedExtensionProperty]
+        ImportedProperties ImmutableArray[ImportedExtensionProperty],
+        ImportedStaticProperties ImmutableArray[
+            (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+        ],
+        ImportedStaticMethods ImmutableArray[
+            (Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])
+        ]
     ) {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let globalScope = compilation.GlobalScope
@@ -791,6 +809,33 @@ partial class SemanticModel {
         for extProperty in found.ImportedProperties {
             result.Add(ImportedExtensionPropertySymbol(receiver, extProperty))
         }
+        for (staticExtProperty, staticSymArgs) in found.ImportedStaticProperties {
+            result.Add(ImportedExtensionPropertySymbol(receiver, staticExtProperty, staticSymArgs))
+        }
+        for (staticExtMethod, holderType, staticSymArgs) in found.ImportedStaticMethods {
+            result.Add(ImportedStaticExtensionMethodSymbol(receiver, staticExtMethod, holderType, staticSymArgs))
+        }
+    }
+
+    private func ImportedStaticExtensionMethodSymbol(
+        receiver TypeSymbol,
+        method MethodInfo,
+        holderType Type,
+        symbolicMethodTypeArgs ImmutableArray[TypeSymbol?]
+    ) Symbol {
+        using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
+        let declaringType = ImportedTypeSymbol.GetWithoutNullability(holderType, NullabilityFreeReason.TypeStructure)
+        let mergedTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(method, symbolicMethodTypeArgs)
+        let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(receiver, method, mergedTypeArgs)
+        let function = ImportedFunctionSymbol(
+            method.Name,
+            ImportedClassSymbol(holderType, declaration: nil),
+            method,
+            declaration: nil,
+            returnTypeOverride: returnType
+        ){.SignatureReceiverType: receiver, .SignatureMethodTypeArguments: mergedTypeArgs}
+        function.AnchorContainingType(declaringType)
+        return function
     }
 
     private func ImportedExtensionPropertySymbol(

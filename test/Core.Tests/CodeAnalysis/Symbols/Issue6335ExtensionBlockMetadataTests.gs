@@ -176,6 +176,21 @@ func Inspect(b Box) {
             Assert.True(doubled.HasGetter)
             Assert.False(doubled.HasSetter)
 
+            // Round-13 Finding 1: LookupMembers must enumerate applicable static extension properties and methods.
+            let defaultSeed = Assert.Single(
+                members.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "DefaultSeed")
+            )
+            Assert.True(defaultSeed.IsStatic)
+            Assert.Equal(TypeSymbol.Int32, defaultSeed.Type)
+            Assert.True(defaultSeed.HasGetter)
+            Assert.False(defaultSeed.HasSetter)
+            let staticAdder = Assert.Single(
+                members.OfType[ImportedFunctionSymbol]().Where((f ImportedFunctionSymbol) -> f.Name == "StaticAdder")
+            )
+            Assert.Equal(TypeSymbol.Int32, staticAdder.Type)
+            Assert.Single(model.LookupMembers(offset, boxSymbol, "DefaultSeed").OfType[PropertySymbol]())
+            Assert.Single(model.LookupMembers(offset, boxSymbol, "StaticAdder").OfType[ImportedFunctionSymbol]())
+
             // Finding 3: GetSymbolInfo on `b.Doubled` and the `Doubled` token must return PropertySymbol, not get_Doubled.
             let doubledToken = tree.Root.FindToken(offset)!!
             Assert.Equal("Doubled", doubledToken.ValueText)
@@ -283,6 +298,21 @@ func Inspect(b Box) {
             )
             let nullableStr = Assert.IsType[NullableTypeSymbol](firstOrNullString.Type)
             Assert.Equal(TypeSymbol.String, nullableStr.UnderlyingType)
+
+            // Generic static extension properties and methods must substitute extension-block type arguments (#6335).
+            let emptyListProp = Assert.Single(
+                stringListMembers.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "EmptyList")
+            )
+            Assert.True(emptyListProp.IsStatic)
+            let emptyListType = Assert.IsType[ImportedTypeSymbol](emptyListProp.Type)
+            Assert.Equal(TypeSymbol.String, Assert.Single(emptyListType.TypeArguments))
+            let defaultElemMethod = Assert.Single(
+                stringListMembers.OfType[ImportedFunctionSymbol]().Where(
+                    (f ImportedFunctionSymbol) -> f.Name == "DefaultElem"
+                )
+            )
+            Assert.Equal(TypeSymbol.String, defaultElemMethod.Type)
+            Assert.DoesNotContain(stringListMembers, (m Symbol) -> m.Name == "DefaultSeed" || m.Name == "StaticAdder")
 
             let listOfInt = ImportedTypeSymbol.GetConstructed(
                 openListClr.MakeGenericType([]Type{intClr}),
@@ -440,6 +470,7 @@ public static class BasicExtensions
             set => list[int.Parse(tag)] = value;
         }
         public static List<T> EmptyList => new List<T>();
+        public static T DefaultElem() => default!;
     }
 
     extension<T>(List<T> list) where T : struct

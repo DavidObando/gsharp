@@ -1445,6 +1445,12 @@ internal partial class ExpressionBinder {
                     ) {
                         return BoundErrorExpression(nil)
                     }
+                    if prop != nil && prop.GetIndexParameters().Length == 0 {
+                        // Reject an existing unreadable instance property (e.g. write-only or private getter)
+                        // instead of falling through to an imported extension property (#6335).
+                        ReportUnableToFindMemberOrNilableReceiver(receiver, ne, receiverSyntax, receiverStart)
+                        return BoundErrorExpression.ForFailedMemberAccess(receiver, receiverSyntax)
+                    }
                     return BindExtensionMethodGroupOrError(receiver, ne, receiverSyntax, receiverStart)
                 } else if receiver != nil &&
                     (receiver.Type is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol) &&

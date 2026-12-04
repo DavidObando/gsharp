@@ -10148,13 +10148,23 @@ partial class Binder {
         )(
             Source ImmutableArray[FunctionSymbol],
             Imported ImmutableArray[MethodInfo],
-            ImportedProperties ImmutableArray[ImportedExtensionProperty]
+            ImportedProperties ImmutableArray[ImportedExtensionProperty],
+            ImportedStaticProperties ImmutableArray[
+                (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ],
+            ImportedStaticMethods ImmutableArray[
+                (Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])
+            ]
         ) {
             if globalScope == nil {
                 return (
                     ImmutableArray[FunctionSymbol].Empty,
                     ImmutableArray[MethodInfo].Empty,
-                    ImmutableArray[ImportedExtensionProperty].Empty
+                    ImmutableArray[ImportedExtensionProperty].Empty,
+                    ImmutableArray[
+                        (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+                    ].Empty,
+                    ImmutableArray[(Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])].Empty
                 )
             }
             try {
@@ -10188,7 +10198,66 @@ partial class Binder {
                         binder.memberLookup.CollectImportedExtensionProperties(name)
                     }
                     let importedProperties = FilterImportedExtensionProperties(propertyCandidates, receiverType)
-                    return (source, imported, importedProperties)
+                    let staticPropCandidates = if name == nil {
+                        binder.memberLookup.CollectAllImportedStaticExtensionProperties()
+                    } else {
+                        binder.memberLookup.CollectImportedStaticExtensionProperties(name)
+                    }
+                    let staticProps = ImmutableArray.CreateBuilder[
+                        (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+                    ]()
+                    for candidate in staticPropCandidates {
+                        let primaryAccessor = candidate.Getter ?? candidate.Setter
+                        if primaryAccessor == nil {
+                            continue
+                        }
+                        try {
+                            if binder.expressions.TryMatchStaticExtensionMemberForLookup(
+                                candidate.GroupingType,
+                                candidate.MarkerMethod,
+                                primaryAccessor,
+                                receiverType,
+                                out _,
+                                out var symArgs
+                            ) {
+                                staticProps.Add((candidate, symArgs))
+                            }
+                        } catch (ex Exception) when !(ex is OutOfMemoryException) {
+                            continue
+                        }
+                    }
+                    let staticMethodCandidates = if name == nil {
+                        binder.memberLookup.CollectAllImportedStaticExtensionMethods()
+                    } else {
+                        binder.memberLookup.CollectImportedStaticExtensionMethods(name)
+                    }
+                    let staticMethods = ImmutableArray.CreateBuilder[
+                        (Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])
+                    ]()
+                    for candidate in staticMethodCandidates {
+                        try {
+                            if binder.expressions.TryMatchStaticExtensionMemberForLookup(
+                                candidate.GroupingType,
+                                candidate.MarkerMethod,
+                                candidate.Implementation,
+                                receiverType,
+                                out var resolvedMethod,
+                                out var symArgs
+                            ) &&
+                                resolvedMethod != nil {
+                                staticMethods.Add((resolvedMethod, candidate.HolderType, symArgs))
+                            }
+                        } catch (ex Exception) when !(ex is OutOfMemoryException) {
+                            continue
+                        }
+                    }
+                    return (
+                        source,
+                        imported,
+                        importedProperties,
+                        staticProps.ToImmutable(),
+                        staticMethods.ToImmutable()
+                    )
                 } finally {
                     parentScope.SetCurrentDeclaringPackage(previousPackage)
                     parentScope.SetCurrentReferencingSyntaxTree(previousTree)
@@ -10198,7 +10267,11 @@ partial class Binder {
                 return (
                     ImmutableArray[FunctionSymbol].Empty,
                     ImmutableArray[MethodInfo].Empty,
-                    ImmutableArray[ImportedExtensionProperty].Empty
+                    ImmutableArray[ImportedExtensionProperty].Empty,
+                    ImmutableArray[
+                        (Property ImportedExtensionProperty, SymbolicArgs ImmutableArray[TypeSymbol?])
+                    ].Empty,
+                    ImmutableArray[(Method MethodInfo, HolderType Type, SymbolicArgs ImmutableArray[TypeSymbol?])].Empty
                 )
             }
         }

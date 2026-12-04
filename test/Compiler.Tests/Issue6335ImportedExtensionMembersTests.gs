@@ -1312,6 +1312,37 @@ func Main() {
     }
 
     @Fact
+    func ReviewRound13Regressions_UnreadableInstancePropertyNotShadowedByExtensionGetter_ReportsError() {
+        let dir = CreateWorkDir("review-round13-regressions")
+        try {
+            let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
+            for (tag, expr) in[](string, string){
+                ("writeonly-prop", "Console.WriteLine(b.WriteOnlyProp)"),
+                ("private-get-prop", "Console.WriteLine(b.PrivateGetProp)")
+            } {
+                let negPath = Path.Combine(dir, tag + ".dll")
+                let negSrc = `package NegR13
+import System
+import ExtDemo6335
+
+func Main() {
+    let b = WriteOnlyPropBox()
+    ` + expr + `
+}
+`
+                let negLog = Compile(dir, tag + ".gs", negSrc, negPath, "/target:exe", "/reference:" + libPath)
+                Assert.False(
+                    File.Exists(negPath),
+                    "Unreadable instance property must not fall through to extension getter for " + tag + ":\n" + negLog
+                )
+                Assert.Contains("GS0158", ErrorIds(negLog))
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func InstanceMembersAlwaysTakePrecedenceOverExtensionPropertiesAndIndexers() {
         const body = `
 let own = OwnMemberBox()
@@ -1704,6 +1735,13 @@ public class WriteOnlyMultiIdxBox
     public int this[int r, int c] { set => Last = r + c + value; }
 }
 
+public class WriteOnlyPropBox
+{
+    public int Last;
+    public int WriteOnlyProp { set => Last = value; }
+    public int PrivateGetProp { private get => Last; set => Last = value; }
+}
+
 public class ArrayIdxOverlapBox
 {
     public string LastSetter = "";
@@ -2024,6 +2062,12 @@ public static class BasicExtensions
     extension(WriteOnlyMultiIdxBox b)
     {
         public int this[int r, int c] => 999;
+    }
+
+    extension(WriteOnlyPropBox b)
+    {
+        public int WriteOnlyProp => 999;
+        public int PrivateGetProp => 888;
     }
 
     extension(ArrayIdxOverlapBox b)

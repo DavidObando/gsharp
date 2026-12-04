@@ -2710,6 +2710,77 @@ internal partial class ExpressionBinder {
         return ClrNullability.GetParameterDeclaredState(param0) == ClrNullabilityState.Annotated
     }
 
+    /// Matches a static extension property or method against [`receiverType`](paramref) for
+    /// SemanticModel member enumeration, verifying generic constraints and returning substituted
+    /// block type arguments (#6335).
+    internal func TryMatchStaticExtensionMemberForLookup(
+        groupingType Type,
+        markerMethod MethodInfo,
+        implementation MethodInfo,
+        receiverType TypeSymbol,
+        out closedOrOpenMethod MethodInfo?,
+        out symbolicTypeArgs ImmutableArray[TypeSymbol?]
+    ) bool {
+        closedOrOpenMethod = nil
+        symbolicTypeArgs = default(ImmutableArray[TypeSymbol?])
+        var unwrapped = receiverType
+        while unwrapped is PlatformTypeSymbol platform {
+            unwrapped = platform.UnderlyingType
+        }
+        while unwrapped is NullableTypeSymbol nullable {
+            unwrapped = nullable.UnderlyingType
+        }
+        if !TryProjectExtensionReceiverClrType(unwrapped, out var targetClrType) {
+            return false
+        }
+        if !TryMatchStaticExtensionReceiver(
+            groupingType,
+            markerMethod,
+            targetClrType,
+            unwrapped,
+            out var blockClrArgs,
+            out var blockSymbolicArgs,
+            out _,
+            out _
+        ) {
+            return false
+        }
+        let groupingArity = blockClrArgs.Length
+        let implArity = if implementation.IsGenericMethodDefinition {
+            implementation.GetGenericArguments().Length
+        } else {
+            0
+        }
+        if groupingArity == 0 {
+            closedOrOpenMethod = implementation
+            return true
+        }
+        if implArity == groupingArity {
+            if !TryCloseGenericMethodChecked(implementation, blockClrArgs, blockSymbolicArgs, out var closedImpl) {
+                return false
+            }
+            closedOrOpenMethod = closedImpl
+            symbolicTypeArgs = blockSymbolicArgs
+            return true
+        }
+        if implArity > groupingArity {
+            if !ClrOverloadResolution.SatisfiesGenericTypeConstraints(groupingType, blockClrArgs, blockSymbolicArgs) {
+                return false
+            }
+            let padded = ImmutableArray.CreateBuilder[TypeSymbol?](implArity)
+            for var i = 0; i < groupingArity; i++ {
+                padded.Add(blockSymbolicArgs[i])
+            }
+            for var i = groupingArity; i < implArity; i++ {
+                padded.Add(nil)
+            }
+            closedOrOpenMethod = implementation
+            symbolicTypeArgs = padded.MoveToImmutable()
+            return true
+        }
+        return false
+    }
+
     private func TryMatchStaticExtensionReceiver(
         groupingType Type,
         markerMethod MethodInfo,

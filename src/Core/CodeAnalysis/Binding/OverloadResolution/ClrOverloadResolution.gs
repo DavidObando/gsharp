@@ -8134,6 +8134,23 @@ internal shared class ClrOverloadResolution {
         return SatisfiesDeclaredConstraints(typeParams, typeArgs, typeArgSymbols, out _, out _)
     }
 
+    internal func SatisfiesGenericTypeConstraints(
+        openType Type?,
+        typeArgs[]?Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+    ) bool {
+        if openType == nil || typeArgs == nil || !openType.IsGenericTypeDefinition {
+            return true
+        }
+        var typeParams[]Type
+        try {
+            typeParams = openType.GetGenericArguments()
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+        return SatisfiesDeclaredConstraints(typeParams, typeArgs, typeArgSymbols, out _, out _)
+    }
+
     /// Issue #5569: whether a closed type argument satisfies the declared constraints of one method or type
     /// parameter, by the rules that a candidate's inferred type arguments use.
     /// @param typeParameter The generic parameter.

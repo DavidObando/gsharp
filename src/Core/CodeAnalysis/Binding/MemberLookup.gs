@@ -607,6 +607,20 @@ internal class MemberLookup {
         return result
     }
 
+    /// Collects every visible C# 14 static extension property in scope in deterministic order (#6335).
+    internal func CollectAllImportedStaticExtensionProperties() List[ImportedExtensionProperty] {
+        let result = List[ImportedExtensionProperty]()
+        for type in this.GetImportedExtensionClasses() {
+            let blockMembers = binderCtx.References.GetExtensionBlockMembers(type)
+            for prop in blockMembers.AllStaticProperties {
+                if IsVisibleImportedExtensionProperty(prop) {
+                    result.Add(prop)
+                }
+            }
+        }
+        return result
+    }
+
     /// Collects visible C# 14 static extension methods with [`methodName`](paramref) in scope (#6335).
     internal func CollectImportedStaticExtensionMethods(methodName string) List[ImportedStaticExtensionMethod] {
         let classes = this.GetImportedExtensionClasses()
@@ -628,6 +642,20 @@ internal class MemberLookup {
             }
         }
         cache[methodName] = result.ToImmutableArray()
+        return result
+    }
+
+    /// Collects every visible C# 14 static extension method in scope in deterministic order (#6335).
+    internal func CollectAllImportedStaticExtensionMethods() List[ImportedStaticExtensionMethod] {
+        let result = List[ImportedStaticExtensionMethod]()
+        for type in this.GetImportedExtensionClasses() {
+            let blockMembers = binderCtx.References.GetExtensionBlockMembers(type)
+            for method in blockMembers.AllStaticMethods {
+                if IsVisibleImportedMethod(method.Implementation) {
+                    result.Add(method)
+                }
+            }
+        }
         return result
     }
 
