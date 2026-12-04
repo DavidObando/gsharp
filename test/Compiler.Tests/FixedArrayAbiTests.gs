@@ -1135,6 +1135,230 @@ using System.Runtime.CompilerServices;
     }
 
     @Theory
+    @InlineData("malformed", true)
+    @InlineData("valid", true)
+    @InlineData("malformed", false)
+    func InMemoryMarkedFacadeWithoutImageFailsClosed(scenario string, marked bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let shape = if scenario == "valid" {
+            "Branch<string?,Leaf<string?>,Leaf<string?>>"
+        } else {
+            "Branch<int,Empty<int>,Leaf<int>>"
+        }
+        let targetPath = fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class InMemTargetApi {
+    public static ` + shape + ` Value;
+}
+`, "InMemTarget")
+        let facadePath = fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+` + (
+                if marked {
+                    "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                } else {
+                    ""
+                }
+            ) + `
+[assembly: TypeForwardedTo(typeof(InMemTargetApi))]
+`, "InMemFacade", targetPath)
+        let targetBytes = File.ReadAllBytes(targetPath)
+        let facadeBytes = File.ReadAllBytes(facadePath)
+        let alc = AssemblyLoadContext("in-mem-facade-test", isCollectible: true)
+        try {
+            let loadedTarget = alc.LoadFromStream(MemoryStream(targetBytes, writable: false))
+            let loadedFacade = alc.LoadFromStream(MemoryStream(facadeBytes, writable: false))
+            Assert.True(string.IsNullOrEmpty(loadedFacade.Location))
+            let snapshot = ReferenceResolver
+                .CaptureHostAssemblies()
+                .Append(loadedTarget)
+                .Append(loadedFacade)
+                .ToImmutableArray()
+            using let resolver = ReferenceResolver.WithRuntimeReferences(nil, snapshot)
+            let compilation = GSharp
+                .Core
+                .CodeAnalysis
+                .Compilation
+                .Compilation(
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package InMemConsumer\nfunc Main() { }\n"))
+            )
+            using let image = MemoryStream()
+            let result = compilation.Emit(image)
+            if marked {
+                Assert.False(result.Success)
+                let diagnostic = Assert.Single(
+                    result.Diagnostics,
+                    (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
+                )
+                Assert.Equal(0, diagnostic.Location.Span.Start)
+                Assert.Contains("metadata image is unavailable", diagnostic.Message, StringComparison.Ordinal)
+            } else {
+                Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            }
+        } finally {
+            alc.Unload()
+        }
+    }
+
+    @Theory
+    @InlineData(false, true)
+    @InlineData(true, true)
+    @InlineData(false, false)
+    func RuntimeResolverForwarderPreservesTargetLoadContextAndVersion(explicitValid bool, marked bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let v1Dir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "host-v1")).FullName
+        let v2Dir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "explicit-v2")).FullName
+        let v1Shape = if explicitValid {
+            "Branch<int,Empty<int>,Leaf<int>>"
+        } else {
+            "Branch<string?,Leaf<string?>,Leaf<string?>>"
+        }
+        let v2Shape = if explicitValid {
+            "Branch<string?,Leaf<string?>,Leaf<string?>>"
+        } else {
+            "Branch<int,Empty<int>,Leaf<int>>"
+        }
+        let v1Path = Path.Combine(v1Dir, "VersionedTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("1.0.0.0")]
+public static class VersionedApi {
+    public static ` + v1Shape + ` Value;
+}
+`, "VersionedTarget"), v1Path)
+        let v2Path = Path.Combine(v2Dir, "VersionedTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("2.0.0.0")]
+public static class VersionedApi {
+    public static ` + v2Shape + ` Value;
+}
+`, "VersionedTarget"), v2Path)
+        let facadePath = Path.Combine(v2Dir, "VersionedFacade.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+` + (
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + `
+[assembly: TypeForwardedTo(typeof(VersionedApi))]
+`, "VersionedFacade", v2Path), facadePath)
+        let hostAlc = AssemblyLoadContext("host-v1-context", isCollectible: true)
+        try {
+            let loadedV1 = hostAlc.LoadFromAssemblyPath(v1Path)
+            let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(loadedV1).ToImmutableArray()
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{facadePath, v2Path}, snapshot)
+            let compilation = GSharp
+                .Core
+                .CodeAnalysis
+                .Compilation
+                .Compilation(
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package VersionedConsumer\nfunc Main() { }\n"))
+            )
+            using let image = MemoryStream()
+            let result = compilation.Emit(image)
+            if marked && !explicitValid {
+                Assert.False(result.Success)
+                let diagnostic = Assert.Single(
+                    result.Diagnostics,
+                    (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
+                )
+                Assert.Equal(0, diagnostic.Location.Span.Start)
+                Assert.Contains("noncanonical", diagnostic.Message, StringComparison.Ordinal)
+            } else {
+                Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            }
+        } finally {
+            hostAlc.Unload()
+        }
+    }
+
+    @Theory
+    @InlineData("valid", true)
+    @InlineData("malformed", true)
+    @InlineData("missing", true)
+    @InlineData("malformed", false)
+    func RuntimeDriverProbesUnloadedForwarderTargetBesideFacade(scenario string, marked bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let besideDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "beside")).FullName
+        let shape = if scenario == "valid" {
+            "Branch<string?,Leaf<string?>,Leaf<string?>>"
+        } else {
+            "Branch<int,Empty<int>,Leaf<int>>"
+        }
+        let targetPath = Path.Combine(besideDir, "BesideTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class BesideApi {
+    public static ` + shape + ` Value;
+}
+`, "BesideTarget"), targetPath)
+        let facadePath = Path.Combine(besideDir, "BesideFacade.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+` + (
+                    if marked {
+                        "[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]"
+                    } else {
+                        ""
+                    }
+                ) + `
+[assembly: TypeForwardedTo(typeof(BesideApi))]
+`, "BesideFacade", targetPath), facadePath)
+        if scenario == "missing" {
+            File.Delete(targetPath)
+        }
+        let sourceFile = Path.Combine(fixture.Directory, "beside-consumer.gs")
+        File.WriteAllText(sourceFile, "package BesideConsumer\nfunc Main() { }\n")
+        using let output = StringWriter()
+        let stdout = Console.Out
+        let stderr = Console.Error
+        Console.SetOut(output)
+        Console.SetError(output)
+        var code int32 = -1
+        try {
+            // Pass ONLY the facade to gsc in no-/out: mode; BesideTarget.dll sits beside it unloaded.
+            code = GSharp.Compiler.Program.Main([]string{"/reference:" + facadePath, sourceFile})
+        } finally {
+            Console.SetOut(stdout)
+            Console.SetError(stderr)
+        }
+        let diagnostics = output.ToString()
+        if marked && scenario != "valid" {
+            Assert.NotEqual(0, code)
+            Assert.Contains("beside-consumer.gs(1,1,3,1): error GS0630:", diagnostics, StringComparison.Ordinal)
+            let expectedFragment = if scenario == "missing" {
+                "unresolved"
+            } else {
+                "noncanonical"
+            }
+            Assert.Contains(expectedFragment, diagnostics, StringComparison.Ordinal)
+        } else {
+            Assert.True(code == 0, diagnostics)
+        }
+    }
+
+    @Theory
     @InlineData(true, "valid", false)
     @InlineData(true, "valid", true)
     @InlineData(true, "canonical-branch", false)

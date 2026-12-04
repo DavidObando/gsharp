@@ -62,7 +62,9 @@ partial class Binder {
             TypeDefinitionHandle,
             List[(Handle TypeDefinitionHandle, EscapedName string)]
         ] = Dictionary[TypeDefinitionHandle, List[(Handle TypeDefinitionHandle, EscapedName string)]]()
-        internal let Forwarders Dictionary[string, string] = Dictionary[string, string](StringComparer.Ordinal)
+        internal let Forwarders Dictionary[string, AssemblyIdentity] = Dictionary[string, AssemblyIdentity](
+            StringComparer.Ordinal
+        )
     }
 
     shared {
@@ -71,28 +73,38 @@ partial class Binder {
 
         private func ValidateFixedArraySignatures(assembly Assembly, references ReferenceResolver, abi FixedArrayAbi) {
             let mark = ClrNullability.MarkMetadataReadFailures()
-            for type in CollectExportedAndForwardedTypes(assembly, references) {
+            let (types, missingImage) = CollectExportedAndForwardedTypes(assembly, references)
+            for type in types {
                 let receiver = TypeSymbol.FromClrTypeWithoutNullability(type, NullabilityFreeReason.ResolvedTypeName)
                 ValidateFixedArrayRelationships(receiver, abi)
             }
             if ClrNullability.MetadataReadFailedSince(mark) {
                 throw InvalidDataException("fixed-array annotations could not be read")
             }
+            if missingImage {
+                throw InvalidDataException("fixed-array contract metadata image is unavailable")
+            }
         }
 
-        private func CollectExportedAndForwardedTypes(assembly Assembly, references ReferenceResolver)[]Type {
+        private func CollectExportedAndForwardedTypes(assembly Assembly, references ReferenceResolver)(
+            Types[]Type,
+            MissingImage bool
+        ) {
             let collected = HashSet[Type]()
             using let image = ReferenceResolver.OpenAssemblyImage(assembly)
             if image == nil {
                 for type in assembly.GetExportedTypes() {
                     collected.Add(type)
                 }
-                return collected
-                    .OrderBy((item Type) -> item.FullName, StringComparer.Ordinal)
-                    .ThenBy((item Type) -> item.Assembly.FullName, StringComparer.Ordinal)
-                    .ToArray()
+                return (
+                    collected
+                        .OrderBy((item Type) -> item.FullName, StringComparer.Ordinal)
+                        .ThenBy((item Type) -> item.Assembly.FullName, StringComparer.Ordinal)
+                        .ToArray(),
+                    true
+                )
             }
-            let validatedForwards = List[(DefiningAssembly string, FullName string)]()
+            let validatedForwards = List[(Target ReferenceResolver.ResolvedForwarderTarget, FullName string)]()
             {
                 using let pe = PEReader(image)
                 if !pe.HasMetadata {
@@ -102,7 +114,7 @@ partial class Binder {
                 ValidateDefinedTypeNestingDepth(reader)
                 ValidateExportedTypeNestingDepth(reader)
                 let parsedTargets = Dictionary[string, ParsedForwarderTargetMetadata](StringComparer.OrdinalIgnoreCase)
-                let assemblyName = assembly.GetName().Name ?? string.Empty
+                let originKey = references.GetAssemblyIdentityKey(assembly)
                 for handle in reader.ExportedTypes {
                     let exported = reader.GetExportedType(handle)
                     if !exported.IsForwarder || exported.Implementation.Kind != HandleKind.AssemblyReference {
@@ -112,12 +124,12 @@ partial class Binder {
                         reader.GetString(exported.Namespace),
                         reader.GetString(exported.Name)
                     )
-                    let initialTarget = reader.GetString(
-                        reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation)).Name
+                    let initialTarget = AssemblyIdentity.FromReference(
+                        reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
                     )
                     ResolveBoundedForwardedType(
                         assembly,
-                        assemblyName,
+                        originKey,
                         fullName,
                         initialTarget,
                         references,
@@ -129,29 +141,20 @@ partial class Binder {
             for type in assembly.GetExportedTypes() {
                 collected.Add(type)
             }
-            if validatedForwards.Count > 0 {
-                let bySimpleName = Dictionary[string, Assembly](StringComparer.OrdinalIgnoreCase)
-                for candidate in references.Assemblies {
-                    if candidate.GetName().Name is {} name && !bySimpleName.ContainsKey(name) {
-                        bySimpleName[name] = candidate
-                    }
+            for entry in validatedForwards {
+                let resolved = entry.Target.ResolveType(entry.FullName)
+                if resolved == nil {
+                    throw TypeLoadException("unresolved fixed-array forwarded type: " + entry.FullName)
                 }
-                for entry in validatedForwards {
-                    let resolved = if bySimpleName.TryGetValue(entry.DefiningAssembly, out var definingAssembly) {
-                        definingAssembly.GetType(entry.FullName, throwOnError: true)
-                    } else {
-                        assembly.GetType(entry.FullName, throwOnError: true)
-                    }
-                    if resolved == nil {
-                        throw TypeLoadException("unresolved fixed-array forwarded type: " + entry.FullName)
-                    }
-                    collected.Add(resolved)
-                }
+                collected.Add(resolved)
             }
-            return collected
-                .OrderBy((item Type) -> item.FullName, StringComparer.Ordinal)
-                .ThenBy((item Type) -> item.Assembly.FullName, StringComparer.Ordinal)
-                .ToArray()
+            return (
+                collected
+                    .OrderBy((item Type) -> item.FullName, StringComparer.Ordinal)
+                    .ThenBy((item Type) -> item.Assembly.FullName, StringComparer.Ordinal)
+                    .ToArray(),
+                false
+            )
         }
 
         private func ValidateDefinedTypeNestingDepth(reader MetadataReader) {
@@ -189,33 +192,49 @@ partial class Binder {
 
         private func ResolveBoundedForwardedType(
             origin Assembly,
-            originAssemblyName string,
+            originKey string,
             fullName string,
-            initialTarget string,
+            initialTarget AssemblyIdentity,
             references ReferenceResolver,
             parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
-            destination List[(DefiningAssembly string, FullName string)]
+            destination List[(Target ReferenceResolver.ResolvedForwarderTarget, FullName string)]
         ) {
-            let visitedAssemblies = HashSet[string](StringComparer.OrdinalIgnoreCase)
-            if !string.IsNullOrEmpty(originAssemblyName) {
-                visitedAssemblies.Add(originAssemblyName)
-            }
+            let visitedTargets = HashSet[string](StringComparer.OrdinalIgnoreCase)
+            visitedTargets.Add(originKey)
+            var currentOrigin = origin
             var currentTarget = initialTarget
             var hops = 0
             while true {
-                if !visitedAssemblies.Add(currentTarget) {
-                    throw InvalidDataException("cyclic fixed-array type forwarder: " + fullName)
-                }
                 hops++
                 if hops > MaxFixedArrayForwarderHops {
                     throw InvalidDataException("fixed-array type-forwarder chain exceeds the metadata complexity limit")
                 }
-                let targetMeta = LoadParsedForwarderTarget(origin, currentTarget, references, parsedTargets)
+                if !references.TryResolveForwarderTarget(
+                    currentOrigin,
+                    currentTarget,
+                    out var resolvedTarget,
+                    out var missingImage
+                ) ||
+                    resolvedTarget == nil {
+                    if missingImage {
+                        throw InvalidDataException(
+                            "fixed-array forwarded assembly metadata image is unavailable: " + currentTarget.Name
+                        )
+                    }
+                    throw FileNotFoundException("unresolved fixed-array forwarded assembly: " + currentTarget.Name)
+                }
+                if !visitedTargets.Add(resolvedTarget.IdentityKey) {
+                    throw InvalidDataException("cyclic fixed-array type forwarder: " + fullName)
+                }
+                let targetMeta = LoadParsedForwarderTarget(resolvedTarget, parsedTargets)
                 if targetMeta.TopLevelDefinitions.TryGetValue(fullName, out var targetHandle) {
-                    ExpandBoundedPublicNestedTypes(currentTarget, targetMeta, targetHandle, fullName, destination)
+                    ExpandBoundedPublicNestedTypes(resolvedTarget, targetMeta, targetHandle, fullName, destination)
                     return
                 }
                 if targetMeta.Forwarders.TryGetValue(fullName, out var nextTarget) {
+                    if resolvedTarget.LoadedAssembly is {} nextOrigin {
+                        currentOrigin = nextOrigin
+                    }
                     currentTarget = nextTarget
                     continue
                 }
@@ -224,21 +243,18 @@ partial class Binder {
         }
 
         private func LoadParsedForwarderTarget(
-            origin Assembly,
-            simpleName string,
-            references ReferenceResolver,
+            target ReferenceResolver.ResolvedForwarderTarget,
             cache Dictionary[string, ParsedForwarderTargetMetadata]
         ) ParsedForwarderTargetMetadata {
-            if cache.TryGetValue(simpleName, out var existing) {
+            if cache.TryGetValue(target.IdentityKey, out var existing) {
                 return existing
             }
-            using let stream = OpenForwarderTargetImage(origin, simpleName, references)
-            if stream == nil {
-                throw FileNotFoundException("unresolved fixed-array forwarded assembly: " + simpleName)
-            }
+            using let stream = MemoryStream(target.Image, writable: false)
             using let pe = PEReader(stream)
             if !pe.HasMetadata {
-                throw BadImageFormatException("fixed-array forwarded assembly has no CLR metadata: " + simpleName)
+                throw BadImageFormatException(
+                    "fixed-array forwarded assembly has no CLR metadata: " + target.IdentityKey
+                )
             }
             let reader = pe.GetMetadataReader()
             let parsed = ParsedForwarderTargetMetadata()
@@ -272,39 +288,21 @@ partial class Binder {
                     reader.GetString(exported.Namespace),
                     reader.GetString(exported.Name)
                 )
-                let nextTarget = reader.GetString(
-                    reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation)).Name
+                let nextTarget = AssemblyIdentity.FromReference(
+                    reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
                 )
                 parsed.Forwarders.TryAdd(exportedName, nextTarget)
             }
-            cache[simpleName] = parsed
+            cache[target.IdentityKey] = parsed
             return parsed
         }
 
-        private func OpenForwarderTargetImage(
-            origin Assembly,
-            simpleName string,
-            references ReferenceResolver
-        ) Stream? {
-            if ReferenceResolver.OpenReferencedAssemblyImage(origin, simpleName) is {} referenced {
-                return referenced
-            }
-            for candidate in references.Assemblies {
-                if string.Equals(candidate.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase) {
-                    if ReferenceResolver.OpenAssemblyImage(candidate) is {} image {
-                        return image
-                    }
-                }
-            }
-            return nil
-        }
-
         private func ExpandBoundedPublicNestedTypes(
-            definingAssembly string,
+            target ReferenceResolver.ResolvedForwarderTarget,
             targetMeta ParsedForwarderTargetMetadata,
             rootHandle TypeDefinitionHandle,
             rootFullName string,
-            destination List[(DefiningAssembly string, FullName string)]
+            destination List[(Target ReferenceResolver.ResolvedForwarderTarget, FullName string)]
         ) {
             let pending = Queue[(Handle TypeDefinitionHandle, FullName string, Depth int32)]()
             let visited = HashSet[TypeDefinitionHandle]()
@@ -319,7 +317,7 @@ partial class Binder {
                 if !visited.Add(currentHandle) {
                     continue
                 }
-                destination.Add((definingAssembly, currentName))
+                destination.Add((target, currentName))
                 if targetMeta.PublicNestedChildren.TryGetValue(currentHandle, out var children) {
                     for child in children {
                         pending.Enqueue((child.Handle, currentName + "+" + child.EscapedName, depth + 1))
