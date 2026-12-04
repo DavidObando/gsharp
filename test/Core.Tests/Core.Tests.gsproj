@@ -45,6 +45,7 @@
     <EmbeddedResource Include="TestData/NativeMetadataContracts.cs.txt" LogicalName="GSharp.Core.Tests.NativeMetadataContracts.cs.txt" WithCulture="false" />
     <Compile Include="..\Shared\EmittedFixture.gs" Link="EmittedFixture.cs" />
     <Compile Include="..\Shared\EmittedOracle.gs" Link="EmittedOracle.cs" />
+    <Compile Include="..\Shared\Issue6365TargetingPackFixture.gs" Link="Issue6365TargetingPackFixture.cs" />
     <Compile Include="..\Shared\EmittedOracleOptions.gs" Link="EmittedOracleOptions.cs" />
     <Compile Include="..\Shared\EmittedOracleResult.gs" Link="EmittedOracleResult.cs" />
     <Compile Include="..\Shared\GoldenFile.gs" Link="GoldenFile.cs" />

@@ -43,6 +43,7 @@ open class Program {
             DiagnosticSeverityOverrides = Dictionary[string, DiagnosticSeverity?](StringComparer.OrdinalIgnoreCase)
             AdditionalFiles = List[string]()
             GlobalOptions = List[string]()
+            TargetingPacks = List[string]()
             NoWarnIds = HashSet[string](StringComparer.OrdinalIgnoreCase)
             WarnAsErrorIds = HashSet[string](StringComparer.OrdinalIgnoreCase)
             WarnNotAsErrorIds = HashSet[string](StringComparer.OrdinalIgnoreCase)
@@ -123,6 +124,12 @@ open class Program {
         /// Gets the raw generator global options (from /globaloption:<key=value>) forwarded to gsgen (issue
         /// #2223).
         prop GlobalOptions List[string] {
+            get;
+        }
+
+        /// Gets the roots of the targeting packs that the build resolved (from /targetingpack:<dir>).
+        /// Framework effect trust for explicit references comes from these packs (ADR-0208, #6365).
+        prop TargetingPacks List[string] {
             get;
         }
 
@@ -486,7 +493,7 @@ open class Program {
                 } else {
                     (
                         if parsed.References.Count > 0 {
-                            ReferenceResolver.WithReferences(referencePaths)
+                            ReferenceResolver.WithTargetingPackReferences(referencePaths, parsed.TargetingPacks)
                         } else {
                             ReferenceResolver.WithRuntimeReferences(referencePaths, hostSnapshot)
                         }
@@ -1260,6 +1267,7 @@ Options:
   /analyzer:<file>              Analyzer/generator assembly; runs gsgen before compiling (repeatable).
   /gsgentool:<file>             Override the resolved path to gsgen.dll (default: sibling of gsc.dll).
   /sdktoolsdir:<dir>            SDK package tools folder with gsgen/ and the portable runtime files.
+  /targetingpack:<dir>          Targeting-pack root whose FrameworkList.xml gives framework effect trust (repeatable, ADR-0208).
   /gsanalyzer:<file>            G# diagnostic analyzer assembly, run in-process after binding (repeatable, ADR-0169).
   /gsdiag:<ID>=<severity>       Per-diagnostic severity override: none, hidden, info, warning, or error (repeatable).
   /lib:<path>                   Accepted for csc compatibility (currently a no-op).
@@ -1482,6 +1490,14 @@ Options:
                             // sibling tools/gsgen/gsgen.dll next to gsc.dll (the packaged SDK
                             // layout). Mainly useful for tests and non-packaged (cs2gs) callers.
                             result.GsgenToolPath = value
+                        }
+                        case "targetingpack" {
+                            // ADR-0208, #6365: the targeting-pack root that MSBuild resolved. Effect trust
+                            // for explicit references then does not depend on the packs of the host.
+                            if string.IsNullOrEmpty(value) {
+                                throw CommandLineException("/targetingpack requires a path: /targetingpack:<dir>.")
+                            }
+                            result.TargetingPacks.Add(value)
                         }
                         case "sdktoolsdir" {
                             // The SDK package tools folder (ADR-0207). Gives gsgen and the
