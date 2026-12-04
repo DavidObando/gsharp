@@ -41,13 +41,43 @@ class BoundClrConversionCallExpression : BoundExpression {
         functionOwnerType StructSymbol?,
         resultType TypeSymbol
     ) : base(syntax) {
+        let originalSourceType = source.Type
         Source = WrapNonNullableValueOperand(source, method)
         Method = method
         Function = function
         FunctionOwnerType = functionOwnerType
         IsLifted = ComputeIsLifted(Source.Type, resultType, method, function, functionOwnerType)
-        _type = GetEffectiveResultType(Source.Type, resultType, method, IsLifted)
+        _type = GetEffectiveResultType(originalSourceType, Source.Type, resultType, method, IsLifted)
     }
+
+    private init(
+        syntax SyntaxNode?,
+        source BoundExpression,
+        method MethodInfo?,
+        function FunctionSymbol?,
+        functionOwnerType StructSymbol?,
+        isLifted bool,
+        resolvedType TypeSymbol
+    ) : base(syntax) {
+        Source = source
+        Method = method
+        Function = function
+        FunctionOwnerType = functionOwnerType
+        IsLifted = isLifted
+        _type = resolvedType
+    }
+
+    internal func WithSource(
+        source BoundExpression
+    ) BoundClrConversionCallExpression -> BoundClrConversionCallExpression(
+        Syntax,
+        source,
+        Method,
+        Function,
+        FunctionOwnerType,
+        IsLifted,
+        _type
+    )
 
     prop Source BoundExpression {
         get;
@@ -93,11 +123,146 @@ class BoundClrConversionCallExpression : BoundExpression {
                 !AcceptsNullableValueSource(nullable, target, method, out _) {
                 return false
             }
+            if TryGetDeclaredSignatureTypes(
+                effectiveSource,
+                target,
+                method,
+                out var declaredParameter,
+                out var declaredResult
+            ) {
+                let operandType = if isLifted && effectiveSource is NullableTypeSymbol liftedOperand {
+                    liftedOperand.UnderlyingType
+                } else {
+                    effectiveSource
+                }
+                let narrowingOperandType = if isLifted && effectiveSource is NullableTypeSymbol liftedOriginal {
+                    liftedOriginal.UnderlyingType
+                } else {
+                    source
+                }
+                let resultType = ResolveEffectiveDeclaredResult(method, narrowingOperandType, declaredResult, isLifted)
+                return Conversion.ClassifyNonStructural(operandType, declaredParameter).IsImplicit &&
+                    Conversion.ClassifyNonStructural(resultType, target).IsImplicit
+            }
             return Conversion.ClassifyNonStructural(
-                GetEffectiveResultType(effectiveSource, target, method, isLifted),
+                GetEffectiveResultType(source, effectiveSource, target, method, isLifted),
                 target
             )
                 .IsImplicit
+        }
+
+        private func ResolveEffectiveDeclaredResult(
+            method MethodInfo,
+            narrowingOperandType TypeSymbol,
+            declaredResult TypeSymbol,
+            isLifted bool
+        ) TypeSymbol {
+            let narrowedDeclaredResult = ConditionalReturnNarrowing.ApplyForOperandType(
+                method,
+                narrowingOperandType,
+                declaredResult
+            )
+            return if isLifted {
+                cast[TypeSymbol](NullableTypeSymbol.Get(narrowedDeclaredResult))
+            } else {
+                narrowedDeclaredResult
+            }
+        }
+
+        private func TryGetDeclaredSignatureTypes(
+            source TypeSymbol,
+            target TypeSymbol,
+            method MethodInfo,
+            out declaredParameter TypeSymbol,
+            out declaredResult TypeSymbol
+        ) bool {
+            declaredParameter = source
+            declaredResult = target
+            if method.GetParameters() is not{Length: 1} parameters {
+                return false
+            }
+            if method.DeclaringType is {IsGenericTypeDefinition: true} openDeclaring {
+                let symbolicOwner = TryFindMatchingOpenOwner(source, openDeclaring) ??
+                    TryFindMatchingOpenOwner(target, openDeclaring)
+                if symbolicOwner == nil {
+                    return false
+                }
+                declaredParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                    parameters[0],
+                    openDeclaring,
+                    symbolicOwner.TypeArguments
+                )
+                if ClrNullability.HasAllowNull(parameters[0]) {
+                    declaredParameter = NullabilityImportRule.ApplyAllowNullInput(declaredParameter)
+                }
+                declaredResult = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
+                    method,
+                    openDeclaring,
+                    symbolicOwner.TypeArguments
+                )
+                return true
+            }
+            if method.DeclaringType is {IsGenericType: true} closedDeclaring {
+                let owner = TryFindMatchingClosedOwner(source, closedDeclaring) ??
+                    TryFindMatchingClosedOwner(target, closedDeclaring)
+                if owner != nil {
+                    declaredParameter = MemberLookup.GetClrMethodParameterTypeSymbol(owner, method, 0)
+                    if ClrNullability.HasAllowNull(parameters[0]) {
+                        declaredParameter = NullabilityImportRule.ApplyAllowNullInput(declaredParameter)
+                    }
+                    declaredResult = MemberLookup.GetClrMethodReturnTypeSymbol(owner, method)
+                    return true
+                }
+            }
+            declaredParameter = ClrNullability.GetParameterTypeSymbol(parameters[0])
+            if ClrNullability.HasAllowNull(parameters[0]) {
+                declaredParameter = NullabilityImportRule.ApplyAllowNullInput(declaredParameter)
+            }
+            declaredResult = ClrNullability.GetReturnTypeSymbol(method)
+            return true
+        }
+
+        private func UnwrapOperatorOwnerCandidate(type TypeSymbol) TypeSymbol {
+            var current = type.StripTopLevelReferenceNullability()
+            if current is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
+                current = nullable.UnderlyingType.StripTopLevelReferenceNullability()
+            }
+            return current
+        }
+
+        private func TryFindMatchingOpenOwner(candidate TypeSymbol, openDeclaring Type) ImportedTypeSymbol? {
+            let unwrapped = UnwrapOperatorOwnerCandidate(candidate)
+            if MemberLookup.GetProjectionReceiverImportedType(unwrapped) is {} imported &&
+                imported.OpenDefinition is {} openDef &&
+                !imported.TypeArguments.IsDefaultOrEmpty &&
+                ClrTypeUtilities.AreSame(openDef, openDeclaring) {
+                return imported
+            }
+            return nil
+        }
+
+        private func TryFindMatchingClosedOwner(candidate TypeSymbol, closedDeclaring Type) TypeSymbol? {
+            let unwrapped = UnwrapOperatorOwnerCandidate(candidate)
+            let candidateClr = unwrapped.ClrType ?? MemberLookup.GetProjectionReceiverImportedType(unwrapped)?.ClrType
+            if DerivesFromClrType(candidateClr, closedDeclaring) {
+                return unwrapped
+            }
+            return nil
+        }
+
+        private func DerivesFromClrType(type Type?, declaringType Type) bool {
+            var current = type
+            while current != nil {
+                if ClrTypeUtilities.AreSame(current, declaringType) {
+                    return true
+                }
+                try {
+                    current = current.BaseType
+                } catch {
+                    return false
+                }
+            }
+            return false
         }
 
         private func WrapNonNullableValueOperand(source BoundExpression, method MethodInfo?) BoundExpression {
@@ -120,7 +285,8 @@ class BoundClrConversionCallExpression : BoundExpression {
         }
 
         private func GetEffectiveResultType(
-            source TypeSymbol,
+            originalSource TypeSymbol,
+            effectiveSource TypeSymbol,
             target TypeSymbol,
             method MethodInfo?,
             isLifted bool
@@ -128,12 +294,18 @@ class BoundClrConversionCallExpression : BoundExpression {
             if isLifted {
                 return NullableTypeSymbol.Get(target)
             }
-            if source is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) &&
+            if effectiveSource is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) &&
                 method != nil &&
                 AcceptsNullableValueSource(nullable, target, method, out var declaredResult) {
-                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(declaredResult, target) &&
-                    !Conversion.ClassifyNonStructural(declaredResult, target).IsImplicit {
-                    return declaredResult
+                let effectiveDeclaredResult = ResolveEffectiveDeclaredResult(
+                    method,
+                    originalSource,
+                    declaredResult,
+                    isLifted: false
+                )
+                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(effectiveDeclaredResult, target) &&
+                    !Conversion.ClassifyNonStructural(effectiveDeclaredResult, target).IsImplicit {
+                    return effectiveDeclaredResult
                 }
             }
             return target

@@ -2610,11 +2610,11 @@ internal class ConversionClassifier {
                         rebound = BindContextualOpenLiteral(location, argument, targetType)
                     } else if isRuntimeDelegateReturnMismatch {
                         rebound = BindConversion(rejectionLocation, argument, rejectionTargetType, allowExplicit: false)
-                    } else if argument.Type != effectiveTargetType &&
+                    } else if argument.Type != rejectionTargetType &&
                         parameterConversion.IsExplicit &&
                         TryApplyUserDefinedImplicitArgumentConversion(
                         argument,
-                        effectiveTargetType,
+                        rejectionTargetType,
                         out var implicitArg
                     ) {
                         rebound = implicitArg
@@ -2680,8 +2680,8 @@ internal class ConversionClassifier {
                             effectiveTargetType,
                             allowExplicit: allowExplicitArgument
                         )
-                    } else if argument.Type != effectiveTargetType &&
-                        TryApplyUserDefinedImplicitArgumentConversion(argument, effectiveTargetType, out var udcArg) {
+                    } else if argument.Type != rejectionTargetType &&
+                        TryApplyUserDefinedImplicitArgumentConversion(argument, rejectionTargetType, out var udcArg) {
                         // Issue #1459: the resolved parameter type is reachable
                         // only through a user-defined / BCL `op_Implicit` (e.g.
                         // `[]uint8 -> System.ReadOnlySpan[uint8]`,
@@ -4653,7 +4653,11 @@ internal class ConversionClassifier {
     ) bool {
         rebound = argument
         let sourceType TypeSymbol? = argument.Type
-        if sourceType == nil || !IsContainerNullabilityRejection(sourceType, targetType, classifiedConversion) {
+        if sourceType == nil ||
+            !(
+            IsContainerNullabilityRejection(sourceType, targetType, classifiedConversion) ||
+                IsUserDefinedImplicitConversionNullabilityRejection(sourceType, targetType, classifiedConversion)
+        ) {
             return false
         }
         let activeContext = Diagnostics.TryGetActiveCallDiagnosticContext(location)
@@ -4688,10 +4692,11 @@ internal class ConversionClassifier {
                 parameter.Name ?? "arg${parameter.Position}",
                 targetType,
                 argument.Type,
-                ctx
+                ctx,
+                showInnerNullability: true
             )
         } else {
-            Diagnostics.ReportWrongArgumentType(
+            Diagnostics.ReportWrongArgumentTypeWithInnerNullability(
                 location,
                 parameter.Name ?? "arg${parameter.Position}",
                 targetType,
@@ -4754,7 +4759,10 @@ internal class ConversionClassifier {
         methodOwner StructSymbol,
         allowExplicit bool
     ) BoundExpression {
-        let parameterType = methodOwner.SubstituteMemberType(method.Parameters[0].Type)
+        let parameterType = GetUserConversionEffectiveInputType(
+            method.Parameters[0],
+            methodOwner.SubstituteMemberType(method.Parameters[0].Type)!!
+        )
         let resultType = methodOwner.SubstituteMemberType(method.Type)
         let operand = BindConversion(
             diagnosticLocation,
@@ -6378,6 +6386,112 @@ internal class ConversionClassifier {
         ) bool -> IsBuiltInContainerNullabilityRejection(sourceType, targetType, classifiedConversion) &&
             !TrySelectContainerWaivingOperator(sourceType, targetType, out _, out _, out _)
 
+        /// Issue #6311: checks whether [`sourceType`](paramref) has a user-defined
+        /// implicit operator that fails only the nullability-aware target contract.
+        /// @param sourceType The argument type.
+        /// @param targetType The nullability-aware parameter type.
+        /// @param classifiedConversion The built-in conversion, when the caller has it.
+        /// @returns `true` when an implicit operator exists on the bare shape but fails nullability.
+        func IsUserDefinedImplicitConversionNullabilityRejection(
+            sourceType TypeSymbol,
+            targetType TypeSymbol,
+            classifiedConversion Conversion? = nil
+        ) bool {
+            if sourceType == TypeSymbol.Error ||
+                targetType == TypeSymbol.Error ||
+                (classifiedConversion ?? Conversion.Classify(sourceType, targetType)).Exists ||
+                HasUserDefinedImplicitConversionForTypes(sourceType, targetType) {
+                return false
+            }
+            if HasRejectedUserDefinedSymbolImplicitConversion(sourceType, targetType) {
+                return true
+            }
+            if sourceType is NullableTypeSymbol liftedSource && NullableLifting.IsAnyValueTypeNullable(liftedSource) &&
+                targetType is NullableTypeSymbol liftedTarget &&
+                HasRejectedUserDefinedSymbolImplicitConversion(
+                liftedSource.UnderlyingType,
+                liftedTarget.UnderlyingType
+            ) {
+                return true
+            }
+            if TryResolveSymbolicImportedConversion(
+                sourceType,
+                targetType,
+                out var symbolicMethod,
+                allowExplicit: false
+            ) &&
+                !BoundClrConversionCallExpression.CanApplyImplicitClrConversion(
+                sourceType,
+                targetType,
+                symbolicMethod
+            ) {
+                return true
+            }
+            return sourceType.ClrType != nil &&
+                targetType.ClrType != nil &&
+                ClrOperatorResolution.TryResolveConversionForTypes(
+                sourceType,
+                targetType,
+                allowExplicit: false,
+                out var clrMethod,
+                out _
+            ) &&
+                !BoundClrConversionCallExpression.CanApplyImplicitClrConversion(sourceType, targetType, clrMethod)
+        }
+
+        private func HasRejectedUserDefinedSymbolImplicitConversion(sourceType TypeSymbol, targetType TypeSymbol) bool {
+            var foundNullabilityRejection = false
+            let InspectOwner = func (owner StructSymbol?) bool {
+                if owner == nil || owner.StaticMethods.IsDefaultOrEmpty {
+                    return false
+                }
+                for candidate in owner.StaticMethods {
+                    if !string.Equals(candidate.Name, "op_Implicit", StringComparison.Ordinal) ||
+                        candidate.Parameters.Length != 1 {
+                        continue
+                    }
+                    let parameterType = GetUserConversionEffectiveInputType(
+                        candidate.Parameters[0],
+                        owner.SubstituteMemberType(candidate.Parameters[0].Type)!!
+                    )
+                    let resultType = owner.SubstituteMemberType(candidate.Type)
+                    let sourceConversion = Conversion.ClassifyNonStructural(sourceType, parameterType)
+                    if !sourceConversion.Exists || !sourceConversion.IsImplicit {
+                        continue
+                    }
+                    let targetConversion = Conversion.ClassifyNonStructural(resultType!!, targetType)
+                    if targetConversion.Exists && targetConversion.IsImplicit {
+                        // A valid candidate exists (only ambiguity could have blocked selection).
+                        return true
+                    }
+                    if targetConversion.IsInvariantArgumentMismatch ||
+                        (
+                        Conversion.TryRelatePlatformContainer(
+                            resultType!!,
+                            targetType,
+                            out var platformImplicit,
+                            out _
+                        ) &&
+                            !platformImplicit
+                    ) ||
+                        (
+                        targetConversion.IsExplicit && TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            resultType!!,
+                            targetType
+                        ) &&
+                            !NullableLifting.IsAnyValueTypeNullable(resultType as NullableTypeSymbol)
+                    ) {
+                        foundNullabilityRejection = true
+                    }
+                }
+                return false
+            }
+            if InspectOwner(GetUserConversionOwner(sourceType)) || InspectOwner(GetUserConversionOwner(targetType)) {
+                return false
+            }
+            return foundNullabilityRejection
+        }
+
         // No built-in conversion exists, and only inner container nullability blocks one.
         private func IsBuiltInContainerNullabilityRejection(
             sourceType TypeSymbol,
@@ -7382,6 +7496,15 @@ internal class ConversionClassifier {
             return type as StructSymbol
         }
 
+        private func GetUserConversionEffectiveInputType(
+            parameter ParameterSymbol,
+            substitutedParameterType TypeSymbol
+        ) TypeSymbol -> if parameter.AllowsNullArgument {
+            NullabilityImportRule.ApplyAllowNullInput(substitutedParameterType)
+        } else {
+            substitutedParameterType
+        }
+
         private func CollectUserConversions(
             owner StructSymbol?,
             opName string,
@@ -7403,9 +7526,12 @@ internal class ConversionClassifier {
                 ) {
                     continue
                 }
-                let parameterType = owner.SubstituteMemberType(candidate.Parameters[0].Type)
+                let parameterType = GetUserConversionEffectiveInputType(
+                    candidate.Parameters[0],
+                    owner.SubstituteMemberType(candidate.Parameters[0].Type)!!
+                )
                 let resultType = owner.SubstituteMemberType(candidate.Type)
-                let sourceConversion = Conversion.ClassifyNonStructural(source, parameterType!!)
+                let sourceConversion = Conversion.ClassifyNonStructural(source, parameterType)
                 let targetConversion = Conversion.ClassifyNonStructural(resultType!!, target)
                 if !sourceConversion.Exists ||
                     !sourceConversion.IsImplicit ||

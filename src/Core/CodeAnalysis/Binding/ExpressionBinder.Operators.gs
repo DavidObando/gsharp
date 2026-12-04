@@ -4631,13 +4631,19 @@ internal partial class ExpressionBinder {
                 ) {
                     return ClrOverloadResolution.ImplicitConversionKind.Reference
                 }
-                // Issue #4321: let valid covariant overloads (such as `string.Join(string?, IEnumerable<string?>)`)
-                // beat an incompatible invariant container overload (`params string?[]`) while still resolving a
+                // Issue #4321 / #6311: let valid covariant overloads (such as `string.Join(string?, IEnumerable<string?>)`)
+                // beat an incompatible invariant container or wrong-result operator overload while still resolving a
                 // sole mismatched overload so argument lowering reports GS0154.
-                if !clrParameterType.IsByRef &&
-                    sourceType != TypeSymbol.Error &&
-                    ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
-                    return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
+                if !clrParameterType.IsByRef && sourceType != TypeSymbol.Error {
+                    if ConversionClassifier.IsContainerNullabilityRejection(sourceType, nativeTarget) {
+                        return ClrOverloadResolution.ImplicitConversionKind.ContainerNullabilityMismatch
+                    }
+                    if ConversionClassifier.IsUserDefinedImplicitConversionNullabilityRejection(
+                        sourceType,
+                        nativeTarget
+                    ) {
+                        return ClrOverloadResolution.ImplicitConversionKind.UserDefinedConversionNullabilityMismatch
+                    }
                 }
                 // A CLR erasure can invent identity just as it can hide a valid conversion.
                 // Function arguments retain the contextual delegate classifier's return-conversion rank.
@@ -4681,9 +4687,10 @@ internal partial class ExpressionBinder {
                     !DeclaresImplicitOperator(sourceType) {
                     return nil
                 }
-                // ADR-0193: applicability compares bare shapes; argument lowering retains declaration nullability.
-                let targetType = nativeTarget.StripToBareShape()
-                let standard = Conversion.ClassifyNonStructural(sourceType, targetType)
+                // Issue #6311: built-in shapes remain bare-checked for CLR applicability,
+                // while user-defined operators validate their result against `nativeTarget`.
+                let bareTarget = nativeTarget.StripToBareShape()
+                let standard = Conversion.ClassifyNonStructural(sourceType, bareTarget)
                 if standard.IsIdentity {
                     return ClrOverloadResolution.ImplicitConversionKind.Identity
                 }
@@ -4696,12 +4703,12 @@ internal partial class ExpressionBinder {
                 }
                 let hasUserDefined = ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
                     sourceType,
-                    targetType
+                    nativeTarget
                 )
                 // Lifted symbolic operators are not yet materialized by CLR
                 // argument lowering, so they must remain inapplicable here.
                 return if sourceType is NullableTypeSymbol sourceNullable &&
-                    targetType is NullableTypeSymbol targetNullable &&
+                    bareTarget is NullableTypeSymbol targetNullable &&
                     NullableLifting.IsAnyValueTypeNullable(sourceNullable) && NullableLifting.IsAnyValueTypeNullable(
                     targetNullable
                 ) &&

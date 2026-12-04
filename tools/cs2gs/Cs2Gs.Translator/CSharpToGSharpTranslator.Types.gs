@@ -95,6 +95,15 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(GTypeReference?)
             }
+            if exactTargetInvoke != nil &&
+                exactReturnType != nil &&
+                this.ExactLambdaReturnNeedsImportedObliviousNullablePromotion(lambda, exactTargetInvoke, isAsync) {
+                exactReturnType = PromoteLogicalLambdaReturnToNullable(
+                    exactReturnType,
+                    exactTargetInvoke.ReturnType,
+                    isAsync
+                )
+            }
             // Explicit ValueTask envelopes must preserve the nullable result
             // already accepted by the generic selector flow proof.
             if isAsync &&
@@ -414,6 +423,80 @@ partial class CSharpToGSharpTranslator {
                 return this.PromoteTaskEnvelopeReturnIfTainted(mapped, taskLike.TypeArguments[0], symbol)
             }
             return this.PromoteReturnIfTainted(mapped, symbol)
+        }
+
+        private func PromoteLogicalLambdaReturnToNullable(
+            mappedReturn GTypeReference,
+            clrReturnType ITypeSymbol,
+            isAsync bool
+        ) GTypeReference? {
+            let envelopeRetained = isAsync &&
+                clrReturnType is INamedTypeSymbol{TypeArguments: {Length: 1}} envelope &&
+                IsTaskLikeEnvelope(envelope) &&
+                !(envelope.Name == "Task" && !IsTaskLikeEnvelope(envelope.TypeArguments[0]))
+            if envelopeRetained && mappedReturn is NamedTypeReference{TypeArguments: {Count: 1}} named {
+                let inner = named.TypeArguments[0]
+                return if inner.IsNullable {
+                    cast[GTypeReference?](mappedReturn)
+                } else {
+                    cast[GTypeReference?](
+                        NamedTypeReference(named.Name, []GTypeReference{MakeNullable(inner) ?? inner}){
+                            IsNullable = named.IsNullable
+                        }
+                    )
+                }
+            }
+            return if mappedReturn.IsNullable {
+                cast[GTypeReference?](mappedReturn)
+            } else {
+                MakeNullable(mappedReturn)
+            }
+        }
+
+        private func ExactLambdaReturnNeedsImportedObliviousNullablePromotion(
+            lambda AnonymousFunctionExpressionSyntax,
+            exactTargetInvoke IMethodSymbol,
+            isAsync bool
+        ) bool {
+            let targetReturn = GetEffectiveReturnType(exactTargetInvoke.ReturnType, isAsync)
+            if targetReturn == nil || !targetReturn.IsReferenceType {
+                return false
+            }
+            for result in GetLambdaResultExpressions(lambda) {
+                if !this.IsImportedObliviousNullableTarget(exactTargetInvoke, targetReturn, result) {
+                    continue
+                }
+                if this.LambdaResultProducesNullableReference(result, targetReturn) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func LambdaResultProducesNullableReference(
+            result Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            targetReturn ITypeSymbol
+        ) bool {
+            let model = this.context.SemanticModel
+            let conversion = model.GetConversion(result)
+            if conversion.IsUserDefined && conversion.MethodSymbol is {} opMethod {
+                if ObliviousNullabilityAnalyzer.IsDeclaredNullablePosition(opMethod.ReturnType) {
+                    return true
+                }
+                return opMethod.Parameters.Length == 1 &&
+                    !IsNullableValueType(opMethod.Parameters[0].Type) &&
+                    model.GetTypeInfo(result).Type is {} srcType && IsNullableValueType(srcType)
+            }
+            if ObliviousNullabilityAnalyzer.GetContextualOperator(result, model, targetReturn) is {} contextualOp &&
+                ObliviousNullabilityAnalyzer.IsDeclaredNullablePosition(contextualOp.ReturnType) {
+                return true
+            }
+            return IsNullOrDefaultLiteral(result) || ObliviousNullabilityAnalyzer.IsDirectlyNullable(
+                model.GetOperation(result),
+                model,
+                respectNullGuards: true
+            ) ||
+                this.IsNilableOnlyInEmittedGSharp(result)
         }
 
         private func MapLambdaParameter(
