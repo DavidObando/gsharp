@@ -4288,7 +4288,7 @@ internal partial class ExpressionBinder {
                 }
                 if target == nil {
                     target = candidate
-                } else if !object.ReferenceEquals(target, candidate) && !target.Equals(candidate) {
+                } else if !object.ReferenceEquals(target, candidate) && !target!!.Equals(candidate) {
                     // Candidates disagree on the delegate shape — leave the lambda
                     // to be bound without a target (overload resolution decides).
                     target = default(FunctionTypeSymbol?)

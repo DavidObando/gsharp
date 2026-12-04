@@ -1037,7 +1037,7 @@ internal partial class OverloadResolver {
                 target = normalizedFn
                 inferReturnTypeFromBody = candInferReturn
             } else if inferReturnTypeFromBody != candInferReturn ||
-                (!object.ReferenceEquals(target, normalizedFn) && !target.Equals(normalizedFn)) {
+                (!object.ReferenceEquals(target, normalizedFn) && !target!!.Equals(normalizedFn)) {
                 disagreed = true
                 break
             }
