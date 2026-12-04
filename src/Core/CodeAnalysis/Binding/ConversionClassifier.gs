@@ -1697,31 +1697,13 @@ internal class ConversionClassifier {
             }
         }
         if !allowExplicit && conversion.IsExplicit {
-            // In implicit contexts (such as `object` to `[Union] struct U(object)`), an explicit-only
-            // standard unboxing/downcast must not block a valid implicit union conversion; explicit
-            // casts (`allowExplicit == true`) continue to use the standard explicit conversion (#6366).
-            if UnionTypeOperations.TryResolveUnionConversion(
-                expression.Type,
-                type,
-                expression,
-                out var explicitUnionCase,
-                out _,
-                out var explicitTargetUnionType,
-                out var explicitUnionInfo,
-                out var explicitWrapUnionNullable
-            ) &&
-                explicitUnionCase != nil &&
-                explicitUnionInfo != nil {
-                return UnionTypeOperations.BindUnionConversion(
-                    this,
-                    diagnosticLocation,
-                    expression,
-                    type!!,
-                    explicitUnionCase,
-                    explicitTargetUnionType,
-                    explicitUnionInfo,
-                    explicitWrapUnionNullable
-                )
+            // In implicit contexts targeting an imported union (such as `object` to `[Union] struct U(object)`
+            // or `[Union] struct U<T>` declaring `implicit operator U<T>(T)`), an explicit-only standard unboxing
+            // or downcast must not block a valid implicit operator or union conversion; explicit casts
+            // (`allowExplicit == true`) continue to use the standard explicit conversion (#6366).
+            if UnionTypeOperations.TryGetUnionType(type, out _, out _, out _, out _) &&
+                TryApplyUserDefinedImplicitArgumentConversionCore(expression, type, out var implicitUnionConverted) {
+                return implicitUnionConverted
             }
             if callParameter == nil {
                 Diagnostics.ReportCannotConvertImplicitly(diagnosticLocation, expression.Type, type!!)

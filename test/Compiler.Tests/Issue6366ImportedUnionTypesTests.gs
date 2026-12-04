@@ -1115,13 +1115,17 @@ Console.WriteLine(
         (leaf is == 5).ToString()
 )
 
-// Round-7 Finding 2: [Union] struct U(object) allows implicit assignment and imported call from object,
-// while explicit cast[U](obj) still unboxes.
+// Round-7 Finding 2 & Round-8: [Union] struct U(object) allows implicit assignment and imported call from object,
+// while [Union] struct U<T> with implicit operator U<T>(T) prefers the implicit operator over the constructor,
+// and explicit cast[...](obj) still unboxes.
 let rawObj object = "hello-obj"
 let fromAssign ObjectCaseStructUnion = rawObj
 let fromCall = ObjectCaseStructUnionApi.Take(rawObj)
 let boxedUnion object = ObjectCaseStructUnion(42)
 let unboxed = cast[ObjectCaseStructUnion](boxedUnion)
+let fromOp GenericObjOpUnion[object] = rawObj
+let boxedOp object = GenericObjOpUnion[object]("ctor-val")
+let unboxedOp = cast[GenericObjOpUnion[object]](boxedOp)
 Console.WriteLine(
     "r7f2:" +
         (fromAssign.Value?.ToString() ?? "nil") +
@@ -1130,7 +1134,15 @@ Console.WriteLine(
         ":" +
         (unboxed.Value?.ToString() ?? "nil") +
         ":" +
-        (unboxed.Value is ObjectCaseStructUnion).ToString()
+        (unboxed.Value is ObjectCaseStructUnion).ToString() +
+        ":" +
+        fromOp.Path +
+        ":" +
+        (fromOp.Value?.ToString() ?? "nil") +
+        ":" +
+        unboxedOp.Path +
+        ":" +
+        (unboxedOp.Value?.ToString() ?? "nil")
 )
 
 // Round-7 Finding 4: generic union implementing IUnionMembers through a generic interface or base class.
@@ -1145,7 +1157,7 @@ Console.WriteLine(
 `, "consumer-round7-fixes", executable: true, []string{csLib})
         IlVerifier.Verify(program, []string{csLib})
         Assert.Equal(
-            "r7f1:True:True:True\nr7f2:hello-obj:hello-obj:42:False\nr7f4:99:bridged\n",
+            "r7f1:True:True:True\nr7f2:hello-obj:hello-obj:42:False:op:hello-obj:ctor:ctor-val\nr7f4:99:bridged\n",
             env.RunExecutable(program)
         )
 
@@ -1690,6 +1702,15 @@ namespace UnionFixture6366 {
 
     public static class ObjectCaseStructUnionApi {
         public static string Take(ObjectCaseStructUnion u) => u.Value?.ToString() ?? "nil";
+    }
+
+    [Union]
+    public struct GenericObjOpUnion<T> {
+        public GenericObjOpUnion(T value) { Value = value; Path = "ctor"; }
+        private GenericObjOpUnion(object? value, string path) { Value = value; Path = path; }
+        public static implicit operator GenericObjOpUnion<T>(T value) => new GenericObjOpUnion<T>(value, "op");
+        public object? Value { get; }
+        public string Path { get; }
     }
 
     public interface IBridgeProvider<T> : InterfaceBridgedGenericUnion<T>.IUnionMembers { }
