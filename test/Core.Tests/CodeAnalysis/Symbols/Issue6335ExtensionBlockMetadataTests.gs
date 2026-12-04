@@ -161,6 +161,11 @@ func Inspect(b Box) {
     b[cast[byte](0)] = 42
     let blockRefVal = MakeBox()[cast[byte](0)]
     MakeBox()[cast[byte](0)] = 43
+    b.RefFirst += 1
+    b.RefFirst++
+    b[cast[byte](0)] += 2
+    let opt int32? = 7
+    let uod = opt.UnwrappedOrDefault
     var pt = Point{ X: 1, Y: 2 }
     let rx = pt.RefX
     pt.RefX = rx + 1
@@ -170,7 +175,7 @@ func Inspect(b Box) {
     let sum1 = Box.StaticAdder(1, 2)
     let sum2 = Box.StaticAdder(3, 4)
     let elem = List[string].DefaultElem()
-    Console.WriteLine(v + refVal + blockRefVal + sum1 + sum2)
+    Console.WriteLine(v + refVal + blockRefVal + sum1 + sum2 + uod)
     Console.WriteLine(elem)
 }`
             let tree = SyntaxTree.Parse(SourceText.From(source, "SemTest6335.gs"))
@@ -426,6 +431,58 @@ func Inspect(b Box) {
                 intListMembers.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "FirstOrNull")
             )
             Assert.Equal(TypeSymbol.Int32, firstOrNullInt.Type)
+
+            // Round-18 Finding 3: LookupMembers on value-nullable `int32?` finds `extension<T>(T? value) where T : struct`
+            // properties with substituted type `int32` and correlates with GetSymbolInfo.
+            let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
+            let nullableIntMembers = model.LookupMembers(offset, nullableInt)
+            let unwrappedProp = Assert.Single(
+                nullableIntMembers.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "UnwrappedOrDefault")
+            )
+            Assert.Equal(TypeSymbol.Int32, unwrappedProp.Type)
+            let unwrappedByName = Assert.Single(
+                model.LookupMembers(offset, nullableInt, "UnwrappedOrDefault").OfType[PropertySymbol]()
+            )
+            Assert.True(SymbolEqualityComparer.Default.Equals(unwrappedProp, unwrappedByName))
+            let uodTok = tree.Root.FindToken(source.IndexOf("opt.UnwrappedOrDefault", StringComparison.Ordinal) + 4)!!
+            let uodSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(uodTok).Symbol)
+            Assert.Equal(TypeSymbol.Int32, uodSym.Type)
+            Assert.True(SymbolEqualityComparer.Default.Equals(unwrappedProp, uodSym))
+
+            // Round-18 Finding 4: GetSymbolInfo on ref-returning extension property/indexer compound assignments
+            // (`b.RefFirst += 1`, `b.RefFirst++`, `b[cast[byte](0)] += 2`) recovers the PropertySymbol.
+            let refFirstLookup = Assert.Single(
+                model.LookupMembers(offset, boxSymbol, "RefFirst").OfType[PropertySymbol]()
+            )
+            let refCompoundOffset = source.IndexOf("b.RefFirst += 1", StringComparison.Ordinal)
+            var refCompoundNode SyntaxNode? = tree.Root.FindToken(refCompoundOffset)?.Parent
+            while refCompoundNode != nil && !(refCompoundNode.Parent is ExpressionStatementSyntax) {
+                refCompoundNode = refCompoundNode.Parent
+            }
+            Assert.NotNull(refCompoundNode)
+            let refCompoundSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refCompoundNode!!).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refFirstLookup, refCompoundSym))
+            let refCompoundTok = tree.Root.FindToken(refCompoundOffset + 2)!!
+            let refCompoundTokSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refCompoundTok).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refFirstLookup, refCompoundTokSym))
+
+            let refPostOffset = source.IndexOf("b.RefFirst++", StringComparison.Ordinal)
+            var refPostNode SyntaxNode? = tree.Root.FindToken(refPostOffset)?.Parent
+            while refPostNode != nil && !(refPostNode.Parent is ExpressionStatementSyntax) {
+                refPostNode = refPostNode.Parent
+            }
+            Assert.NotNull(refPostNode)
+            let refPostSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refPostNode!!).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refFirstLookup, refPostSym))
+
+            let refIdxCompoundOffset = source.IndexOf("b[cast[byte](0)] += 2", StringComparison.Ordinal)
+            var refIdxCompoundNode SyntaxNode? = tree.Root.FindToken(refIdxCompoundOffset)?.Parent
+            while refIdxCompoundNode != nil && !(refIdxCompoundNode.Parent is ExpressionStatementSyntax) {
+                refIdxCompoundNode = refIdxCompoundNode.Parent
+            }
+            Assert.NotNull(refIdxCompoundNode)
+            let refIdxCompoundSym = Assert.IsType[PropertySymbol](model.GetSymbolInfo(refIdxCompoundNode!!).Symbol)
+            Assert.True(SymbolEqualityComparer.Default.Equals(refIdxReadSym, refIdxCompoundSym))
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -666,6 +723,7 @@ public static class BasicExtensions
             private get => a.Length + c.Length;
             set => b.Value = value;
         }
+        public ref int RefFirst => ref b.Items[0];
         public ref int this[byte slot] => ref b.Items[slot];
         public string? NullableLabel => b.Value > 0 ? b.Value.ToString() : null;
         public int this[int index]
@@ -709,6 +767,11 @@ public static class BasicExtensions
             get => p.X;
             set => p.X = value;
         }
+    }
+
+    extension<T>(T? value) where T : struct
+    {
+        public T UnwrappedOrDefault => value ?? default;
     }
 
     extension(long n)

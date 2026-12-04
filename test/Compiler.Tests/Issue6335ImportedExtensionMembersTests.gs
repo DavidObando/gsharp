@@ -1458,6 +1458,86 @@ func Main() {
             )
             Assert.Contains("GS9002", ErrorIds(narrowedLog))
 
+            // Round-18 Finding 1: synchronous iterator ref-returning compound assignment with `yield` in RHS
+            // must be rejected cleanly instead of dropping the un-hoisted ByRefTypeSymbol temporary across MoveNext.
+            let yieldRefPropPath = Path.Combine(dir, "YieldRefProp.dll")
+            const yieldRefPropSrc = `package YieldRefProp6335
+import ExtDemo6335
+
+func BadIter(b Box) sequence[int32] {
+    b.RefFirst += {
+        yield 0
+        1
+    }
+    yield b.Items[0]
+}
+
+func Main() { }
+`
+            let yieldRefPropLog = Compile(
+                dir,
+                "YieldRefProp.gs",
+                yieldRefPropSrc,
+                yieldRefPropPath,
+                "/target:exe",
+                "/reference:" + libPath
+            )
+            Assert.False(
+                File.Exists(yieldRefPropPath),
+                "Synchronous iterator b.RefFirst += { yield 0; 1 } must fail cleanly:\n" + yieldRefPropLog
+            )
+            Assert.DoesNotContain("GS9998", yieldRefPropLog, StringComparison.Ordinal)
+            Assert.NotEmpty(ErrorIds(yieldRefPropLog))
+
+            let yieldRefIdxPath = Path.Combine(dir, "YieldRefIdx.dll")
+            const yieldRefIdxSrc = `package YieldRefIdx6335
+import ExtDemo6335
+
+func BadIdxIter(b Box) sequence[int32] {
+    b[cast[byte](0)] += {
+        yield 0
+        1
+    }
+    yield b.Items[0]
+}
+
+func Main() { }
+`
+            let yieldRefIdxLog = Compile(
+                dir,
+                "YieldRefIdx.gs",
+                yieldRefIdxSrc,
+                yieldRefIdxPath,
+                "/target:exe",
+                "/reference:" + libPath
+            )
+            Assert.False(
+                File.Exists(yieldRefIdxPath),
+                "Synchronous iterator b[cast[byte](0)] += { yield 0; 1 } must fail cleanly:\n" + yieldRefIdxLog
+            )
+            Assert.DoesNotContain("GS9998", yieldRefIdxLog, StringComparison.Ordinal)
+            Assert.NotEmpty(ErrorIds(yieldRefIdxLog))
+
+            // Round-18 Finding 2: collision-aware keyword escaping keeps exact `return_` unambiguous alongside `@return`.
+            let kwPath = Path.Combine(dir, "KeywordCollision.dll")
+            const kwSrc = `package KeywordCollision6335
+import System
+import ExtDemo6335
+
+func Main() {
+    let k = KeywordCollisionBox()
+    Console.WriteLine(k.return_)
+    Console.WriteLine(k.return__)
+}
+`
+            let kwLog = Compile(dir, "KeywordCollision.gs", kwSrc, kwPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", kwLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(kwPath), "Keyword collision extension properties must compile:\n" + kwLog)
+            IlVerifier.Verify(kwPath, []string{libPath})
+            let (kwExit, kwOut) = RunDotnet(kwPath)
+            Assert.Equal(0, kwExit)
+            Assert.Equal([]string{"2", "1"}, NonEmptyLines(kwOut))
+
             // Finding 1 nullability warning: Cell[string] calling extension(ref Cell<string?>) method must report GS0612.
             let warnPath = Path.Combine(dir, "WarnRefNullMethod.dll")
             const warnSrc = `package WarnRefNullMethod6335
@@ -1887,6 +1967,8 @@ public class WriteOnlyPropBox
     public int PrivateGetProp { private get => Last; set => Last = value; }
 }
 
+public class KeywordCollisionBox { }
+
 public class ArrayIdxOverlapBox
 {
     public string LastSetter = "";
@@ -2182,6 +2264,12 @@ public static class BasicExtensions
     extension(ref long n)
     {
         public void BumpLong(long d) { n += d; }
+    }
+
+    extension(KeywordCollisionBox k)
+    {
+        public int @return => 1;
+        public int return_ => 2;
     }
 
     extension<T>(GenericHolder<T>)

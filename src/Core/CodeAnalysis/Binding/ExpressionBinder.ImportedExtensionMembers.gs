@@ -207,7 +207,7 @@ internal partial class ExpressionBinder {
                     preparedReceiver.Type is ByRefTypeSymbol
             )
         ) &&
-            AsyncBoundTreeQueries.HasAwait(boundValue) {
+            HasExtensionSuspension(boundValue) {
             Diagnostics.ReportManagedReference(
                 equalsLocation,
                 "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -290,7 +290,7 @@ internal partial class ExpressionBinder {
                     ImmutableArray.Create(refRecv),
                     ImmutableArray.Create(refRecvKind),
                     checkedReceiver.Type,
-                    syntax: nil,
+                    syntax: memberNameSyntax,
                     autoDereference: false,
                     associatedProperty: resolved.Property
                 )
@@ -406,7 +406,7 @@ internal partial class ExpressionBinder {
                 sharedReceiver is BoundVariableExpression &&
                 sharedReceiver.Type is ByRefTypeSymbol
         )
-        if hasBorrowedPropReceiver && AsyncBoundTreeQueries.HasAwait(boundRhs) {
+        if hasBorrowedPropReceiver && HasExtensionSuspension(boundRhs) {
             Diagnostics.ReportManagedReference(
                 syntax.OperatorToken.Location,
                 "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -784,7 +784,7 @@ internal partial class ExpressionBinder {
                 preparedReceiver is BoundVariableExpression &&
                 preparedReceiver.Type is ByRefTypeSymbol
         )
-        if (hasBorrowedReceiver || hasNonReconstructableIndexAddress) && AsyncBoundTreeQueries.HasAwait(boundValue) {
+        if (hasBorrowedReceiver || hasNonReconstructableIndexAddress) && HasExtensionSuspension(boundValue) {
             Diagnostics.ReportManagedReference(
                 diagnosticLocation,
                 "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -1001,7 +1001,7 @@ internal partial class ExpressionBinder {
                     refCallArgs.MoveToImmutable(),
                     refCallKinds.MoveToImmutable(),
                     checkedTarget.Type,
-                    syntax: nil,
+                    syntax: syntax.Target,
                     autoDereference: false,
                     associatedIndexer: resolved.Indexer
                 )
@@ -1158,7 +1158,7 @@ internal partial class ExpressionBinder {
                 sharedReceiver is BoundVariableExpression &&
                 sharedReceiver.Type is ByRefTypeSymbol
         )
-        if (hasBorrowedReceiver || hasNonReconstructableIndexAddress) && AsyncBoundTreeQueries.HasAwait(rhs) {
+        if (hasBorrowedReceiver || hasNonReconstructableIndexAddress) && HasExtensionSuspension(rhs) {
             Diagnostics.ReportManagedReference(
                 syntax.OperatorToken.Location,
                 "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -1416,7 +1416,7 @@ internal partial class ExpressionBinder {
                     ImmutableArray[BoundExpression].Empty,
                     default(ImmutableArray[RefKind]),
                     targetType,
-                    syntax: nil,
+                    syntax: memberNameSyntax,
                     autoDereference: false,
                     associatedProperty: resolved.Property
                 )
@@ -3609,7 +3609,7 @@ internal partial class ExpressionBinder {
         let builder = ImmutableArray.CreateBuilder[BoundExpression](convertedIndices.Length)
         hasNonReconstructableAddress = false
         for converted in convertedIndices {
-            if hasNonReconstructableAddress && AsyncBoundTreeQueries.HasAwait(converted) {
+            if hasNonReconstructableAddress && HasExtensionSuspension(converted) {
                 Diagnostics.ReportManagedReference(
                     location,
                     "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -3930,6 +3930,10 @@ internal partial class ExpressionBinder {
         )
     }
 
+    /// Reports whether [`expression`](paramref) suspends via `await` or `yield` (#6335).
+    private func HasExtensionSuspension(expression BoundExpression) bool ->
+    AsyncBoundTreeQueries.HasAwait(expression) || BodyFacts.ContainsYield(BoundExpressionStatement(nil, expression))
+
     /// Captures a writable `ref T`-returning extension getter once and performs an indirect compound write (#6335).
     private func BindRefReturningExtensionCompoundAssignment(
         outerSyntax SyntaxNode,
@@ -3954,7 +3958,7 @@ internal partial class ExpressionBinder {
             let _ = ReportUnresolvedTargetlessValues(boundRhs)
             return BoundErrorExpression(outerSyntax)
         }
-        if AsyncBoundTreeQueries.HasAwait(boundRhs) {
+        if HasExtensionSuspension(boundRhs) {
             Diagnostics.ReportManagedReference(
                 rhsSyntax.Location,
                 "a ref-returning assignment target cannot survive suspension; evaluate the value before selecting the target"
@@ -4016,9 +4020,9 @@ internal partial class ExpressionBinder {
             return failed
         }
         let converted = conversions.BindConversion(rhsSyntax.Location, binary, pointeeType)
-        let indirect = BoundIndirectAssignmentExpression(outerSyntax, refRead, converted)
+        let indirect = BoundIndirectAssignmentExpression(nil, refRead, converted)
         if previousValue != nil {
-            statements.Add(BoundExpressionStatement(outerSyntax, indirect))
+            statements.Add(BoundExpressionStatement(nil, indirect))
             return BoundBlockExpression(outerSyntax, statements.ToImmutable(), previousValue)
         }
         return BoundBlockExpression(outerSyntax, statements.ToImmutable(), indirect)

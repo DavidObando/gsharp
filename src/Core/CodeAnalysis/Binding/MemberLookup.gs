@@ -530,13 +530,12 @@ internal class MemberLookup {
                     }
                 }
             }
-            // Match keyword-escaped names when the written identifier differs from raw metadata.
+            // Match keyword-escaped names using collision-aware CLR member matching (#6335).
             for prop in blockMembers.AllInstanceProperties {
                 if string.Equals(prop.Name, propertyName, StringComparison.Ordinal) {
                     continue
                 }
-                let emitted = SyntaxFacts.GetEmittedIdentifier(prop.Name, IdentifierNameContext.General)
-                if string.Equals(emitted, propertyName, StringComparison.Ordinal) &&
+                if ClrTypeUtilities.EmittedMemberNameMatches(prop.SkeletonProperty, propertyName) &&
                     IsVisibleImportedExtensionProperty(prop) {
                     result.Add(prop)
                 }
@@ -602,6 +601,15 @@ internal class MemberLookup {
                     }
                 }
             }
+            for prop in blockMembers.AllStaticProperties {
+                if string.Equals(prop.Name, propertyName, StringComparison.Ordinal) {
+                    continue
+                }
+                if ClrTypeUtilities.EmittedMemberNameMatches(prop.SkeletonProperty, propertyName) &&
+                    IsVisibleImportedExtensionProperty(prop) {
+                    result.Add(prop)
+                }
+            }
         }
         cache[propertyName] = result.ToImmutableArray()
         return result
@@ -638,6 +646,15 @@ internal class MemberLookup {
                     if IsVisibleImportedMethod(method.Implementation) {
                         result.Add(method)
                     }
+                }
+            }
+            for method in blockMembers.AllStaticMethods {
+                if string.Equals(method.Name, methodName, StringComparison.Ordinal) {
+                    continue
+                }
+                if ClrTypeUtilities.EmittedMemberNameMatches(method.SkeletonMethod, methodName) &&
+                    IsVisibleImportedMethod(method.Implementation) {
+                    result.Add(method)
                 }
             }
         }
@@ -10191,6 +10208,25 @@ internal class MemberLookup {
                     for openArgument in openArgs {
                         MarkAmbiguousInferenceSlots(openArgument, openMethod, bounds)
                     }
+                    return
+                }
+                if actual is NullableTypeSymbol nullableValue && NullableLifting.IsAnyValueTypeNullable(
+                    nullableValue
+                ) &&
+                    openDef.FullName == "System.Nullable`1" &&
+                    openArgs.Length == 1 {
+                    let (argLayout, argFlagPosition, argDelegateLayouts) = StepGenericArg(0)
+                    UnifyForMethodTypeArgs(
+                        openArgs[0],
+                        nullableValue.UnderlyingType,
+                        openMethod,
+                        bounds,
+                        SymbolicInferenceBoundKind.Exact,
+                        openParameter,
+                        argLayout,
+                        argFlagPosition,
+                        argDelegateLayouts
+                    )
                     return
                 }
                 if actual is TupleTypeSymbol tuple && openDef.FullName?.StartsWith(

@@ -10183,10 +10183,41 @@ partial class Binder {
                 )
                 let previousTree = parentScope.SetCurrentReferencingSyntaxTree(referencingTree)
                 try {
-                    let source = if name == nil {
+                    let unwrappedReceiver = UnwrapReceiverNullability(receiverType)
+                    let directSource = if name == nil {
                         binder.$scope.TryLookupAllExtensionFunctions(receiverType)
                     } else {
                         binder.$scope.TryLookupExtensionFunctions(receiverType, name)
+                    }
+                    let source = if !object.ReferenceEquals(unwrappedReceiver, receiverType) {
+                        let extraSource = if name == nil {
+                            binder.$scope.TryLookupAllExtensionFunctions(unwrappedReceiver)
+                        } else {
+                            binder.$scope.TryLookupExtensionFunctions(unwrappedReceiver, name)
+                        }
+                        if extraSource.IsEmpty {
+                            directSource
+                        } else if directSource.IsEmpty {
+                            extraSource
+                        } else {
+                            let merged = ImmutableArray.CreateBuilder[FunctionSymbol](
+                                directSource.Length + extraSource.Length
+                            )
+                            let seen = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                            for fn in directSource {
+                                if seen.Add(fn) {
+                                    merged.Add(fn)
+                                }
+                            }
+                            for fn in extraSource {
+                                if seen.Add(fn) {
+                                    merged.Add(fn)
+                                }
+                            }
+                            merged.ToImmutable()
+                        }
+                    } else {
+                        directSource
                     }
                     let candidates = if name == nil {
                         binder.memberLookup.CollectAllImportedExtensionMethods()
@@ -10233,6 +10264,16 @@ partial class Binder {
                                 out var symArgs
                             ) {
                                 staticProps.Add((candidate, symArgs))
+                            } else if !object.ReferenceEquals(unwrappedReceiver, receiverType) &&
+                                binder.expressions.TryMatchStaticExtensionMemberForLookup(
+                                candidate.GroupingType,
+                                candidate.MarkerMethod,
+                                primaryAccessor,
+                                unwrappedReceiver,
+                                out _,
+                                out var unwrappedSymArgs
+                            ) {
+                                staticProps.Add((candidate, unwrappedSymArgs))
                             }
                         } catch (ex Exception) when !(ex is OutOfMemoryException) {
                             continue
@@ -10258,6 +10299,17 @@ partial class Binder {
                             ) &&
                                 resolvedMethod != nil {
                                 staticMethods.Add((resolvedMethod, candidate.HolderType, symArgs))
+                            } else if !object.ReferenceEquals(unwrappedReceiver, receiverType) &&
+                                binder.expressions.TryMatchStaticExtensionMemberForLookup(
+                                candidate.GroupingType,
+                                candidate.MarkerMethod,
+                                candidate.Implementation,
+                                unwrappedReceiver,
+                                out var unwrappedResolved,
+                                out var unwrappedSymArgs
+                            ) &&
+                                unwrappedResolved != nil {
+                                staticMethods.Add((unwrappedResolved, candidate.HolderType, unwrappedSymArgs))
                             }
                         } catch (ex Exception) when !(ex is OutOfMemoryException) {
                             continue

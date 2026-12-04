@@ -1201,6 +1201,8 @@ partial class SemanticModel {
             extSetter.Function.AssociatedExtensionProperty != nil ||
                 extSetter.Function.AssociatedExtensionIndexer != nil
         ): ReferencedImportedSymbol(extSetter)
+        case block is BoundBlockExpression when TryFindCapturedRefExtensionGetter(block) is {} capturedRefGetter:
+        ReferencedImportedSymbol(capturedRefGetter)
         case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression extRefGetter &&
             (
             extRefGetter.Function.AssociatedExtensionProperty != nil ||
@@ -1214,6 +1216,26 @@ partial class SemanticModel {
                 extRefGetterBlock.Function.AssociatedExtensionIndexer != nil
         ): ReferencedImportedSymbol(extRefGetterBlock)
         default: default(Symbol?)
+    }
+
+    private func TryFindCapturedRefExtensionGetter(block BoundBlockExpression) BoundImportedCallExpression? {
+        for statement in block.Statements {
+            if statement is BoundVariableDeclaration{
+                Variable: LocalVariableSymbol{Type: ByRefTypeSymbol},
+                Initializer: {} initializer
+            } {
+                let candidate = initializer as BoundImportedCallExpression ??
+                    (initializer as BoundBlockExpression)?.Expression as BoundImportedCallExpression
+                if candidate != nil &&
+                    (
+                    candidate.Function.AssociatedExtensionProperty != nil ||
+                        candidate.Function.AssociatedExtensionIndexer != nil
+                ) {
+                    return candidate
+                }
+            }
+        }
+        return nil
     }
 
     private func ReferencedCallSymbol(receiverType TypeSymbol?, function FunctionSymbol?, type TypeSymbol) Symbol? {

@@ -88,7 +88,9 @@ partial class SemanticModel {
         using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         let result = ImmutableArray.CreateBuilder[Symbol]()
-        let receiver = UnwrapNullability(compilation.UnwrapTypeForLookup(type))
+        let lookupType = compilation.UnwrapTypeForLookup(type)
+        let receiver = UnwrapNullability(lookupType)
+        let extensionReceiver = UnwrapReferenceNullability(lookupType)
         let access = MemberAccessContext(GetEnclosingSymbolCore(position, cancellationToken))
         switch receiver {
             case tuple is TupleTypeSymbol {
@@ -129,7 +131,7 @@ partial class SemanticModel {
                 }
             }
         }
-        AddExtensionMembers(position, receiver, name, cancellationToken, result)
+        AddExtensionMembers(position, extensionReceiver, name, cancellationToken, result)
         return compilation.MaterializeSymbolsForCaller(result.ToImmutable())
     }
 
@@ -943,7 +945,7 @@ partial class SemanticModel {
         explicitMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
     ) Symbol {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
-        let normalizedReceiver = UnwrapNullability(receiver)
+        let normalizedReceiver = UnwrapReferenceNullability(receiver)
         let primaryAccessor = extProperty.Getter ?? extProperty.Setter
         // Extension-block type parameters lower to method type parameters on the implementation accessors (#6335).
         let methodTypeArgs = NormalizeExtensionSymbolTypeArgs(
@@ -1027,7 +1029,7 @@ partial class SemanticModel {
         explicitMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
     ) Symbol {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
-        let normalizedReceiver = UnwrapNullability(receiver)
+        let normalizedReceiver = UnwrapReferenceNullability(receiver)
         let primaryAccessor = extIndexer.Getter ?? extIndexer.Setter
         let methodTypeArgs = NormalizeExtensionSymbolTypeArgs(
             if !explicitMethodTypeArgs.IsDefaultOrEmpty {
@@ -1122,12 +1124,21 @@ partial class SemanticModel {
         if paramCount == 0 {
             return default(ImmutableArray[TypeSymbol?])
         }
-        let probe = ImmutableArray.CreateBuilder[TypeSymbol?](paramCount)
-        probe.Add(receiver)
-        for var i = 1; i < paramCount; i++ {
-            probe.Add(nil)
+        let Probe = (probeReceiver TypeSymbol) -> {
+            let probe = ImmutableArray.CreateBuilder[TypeSymbol?](paramCount)
+            probe.Add(probeReceiver)
+            for var i = 1; i < paramCount; i++ {
+                probe.Add(nil)
+            }
+            return MemberLookup.InferSymbolicMethodTypeArguments(openAccessor, probe.MoveToImmutable())
         }
-        let inferred = MemberLookup.InferSymbolicMethodTypeArguments(openAccessor, probe.MoveToImmutable())
+        var inferred = Probe(receiver)
+        if receiver is NullableTypeSymbol && (inferred.Length == 0 || inferred.Any((t TypeSymbol?) -> t == nil)) {
+            let unwrappedInferred = Probe(UnwrapNullability(receiver))
+            if unwrappedInferred.Length > 0 && unwrappedInferred.All((t TypeSymbol?) -> t != nil) {
+                inferred = unwrappedInferred
+            }
+        }
         if inferred.Length == 0 {
             return default(ImmutableArray[TypeSymbol?])
         }
@@ -1522,6 +1533,21 @@ partial class SemanticModel {
             return owner
         }
         return function.Package ?? cast[object](function)
+    }
+
+    /// Unwraps platform and reference-type nullability while keeping value-type `T?` (`Nullable<T>`) intact (#6335).
+    private func UnwrapReferenceNullability(type TypeSymbol) TypeSymbol {
+        var current = type
+        for var depth = 0; depth < 8; depth++ {
+            if current is PlatformTypeSymbol platform {
+                current = platform.UnderlyingType
+            } else if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
+                current = nullable.UnderlyingType
+            } else {
+                break
+            }
+        }
+        return current
     }
 
     private func UnwrapNullability(type TypeSymbol) TypeSymbol {
