@@ -20,6 +20,12 @@ import System.Linq
 import System.Text.RegularExpressions
 
 partial class CSharpToGSharpTranslator {
+    shared {
+        /// Diagnostic ID for a C# user-defined operator declaration that has no
+        /// G# declaration form (issue #6318).
+        const UnsupportedOperatorDeclarationDiagnosticId string = "CS2GS-UNSUPPORTED-OPERATOR"
+    }
+
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
         private func TranslateMember(
             member MemberDeclarationSyntax,
@@ -2097,10 +2103,20 @@ partial class CSharpToGSharpTranslator {
         /// to the same `specialname` instance `op_*Assignment` metadata
         /// Roslyn emits. They therefore keep their C# shape verbatim and are NOT
         /// lifted to a top-level receiver-clause sibling.
-        private func TranslateOperator(node OperatorDeclarationSyntax)(Member GMember, IsStatic bool) {
+        private func TranslateOperator(node OperatorDeclarationSyntax)(Member GMember?, IsStatic bool) {
+            let operatorKind = node.OperatorToken.Kind()
+            if IsUnsupportedIncrementDecrementOperatorToken(operatorKind) {
+                let operatorSpelling = FormatOperatorDeclarationSpelling(node)
+                this.context.ReportUnsupported(
+                    node,
+                    "user-defined '$operatorSpelling' declaration has no G# declaration form (issue #6318).",
+                    CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId
+                )
+                return (nil, false)
+            }
             let operatorToken = node.OperatorToken.Text
             let symbol IMethodSymbol? = this.context.GetDeclaredSymbol(node) as IMethodSymbol
-            if IsCompoundAssignmentOperatorToken(node.OperatorToken.Kind()) {
+            if IsCompoundAssignmentOperatorToken(operatorKind) {
                 return (this.TranslateCompoundAssignmentOperator(node, operatorToken, symbol), false)
             }
             let allParameters = this.MapParameters(symbol, node.ParameterList, skipFirst: false)
@@ -3156,6 +3172,22 @@ partial class CSharpToGSharpTranslator {
             private func FormatExplicitInterfaceEventName(symbol IEventSymbol?) string {
                 let explicitInterfaceMember ISymbol = symbol!!.ExplicitInterfaceImplementations[0]
                 return "${explicitInterfaceMember.ContainingType.Name}.${explicitInterfaceMember.Name}"
+            }
+
+            /// Whether [`kind`](paramref) is an increment or decrement operator
+            /// token (`++` or `--`), which has no G# declaration form (issue #6318).
+            private func IsUnsupportedIncrementDecrementOperatorToken(
+                kind SyntaxKind
+            ) bool -> kind == SyntaxKind.PlusPlusToken ||
+                kind == SyntaxKind.MinusMinusToken
+
+            /// Formats a C# operator declaration as `operator <op>` or
+            /// `operator checked <op>` for diagnostics.
+            private func FormatOperatorDeclarationSpelling(node OperatorDeclarationSyntax) string {
+                if node.CheckedKeyword.IsKind(SyntaxKind.CheckedKeyword) {
+                    return "operator checked ${node.OperatorToken.Text}"
+                }
+                return "operator ${node.OperatorToken.Text}"
             }
 
             /// Whether [`kind`](paramref) is a C# 14 instance compound-assignment
