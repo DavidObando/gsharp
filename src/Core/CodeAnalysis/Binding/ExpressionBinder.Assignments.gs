@@ -111,9 +111,14 @@ internal partial class ExpressionBinder {
                 convertedValue
             )
         }
-        // Issue #261: bare static field assignment inside a shared method body.
+        // Issue #261 / #6319: bare static field assignment inside a shared member or static initializer.
         if variable is ImplicitStaticFieldVariableSymbol implicitStaticField {
-            if implicitStaticField.Field.IsReadOnly {
+            if implicitStaticField.Field.IsReadOnly &&
+                !IsReadOnlyFieldAssignmentAllowed(
+                implicitStaticField.Field,
+                cast[TypeSymbol?](implicitStaticField.StructType) ?? implicitStaticField.InterfaceType,
+                receiverIsThis: false
+            ) {
                 Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, name)
             }
             reportObsoleteUseIfApplicable(
@@ -349,24 +354,19 @@ internal partial class ExpressionBinder {
         return inInitContext && receiverIsThis
     }
 
-    /// Issue #947: determines whether an assignment to a read-only (`let`)
+    /// Issue #947 / #6319: determines whether an assignment to a read-only (`let`)
     /// field is permitted in the current binding context. Mirrors C#
-    /// `readonly` field semantics: a read-only <em>instance</em> field may
-    /// be assigned (any number of times) inside the declaring type's instance
-    /// constructor (`init(...)`, bound as `.ctor`) when the target is
-    /// the instance being constructed (`this`), in addition to its
-    /// declaration initializer. Anywhere else — other methods, after
-    /// construction, on another instance, or from a derived type's constructor
-    /// against a base-declared field — the assignment remains a `GS0127`
-    /// error. Static read-only fields keep their existing behavior (assignable
-    /// only via their initializer, since G# exposes no user-writable static
-    /// constructor body).
+    /// `readonly` field semantics: a read-only instance field may be assigned
+    /// inside the declaring type's instance constructor (`init(...)`, bound as
+    /// `.ctor`) on `this`; a non-`const` static read-only field may be assigned
+    /// directly inside the declaring type's own `shared { init { ... } }`
+    /// static initializer on the declaring type's open self-construction.
+    /// Writes from other methods, accessors, nested lambdas or local functions,
+    /// field-initializer expressions, derived/nested/unrelated owners, closed
+    /// generic instantiations, or `const` fields report `GS0127`.
     /// @param field The field being assigned.
-    /// @param declaringType The type that declares [`field`](paramref), when known, used to
-    /// reject writes to an inherited read-only field from a derived
-    /// constructor; `null` when the caller cannot determine it.
-    /// @param receiverIsThis `true` when the assignment targets a field of the
-    /// instance currently under construction (`this`).
+    /// @param declaringType The type that declares [`field`](paramref), when known.
+    /// @param receiverIsThis `true` when an instance assignment targets `this`.
     /// @returns `true` when the read-only field assignment is allowed here.
     private func IsReadOnlyFieldAssignmentAllowed(
         field FieldSymbol?,
@@ -376,14 +376,19 @@ internal partial class ExpressionBinder {
         if field == nil || !field.IsReadOnly {
             return true
         }
-        // Static read-only fields are only writable from their initializer (the
-        // emitter materializes those into the synthesized static constructor).
-        // G# has no user-authored static constructor body, so keep the existing
-        // GS0127 behavior for any explicit write.
-        if field.IsStatic {
+        if field.IsConst {
             return false
         }
         let fn FunctionSymbol? = this.function
+        if field.IsStatic {
+            if fn == nil || !fn.IsStaticInitializer || fn.IsExpressionInitializer {
+                return false
+            }
+            if fn.StaticOwnerType is not StructSymbol ownerStruct || declaringType is not StructSymbol declaringStruct {
+                return false
+            }
+            return field.IsStaticAddressLegal(ownerStruct, declaringStruct)
+        }
         if fn == nil || fn.Name != ".ctor" || fn.ThisParameter == nil {
             return false
         }
@@ -468,6 +473,29 @@ internal partial class ExpressionBinder {
     private func ReceiverVariableIsThis(variable VariableSymbol) bool {
         let fn = this.function
         return fn?.ThisParameter != nil && object.ReferenceEquals(variable, fn.ThisParameter)
+    }
+
+    /// Issue #947 / #6319: returns `true` when [`variable`](paramref) is a
+    /// read-only value-type binding whose member write must report `GS0127`.
+    /// Implicit field receivers remain writable when the current constructor or
+    /// static initializer may assign that field.
+    private func IsReadOnlyValueTypeReceiverVariable(variable VariableSymbol) bool {
+        if !variable.IsReadOnly || ReceiverVariableIsThis(variable) {
+            return false
+        }
+        return switch variable {
+            case implicitField is ImplicitFieldVariableSymbol: !IsReadOnlyFieldAssignmentAllowed(
+                implicitField.Field,
+                implicitField.StructType,
+                receiverIsThis: true
+            )
+            case implicitStaticField is ImplicitStaticFieldVariableSymbol: !IsReadOnlyFieldAssignmentAllowed(
+                implicitStaticField.Field,
+                cast[TypeSymbol?](implicitStaticField.StructType) ?? implicitStaticField.InterfaceType,
+                receiverIsThis: false
+            )
+            default: true
+        }
     }
 
     /// Issue #1132: returns `true` when a member write through
@@ -615,12 +643,11 @@ internal partial class ExpressionBinder {
             return false
         }
         if fieldAccess.Receiver == nil {
-            let staticConstructorOwner = if function?.IsStaticInitializer == true {
-                function!!.StaticOwnerType as Symbol
-            } else {
-                default(Symbol?)
-            }
-            return fieldAccess.Field.IsStaticAddressLegal(staticConstructorOwner)
+            return IsReadOnlyFieldAssignmentAllowed(
+                fieldAccess.Field,
+                cast[TypeSymbol?](fieldAccess.StructType) ?? fieldAccess.InterfaceType,
+                receiverIsThis: false
+            )
         }
         if fieldAccess.Field.IsReadOnly &&
             fieldAccess.StructType is {} fieldDeclaringType &&
@@ -977,7 +1004,8 @@ internal partial class ExpressionBinder {
                         staticField.Accessibility
                     )
                 }
-                if staticField.IsReadOnly {
+                if staticField.IsReadOnly &&
+                    !IsReadOnlyFieldAssignmentAllowed(staticField, fieldOwner, receiverIsThis: false) {
                     Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, fieldName)
                 }
                 let fieldType = fieldOwner.SubstituteMemberType(staticField.Type)
@@ -1727,9 +1755,7 @@ internal partial class ExpressionBinder {
                 // (a reference-type receiver mutates the heap object and the
                 // enclosing `this` are both exempt via ReceiverVariableIsThis /
                 // ReceiverTypeIsReference).
-                if variable.IsReadOnly &&
-                    !ReceiverVariableIsThis(variable) &&
-                    !ReceiverTypeIsReference(assignmentReceiverType) {
+                if IsReadOnlyValueTypeReceiverVariable(variable) && !ReceiverTypeIsReference(assignmentReceiverType) {
                     Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, receiverName)
                 }
                 let propConverted = conversions.BindConversion(syntax.Value.Location, BindValue(prop.Type), prop.Type)
@@ -1847,7 +1873,7 @@ internal partial class ExpressionBinder {
         // receiver, `b.Field = v` mutates the heap object, not the binding, so
         // it must be allowed; only value-type receivers (where the field write
         // would mutate the value stored in the read-only slot) stay rejected.
-        if variable.IsReadOnly && !receiverIsThisField && !ReceiverTypeIsReference(assignmentReceiverType) {
+        if IsReadOnlyValueTypeReceiverVariable(variable) && !ReceiverTypeIsReference(assignmentReceiverType) {
             Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, receiverName)
         }
         if field.IsReadOnly && !IsReadOnlyFieldAssignmentAllowed(field, fieldDeclaringType, receiverIsThisField) {
@@ -2289,7 +2315,12 @@ internal partial class ExpressionBinder {
             return FinishPostfixCompoundAssignment(syntax, previousDeclaration, previousValue, fieldAssignment)
         }
         if variable is ImplicitStaticFieldVariableSymbol implicitStaticField {
-            if implicitStaticField.Field.IsReadOnly {
+            if implicitStaticField.Field.IsReadOnly &&
+                !IsReadOnlyFieldAssignmentAllowed(
+                implicitStaticField.Field,
+                cast[TypeSymbol?](implicitStaticField.StructType) ?? implicitStaticField.InterfaceType,
+                receiverIsThis: false
+            ) {
                 Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, name)
             }
             if implicitStaticField.InterfaceType is InterfaceSymbol interfaceType {
@@ -2448,7 +2479,8 @@ internal partial class ExpressionBinder {
                 result = BoundErrorExpression.WithFailedOperands(previousDeclaration?.Initializer ?? leftRead, boundRhs)
                 return true
             }
-            if staticField.IsReadOnly {
+            if staticField.IsReadOnly &&
+                !IsReadOnlyFieldAssignmentAllowed(staticField, fieldOwner, receiverIsThis: false) {
                 Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, memberName)
             }
             let converted = conversions.BindConversion(syntax.Value.Location, binary, fieldType)
@@ -5516,7 +5548,8 @@ internal partial class ExpressionBinder {
                         staticField.Accessibility
                     )
                 }
-                if staticField.IsReadOnly {
+                if staticField.IsReadOnly &&
+                    !IsReadOnlyFieldAssignmentAllowed(staticField, fieldOwner, receiverIsThis: false) {
                     Diagnostics.ReportCannotAssign(syntax.EqualsToken.Location, fieldName)
                 }
                 let fieldType = fieldOwner.SubstituteMemberType(staticField.Type)

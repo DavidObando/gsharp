@@ -111,4 +111,63 @@ public struct Holder {
             Assert.True(reference.Length > int64(0))
         }
     }
+
+    @Fact
+    func SharedLetManagedReference_RequiresDefiniteAssignmentAcrossSharedInitPaths() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let missingPath = Path.Combine(fixture.Directory, "SharedLetMissingPath.dll")
+        let (missingCode, missingOutput) = fixture.TryCompile(`package SharedLetMissingPath
+import System
+class Bad {
+    shared {
+        let Value managed[int32]
+        init {
+            if DateTime.Now.Ticks > 0 {
+                var local = 1
+                Value = managed(local)
+            }
+        }
+    }
+}`, "SharedLetMissingPath", executable: false)
+        Assert.NotEqual(0, missingCode)
+        Assert.Contains("error GS0604:", missingOutput, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS0127", missingOutput, StringComparison.Ordinal)
+        Assert.False(File.Exists(missingPath))
+
+        let unassigned = Path.Combine(fixture.Directory, "SharedLetUnassigned.dll")
+        let (unassignedCode, unassignedOutput) = fixture.TryCompile(`package SharedLetUnassigned
+class Bad {
+    shared {
+        let Value managed[int32]
+    }
+}`, "SharedLetUnassigned", executable: false)
+        Assert.NotEqual(0, unassignedCode)
+        Assert.Contains("error GS0604:", unassignedOutput, StringComparison.Ordinal)
+        Assert.False(File.Exists(unassigned))
+
+        let reference = Path.Combine(fixture.Directory, "SharedLetManagedReferenceApi.ref.dll")
+        let api = fixture.Compile(`package SharedLetManagedReferenceApi
+public class Holder {
+    shared {
+        public let Field readonly managed[int32]
+        init {
+            var value = 42
+            Field = readonly managed(value)
+        }
+    }
+}`, "SharedLetManagedReferenceApi", executable: false, "/refout:" + reference)
+        IlVerifier.Verify(api)
+        let consumer = fixture.CompileCSharp(`using SharedLetManagedReferenceApi;
+public static class Consumer {
+    public static int Run() {
+        ref readonly var field = ref Holder.Field.Borrow();
+        return field;
+    }
+}`, "SharedLetManagedReferenceConsumer", api, reference)
+        IlVerifier.Verify(consumer, []string{api})
+        let assemblies = EmittedFixture.LoadTogether(api, consumer)
+        let holderField = assemblies[0].GetType("SharedLetManagedReferenceApi.Holder")!!.GetField("Field")!!
+        Assert.True(holderField.IsInitOnly)
+        Assert.Equal(42, assemblies[1].GetType("Consumer")!!.GetMethod("Run")!!.Invoke(nil, nil))
+    }
 }

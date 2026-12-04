@@ -12252,7 +12252,7 @@ public sealed class LoudCleanDerived : QuietCleanBase
 }
 class ExactCreationMutableStaticDriverClean : I
 {
-    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    // Mutable static control; the static readonly original is verified end-to-end below (#6319).
     static Task<int> T;
     static ExactCreationMutableStaticDriverClean() { GC.KeepAlive(new QuietCleanBase()); T = Task.FromResult(60); }
     public Task<int> Read() => T;
@@ -12265,7 +12265,7 @@ class OperatorForwardDriverClean : I
 }
 class NewDelegateMutableStaticDriverClean : I
 {
-    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    // Mutable static control; the static readonly original is verified end-to-end below (#6319).
     static Task<int> T;
     static NewDelegateMutableStaticDriverClean() { Array.ForEach(new[] { 0 }, (int _) => { }); T = Task.FromResult(62); }
     public Task<int> Read() => T;
@@ -12274,7 +12274,7 @@ class ObjectReceiverDriverClean : I
 {
     public static object Tag = "x";
     private static object s_name = string.Concat("a", "b");
-    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    // Mutable static control; the static readonly original is verified end-to-end below (#6319).
     static Task<int> TagTask;
     static ObjectReceiverDriverClean() { Console.WriteLine(Tag.ToString()); GC.KeepAlive(s_name.GetHashCode()); TagTask = Task.FromResult(70); }
     public Task<int> Read() => TagTask;
@@ -12318,7 +12318,7 @@ class PatternVarNonNullDriverClean : I
 class ObjectFieldNoOpHookMutableStaticDriverClean : I
 {
     static readonly object hook = (Action<int>)(_ => { });
-    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    // Mutable static control; the static readonly original is verified end-to-end below (#6319).
     static Task<int> HookTask;
     static ObjectFieldNoOpHookMutableStaticDriverClean() { Array.ForEach(new[] { 0 }, (Action<int>)hook); HookTask = Task.FromResult(68); }
     public Task<int> Read() => HookTask;
@@ -12334,14 +12334,14 @@ class ListAddReadingHookMutableStaticDriverClean : I
 {
     static readonly System.Collections.Generic.List<Action> s_hooks = new();
     static readonly Action s_reader = () => Console.WriteLine(new ListAddReadingHookMutableStaticDriverClean().Read() == null);
-    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    // Mutable static control; the static readonly original is verified end-to-end below (#6319).
     static Task<int> HookedTask;
     static ListAddReadingHookMutableStaticDriverClean() { s_hooks.Add(s_reader); HookedTask = Task.FromResult(65); }
     public Task<int> Read() => HookedTask;
 }
 class NullTestQuietMutableStaticDriverClean : I
 {
-    // A separate control with a mutable static field; the readonly original is blocked by #6319.
+    // Mutable static control; the static readonly original is verified end-to-end below (#6319).
     static Task<int> T;
     static Task<int> Other { get => null; set { } }
     static bool Test() => T == (Other = null);
@@ -12579,9 +12579,8 @@ class P
                 )
             )
 
-            // The original clean sources whose G# compile is blocked by known gaps. Their native
-            // output is the baseline; each run records the gap, not an end-to-end witness.
-            // `static readonly` assigned in a static constructor: GS0127 (#6319).
+            // End-to-end `static readonly` + static constructor witness (#6319): translate, compile with
+            // `gsc`, strictly ILVerify, and match native C# stdout while keeping `let` fields immutable.
             let readonlyOriginals = BuildWithCustomLibAndConsumer("round14-readonly-originals", extendedLib, `
 #nullable disable
 using System;
@@ -12620,6 +12619,21 @@ class ListAddReadingHookDriverClean : I
     static ListAddReadingHookDriverClean() { s_hooks.Add(s_reader); HookedTask = Task.FromResult(65); }
     public Task<int> Read() => HookedTask;
 }
+class ObjectFieldNoOpHookDriverClean : I
+{
+    static readonly object hook = (Action<int>)(_ => { });
+    static readonly Task<int> HookTask;
+    static ObjectFieldNoOpHookDriverClean() { Array.ForEach(new[] { 0 }, (Action<int>)hook); HookTask = Task.FromResult(68); }
+    public Task<int> Read() => HookTask;
+}
+class ObjectReceiverReadonlyDriverClean : I
+{
+    public static object Tag = "x";
+    private static object s_name = string.Concat("a", "b");
+    static readonly Task<int> TagTask;
+    static ObjectReceiverReadonlyDriverClean() { Console.WriteLine(Tag.ToString()); GC.KeepAlive(s_name.GetHashCode()); TagTask = Task.FromResult(70); }
+    public Task<int> Read() => TagTask;
+}
 class P
 {
     static void Main()
@@ -12628,16 +12642,20 @@ class P
         Console.WriteLine(new NewDelegateCallbackDriverClean().Read().Result);
         Console.WriteLine(new NullTestOperandQuietDriverClean().Read().Result);
         Console.WriteLine(new ListAddReadingHookDriverClean().Read().Result);
+        Console.WriteLine(new ObjectFieldNoOpHookDriverClean().Read().Result);
+        Console.WriteLine(new ObjectReceiverReadonlyDriverClean().Read().Result);
     }
 }
 `)
+            let readonlyNativeStdout = LiteralConstructionRuntimeParity.RunDotnet(
+                []string{Path.Combine(readonlyOriginals.ConsumerDir, "bin", "Debug", "net10.0", "Consumer.dll")}
+            )
             Assert.Equal(
                 Encoding.UTF8.GetBytes(
-                    string.Join(Environment.NewLine, []string{"60", "62", "63", "65"}) + Environment.NewLine
+                    string.Join(Environment.NewLine, []string{"60", "62", "63", "65", "68", "x", "70"}) +
+                        Environment.NewLine
                 ),
-                LiteralConstructionRuntimeParity.RunDotnet(
-                    []string{Path.Combine(readonlyOriginals.ConsumerDir, "bin", "Debug", "net10.0", "Consumer.dll")}
-                )
+                readonlyNativeStdout
             )
             let readonlyRun = await RunDriver(
                 readonlyOriginals.CorpusRoot,
@@ -12648,10 +12666,16 @@ class P
             let readonlyGscDir = Path.Combine(root, "gsc-round14-readonly")
             Directory.CreateDirectory(readonlyGscDir)
             let readonlyLibDll = Path.Combine(readonlyGscDir, "Library.dll")
+            let readonlyConsumerDll = Path.Combine(readonlyGscDir, "Consumer.dll")
             let readonlyLibGs = Directory.GetFiles(readonlyRun.RunDir, "Library.gs", SearchOption.AllDirectories)
                 .Single()
             let readonlyConsumerGs = Directory.GetFiles(readonlyRun.RunDir, "Consumer.gs", SearchOption.AllDirectories)
                 .Single()
+            let readonlyConsumerText = File.ReadAllText(readonlyConsumerGs)
+            Assert.Contains("let T Task[int32]", readonlyConsumerText, StringComparison.Ordinal)
+            Assert.Contains("let HookedTask Task[int32]", readonlyConsumerText, StringComparison.Ordinal)
+            Assert.Contains("let HookTask Task[int32]", readonlyConsumerText, StringComparison.Ordinal)
+            Assert.Contains("let TagTask Task[int32]", readonlyConsumerText, StringComparison.Ordinal)
             LiteralConstructionRuntimeParity.RunDotnet(
                 []string{
                     compiler,
@@ -12663,24 +12687,25 @@ class P
                 },
                 File.ReadAllText(readonlyLibGs)
             )
-            var readonlyGscFailure = ""
-            try {
-                LiteralConstructionRuntimeParity.RunDotnet(
-                    []string{
-                        compiler,
-                        "/target:exe",
-                        "/targetframework:net10.0",
-                        "/assemblyname:Consumer",
-                        "/reference:" + readonlyLibDll,
-                        "/out:" + Path.Combine(readonlyGscDir, "Consumer.dll"),
-                        readonlyConsumerGs
-                    },
-                    File.ReadAllText(readonlyConsumerGs)
-                )
-            } catch (error Exception) {
-                readonlyGscFailure = error.Message
-            }
-            Assert.Contains("GS0127", readonlyGscFailure)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    compiler,
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Consumer",
+                    "/reference:" + readonlyLibDll,
+                    "/out:" + readonlyConsumerDll,
+                    readonlyConsumerGs
+                },
+                readonlyConsumerText
+            )
+            let readonlyVerified = IlVerifyRunner().Verify(readonlyConsumerDll)
+            Assert.True(readonlyVerified.Status == IlVerifyStatus.Passed, readonlyVerified.Output)
+            Assert.Empty(readonlyVerified.Errors)
+            Assert.Equal(
+                readonlyNativeStdout,
+                LiteralConstructionRuntimeParity.RunDotnet([]string{readonlyConsumerDll}, readonlyConsumerText)
+            )
             // A user-defined `operator ++` declaration: CS2GS-UNSUPPORTED-OPERATOR (#6318). The envelope check
             // reports nothing.
             await AssertDriverFailsAtTranslateBatch("round14-increment-original", extendedLib, `
