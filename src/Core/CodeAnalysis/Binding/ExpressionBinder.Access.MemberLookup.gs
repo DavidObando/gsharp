@@ -909,6 +909,9 @@ internal partial class ExpressionBinder {
                                 staticMethods
                             )
                         }
+                        if TryBindImportedStaticExtensionPropertyRead(classSymbol, ne, out var staticExtProp) {
+                            return staticExtProp
+                        }
                         return BindExtensionMethodGroupOrError(receiver, ne)
                     }
                     // Lookup admits a property when either accessor is
@@ -1146,6 +1149,12 @@ internal partial class ExpressionBinder {
                                 )
                             )
                         }
+                        if clrProp != nil && clrProp.GetIndexParameters().Length == 0 {
+                            // Reject an unreadable inherited CLR property (write-only or private getter)
+                            // instead of falling through to an imported extension property (#6335).
+                            ReportUnableToFindMemberOrNilableReceiver(receiver, ne, receiverSyntax, receiverStart)
+                            return BoundErrorExpression.ForFailedMemberAccess(receiver, receiverSyntax)
+                        }
                         let clrFld FieldInfo? = ClrTypeUtilities.SafeGetInheritedInstanceField(
                             inheritedBaseClr,
                             memberName,
@@ -1278,6 +1287,17 @@ internal partial class ExpressionBinder {
                                 )
                             )
                         )
+                    }
+                    if MemberLookup.GetInterfaceImportedBaseInstanceProperty(
+                        ifaceSym,
+                        ifaceMemberName,
+                        out _,
+                        requireReadable: false
+                    ) != nil {
+                        // Reject an unreadable inherited imported interface property (write-only or private getter)
+                        // instead of falling through to an imported extension property (#6335).
+                        ReportUnableToFindMemberOrNilableReceiver(receiver, ne, receiverSyntax, receiverStart)
+                        return BoundErrorExpression.ForFailedMemberAccess(receiver, receiverSyntax)
                     }
                     for clrBaseIface in MemberLookup.GetTransitiveClrBaseInterfaces(ifaceSym) {
                         let clrFld FieldInfo? = ClrTypeUtilities.SafeGetField(
@@ -1442,6 +1462,12 @@ internal partial class ExpressionBinder {
                     ) {
                         return BoundErrorExpression(nil)
                     }
+                    if prop != nil && prop.GetIndexParameters().Length == 0 {
+                        // Reject an existing unreadable instance property (e.g. write-only or private getter)
+                        // instead of falling through to an imported extension property (#6335).
+                        ReportUnableToFindMemberOrNilableReceiver(receiver, ne, receiverSyntax, receiverStart)
+                        return BoundErrorExpression.ForFailedMemberAccess(receiver, receiverSyntax)
+                    }
                     return BindExtensionMethodGroupOrError(receiver, ne, receiverSyntax, receiverStart)
                 } else if receiver != nil &&
                     (receiver.Type is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol) &&
@@ -1592,6 +1618,9 @@ internal partial class ExpressionBinder {
             return receiver
         }
         if receiver != nil {
+            if TryBindImportedExtensionPropertyRead(receiver, name, out var importedExtProp) {
+                return importedExtProp
+            }
             let userCandidates = $scope.TryLookupExtensionFunctions(receiver.Type, name.IdentifierToken.ValueText)
             if !userCandidates.IsDefaultOrEmpty {
                 if userCandidates.Length == 1 &&
@@ -2078,7 +2107,12 @@ internal partial class ExpressionBinder {
                 return SatisfiesClrDataMemberAccess(clrMember, narrowedReceiver, fromDerivedType: false, kind)
             }
         }
-        return false
+        return HasApplicableImportedExtensionProperty(
+            narrowedReceiver,
+            memberName,
+            requireWrite: true,
+            requireRead: kind != NilableMemberAccessKind.Write
+        )
     }
 
     /// Issue #672: resolves a nested CLR type from the left part of an
@@ -2277,6 +2311,7 @@ internal partial class ExpressionBinder {
         indexSyntaxes GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ExpressionSyntax],
         targetLocation TextLocation
     ) BoundExpression {
+        var target = PlatformCoercion.InsertCheck(target, targetLocation, "an indexer receiver")
         let targetAnchor SyntaxNode? = target.Syntax ??
             (
             if indexSyntaxes.Count > 0 {
@@ -2421,6 +2456,10 @@ internal partial class ExpressionBinder {
                 )
                 return FailedMultiIndexError(target, multiClrArguments)
             }
+            if multiOutcome == ClrIndexerResolutionOutcome.Resolved {
+                Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
+                return FailedMultiIndexError(target, multiClrArguments)
+            }
             if !allowProtectedMultiIndexer && this.memberLookup.TryResolveClrIndexer(
                 target.Type,
                 multiClrTarget,
@@ -2440,14 +2479,47 @@ internal partial class ExpressionBinder {
                 )
                 return FailedMultiIndexError(target, multiClrArguments)
             }
+            if multiOutcome == ClrIndexerResolutionOutcome.Ambiguous &&
+                ReportClrIndexerResolutionFailure(multiOutcome, targetLocation) {
+                return FailedMultiIndexError(target, multiClrArguments)
+            }
+            if TryBindImportedExtensionIndexerRead(
+                target,
+                ExtractIndexLocations(indexSyntaxes),
+                multiClrArguments,
+                targetLocation,
+                out var multiExtIdx,
+                out _
+            ) {
+                return multiExtIdx
+            }
             if ReportClrIndexerResolutionFailure(multiOutcome, targetLocation) {
                 return FailedMultiIndexError(target, multiClrArguments)
             }
             preBoundMultiArguments = multiClrArguments
         }
         if rectangular == nil {
+            let extMultiArgs = if !preBoundMultiArguments.IsDefault {
+                preBoundMultiArguments
+            } else {
+                let builder = ImmutableArray.CreateBuilder[BoundExpression](indexSyntaxes.Count)
+                for indexSyntax in indexSyntaxes {
+                    builder.Add(BindIndexArgumentExpression(indexSyntax))
+                }
+                builder.MoveToImmutable()
+            }
+            if TryBindImportedExtensionIndexerRead(
+                target,
+                ExtractIndexLocations(indexSyntaxes),
+                extMultiArgs,
+                targetLocation,
+                out var fallbackMultiExtIdx,
+                out _
+            ) {
+                return fallbackMultiExtIdx
+            }
             Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
-            return FailedMultiIndexError(target, preBoundMultiArguments)
+            return FailedMultiIndexError(target, extMultiArgs)
         }
         if indexSyntaxes.Count != rectangular.Rank {
             Diagnostics.ReportRectangularArrayIndexRankMismatch(targetLocation, rectangular.Rank, indexSyntaxes.Count)
@@ -2564,7 +2636,8 @@ internal partial class ExpressionBinder {
         target BoundExpression,
         indexSyntax ExpressionSyntax,
         targetLocation TextLocation,
-        boundIndexOverride BoundExpression? = nil
+        boundIndexOverride BoundExpression? = nil,
+        capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
         var target = target
         // ADR-0186 §4/§5: an indexer receiver is a receiver. Checked and
@@ -2692,6 +2765,27 @@ internal partial class ExpressionBinder {
         // lowers a `BoundIndexExpression` whose target is `string` to `get_Chars`
         // (#537).
         if target.Type == TypeSymbol.String {
+            let stringCandidateIndex = if boundIndex != nil {
+                boundIndex
+            } else if indexSyntax is InterpolatedStringExpressionSyntax {
+                BoundIndexArg()
+            } else {
+                default(BoundExpression?)
+            }
+            if stringCandidateIndex != nil &&
+                !IsDeferredBranchyArgumentPlaceholder(stringCandidateIndex, out _) &&
+                !IsWideIntegerIndexType(stringCandidateIndex.Type) &&
+                !Conversion.Classify(stringCandidateIndex.Type, TypeSymbol.Int32).IsImplicit &&
+                TryBindImportedExtensionIndexerRead(
+                target,
+                ImmutableArray.Create(indexSyntax.Location),
+                ImmutableArray.Create(stringCandidateIndex),
+                targetLocation,
+                out var stringExtIndexer,
+                out _
+            ) {
+                return stringExtIndexer
+            }
             let index = if boundIndex != nil && !IsDeferredBranchyArgumentPlaceholder(boundIndex, out _) {
                 ConvertStringCharIndex(indexSyntax.Location, boundIndex)
             } else {
@@ -2907,6 +3001,18 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression.WithFailedOperands(target, cachedBoundIndexArg)
             }
             clrIndexerOutcome = outcome
+        }
+        if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
+            TryBindImportedExtensionIndexerRead(
+            target,
+            ImmutableArray.Create(indexSyntax.Location),
+            ImmutableArray.Create(BoundIndexArg()),
+            targetLocation,
+            out var importedExtIndexerRead,
+            out _,
+            capturedReceiverAddress
+        ) {
+            return importedExtIndexerRead
         }
         if boundIndex != nil && ReportUnresolvedTargetlessValues(boundIndex, indexSyntax.Location) {
             return BoundErrorExpression.WithFailedOperands(target, boundIndex)
@@ -3165,7 +3271,32 @@ internal partial class ExpressionBinder {
             throw InvalidOperationException("Failed to declare synthesized index-assignment target local '$tempName'.")
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-        statements.Add(BoundVariableDeclaration(outerSyntax, tempVar, boundReceiver))
+        var capturedRefReceiver BoundExpression? = nil
+        var tempInitializer = boundReceiver
+        // Capture a value-type lvalue address once when a `ref` or `in` extension indexer may bind (#6335).
+        if !Binder.IsReferenceTypeForConstraint(boundReceiver.Type) &&
+            IsLvalue(boundReceiver) &&
+            TryGetByRefExtensionIndexerCaptureKind(
+            boundReceiver.Type,
+            RefCapabilities.IsReadOnlyStorage(boundReceiver),
+            out var isReadOnlyCapture
+        ) {
+            let refAddr = BoundAddressOfExpression(
+                boundReceiver.Syntax,
+                boundReceiver,
+                unmanaged: false,
+                isReadOnly: isReadOnlyCapture
+            )
+            let refLocalName = "<idxRef${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
+            let refLocal = LocalVariableSymbol(refLocalName, isReadOnly: true, refAddr.Type){
+                IsReadOnlyManagedPointer = isReadOnlyCapture
+            }
+            $scope.TryDeclareVariable(refLocal)
+            statements.Add(BoundVariableDeclaration(outerSyntax, refLocal, refAddr))
+            capturedRefReceiver = BoundVariableExpression(nil, refLocal)
+            tempInitializer = BoundDereferenceExpression(nil, capturedRefReceiver)
+        }
+        statements.Add(BoundVariableDeclaration(outerSyntax, tempVar, tempInitializer))
         ApplySubExpressionNarrowingEffects(remainingChain, boundReceiver)
         var assignment BoundExpression
         var previousDeclaration BoundVariableDeclaration? = nil
@@ -3188,8 +3319,16 @@ internal partial class ExpressionBinder {
                 let indexLocal = DeclareRangeTemp("index", boundSystemIndex.Type, boundSystemIndex, statements)
                 sharedIndex = BoundVariableExpression(nil, indexLocal)
             }
+            // Keep `tempVar` as the snapshot read target so by-value indexers read the pre-index copy,
+            // while forwarding `capturedRefReceiver` only when a `ref`/`in` extension indexer is selected (#6335).
             let tempRef = BoundVariableExpression(nil, tempVar)
-            var indexRead = BindIndexAgainstTarget(tempRef, indexSyntax, diagnosticLocation, sharedIndex)
+            var indexRead = BindIndexAgainstTarget(
+                tempRef,
+                indexSyntax,
+                diagnosticLocation,
+                sharedIndex,
+                capturedRefReceiver
+            )
             if indexRead is BoundErrorExpression {
                 if compoundRhsSyntax != nil {
                     let _ = BindExpression(compoundRhsSyntax)
@@ -3232,7 +3371,13 @@ internal partial class ExpressionBinder {
                 indexRequiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(boundIndex)
                 let indexLocal = DeclareRangeTemp("index", boundIndex.Type, boundIndex, statements)
                 sharedIndex = BoundVariableExpression(nil, indexLocal)
-                indexRead = BindIndexAgainstTarget(tempRef, indexSyntax, diagnosticLocation, sharedIndex)
+                indexRead = BindIndexAgainstTarget(
+                    tempRef,
+                    indexSyntax,
+                    diagnosticLocation,
+                    sharedIndex,
+                    capturedRefReceiver
+                )
                 if indexRead is BoundErrorExpression {
                     return indexRead
                 }
@@ -3246,7 +3391,7 @@ internal partial class ExpressionBinder {
             if rhsBound is BoundErrorExpression || rhsBound.Type == TypeSymbol.Error {
                 return BoundErrorExpression(nil)
             }
-            if indexRequiresSuspensionFreeCapture && AsyncBoundTreeQueries.HasAwait(rhsBound) {
+            if indexRequiresSuspensionFreeCapture && HasExtensionSuspension(rhsBound) {
                 Diagnostics.ReportManagedReference(
                     resolvedCompoundRhsSyntax.Location,
                     "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -3269,7 +3414,7 @@ internal partial class ExpressionBinder {
             let refReturningElement = RefCapabilities.IsNativeRefReturningCall(compoundTarget) &&
                 !RefCapabilities.IsReadOnlyStorage(compoundTarget) && IsLvalue(compoundTarget)
             var addressTemp LocalVariableSymbol? = nil
-            var elementAddress BoundAddressOfExpression? = nil
+            var elementAddress BoundExpression? = nil
             var valueTemp LocalVariableSymbol? = nil
             if refReturningElement {
                 let boundAddress = BoundAddressOfExpression(nil, compoundTarget, unmanaged: false)
@@ -3278,6 +3423,17 @@ internal partial class ExpressionBinder {
                     "<idxRef${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
                     isReadOnly: true,
                     boundAddress.Type
+                )
+            } else if compoundTarget is BoundDereferenceExpression{
+                Operand: BoundImportedCallExpression importedRefCall
+            } &&
+                importedRefCall.Function.ReturnRefKind == RefKind.Ref {
+                // Hoist a writable ref-returning imported extension indexer getter once so read and store share one reference (#6335).
+                elementAddress = importedRefCall
+                addressTemp = LocalVariableSymbol(
+                    "<idxRef${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
+                    isReadOnly: true,
+                    importedRefCall.Type
                 )
             } else if ReflectionMetadataEmitter.IsValueTypeSymbol(compoundTarget.Type) &&
                 !(compoundTarget is BoundDereferenceExpression) &&
@@ -3294,6 +3450,31 @@ internal partial class ExpressionBinder {
             } else if valueTemp != nil {
                 userCompoundTarget = BoundVariableExpression(nil, valueTemp)
             }
+            let selectedExtensionIndexerCall = compoundTarget as BoundImportedCallExpression
+            let BindCompoundWriteBack = func (newValue BoundExpression) BoundExpression {
+                if selectedExtensionIndexerCall is {} extCall &&
+                    extCall.Function.AssociatedExtensionIndexer != nil &&
+                    extCall.Arguments.Length >= 2 {
+                    return BindSelectedImportedExtensionIndexerWriteBack(
+                        tempVar,
+                        extCall,
+                        newValue,
+                        diagnosticLocation,
+                        boundReceiver,
+                        capturedRefReceiver
+                    )
+                }
+                return BindIndexedAssignmentToVariableWithBoundValue(
+                    tempVar,
+                    indexSyntax,
+                    newValue,
+                    diagnosticLocation,
+                    sharedIndex,
+                    boundReceiver,
+                    sharedCountedOffset,
+                    capturedRefReceiver
+                )
+            }
             let userCompound BoundExpression? = TryBindUserCompoundAssignmentOperator(
                 compoundOperatorToken.Kind,
                 userCompoundTarget,
@@ -3306,7 +3487,7 @@ internal partial class ExpressionBinder {
                     // of the enclosing async method, so an awaiting right-hand
                     // side is rejected exactly as it is for a ref-returning
                     // call or property target.
-                    if AsyncBoundTreeQueries.HasAwait(rhsBound) {
+                    if HasExtensionSuspension(rhsBound) {
                         Diagnostics.ReportManagedReference(
                             resolvedCompoundRhsSyntax.Location,
                             "a ref-returning assignment target cannot survive suspension; evaluate the value before selecting the target"
@@ -3341,15 +3522,7 @@ internal partial class ExpressionBinder {
                         statements.Add(previousDeclaration)
                     }
                     statements.Add(BoundExpressionStatement(outerSyntax, userCompound))
-                    let writeBack = BindIndexedAssignmentToVariableWithBoundValue(
-                        tempVar,
-                        indexSyntax,
-                        userCompoundTarget,
-                        diagnosticLocation,
-                        sharedIndex,
-                        boundReceiver,
-                        sharedCountedOffset
-                    )
+                    let writeBack = BindCompoundWriteBack(userCompoundTarget)
                     if previousValue != nil {
                         statements.Add(BoundExpressionStatement(outerSyntax, writeBack))
                         return BoundBlockExpression(outerSyntax, statements.ToImmutable(), previousValue)
@@ -3372,7 +3545,7 @@ internal partial class ExpressionBinder {
             // read and write through the hoisted reference rather than binding
             // a second getter call for the store.
             if addressTemp != nil {
-                if AsyncBoundTreeQueries.HasAwait(rhsBound) {
+                if HasExtensionSuspension(rhsBound) {
                     Diagnostics.ReportManagedReference(
                         resolvedCompoundRhsSyntax.Location,
                         "a ref-returning assignment target cannot survive suspension; evaluate the value before selecting the target"
@@ -3435,15 +3608,7 @@ internal partial class ExpressionBinder {
                     )
                 )
             } else {
-                BindIndexedAssignmentToVariableWithBoundValue(
-                    tempVar,
-                    indexSyntax,
-                    combined,
-                    diagnosticLocation,
-                    sharedIndex,
-                    boundReceiver,
-                    sharedCountedOffset
-                )
+                BindCompoundWriteBack(combined)
             }
         } else if boundValueOverride != nil {
             assignment = BindIndexedAssignmentToVariableWithBoundValue(
@@ -3451,7 +3616,8 @@ internal partial class ExpressionBinder {
                 indexSyntax,
                 boundValueOverride,
                 diagnosticLocation,
-                receiverCapabilitySource: boundReceiver
+                receiverCapabilitySource: boundReceiver,
+                capturedReceiverAddress: capturedRefReceiver
             )
         } else {
             if valueSyntax is not{} resolvedValueSyntax {
@@ -3462,7 +3628,8 @@ internal partial class ExpressionBinder {
                 indexSyntax,
                 resolvedValueSyntax,
                 diagnosticLocation,
-                boundReceiver
+                boundReceiver,
+                capturedRefReceiver
             )
         }
         if assignment is BoundErrorExpression {
@@ -3544,6 +3711,50 @@ internal partial class ExpressionBinder {
                 ){MethodTypeArguments = userIndex.MethodTypeArguments}
                 return true
             }
+            case importedExtIndex is BoundImportedCallExpression when importedExtIndex.Arguments.Length >= 2 &&
+                importedExtIndex.Function.AssociatedExtensionIndexer != nil {
+                let updatedArgs = importedExtIndex.Arguments.ToBuilder()
+                for var i = 1; i < updatedArgs.Count; i++ {
+                    if RequiresSuspensionFreeAddressCapture(updatedArgs[i]) {
+                        requiresSuspensionFreeCapture = true
+                    }
+                    updatedArgs[i] = CaptureUserIndexerArgument(updatedArgs[i], statements)
+                }
+                capturedIndex = updatedArgs[1]
+                indexRead = BoundImportedCallExpression(
+                    nil,
+                    importedExtIndex.Function,
+                    updatedArgs.MoveToImmutable(),
+                    importedExtIndex.ArgumentRefKinds,
+                    importedExtIndex.TypeArgumentSymbols,
+                    importedExtIndex.StaticContainerType
+                )
+                return true
+            }
+            case BoundDereferenceExpression{Operand: BoundImportedCallExpression importedExtRefIndex} when
+            importedExtRefIndex.Arguments.Length >= 2 &&
+                importedExtRefIndex.Function.AssociatedExtensionIndexer != nil {
+                let updatedArgs = importedExtRefIndex.Arguments.ToBuilder()
+                for var i = 1; i < updatedArgs.Count; i++ {
+                    if RequiresSuspensionFreeAddressCapture(updatedArgs[i]) {
+                        requiresSuspensionFreeCapture = true
+                    }
+                    updatedArgs[i] = CaptureUserIndexerArgument(updatedArgs[i], statements)
+                }
+                capturedIndex = updatedArgs[1]
+                indexRead = BoundDereferenceExpression(
+                    nil,
+                    BoundImportedCallExpression(
+                        nil,
+                        importedExtRefIndex.Function,
+                        updatedArgs.MoveToImmutable(),
+                        importedExtRefIndex.ArgumentRefKinds,
+                        importedExtRefIndex.TypeArgumentSymbols,
+                        importedExtRefIndex.StaticContainerType
+                    )
+                )
+                return true
+            }
             default {
                 capturedIndex = nil
                 return false
@@ -3585,7 +3796,8 @@ internal partial class ExpressionBinder {
         indexSyntax ExpressionSyntax,
         valueSyntax ExpressionSyntax,
         diagnosticLocation TextLocation,
-        receiverCapabilitySource BoundExpression? = nil
+        receiverCapabilitySource BoundExpression? = nil,
+        capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
         return BindIndexedAssignmentToVariableCore(
             variable,
@@ -3593,7 +3805,8 @@ internal partial class ExpressionBinder {
             valueSyntax,
             boundValueOverride: nil,
             diagnosticLocation,
-            receiverCapabilitySource: receiverCapabilitySource
+            receiverCapabilitySource: receiverCapabilitySource,
+            capturedReceiverAddress: capturedReceiverAddress
         )
     }
 
@@ -3604,7 +3817,8 @@ internal partial class ExpressionBinder {
         diagnosticLocation TextLocation,
         boundIndexOverride BoundExpression? = nil,
         receiverCapabilitySource BoundExpression? = nil,
-        boundCountedOffsetOverride BoundExpression? = nil
+        boundCountedOffsetOverride BoundExpression? = nil,
+        capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
         return BindIndexedAssignmentToVariableCore(
             variable,
@@ -3614,7 +3828,8 @@ internal partial class ExpressionBinder {
             diagnosticLocation,
             boundIndexOverride,
             receiverCapabilitySource,
-            boundCountedOffsetOverride
+            boundCountedOffsetOverride,
+            capturedReceiverAddress
         )
     }
 
@@ -3626,7 +3841,8 @@ internal partial class ExpressionBinder {
         diagnosticLocation TextLocation,
         boundIndexOverride BoundExpression? = nil,
         receiverCapabilitySource BoundExpression? = nil,
-        boundCountedOffsetOverride BoundExpression? = nil
+        boundCountedOffsetOverride BoundExpression? = nil,
+        capturedReceiverAddress BoundExpression? = nil
     ) BoundExpression {
         // Issue #2488: direct indexed writes bypass the ordinary name-expression
         // read binder, so explicitly reuse its narrowed receiver construction.
@@ -3687,7 +3903,7 @@ internal partial class ExpressionBinder {
                 return error
             }
             for argument in arguments {
-                if RequiresSuspensionFreeAddressCapture(argument) && AsyncBoundTreeQueries.HasAwait(value) {
+                if RequiresSuspensionFreeAddressCapture(argument) && HasExtensionSuspension(value) {
                     Diagnostics.ReportManagedReference(
                         diagnosticLocation,
                         "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -3734,7 +3950,7 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
                 return BoundErrorExpression(indexSyntax)
             }
-            if RequiresSuspensionFreeAddressCapture(index) && AsyncBoundTreeQueries.HasAwait(value) {
+            if RequiresSuspensionFreeAddressCapture(index) && HasExtensionSuspension(value) {
                 Diagnostics.ReportManagedReference(
                     diagnosticLocation,
                     "a borrowed argument cannot survive a later suspension; evaluate the suspending value before selecting the borrow"
@@ -4237,6 +4453,36 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(nil)
             }
             clrIndexerOutcome = outcome
+        }
+        // Built-in `string` indexing (`char this[int]`) is read-only and takes precedence over imported
+        // extension indexers for integer or bare `default` index shapes (#6335).
+        var blockStringBuiltInExtensionWrite = false
+        if targetType == TypeSymbol.String {
+            let candidateStringIdx = BindIndexValue()
+            if IsWideIntegerIndexType(candidateStringIdx.Type) || Conversion.Classify(
+                candidateStringIdx.Type,
+                TypeSymbol.Int32
+            )
+                .IsImplicit ||
+                (candidateStringIdx is BoundDefaultExpression{Type: var defType} && defType == TypeSymbol.Error) {
+                blockStringBuiltInExtensionWrite = true
+            }
+        }
+        if !blockStringBuiltInExtensionWrite &&
+            clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
+            TryBindImportedExtensionIndexerWrite(
+            target,
+            ImmutableArray.Create(indexSyntax.Location),
+            ImmutableArray.Create(BindIndexValue()),
+            valueSyntax,
+            boundValueOverride,
+            diagnosticLocation,
+            isReadOnlyReceiver,
+            capturedReceiverAddress,
+            out var importedExtIndexerWrite,
+            out _
+        ) {
+            return importedExtIndexerWrite
         }
         if cachedIndexValue != nil && ReportUnresolvedTargetlessValues(cachedIndexValue, indexSyntax.Location) {
             return BoundErrorExpression(nil)

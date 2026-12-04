@@ -1068,6 +1068,25 @@ partial class SemanticModel {
             AssociatedSymbol: PropertySymbol property
         } function &&
             object.ReferenceEquals(property.GetterSymbol, function): property
+        case call is BoundImportedCallExpression when call.Function.AssociatedExtensionProperty is {} extProp:
+        ImportedExtensionPropertySymbol(
+            call.Function.AssociatedExtensionReceiverType ?? call.Function.SignatureReceiver ?? TypeSymbol.Error,
+            extProp,
+            call.TypeArgumentSymbols
+        )
+        case call is BoundImportedCallExpression when call.Function.AssociatedExtensionIndexer is {} extIdx:
+        ImportedExtensionIndexerSymbol(
+            call.Function.AssociatedExtensionReceiverType ?? call.Function.SignatureReceiver ?? TypeSymbol.Error,
+            extIdx,
+            call.TypeArgumentSymbols
+        )
+        case call is BoundImportedCallExpression when call.Function.IsStaticExtensionMethodCall:
+        ImportedStaticExtensionMethodSymbol(
+            call.Function.AssociatedExtensionReceiverType ?? call.Function.SignatureReceiver ?? TypeSymbol.Error,
+            call.Function.Method,
+            call.Function.ImportedClass.ClassType,
+            call.TypeArgumentSymbols
+        )
         case call is BoundCallOperationExpression: call.CalledFunction
         case baseCall is BoundBaseClassCallExpression: baseCall.Method ?? cast[Symbol?](baseCall.Property)
         case property is BoundPropertyReferenceOperationExpression: property.ReferencedProperty
@@ -1176,7 +1195,47 @@ partial class SemanticModel {
             clrCall.ConstrainedInterfaceType ?? clrCall.NonVirtualBaseTargetType ?? clrCall.Receiver.Type,
             associatedProperty
         )
+        case block is BoundBlockExpression when block.Statements.Length > 0 &&
+            block.Statements[^1] is BoundExpressionStatement{Expression: BoundImportedCallExpression extSetter} &&
+            (
+            extSetter.Function.AssociatedExtensionProperty != nil ||
+                extSetter.Function.AssociatedExtensionIndexer != nil
+        ): ReferencedImportedSymbol(extSetter)
+        case block is BoundBlockExpression when TryFindCapturedRefExtensionGetter(block) is {} capturedRefGetter:
+        ReferencedImportedSymbol(capturedRefGetter)
+        case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression extRefGetter &&
+            (
+            extRefGetter.Function.AssociatedExtensionProperty != nil ||
+                extRefGetter.Function.AssociatedExtensionIndexer != nil
+        ): ReferencedImportedSymbol(extRefGetter)
+        case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundBlockExpression{
+            Expression: BoundImportedCallExpression extRefGetterBlock
+        } &&
+            (
+            extRefGetterBlock.Function.AssociatedExtensionProperty != nil ||
+                extRefGetterBlock.Function.AssociatedExtensionIndexer != nil
+        ): ReferencedImportedSymbol(extRefGetterBlock)
         default: default(Symbol?)
+    }
+
+    private func TryFindCapturedRefExtensionGetter(block BoundBlockExpression) BoundImportedCallExpression? {
+        for statement in block.Statements {
+            if statement is BoundVariableDeclaration{
+                Variable: LocalVariableSymbol{Type: ByRefTypeSymbol},
+                Initializer: {} initializer
+            } {
+                let candidate = initializer as BoundImportedCallExpression ??
+                    (initializer as BoundBlockExpression)?.Expression as BoundImportedCallExpression
+                if candidate != nil &&
+                    (
+                    candidate.Function.AssociatedExtensionProperty != nil ||
+                        candidate.Function.AssociatedExtensionIndexer != nil
+                ) {
+                    return candidate
+                }
+            }
+        }
+        return nil
     }
 
     private func ReferencedCallSymbol(receiverType TypeSymbol?, function FunctionSymbol?, type TypeSymbol) Symbol? {
@@ -1214,6 +1273,31 @@ partial class SemanticModel {
                     instanceCall.NonVirtualBaseTargetType ??
                     instanceCall.Receiver.Type,
                 associatedProperty
+            )
+            case extCall is BoundImportedCallExpression when extCall.Function.AssociatedExtensionProperty is {} extProp:
+            ImportedExtensionPropertySymbol(
+                extCall.Function.AssociatedExtensionReceiverType ??
+                    extCall.Function.SignatureReceiver ??
+                    TypeSymbol.Error,
+                extProp,
+                extCall.TypeArgumentSymbols
+            )
+            case extCall is BoundImportedCallExpression when extCall.Function.AssociatedExtensionIndexer is {} extIdx:
+            ImportedExtensionIndexerSymbol(
+                extCall.Function.AssociatedExtensionReceiverType ??
+                    extCall.Function.SignatureReceiver ??
+                    TypeSymbol.Error,
+                extIdx,
+                extCall.TypeArgumentSymbols
+            )
+            case extCall is BoundImportedCallExpression when extCall.Function.IsStaticExtensionMethodCall:
+            ImportedStaticExtensionMethodSymbol(
+                extCall.Function.AssociatedExtensionReceiverType ??
+                    extCall.Function.SignatureReceiver ??
+                    TypeSymbol.Error,
+                extCall.Function.Method,
+                extCall.Function.ImportedClass.ClassType,
+                extCall.TypeArgumentSymbols
             )
             // The callee symbol keeps the call's own return type, which reflection erases.
             case call is BoundCallOperationExpression when call is BoundImportedInstanceCallExpression or

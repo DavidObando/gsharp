@@ -86,6 +86,15 @@ class ReferenceResolver : IDisposable {
     private let semanticAggregateCache ConcurrentDictionary[SemanticAggregateKey, StructSymbol] =
     ConcurrentDictionary[SemanticAggregateKey, StructSymbol]()
 
+    // Resolver-scoped cache of C# 14/15 extension-block metadata per holder type (#6335).
+    private let extensionBlockMembersCache ConcurrentDictionary[Type, ImportedExtensionBlockMembers] =
+    ConcurrentDictionary[Type, ImportedExtensionBlockMembers](ReferenceEqualityComparer.Instance)
+
+    /// Returns cached C# 14/15 extension-block members for [`holderType`](paramref) (#6335).
+    /// Entries tie their lifetime to this resolver and keep deterministic metadata order.
+    internal func GetExtensionBlockMembers(holderType Type) ImportedExtensionBlockMembers ->
+    extensionBlockMembersCache.GetOrAdd(holderType, ImportedExtensionBlockMetadata.Read)
+
     // Issue #854: a lazily-built, full-name -> Type index over every assembly in
     // `assemblies`. The previous TryResolveType implementation scanned all
     // references on every cache miss (Assembly.GetType per assembly), which on a
@@ -719,7 +728,10 @@ class ReferenceResolver : IDisposable {
             return false
         }
         try {
-            nestedType = containingType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
+            let candidate = containingType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
+            if candidate != nil && !ImportedExtensionBlockMetadata.IsSyntheticExtensionType(candidate) {
+                nestedType = candidate
+            }
         } catch (FileNotFoundException) {
             return false
         } catch (BadImageFormatException) {
@@ -765,7 +777,7 @@ class ReferenceResolver : IDisposable {
                     current
                 }
                 let candidate = lookupType.GetNestedType(nestedName, BindingFlags.Public | BindingFlags.NonPublic)
-                if candidate != nil {
+                if candidate != nil && !ImportedExtensionBlockMetadata.IsSyntheticExtensionType(candidate) {
                     let hasFamilyAccess = canAccessProtected != nil && canAccessProtected(current)
                     if ClrMemberVisibility.IsNestedTypeVisible(
                         candidate,
@@ -1246,7 +1258,8 @@ class ReferenceResolver : IDisposable {
                     current
                 }
                 for nested in lookupType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic) {
-                    if TryParseMetadataGenericArity(nested.Name, simpleName, out var arity) {
+                    if !ImportedExtensionBlockMetadata.IsSyntheticExtensionType(nested) &&
+                        TryParseMetadataGenericArity(nested.Name, simpleName, out var arity) {
                         arities ??= SortedSet[int32]()
                         arities.Add(arity)
                     }
@@ -1381,7 +1394,7 @@ class ReferenceResolver : IDisposable {
     // internal access via `InternalsVisibleTo`. `Type.IsVisible` already encodes
     // "public, and — for nested types — every enclosing type is public too".
     private func IsExternallyResolvable(type Type?, consumerAssemblyName string?) bool {
-        if type == nil {
+        if type == nil || ImportedExtensionBlockMetadata.IsSyntheticExtensionType(type) {
             return false
         }
         if type.IsVisible {
