@@ -1323,10 +1323,11 @@ internal partial class StatementBinder {
     // a type test, or `{}`.
     private func RunsNoCode(pattern BoundPattern) bool -> switch pattern {
         case BoundDiscardPattern: true
-        case constantPattern is BoundConstantPattern: constantPattern.Value is BoundLiteralExpression &&
+        case constantPattern is BoundConstantPattern: constantPattern.UnionUnwrap == nil &&
+            constantPattern.Value is BoundLiteralExpression &&
             !ConstantPatternRunsUserCode(constantPattern)
-        case typePattern is BoundTypePattern: typePattern.PropertyPattern == nil ||
-            RunsNoCode(typePattern.PropertyPattern)
+        case typePattern is BoundTypePattern: typePattern.UnionUnwrap == nil &&
+            (typePattern.PropertyPattern == nil || RunsNoCode(typePattern.PropertyPattern))
         case propertyPattern is BoundPropertyPattern: propertyPattern.Fields.Length == 0
         default: false
     }
@@ -4362,9 +4363,15 @@ internal partial class StatementBinder {
             var narrowedType TypeSymbol? = nil
             switch pattern {
                 case typePattern is BoundTypePattern {
-                    let targetType = StripNullable(typePattern.TargetType)
-                    if SmartCastStability.IsTypeTestNarrowing(discriminantType, targetType) {
-                        narrowedType = targetType
+                    if typePattern.UnionUnwrap != nil {
+                        if discriminantType is NullableTypeSymbol nullableUnion {
+                            narrowedType = nullableUnion.UnderlyingType
+                        }
+                    } else {
+                        let targetType = StripNullable(typePattern.TargetType)
+                        if SmartCastStability.IsTypeTestNarrowing(discriminantType, targetType) {
+                            narrowedType = targetType
+                        }
                     }
                 }
                 case constantPattern is BoundConstantPattern when discriminantType is NullableTypeSymbol nullable &&

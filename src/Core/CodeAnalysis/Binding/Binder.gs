@@ -7527,7 +7527,8 @@ partial class Binder {
             // built-in conversions don't apply. Implicit-only here — explicit
             // conversions never participate in overload tie-breaking.
             ClrOverloadResolution.UserDefinedImplicitConversionLookup ??= (source Type, target Type) -> {
-                return ClrOperatorResolution.HasImplicitConversion(source, target)
+                return ClrOperatorResolution.HasImplicitConversion(source, target) ||
+                    UnionTypeOperations.HasImplicitClrUnionConversion(source, target)
             }
         }
 

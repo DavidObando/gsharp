@@ -1617,6 +1617,48 @@ internal class ConversionClassifier {
             ) {
                 return BoundClrConversionCallExpression(nil, expression, convMethod, type)
             }
+            if UnionTypeOperations.TryResolveUnionConversion(
+                expression.Type,
+                type,
+                expression,
+                out var unionCase,
+                out var unionStatus,
+                out var targetUnionType,
+                out var unionInfo,
+                out var wrapUnionNullable
+            ) &&
+                unionCase != nil &&
+                unionInfo != nil {
+                return UnionTypeOperations.BindUnionConversion(
+                    this,
+                    diagnosticLocation,
+                    expression,
+                    type!!,
+                    unionCase,
+                    targetUnionType,
+                    unionInfo,
+                    wrapUnionNullable
+                )
+            }
+            if unionStatus == UnionConversionStatus.Ambiguous &&
+                expression.Type is {} ambiguousSource &&
+                type is {} ambiguousTarget {
+                if callParameter == nil {
+                    Diagnostics.ReportCannotConvert(diagnosticLocation, ambiguousSource, ambiguousTarget)
+                } else {
+                    ReportCallArgumentConversionFailure(
+                        diagnosticLocation,
+                        callParameter,
+                        ambiguousTarget,
+                        ambiguousSource
+                    )
+                }
+                return if expression is BoundErrorExpression {
+                    expression
+                } else {
+                    BoundErrorExpression.WithFailedOperands(expression)
+                }
+            }
             if expression.Type is {} sourceType &&
                 type is {} targetType &&
                 sourceType != TypeSymbol.Error &&
@@ -1655,6 +1697,14 @@ internal class ConversionClassifier {
             }
         }
         if !allowExplicit && conversion.IsExplicit {
+            // In implicit contexts targeting an imported union (such as `object` to `[Union] struct U(object)`
+            // or `[Union] struct U<T>` declaring `implicit operator U<T>(T)`), an explicit-only standard unboxing
+            // or downcast must not block a valid implicit operator or union conversion; explicit casts
+            // (`allowExplicit == true`) continue to use the standard explicit conversion (#6366).
+            if UnionTypeOperations.TryGetUnionType(type, out _, out _, out _, out _) &&
+                TryApplyUserDefinedImplicitArgumentConversionCore(expression, type, out var implicitUnionConverted) {
+                return implicitUnionConverted
+            }
             if callParameter == nil {
                 Diagnostics.ReportCannotConvertImplicitly(diagnosticLocation, expression.Type, type!!)
             } else {
@@ -1786,6 +1836,29 @@ internal class ConversionClassifier {
                 )
             ) {
                 return BoundClrConversionCallExpression(nil, expression, projectionConvMethod, type)
+            }
+            if UnionTypeOperations.TryResolveUnionConversion(
+                expression.Type,
+                type,
+                expression,
+                out var projectionUnionCase,
+                out _,
+                out var projectionTargetUnionType,
+                out var projectionUnionInfo,
+                out var projectionWrapUnionNullable
+            ) &&
+                projectionUnionCase != nil &&
+                projectionUnionInfo != nil {
+                return UnionTypeOperations.BindUnionConversion(
+                    this,
+                    diagnosticLocation,
+                    expression,
+                    type!!,
+                    projectionUnionCase,
+                    projectionTargetUnionType,
+                    projectionUnionInfo,
+                    projectionWrapUnionNullable
+                )
             }
             // Issue #3218: a nullable annotation over a reference-like target
             // (e.g. an imported method's `System.Uri?` parameter) is
@@ -2888,9 +2961,24 @@ internal class ConversionClassifier {
         ) {
             return true
         }
+        if argument.Type != nil &&
+            argument.Type != TypeSymbol.Error &&
+            TryResolveUserDefinedSymbolConversion(argument.Type, expectedType, allowExplicit: false, out _, out _) {
+            return true
+        }
         return argument.Type != nil &&
             argument.Type != TypeSymbol.Error &&
-            TryResolveUserDefinedSymbolConversion(argument.Type, expectedType, allowExplicit: false, out _, out _)
+            UnionTypeOperations.TryResolveUnionConversion(
+            argument.Type,
+            expectedType,
+            argument,
+            out _,
+            out var unionArgStatus,
+            out _,
+            out _,
+            out _
+        ) &&
+            unionArgStatus == UnionConversionStatus.Unique
     }
 
     private func TryApplyUserDefinedImplicitArgumentConversionCore(
@@ -2979,6 +3067,34 @@ internal class ConversionClassifier {
                 userConvOp,
                 userConvOwner,
                 allowExplicit: false
+            )
+            recordConvertedArgument?(argument, converted)
+            return true
+        }
+        if argument.Type != nil &&
+            expectedType != nil &&
+            argument.Type != TypeSymbol.Error &&
+            UnionTypeOperations.TryResolveUnionConversion(
+            argument.Type,
+            expectedType,
+            argument,
+            out var argUnionCase,
+            out _,
+            out var argTargetUnionType,
+            out var argUnionInfo,
+            out var argWrapNullable
+        ) &&
+            argUnionCase != nil &&
+            argUnionInfo != nil {
+            converted = UnionTypeOperations.BindUnionConversion(
+                this,
+                argument.Syntax?.Location ?? default(TextLocation),
+                argument,
+                expectedType,
+                argUnionCase,
+                argTargetUnionType,
+                argUnionInfo,
+                argWrapNullable
             )
             recordConvertedArgument?(argument, converted)
             return true
@@ -6549,12 +6665,12 @@ internal class ConversionClassifier {
         func HasUserDefinedImplicitConversionForTypes(sourceType TypeSymbol, targetType TypeSymbol) bool ->
         HasUserDefinedConversionForTypes(sourceType, targetType, allowExplicit: false)
 
-        /// Checks symbolic, lifted and imported conversion operators through the binder's shared resolution.
-        /// @param sourceType The source type.
-        /// @param targetType The conversion target.
-        /// @param allowExplicit Whether explicit operators can apply.
-        /// @returns Whether a conversion operator can apply.
-        func HasUserDefinedConversionForTypes(sourceType TypeSymbol, targetType TypeSymbol, allowExplicit bool) bool {
+        /// Checks symbolic, lifted and imported conversion operators (excluding union conversions) through shared resolution.
+        internal func HasUserDefinedOperatorForTypes(
+            sourceType TypeSymbol,
+            targetType TypeSymbol,
+            allowExplicit bool
+        ) bool {
             if sourceType is NullableTypeSymbol liftedSource &&
                 TryResolveLiftedUserDefinedSymbolConversion(liftedSource, targetType, allowExplicit, out _, out _) {
                 return true
@@ -6589,6 +6705,15 @@ internal class ConversionClassifier {
                 )
             )
         }
+
+        /// Checks symbolic, lifted and imported conversion operators through the binder's shared resolution.
+        /// @param sourceType The source type.
+        /// @param targetType The conversion target.
+        /// @param allowExplicit Whether explicit operators can apply.
+        /// @returns Whether a conversion operator can apply.
+        func HasUserDefinedConversionForTypes(sourceType TypeSymbol, targetType TypeSymbol, allowExplicit bool) bool ->
+        HasUserDefinedOperatorForTypes(sourceType, targetType, allowExplicit) ||
+            UnionTypeOperations.HasImplicitUnionConversion(sourceType, targetType)
 
         /// ADR-0087 §3 R5 / issue #765: when a method is invoked on a constructed
         /// generic whose type arguments require symbolic projection,

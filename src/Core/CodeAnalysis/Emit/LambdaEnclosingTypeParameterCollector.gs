@@ -69,6 +69,9 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
             case BoundLiteralExpression{Value: BoundClrConversionCallExpression conversion} {
                 this.VisitExpression(conversion)
             }
+            case BoundLiteralExpression{Value: BoundImportedCallExpression importedCall} {
+                this.VisitExpression(importedCall)
+            }
             case literal is BoundFunctionLiteralExpression {
                 if this.getPromotedExtras != nil && literal.Function != nil {
                     for extra in this.getPromotedExtras(literal.Function) {
@@ -171,6 +174,9 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
             }
             case importedCall is BoundImportedCallExpression {
                 this.CheckNullableTypeArguments(importedCall.TypeArgumentSymbols)
+                if importedCall.StaticContainerType is {} staticContainerType {
+                    TypeSymbol.CollectReferencedTypeParameters(staticContainerType, this.sink)
+                }
             }
             case importedInstanceCall is BoundImportedInstanceCallExpression {
                 this.CheckNullableTypeArguments(importedInstanceCall.TypeArgumentSymbols)

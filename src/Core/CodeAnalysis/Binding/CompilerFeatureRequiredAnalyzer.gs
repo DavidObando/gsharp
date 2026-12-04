@@ -189,6 +189,55 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         }
     }
 
+    protected override func VisitTypePattern(node BoundTypePattern) {
+        CheckUnionUnwrap(node.Syntax?.Location ?? currentAnchor?.Location ?? default(TextLocation), node.UnionUnwrap)
+        base.VisitTypePattern(node)
+    }
+
+    protected override func VisitConstantPattern(node BoundConstantPattern) {
+        CheckUnionUnwrap(node.Syntax?.Location ?? currentAnchor?.Location ?? default(TextLocation), node.UnionUnwrap)
+        base.VisitConstantPattern(node)
+    }
+
+    protected override func VisitRelationalPattern(node BoundRelationalPattern) {
+        CheckUnionUnwrap(node.Syntax?.Location ?? currentAnchor?.Location ?? default(TextLocation), node.UnionUnwrap)
+        base.VisitRelationalPattern(node)
+    }
+
+    private func CheckUnionUnwrap(location TextLocation, unwrap UnionPatternUnwrapPlan?) {
+        if unwrap == nil {
+            return
+        }
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
+            unwrap.DeclaringContainerType,
+            out var containerUnsupported
+        ) {
+            ReportOnce(location, containerUnsupported)
+        }
+        if unwrap.DeclaringInterfaceType is {} ifaceType && !object.ReferenceEquals(
+            ifaceType,
+            unwrap.DeclaringContainerType
+        ) &&
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(ifaceType, out var ifaceUnsupported) {
+            ReportOnce(location, ifaceUnsupported)
+        }
+        if unwrap.AccessProperty is {} accessProperty &&
+            CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
+            accessProperty,
+            checkGetter: true,
+            checkSetter: false,
+            out var propUnsupported
+        ) {
+            ReportOnce(location, propUnsupported)
+        }
+        if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
+            unwrap.AccessMethod,
+            out var methodUnsupported
+        ) {
+            ReportOnce(location, methodUnsupported)
+        }
+    }
+
     protected override func VisitPropertyPattern(node BoundPropertyPattern) {
         for field in node.Fields {
             let location = field.Syntax?.Location ?? currentAnchor?.Location ?? default(TextLocation)

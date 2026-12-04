@@ -3701,6 +3701,30 @@ internal partial class StatementBinder {
     // decision says so for a type that the walker resolves for the subject and the value. A name that is a type
     // tests the type (`o is Kind`); a subject that does not resolve can call it.
     private func PatternTestRunsUserCode(test RegionPatternTest, effects RegionEffects) bool {
+        // Imported C# 15 union patterns invoke Value / HasValue / TryGetValue accessors, which are user code (#6366).
+        if test.Subject is {} unionSubject && ConversionTypes(unionSubject, effects) is {} unionInputs {
+            for input in unionInputs {
+                if UnionTypeOperations.TryGetUnionType(input, out var unionType, out _, out _, out _) {
+                    if test.Candidate is {} selfCandidate &&
+                        !(
+                        selfCandidate.MayBeConstant &&
+                            selfCandidate.TypeName is {} selfTypeName &&
+                            (
+                            selfCandidate.DeclaredInRegion ||
+                                TryLookupRegionVariableType(FirstNameSegment(selfTypeName)) != nil
+                        )
+                    ) &&
+                        TestedType(selfCandidate, out _) is {} testedType &&
+                        UnionTypeOperations.IsSameUnionCarrier(testedType, unionType) {
+                        continue
+                    }
+                    return true
+                }
+            }
+        }
+        if test.IsTypeOrRelationalUnionProbe {
+            return false
+        }
         // A switch case resolves a value before a type, so a name that is a variable of the entry scope is a value.
         if test.Candidate is {} candidate &&
             !(candidate.TypeName is {} typeName && TryLookupRegionVariableType(FirstNameSegment(typeName)) != nil) &&
