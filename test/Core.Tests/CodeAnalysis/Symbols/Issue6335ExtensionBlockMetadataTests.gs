@@ -151,11 +151,19 @@ import ExtMeta6335
 
 class MyGsItem { }
 
+struct MyGsVal {
+    public let X int32
+}
+
 func MakeBox() Box -> Box()
 
 func Inspect(b Box) {
     let itemCell = Cell[MyGsItem]()
     let _ = itemCell
+    let valList = List[MyGsVal]()
+    let _ = valList
+    let clsList = List[MyGsItem]()
+    let _ = clsList
     let v = b.Doubled
     b.MutableValue = v
     Box.StaticWriteOnly = v
@@ -512,6 +520,25 @@ func Inspect(b Box) {
                 objCellMembers.OfType[PropertySymbol](),
                 (p PropertySymbol) -> p.IsIndexer && p.Name == "Item"
             )
+
+            // Round-22 Finding 1: LookupMembers validates generic constraints on recovered symbolic type arguments,
+            // so `List[MyGsVal]` (struct) omits `where T : class` properties/indexers while `List[MyGsItem]` includes them.
+            let valListTok = tree.Root.FindToken(source.IndexOf("let _ = valList", StringComparison.Ordinal) + 8)!!
+            let valListVar = Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(valListTok).Symbol)
+            let valListMembers = model.LookupMembers(offset, valListVar.Type)
+            Assert.DoesNotContain(valListMembers, (m Symbol) -> m.Name == "FirstClassOrNull")
+            Assert.DoesNotContain(
+                valListMembers.OfType[PropertySymbol](),
+                (p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 && p.Parameters[0].Type == TypeSymbol.Bool
+            )
+            let clsListTok = tree.Root.FindToken(source.IndexOf("let _ = clsList", StringComparison.Ordinal) + 8)!!
+            let clsListVar = Assert.IsAssignableFrom[VariableSymbol](model.GetSymbolInfo(clsListTok).Symbol)
+            let clsListMembers = model.LookupMembers(offset, clsListVar.Type)
+            Assert.Contains(clsListMembers.OfType[PropertySymbol](), (p PropertySymbol) -> p.Name == "FirstClassOrNull")
+            Assert.Contains(
+                clsListMembers.OfType[PropertySymbol](),
+                (p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 && p.Parameters[0].Type == TypeSymbol.Bool
+            )
         } finally {
             Directory.Delete(dir, recursive: true)
         }
@@ -791,6 +818,12 @@ public static class BasicExtensions
     extension<T>(List<T> list) where T : struct
     {
         public T? FirstStructOrNull => list.Count > 0 ? list[0] : null;
+    }
+
+    extension<T>(List<T> list) where T : class
+    {
+        public T? FirstClassOrNull => list.Count > 0 ? list[0] : null;
+        public T? this[bool classOnly] => list.Count > 0 ? list[0] : null;
     }
 
     extension(ref Point p)

@@ -10466,6 +10466,13 @@ partial class Binder {
                     return false
                 }
                 symTypeArgs = ImmutableArray.CreateRange(inferred)
+                let clrTypeArgs = [symTypeArgs.Length]Type
+                for var i = 0; i < symTypeArgs.Length; i++ {
+                    clrTypeArgs[i] = symTypeArgs[i]?.ClrType ?? typeof(object)
+                }
+                if !ClrOverloadResolution.SatisfiesGenericConstraints(primaryAccessor, clrTypeArgs, symTypeArgs) {
+                    return false
+                }
             }
             var targetParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
                 effectiveReceiver,
