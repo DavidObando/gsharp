@@ -539,14 +539,33 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param expectedType The expected type.
     /// @param actualType The actual type.
     /// @param context The explicit call diagnostic context.
+    /// @param showInnerNullability When `true`, displays inner nullability annotations even when plain names differ.
     internal func ReportWrongArgumentType(
         location TextLocation,
         name string,
         expectedType TypeSymbol,
         actualType TypeSymbol,
-        context CallDiagnosticContext
+        context CallDiagnosticContext,
+        showInnerNullability bool = false
     ) {
-        ReportWrongArgumentTypeWithContext(location, name, expectedType, actualType, context)
+        ReportWrongArgumentTypeWithContext(location, name, expectedType, actualType, context, showInnerNullability)
+    }
+
+    internal func ReportWrongArgumentTypeWithInnerNullability(
+        location TextLocation,
+        name string,
+        expectedType TypeSymbol,
+        actualType TypeSymbol
+    ) {
+        let context = TryGetActiveCallDiagnosticContext(location)
+        ReportWrongArgumentTypeWithContext(
+            location,
+            name,
+            expectedType,
+            actualType,
+            context,
+            showInnerNullability: true
+        )
     }
 
     private func ReportWrongArgumentTypeWithContext(
@@ -554,7 +573,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         name string,
         expectedType TypeSymbol,
         actualType TypeSymbol,
-        context CallDiagnosticContext?
+        context CallDiagnosticContext?,
+        showInnerNullability bool = false
     ) {
         let properties = DiagnosticPayloads.ForArgumentTypeMismatch(
             name,
@@ -562,7 +582,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             actualType: actualType,
             context: context
         )
-        if TryGetInnerNullabilityDisplays(expectedType, actualType, out var expectedDisplay, out var actualDisplay) {
+        if TryGetInnerNullabilityDisplays(
+            expectedType,
+            actualType,
+            out var expectedDisplay,
+            out var actualDisplay,
+            requireSamePlainDisplay: !showInnerNullability
+        ) {
             // The structured payload states the same types as the message.
             ReportCallResolutionWithProperties(
                 location,
@@ -712,16 +738,27 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         left TypeSymbol,
         right TypeSymbol,
         out leftDisplay string,
-        out rightDisplay string
+        out rightDisplay string,
+        requireSamePlainDisplay bool = true
     ) bool {
         leftDisplay = string.Empty
         rightDisplay = string.Empty
-        if !string.Equals(left.ToString(), right.ToString(), StringComparison.Ordinal) {
+        let leftPlain = left.ToString()
+        let rightPlain = right.ToString()
+        if requireSamePlainDisplay && !string.Equals(leftPlain, rightPlain, StringComparison.Ordinal) {
             return false
         }
         leftDisplay = SymbolDisplay.FormatTypeWithInnerNullability(left)
         rightDisplay = SymbolDisplay.FormatTypeWithInnerNullability(right)
-        return !string.Equals(leftDisplay, rightDisplay, StringComparison.Ordinal)
+        return if requireSamePlainDisplay {
+            !string.Equals(leftDisplay, rightDisplay, StringComparison.Ordinal)
+        } else {
+            !string.Equals(leftDisplay, leftPlain, StringComparison.Ordinal) || !string.Equals(
+                rightDisplay,
+                rightPlain,
+                StringComparison.Ordinal
+            )
+        }
     }
 
     /// Reports why a requested structural projection is unsafe or incomplete.

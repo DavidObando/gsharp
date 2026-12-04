@@ -6143,10 +6143,6 @@ internal shared class ClrOverloadResolution {
                         }
                         conv = ImplicitConversionKind.DelegateRefKindMismatch
                     } else if symbolicConversion == ImplicitConversionKind.ContainerNullabilityMismatch {
-                        if conv == ImplicitConversionKind.None {
-                            ok = false
-                            break
-                        }
                         conv = ImplicitConversionKind.ContainerNullabilityMismatch
                     } else {
                         conv = symbolicConversion
@@ -6690,9 +6686,6 @@ internal shared class ClrOverloadResolution {
                     }
                     conv = ImplicitConversionKind.DelegateRefKindMismatch
                 } else if symbolicConversion == ImplicitConversionKind.ContainerNullabilityMismatch {
-                    if conv == ImplicitConversionKind.None {
-                        return
-                    }
                     conv = ImplicitConversionKind.ContainerNullabilityMismatch
                 } else {
                     conv = symbolicConversion

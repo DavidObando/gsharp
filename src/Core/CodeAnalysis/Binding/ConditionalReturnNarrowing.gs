@@ -64,6 +64,42 @@ internal shared class ConditionalReturnNarrowing {
         return declaredReturn
     }
 
+    /// Applies `[return: NotNullIfNotNull]` for a single-parameter imported operator
+    /// when its operand type is statically known non-null.
+    /// @param method The imported conversion operator.
+    /// @param operandType The operand's static type.
+    /// @param declaredReturn The declared (reader-derived) return type.
+    /// @returns The narrowed return type when the post-condition holds; otherwise [`declaredReturn`](paramref).
+    internal func ApplyForOperandType(
+        method MethodInfo?,
+        operandType TypeSymbol,
+        declaredReturn TypeSymbol
+    ) TypeSymbol {
+        if method == nil || declaredReturn is not NullableTypeSymbol nullableReturn {
+            return declaredReturn
+        }
+        if operandType is NullableTypeSymbol or PlatformTypeSymbol || object.ReferenceEquals(
+            operandType,
+            TypeSymbol.Null
+        ) {
+            return declaredReturn
+        }
+        let names = ClrNullability.GetNotNullIfNotNullParameters(method)
+        if names.Count == 0 {
+            return declaredReturn
+        }
+        let parameters = method.GetParameters()
+        if parameters.Length != 1 {
+            return declaredReturn
+        }
+        for name in names {
+            if string.Equals(parameters[0].Name, name, StringComparison.Ordinal) {
+                return nullableReturn.UnderlyingType
+            }
+        }
+        return declaredReturn
+    }
+
     private func IsKnownNonNull(argument BoundExpression) bool {
         var argument = argument
         if StatementBinder.IsNilLiteral(argument) {

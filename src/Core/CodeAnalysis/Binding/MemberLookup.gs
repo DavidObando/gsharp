@@ -3480,9 +3480,12 @@ internal class MemberLookup {
                 var accepts = true
                 for var i = 0; i < parameters.Length; i++ {
                     let argumentType TypeSymbol? = argumentTypes[i]
-                    let parameterSymbol TypeSymbol? = ClrNullability.GetParameterTypeSymbol(
-                        parameters[ownMapping?[i] ?? i]
-                    )
+                    let parameterIndex = ownMapping?[i] ?? i
+                    let parameterSymbol TypeSymbol? = if receiverType != nil {
+                        GetClrMethodParameterTypeSymbol(receiverType, own, parameterIndex)
+                    } else {
+                        ClrNullability.GetParameterTypeSymbol(parameters[parameterIndex])
+                    }
                     if argumentType == nil ||
                         parameterSymbol == nil ||
                         !(
@@ -3633,9 +3636,12 @@ internal class MemberLookup {
                 var needsUserDefined = false
                 for var i = 0; i < parameters.Length; i++ {
                     let argumentType TypeSymbol? = argumentTypes[i]
-                    let parameterSymbol TypeSymbol? = ClrNullability.GetParameterTypeSymbol(
-                        parameters[ownMapping?[i] ?? i]
-                    )
+                    let parameterIndex = ownMapping?[i] ?? i
+                    let parameterSymbol TypeSymbol? = if receiverType != nil {
+                        GetClrMethodParameterTypeSymbol(receiverType, own, parameterIndex)
+                    } else {
+                        ClrNullability.GetParameterTypeSymbol(parameters[parameterIndex])
+                    }
                     if argumentType == nil || parameterSymbol == nil {
                         accepts = false
                         break
