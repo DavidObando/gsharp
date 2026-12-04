@@ -720,7 +720,29 @@ open class WaikikiHoverAuditTests {
             stream,
             "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null,\"error\":{\"code\":-32600,\"message\":\"both\"}}"
         )
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null,\"error\":null}")
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true},\"error\":\"bad\"}")
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":null}")
+        await WriteLspFrameAsync(stream, "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":\"bad\"}")
         await WriteLspFrameAsync(stream, "[1,2,3]")
+        await WriteLspFrameAsync(stream, expectedResponse)
+        stream.Position = 0
+
+        let reply = await ReadLspResponseForIdAsync(stream, 2, TimeSpan.FromSeconds(5))
+        Assert.Equal(expectedResponse, reply)
+    }
+
+    @Theory
+    @InlineData("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null,\"error\":null}")
+    @InlineData("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true},\"error\":\"bad\"}")
+    @InlineData("{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":null}")
+    @InlineData("{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":\"bad\"}")
+    async func ReadLspResponseForIdAsync_IgnoresMalformedResultOrErrorFrames_BeforeValidResponse(
+        malformedFrame string
+    ) {
+        let expectedResponse = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}"
+        using let stream = MemoryStream()
+        await WriteLspFrameAsync(stream, malformedFrame)
         await WriteLspFrameAsync(stream, expectedResponse)
         stream.Position = 0
 
@@ -2515,9 +2537,11 @@ class Consumer {
                 return false
             }
             let hasResult = root.TryGetProperty("result", out _)
-            let hasError = root.TryGetProperty("error", out var errorProp) &&
-                errorProp.ValueKind == JsonValueKind.Object
-            return hasResult != hasError
+            let hasError = root.TryGetProperty("error", out var errorProp)
+            if hasResult == hasError {
+                return false
+            }
+            return hasResult || errorProp.ValueKind == JsonValueKind.Object
         }
 
         private async func ReadLspResponseForIdAsync(stream Stream, expectedId int32, timeout TimeSpan) string {
