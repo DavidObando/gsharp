@@ -2937,6 +2937,11 @@ class CSharpTypeMapper {
             (owner Compilation) -> Dictionary[(Shape string, Input string), IReadOnlyList[GTypeReference]]()
         )
         let shapeKey = AnonymousShapeKey(properties)
+        let flowPositions = CSharpToGSharpTranslator.TryGetSealedAnonymousShapePositions(
+            context,
+            shapeKey,
+            out var flowSealed
+        )
         let inputKey = (
             shapeKey,
             string.Join(
@@ -2946,7 +2951,7 @@ class CSharpTypeMapper {
                 )
             )
         )
-        if contracts.TryGetValue(inputKey, out var existing) {
+        if flowSealed && contracts.TryGetValue(inputKey, out var existing) {
             return existing
         }
         let merged = properties.Select(
@@ -2973,7 +2978,23 @@ class CSharpTypeMapper {
                 }
             }
         }
-        contracts[inputKey] = merged
+        if flowPositions != nil {
+            for var index = 0; index < merged.Count && index < flowPositions.Count; index++ {
+                if flowPositions[index].Count > 0 {
+                    merged[index] = NormalizeAnonymousProjectedStorage(
+                        properties[index].Type,
+                        CSharpToGSharpTranslator.PromoteAnonymousNestedPositions(
+                            merged[index],
+                            properties[index].Type,
+                            flowPositions[index]
+                        )
+                    )
+                }
+            }
+        }
+        if flowSealed {
+            contracts[inputKey] = merged
+        }
         return merged
     }
 

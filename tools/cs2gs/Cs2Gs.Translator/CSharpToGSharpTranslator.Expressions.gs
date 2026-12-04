@@ -1373,27 +1373,18 @@ partial class CSharpToGSharpTranslator {
             let anonymousProperties = anonymousType?.GetMembers().OfType[IPropertySymbol]().ToList() ??
                 List[IPropertySymbol]()
             var mappedPropertyTypes = anonymousProperties.Select(
-                (property IPropertySymbol, index int32) -> {
-                    var mapped = this.typeMapper.Map(
-                        if index < anonymous.Initializers.Count {
-                            this.GetManagedReferenceArrayProjectedExpressionType(
-                                anonymous.Initializers[index].Expression
-                            ) ??
-                                property.Type
-                        } else {
+                (property IPropertySymbol, index int32) -> this.typeMapper.Map(
+                    if index < anonymous.Initializers.Count {
+                        this.GetManagedReferenceArrayProjectedExpressionType(
+                            anonymous.Initializers[index].Expression
+                        ) ??
                             property.Type
-                        },
-                        this.context,
-                        anonymous.GetLocation()
-                    )!!
-                    if index < anonymous.Initializers.Count && this.ObliviousValuePositions(
-                        anonymous.Initializers[index].Expression
-                    ) is {} flowPositions &&
-                        flowPositions.Nullable.Count > 0 {
-                        mapped = PromoteNestedPositions(mapped, property.Type, flowPositions.Nullable, "")!!
-                    }
-                    mapped
-                }
+                    } else {
+                        property.Type
+                    },
+                    this.context,
+                    anonymous.GetLocation()
+                )!!
             )
                 .ToList()
             let nullablePropertyFlags = mappedPropertyTypes.Select(

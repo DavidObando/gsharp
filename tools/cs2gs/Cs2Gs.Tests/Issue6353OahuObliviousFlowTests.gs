@@ -1111,6 +1111,339 @@ namespace Corpus.Issue6353ContravariantInput
         AssertBinds(contravariantRendered)
     }
 
+    @Fact
+    func ReviewRound2Regressions_NestedVariance_EchoDelegate_ConditionalArms_Envelopes_Conversions_Projections_Locals_AndSharedAnonymousShape() {
+        // 1. Nested variance composition under #nullable enable:
+        // Action<Func<string?>> -> Action<Func<string>> and Func<IComparer<string?>> -> Func<IComparer<string>>.
+        let nestedVarianceRendered = Render(`#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace Corpus.Issue6353NestedVariance
+{
+    public static class Sample
+    {
+        public static void TakeAction(Action<Func<string>> cb) => cb(() => "ok");
+        public static void TakeComparerFactory(Func<IComparer<string>> factory) { _ = factory(); }
+
+        public static void Drive(Action<Func<string?>> nullableAction, Func<IComparer<string?>> nullableFactory)
+        {
+            TakeAction(nullableAction);
+            TakeComparerFactory(nullableFactory);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains("func TakeAction(cb (() -> string) -> void)", nestedVarianceRendered, StringComparison.Ordinal)
+        AssertBinds(nestedVarianceRendered)
+
+        // 2. Delegate whose type parameter appears in both input and return (`delegate T Echo<T>(T value)`):
+        // mixing fixed non-null method group `Fixed` with nullable lambda must freeze and report Unsupported.
+        let echoDiags = TranslateDiagnostics(`using System;
+
+namespace Corpus.Issue6353EchoDelegate
+{
+    public delegate T Echo<T>(T value);
+
+    public class Host
+    {
+#nullable enable
+        public static string Fixed(string value) => value.Trim();
+#nullable disable
+
+        public string Run(Echo<string> cb) => cb("ok");
+
+        public void Drive()
+        {
+            _ = Run(Fixed);
+            _ = Run(value => null);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            echoDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
+        )
+
+        // 3. Conditional / coalesce / switch arms with fixed non-null fields must be inspected individually.
+        let conditionalArmDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353ConditionalMixedCaller
+{
+    public class Host
+    {
+#nullable enable
+        private readonly Func<Task<string>> _fixedA = () => Task.FromResult("a");
+        private readonly Func<Task<string>> _fixedB = () => Task.FromResult("b");
+#nullable disable
+
+        public void Run(Func<Task<string>> cb) { _ = cb; }
+
+        public void Drive(bool flag)
+        {
+            Run(flag ? _fixedA : _fixedB);
+            Run(async () => { await Task.Yield(); return null; });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            conditionalArmDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
+        )
+
+        // 4. Retained async envelopes (`ValueTask<object>` and nested `ValueTask<Task<string>>`) on the
+        // exact-target lambda path (overloaded callee): must promote the inner result, never the outer envelope.
+        let envelopeRendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353RetainedEnvelope
+{
+    public class Host
+    {
+        public void RunValueTask(Func<ValueTask<object>> cb) { _ = cb; }
+        public void RunValueTask(Func<ValueTask<int>> cb) { _ = cb; }
+        public void RunNestedTask(Func<ValueTask<Task<string>>> cb) { _ = cb; }
+        public void RunNestedTask(Func<ValueTask<int>> cb) { _ = cb; }
+
+        public void Drive(bool flag)
+        {
+            RunValueTask(async () =>
+            {
+                await Task.Yield();
+                return flag ? "ok" : null;
+            });
+            RunNestedTask(async () =>
+            {
+                await Task.Yield();
+                return flag ? Task.FromResult("ok") : null;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("async func () ValueTask[object?]", envelopeRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("ValueTask[object]?", envelopeRendered, StringComparison.Ordinal)
+        Assert.Contains("async func () ValueTask[Task[string]?]", envelopeRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("ValueTask[Task[string]]?", envelopeRendered, StringComparison.Ordinal)
+        AssertBinds(envelopeRendered)
+
+        // 5. User-defined implicit conversion `Source? -> Target` returning non-null Target under #nullable enable:
+        // must NOT copy operand's nullable annotation or report Unsupported.
+        let conversionRendered = Render(`#nullable enable
+using System;
+
+namespace Corpus.Issue6353ConversionReturn
+{
+    public sealed class Source { }
+
+    public sealed class Target
+    {
+        public static implicit operator Target(Source? source) => new Target();
+    }
+
+    public static class Sample
+    {
+        public static void Accept(Func<Target> factory) { _ = factory(); }
+
+        public static void Drive(Source? source)
+        {
+            Accept(() => source);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Enable)
+        Assert.Contains("func Accept(factory () -> Target)", conversionRendered, StringComparison.Ordinal)
+        AssertBinds(conversionRendered)
+
+        // 6 & 7. Lambda and method-group return projection from Dictionary<string, string?>
+        // into oblivious Func<IEnumerable<KeyValuePair<string, string>>> (and async Task<...>).
+        let projectionRendered = Render(`using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353ReturnProjection
+{
+    public class Host
+    {
+#nullable enable
+        private static Dictionary<string, string?> GetDict() => new Dictionary<string, string?>();
+#nullable disable
+
+        public void TakeLambda(Func<IEnumerable<KeyValuePair<string, string>>> provider) { _ = provider(); }
+        public void TakeAsyncLambda(Func<Task<IEnumerable<KeyValuePair<string, string>>>> provider) { _ = provider(); }
+        public void TakeMethodGroup(Func<IEnumerable<KeyValuePair<string, string>>> provider) { _ = provider(); }
+
+        public void Drive()
+        {
+            TakeLambda(() => GetDict());
+            TakeAsyncLambda(async () => { await Task.Yield(); return GetDict(); });
+            TakeMethodGroup(GetDict);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            "func TakeLambda(provider () -> IEnumerable[KeyValuePair[string, string?]])",
+            projectionRendered,
+            StringComparison.Ordinal
+        )
+        Assert.Contains(
+            "func TakeAsyncLambda(provider async () -> IEnumerable[KeyValuePair[string, string?]])",
+            projectionRendered,
+            StringComparison.Ordinal
+        )
+        Assert.Contains(
+            "func TakeMethodGroup(provider () -> IEnumerable[KeyValuePair[string, string?]])",
+            projectionRendered,
+            StringComparison.Ordinal
+        )
+        AssertBinds(projectionRendered)
+
+        // 8. Oblivious local forwarding into delegate return promotes `cb` to `() -> string?`,
+        // while a narrowed local read stays non-null `() -> string`.
+        let localForwardRendered = Render(`using System;
+
+namespace Corpus.Issue6353ObliviousLocalForward
+{
+    public class Host
+    {
+        public void TakeNullable(Func<string> cb) { _ = cb(); }
+        public void TakeNarrowed(Func<string> cb) { _ = cb(); }
+
+        public void Drive()
+        {
+            TakeNullable(() =>
+            {
+                string value = null;
+                return value;
+            });
+            TakeNarrowed(() =>
+            {
+                string value = null;
+                if (value != null)
+                {
+                    return value;
+                }
+                return "fallback";
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func TakeNullable(cb () -> string?)", localForwardRendered, StringComparison.Ordinal)
+        Assert.Contains("func TakeNarrowed(cb () -> string)", localForwardRendered, StringComparison.Ordinal)
+        AssertBinds(localForwardRendered)
+
+        // 9. Shared anonymous-shape contract across multiple creations in an enabled consumer:
+        // `new[] { new { authors = item.Authors }, new { authors = Array.Empty<string>() } }`
+        // must synthesize ONE single data class with `authors []string?` and spell `Array.Empty[string?]()`.
+        let depDataSource = `using System.Collections.Generic;
+using System.Linq;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract System.Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace AnonData6353
+{
+    using Microsoft.EntityFrameworkCore;
+
+    public class Author { public string Name { get; set; } }
+    public class Book { public virtual ICollection<Author> Authors { get; } = new List<Author>(); }
+    public class BooksDbContext : DbContext { public DbSet<Book> Books { get; set; } public DbSet<Author> Authors { get; set; } }
+}
+`
+        let depMidSource = `#nullable enable
+using System;
+using System.Linq;
+using AnonData6353;
+
+namespace AnonMid6353
+{
+    public sealed record LibraryItem
+    {
+        public string[] Authors { get; init; } = Array.Empty<string>();
+    }
+
+    public static class Builder
+    {
+        public static LibraryItem Map(Book book) => new LibraryItem
+        {
+            Authors = book.Authors.Select(a => a.Name).ToArray(),
+        };
+    }
+}
+`
+        let consumerSource = `#nullable enable
+using System;
+using AnonMid6353;
+
+namespace AnonConsumer6353
+{
+    public static class Mapper
+    {
+        public static object[] Build(LibraryItem item) => new[]
+        {
+            new { authors = item.Authors },
+            new { authors = Array.Empty<string>() },
+        };
+    }
+}
+`
+        let depData = LoadProject(depDataSource, "AnonData6353", NullableContextOptions.Disable, nil)
+        let depDataRef = EmitPeReference(depData)
+        let depMid = LoadProject(
+            depMidSource,
+            "AnonMid6353",
+            NullableContextOptions.Enable,
+            []MetadataReference{depDataRef}
+        )
+        let depMidRef = EmitPeReference(depMid)
+        let consumerProj = LoadProject(
+            consumerSource,
+            "AnonConsumer6353",
+            NullableContextOptions.Enable,
+            []MetadataReference{depDataRef, depMidRef}
+        )
+        let consumerDoc = Assert.Single(consumerProj.Documents)
+        let consumerCtx = TranslationContext(
+            consumerProj.Compilation,
+            consumerDoc.SemanticModel,
+            consumerDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{depData.Compilation, depMid.Compilation, consumerProj.Compilation}
+        )
+        let consumerGs = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(consumerDoc, consumerCtx))
+        Assert.DoesNotContain(
+            consumerCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.Contains("authors []string?", consumerGs, StringComparison.Ordinal)
+        Assert.DoesNotContain("authors []string)", consumerGs, StringComparison.Ordinal)
+        Assert.Contains("Array.Empty[string?]()", consumerGs, StringComparison.Ordinal)
+        let dataClassCount = consumerGs.Split("data class ").Length - 1
+        Assert.Equal(1, dataClassCount)
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()
