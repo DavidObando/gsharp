@@ -125,6 +125,36 @@ class Issue6365TargetingPackForwardingTests : IDisposable {
         )
     }
 
+    @Fact
+    func CoreCompileTarget_TracksTheTargetingPacksAsIncrementalInputs() {
+        // The packs and their manifests change diagnostics, so a change to either must rerun CoreCompile.
+        let targets = File.ReadAllText(Path.Combine(RepoRoot.SdkSourceDir, "build", "Gsharp.NET.Core.Sdk.targets"))
+        Assert.Contains(
+            "<_GsharpCoreCompileInputsToHash Include=\"@(_GsharpTargetingPack->'TargetingPack=%(FullPath)')\" />",
+            targets,
+            StringComparison.Ordinal
+        )
+        Assert.Contains(
+            "<_GsharpTargetingPackManifest Include=\"@(_GsharpTargetingPack->'%(FullPath)/data/FrameworkList.xml')\" />",
+            targets,
+            StringComparison.Ordinal
+        )
+        let coreCompile = targets.Substring(targets.IndexOf("<Target Name=\"CoreCompile\"", StringComparison.Ordinal))
+        let inputs = coreCompile.Substring(0, coreCompile.IndexOf("Outputs=", StringComparison.Ordinal))
+        Assert.Contains("@(_GsharpTargetingPackManifest);", inputs, StringComparison.Ordinal)
+        let cacheTarget = targets.IndexOf(
+            "<Target Name=\"_GsharpCreateCoreCompileInputsCache\"",
+            StringComparison.Ordinal
+        )
+        let coreCompileTarget = targets.IndexOf("<Target Name=\"CoreCompile\"", StringComparison.Ordinal)
+        let packItems = targets.IndexOf("<_GsharpTargetingPack Include=", StringComparison.Ordinal)
+        Assert.True(cacheTarget >= 0 && coreCompileTarget > cacheTarget)
+        Assert.True(
+            packItems > cacheTarget && packItems < coreCompileTarget,
+            "The pack items must exist before the CoreCompile up-to-date check."
+        )
+    }
+
     private func Run(arguments ...string)(ExitCode int32, Output string) {
         let start = ProcessStartInfo("dotnet"){
             WorkingDirectory = directory,
