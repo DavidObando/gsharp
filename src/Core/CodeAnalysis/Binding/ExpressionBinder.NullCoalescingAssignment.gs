@@ -561,29 +561,16 @@ internal partial class ExpressionBinder {
                         )
                         return (interfaceRead, interfaceWrite)
                     }
-                    // Issue #947: a read-only (`let`) instance field may be written
-                    // by a compound assignment inside the declaring type's
-                    // constructor when the receiver is `this`; everywhere else the
-                    // read-only field write remains a GS0127 error.
-                    if fieldAccess.Field.IsReadOnly {
-                        let fn FunctionSymbol? = this.function
-                        let inCtor = fn != nil &&
-                            fn.Name == ".ctor" &&
-                            fn.ThisParameter != nil &&
-                            !fieldAccess.Field.IsStatic
-                        let receiverIsThis = fieldAccess.Receiver == nil ||
-                            (
-                            fieldAccess.Receiver is BoundVariableExpression rbve &&
-                                fn?.ThisParameter != nil &&
-                                object.ReferenceEquals(rbve.Variable, fn.ThisParameter)
-                        )
-                        let declaredByThisType = fieldAccess.StructType == nil ||
-                            fn?.ReceiverType == nil ||
-                            object.ReferenceEquals(fieldAccess.StructType, fn.ReceiverType)
-                        if !inCtor || !receiverIsThis || !declaredByThisType {
-                            Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, fieldAccess.Field.Name)
-                            return (nil, nil)
-                        }
+                    // Issue #947 / #6319: funnel read-only instance and static field
+                    // null-coalescing writes through the shared permission rule.
+                    if fieldAccess.Field.IsReadOnly &&
+                        !IsReadOnlyFieldAssignmentAllowed(
+                        fieldAccess.Field,
+                        fieldAccess.StructType,
+                        ReceiverExpressionIsThis(fieldAccess.Receiver)
+                    ) {
+                        Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, fieldAccess.Field.Name)
+                        return (nil, nil)
                     }
                     // Issue #2043: a static field's bound read has a null
                     // Receiver (there is no instance to dereference); only

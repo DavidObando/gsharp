@@ -1654,6 +1654,45 @@ class StructSymbol : TypeSymbol {
         StaticInitializerStatements = statements
     }
 
+    /// Returns whether [`candidate`](paramref) refers to this type's open self-construction.
+    /// Closed generic arguments or enclosing arguments return `false` (#6319).
+    /// @param candidate The static-member target type.
+    /// @returns `true` when [`candidate`](paramref) matches this type's open identity.
+    internal func IsSameOpenOwner(candidate StructSymbol) bool {
+        let owner = Definition ?? this
+        if object.ReferenceEquals(candidate, owner) {
+            return true
+        }
+        if !object.ReferenceEquals(candidate.Definition ?? candidate, owner) {
+            return false
+        }
+        if !candidate.EnclosingTypeArguments.IsDefaultOrEmpty {
+            let enclosingParameters = CollectEnclosingTypeParameters(owner)
+            if candidate.EnclosingTypeArguments.Length != enclosingParameters.Length {
+                return false
+            }
+            for var i = 0; i < enclosingParameters.Length; i++ {
+                if !object.ReferenceEquals(candidate.EnclosingTypeArguments[i], enclosingParameters[i]) {
+                    return false
+                }
+            }
+        }
+        let ownParameters = owner.DeclaredTypeParameters
+        let typeArguments = candidate.TypeArguments
+        if ownParameters.IsDefaultOrEmpty {
+            return typeArguments.IsDefaultOrEmpty
+        }
+        if typeArguments.IsDefaultOrEmpty || typeArguments.Length != ownParameters.Length {
+            return false
+        }
+        for var i = 0; i < ownParameters.Length; i++ {
+            if !object.ReferenceEquals(typeArguments[i], ownParameters[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
     /// Tries to find a static field by name on this type (ADR-0053).
     /// @param name The field name.
     /// @param field The found static field on success.

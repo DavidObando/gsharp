@@ -4992,9 +4992,10 @@ internal class ReflectionMetadataEmitter {
     /// rather than addressed in place.
     /// @param field The field whose address is being considered.
     /// @returns `true` when `ldsflda` of the field is legal here.
-    internal func IsStaticFieldAddressLegalHere(field FieldSymbol) bool -> field.IsStaticAddressLegal(
-        this.emitCtx.CurrentStaticConstructorOwner
-    )
+    internal func IsStaticFieldAddressLegalHere(
+        field FieldSymbol,
+        targetType TypeSymbol? = nil
+    ) bool -> field.IsStaticAddressLegal(this.emitCtx.CurrentStaticConstructorOwner, targetType)
 
     private func IsAddressableFieldAccessForReceiverSpill(
         fa BoundFieldAccessExpression,
@@ -5026,7 +5027,7 @@ internal class ReflectionMetadataEmitter {
                 canLoadVariableAddress
             )
         } else {
-            this.IsStaticFieldAddressLegalHere(field.Field)
+            this.IsStaticFieldAddressLegalHere(field.Field, field.StructType)
         }
         case BoundClrPropertyAccessExpression{
             Member: FieldInfo field,
