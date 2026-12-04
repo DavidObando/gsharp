@@ -12681,7 +12681,7 @@ class P
                 readonlyGscFailure = error.Message
             }
             Assert.Contains("GS0127", readonlyGscFailure)
-            // A user-defined `operator ++` declaration: CS2GS-ROUNDTRIP (#6318). The envelope check
+            // A user-defined `operator ++` declaration: CS2GS-UNSUPPORTED-OPERATOR (#6318). The envelope check
             // reports nothing.
             await AssertDriverFailsAtTranslateBatch("round14-increment-original", extendedLib, `
 #nullable disable
@@ -12709,7 +12709,7 @@ class P
         Console.WriteLine(aliasIncrement.Read() == null);
     }
 }
-`, Array.Empty[string](), otherDiagnosticId: "CS2GS-ROUNDTRIP")
+`, Array.Empty[string](), otherDiagnosticId: CSharpToGSharpTranslator.UnsupportedOperatorDeclarationDiagnosticId)
             Assert.Equal(
                 Encoding.UTF8.GetBytes("False" + Environment.NewLine),
                 LiteralConstructionRuntimeParity.RunDotnet(
