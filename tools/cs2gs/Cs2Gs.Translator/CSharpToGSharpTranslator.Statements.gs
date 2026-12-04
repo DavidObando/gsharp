@@ -265,6 +265,20 @@ partial class CSharpToGSharpTranslator {
                         projectedDeclaredLocalType != nil {
                         declaredType = projectedDeclaredLocalType
                     }
+                    if declaredLocal != nil && this.IsEnumerateOnlyNullableElementArrayLocal(declaredLocal) &&
+                        declaredLocal.Type is IArrayTypeSymbol enumerateArray &&
+                        this
+                        .context
+                        .Compilation
+                        .GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") is {} ienumerableDef {
+                        let nullableElement = enumerateArray.ElementType.WithNullableAnnotation(
+                            Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        )
+                        declaredType = ienumerableDef.Construct(nullableElement).WithNullableAnnotation(
+                            enumerateArray.NullableAnnotation
+                        )
+                        emitType = true
+                    }
                     if !emitType && initializer != nil && declaredType != nil {
                         // Preserve the explicit type only when it differs from the
                         // initializer's natural type (an implicit conversion). When
@@ -711,6 +725,14 @@ partial class CSharpToGSharpTranslator {
                 }
                 if element != nil && !object.ReferenceEquals(element, mappedArray.ElementType) {
                     mapped = ArrayTypeReference(element, mappedArray.Rank){IsNullable = mappedArray.IsNullable}
+                }
+            }
+            if local.Type is IArrayTypeSymbol &&
+                mapped is ArrayTypeReference promotedFreshArray &&
+                !promotedFreshArray.ElementType.IsNullable &&
+                this.IsFreshLocalArrayPromotedToNullableElement(local) {
+                mapped = ArrayTypeReference(MakeNullable(promotedFreshArray.ElementType)!!, promotedFreshArray.Rank){
+                    IsNullable = promotedFreshArray.IsNullable
                 }
             }
             return this.PromoteIfUsedAsNullable(mapped, local)

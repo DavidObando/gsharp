@@ -733,6 +733,11 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     effectiveSinkPositions.Add("0")
                 }
+                if activeModel == this.context.SemanticModel &&
+                    sink is ILocalSymbol localSink &&
+                    this.IsFreshLocalArrayPromotedToNullableElement(localSink) {
+                    effectiveSinkPositions.Add("0")
+                }
             }
             if effectiveSinkPositions.Count == 0 {
                 return positions
@@ -986,13 +991,19 @@ partial class CSharpToGSharpTranslator {
             operation IInvocationOperation,
             model SemanticModel,
             flow ObliviousContainerFlow,
-            bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet]
+            bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet],
+            precomputedSinkPositions HashSet[string]? = nil
         ) {
             let definition = operation.TargetMethod.OriginalDefinition
             if !MentionsTypeParameter(definition.ReturnType) {
                 return
             }
-            let sinkPositions = this.SinkNullablePositions(invocation, operation.TargetMethod.ReturnType, model, flow)
+            let sinkPositions = precomputedSinkPositions ?? this.SinkNullablePositions(
+                invocation,
+                operation.TargetMethod.ReturnType,
+                model,
+                flow
+            )
             if sinkPositions.Count == 0 {
                 return
             }
@@ -1006,13 +1017,31 @@ partial class CSharpToGSharpTranslator {
                 if byRefTypeParams.Contains(tp) {
                     continue
                 }
-                if !bindings.TryGetValue(tp, out var target) {
-                    target = ObliviousPositionSet()
-                    bindings[tp] = target
+                let tpIndex = definition.TypeParameters.IndexOf(tp)
+                let boundTypeArg ITypeSymbol? = if tpIndex >= 0 &&
+                    tpIndex < operation.TargetMethod.TypeArguments.Length {
+                    operation.TargetMethod.TypeArguments[tpIndex]
+                } else {
+                    nil
                 }
                 for position in entry.Value.Nullable {
                     if position == "" && NullableTypeArgumentViolatesTranslatedConstraints(tp) {
                         continue
+                    }
+                    if bindings.TryGetValue(tp, out var existing) && existing.Nullable.Contains(position) {
+                        continue
+                    }
+                    if boundTypeArg != nil && this.ReturnSinkPromotionInvalidatesAnyArgument(
+                        operation,
+                        tp,
+                        position,
+                        boundTypeArg
+                    ) {
+                        continue
+                    }
+                    if !bindings.TryGetValue(tp, out var target) {
+                        target = ObliviousPositionSet()
+                        bindings[tp] = target
                     }
                     target.Nullable.Add(position)
                 }
@@ -1083,8 +1112,6 @@ partial class CSharpToGSharpTranslator {
             }
             let model = this.context.SemanticModel
             let flow = this.ObliviousContainerFlowState()
-            let carried = ObliviousPositionSet()
-            carried.Nullable.UnionWith(sinkPositions)
             let bindings = TypeParameterMap()
             this.SeedReceiverTypeArgumentBindings(invocation, method, model, flow, bindings)
             this.InferObliviousTypeArguments(
@@ -1096,12 +1123,11 @@ partial class CSharpToGSharpTranslator {
                 flow,
                 bindings
             )
-            Unify(definition.ReturnType, method.ReturnType, carried, bindings)
+            this.UnifyReturnSinkTypeArguments(invocation, operation, model, flow, bindings, sinkPositions)
             if bindings.Count == 0 {
                 return nil
             }
             let byRefTypeParams = CollectByRefTypeParameters(operation)
-            RefineMethodTypeArgumentBindings(method, bindings, byRefTypeParams)
             var anyPromoted = false
             let result = List[GTypeReference](method.TypeArguments.Length)
             for var i = 0; i < method.TypeArguments.Length; i++ {
