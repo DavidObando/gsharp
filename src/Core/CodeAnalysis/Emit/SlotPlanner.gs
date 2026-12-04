@@ -510,7 +510,11 @@ internal class SlotPlanner {
                     case BoundDiscardPattern{Variable: not nil} varPattern {
                         AllocatePatternLocal(varPattern.Variable!!, locals, localTypes)
                     }
+                    case cp is BoundConstantPattern {
+                        AllocateUnionUnwrapLocals(cp.UnionUnwrap, locals, localTypes)
+                    }
                     case tp is BoundTypePattern {
+                        AllocateUnionUnwrapLocals(tp.UnionUnwrap, locals, localTypes)
                         if !typePatternScratchSlots.ContainsKey(tp) {
                             let scratch = localTypes.Count
                             localTypes.Add(
@@ -544,6 +548,7 @@ internal class SlotPlanner {
                         }
                     }
                     case rp is BoundRelationalPattern {
+                        AllocateUnionUnwrapLocals(rp.UnionUnwrap, locals, localTypes)
                         if rp.InputVariable != nil {
                             AllocatePatternLocal(rp.InputVariable, locals, localTypes)
                         }
@@ -595,6 +600,28 @@ internal class SlotPlanner {
                 if !locals.ContainsKey(variable) {
                     locals[variable] = localTypes.Count
                     localTypes.Add(variable.Type)
+                }
+            }
+
+            private func AllocateUnionUnwrapLocals(
+                unwrap UnionPatternUnwrapPlan?,
+                locals Dictionary[VariableSymbol, int32],
+                localTypes List[TypeSymbol]
+            ) {
+                if unwrap == nil {
+                    return
+                }
+                if unwrap.InputLocal is {} inputLocal {
+                    AllocatePatternLocal(inputLocal, locals, localTypes)
+                }
+                if unwrap.UnwrappedLocal is {} unwrappedLocal {
+                    AllocatePatternLocal(unwrappedLocal, locals, localTypes)
+                }
+                if unwrap.OutLocal is {} outLocal {
+                    AllocatePatternLocal(outLocal, locals, localTypes)
+                }
+                if unwrap.ValueLocal is {} valueLocal {
+                    AllocatePatternLocal(valueLocal, locals, localTypes)
                 }
             }
         }

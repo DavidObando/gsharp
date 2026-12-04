@@ -730,6 +730,25 @@ internal partial class MethodBodyEmitter {
                     }
                 )
             }
+            case impCall is BoundImportedCallExpression {
+                let container = impCall.StaticContainerType?.StripToBareShape()
+                let method = impCall.Function.Method
+                let declaringOwner TypeSymbol? = if container != nil && method.DeclaringType is {IsGenericType: true} {
+                    if container is ImportedTypeSymbol importedContainer {
+                        MemberLookup.GetClrMemberDeclaringTypeSymbol(importedContainer, method)?.StripToBareShape() ??
+                            container
+                    } else {
+                        container
+                    }
+                } else {
+                    nil
+                }
+                let methodRef = this
+                    .outer
+                    .memberRefs
+                    .GetMethodEntityHandle(method, impCall.TypeArgumentSymbols, declaringOwner ?? container)
+                this.EmitMethodInfoLiteral(method, declaringOwner, methodRef)
+            }
             case member is BoundClrPropertyAccessExpression {
                 let receiverType = member.ConstrainedInterfaceType ??
                     member.StaticContainerType ??

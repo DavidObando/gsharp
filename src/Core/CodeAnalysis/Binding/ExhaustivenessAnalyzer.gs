@@ -149,7 +149,10 @@ shared class ExhaustivenessAnalyzer {
         if unwrapped is InterfaceSymbol && unwrapped.IsSealed == true {
             return true
         }
-        return TryGetImportedClosedBase(unwrapped, out _)
+        if TryGetImportedClosedBase(unwrapped, out _) {
+            return true
+        }
+        return UnionTypeOperations.TryGetUnionType(type, out _, out _, out _, out _)
     }
 
     /// Reports a diagnostic when a switch expression over a closed discriminant misses variants.
@@ -442,7 +445,97 @@ shared class ExhaustivenessAnalyzer {
             missingNames = missing.ToImmutableArray()
             return missingNames.Length > 0
         }
+        if UnionTypeOperations.TryGetUnionType(
+            discriminantType,
+            out var unionType,
+            out var isNullableValueWrapper,
+            out var isNullableOrPlatform,
+            out var unionInfo
+        ) {
+            discriminantDescription = "union '${discriminantType.Name}'"
+            let cases = UnionTypeOperations.GetUnionCases(unionType, unionInfo)
+            let missing = List[string]()
+            let missingSeen = HashSet[string](StringComparer.Ordinal)
+            let selfPatterns = CollectCoveredUnionPatterns(nonNullPatterns, expectUnwrapped: false)
+            let casePatterns = CollectCoveredUnionPatterns(nonNullPatterns, expectUnwrapped: true)
+            let unionArg = BuildClosedTypeArgFromSymbol(unionType)
+            let coversUnionSelf = selfPatterns.Any(
+                (pattern ClosedTypeArg) -> IsClosedArgAssignableTo(unionArg, pattern, depth: 0)
+            )
+            // A self-type pattern (`case _ is U:`) covers every instance of a non-nullable union carrier
+            // (struct or class), including instances whose payload is nil. Only a nullable/platform carrier needs `nil`.
+            let selfPatternCoversNil = coversUnionSelf && !isNullableOrPlatform
+            let requiresNil = UnionTypeOperations.RequiresNilCoverage(discriminantType, isNullableOrPlatform, cases)
+            if requiresNil && !selfPatternCoversNil && !nonNullPatterns.Any(MatchesNilPattern) {
+                AddMissingClosedName("nil", missing, missingSeen)
+            }
+            if !coversUnionSelf {
+                for unionCase in cases {
+                    let caseType = unionCase.UnderlyingCaseType
+                    let caseArg = BuildClosedTypeArgFromSymbol(caseType)
+                    if casePatterns.Any(
+                        (pattern ClosedTypeArg) -> IsClosedArgAssignableTo(caseArg, pattern, depth: 0)
+                    ) {
+                        continue
+                    }
+                    if caseType == TypeSymbol.Bool && CoversBothBoolConstants(nonNullPatterns) {
+                        continue
+                    }
+                    AddMissingClosedName(FormatUnionCaseName(caseType), missing, missingSeen)
+                }
+            }
+            missingNames = missing.ToImmutableArray()
+            return missingNames.Length > 0
+        }
         return false
+    }
+
+    private func CollectCoveredUnionPatterns(patterns[]BoundPattern, expectUnwrapped bool) List[ClosedTypeArg] {
+        let covered = List[ClosedTypeArg]()
+        for pattern in patterns {
+            for leaf in FlattenDisjunction(pattern) {
+                if leaf is BoundTypePattern typePattern &&
+                    (typePattern.PropertyPattern == nil || typePattern.PropertyPattern.Fields.IsDefaultOrEmpty) {
+                    let isUnwrapped = typePattern.UnionUnwrap != nil
+                    if isUnwrapped != expectUnwrapped {
+                        continue
+                    }
+                    let target = UnwrapClosedPatternType(typePattern.TargetType)
+                    if target != TypeSymbol.Error {
+                        covered.Add(BuildClosedTypeArgFromSymbol(target))
+                    }
+                }
+            }
+        }
+        return covered
+    }
+
+    private func CoversBothBoolConstants(patterns[]BoundPattern) bool {
+        var hasTrue = false
+        var hasFalse = false
+        for pattern in patterns {
+            for leaf in FlattenDisjunction(pattern) {
+                if leaf is BoundConstantPattern cp && cp.Value is BoundLiteralExpression lit && lit.Value is bool b {
+                    if b {
+                        hasTrue = true
+                    } else {
+                        hasFalse = true
+                    }
+                }
+            }
+        }
+        return hasTrue && hasFalse
+    }
+
+    private func FormatUnionCaseName(caseType TypeSymbol) string {
+        if caseType is ImportedTypeSymbol imported &&
+            imported.OpenDefinition != nil &&
+            !imported.TypeArguments.IsDefaultOrEmpty {
+            let baseName = FormatClosedDefinitionName(imported.OpenDefinition)
+            let args = string.Join(", ", imported.TypeArguments.Select(FormatUnionCaseName))
+            return baseName + "[" + args + "]"
+        }
+        return caseType.Name
     }
 
     private func RequiresPlatformNilCoverage(type TypeSymbol) bool {

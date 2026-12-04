@@ -89,5 +89,6 @@ class BoundIsExpression : BoundExpression {
     /// emitter lowers to a bare `isinst` without storing the value.
     prop IsSimpleTypeTest bool -> Pattern is BoundTypePattern typePattern &&
         typePattern.PropertyPattern == nil &&
-        !typePattern.HasBinding
+        !typePattern.HasBinding &&
+        typePattern.UnionUnwrap == nil
 }

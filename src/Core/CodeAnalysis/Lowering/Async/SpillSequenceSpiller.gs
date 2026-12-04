@@ -2527,6 +2527,58 @@ shared class SpillSequenceSpiller {
             }
             switch pattern {
                 case cp is BoundConstantPattern {
+                    if cp.UnionUnwrap is {} unionUnwrap &&
+                        unionUnwrap.Kind != UnionUnwrapKind.NullCheck &&
+                        unionUnwrap.MatchedCaseType is {} matchedCaseType {
+                        // Unwrap the union case before evaluating the awaited constant operand so a failed unwrap
+                        // skips the operand and successful matches run the accessor first (#6366).
+                        let caseLocal = LocalVariableSymbol("<union-const-case>", isReadOnly: true, matchedCaseType)
+                        locals.Add(caseLocal)
+                        let unwrapPlan = UnionTypeOperations.TryCreateValuePatternPlan(input.Type, matchedCaseType)
+                        let unwrapPattern = BoundTypePattern(
+                            cp.Syntax,
+                            input.Type,
+                            matchedCaseType,
+                            caseLocal,
+                            hasBinding: true,
+                            propertyPattern: nil
+                        ){UnionUnwrap = unwrapPlan}
+                        let isUnwrapped = BoundIsExpression(cp.Syntax, input, unwrapPattern)
+                        sideEffects.Add(
+                            BoundConditionalGotoStatement(cp.Syntax, failLabel, isUnwrapped, jumpIfTrue: false)
+                        )
+                        let innerCompareType = if !UnionTypeOperations.SupportsDirectConstantComparison(
+                            matchedCaseType
+                        ) ||
+                            !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            matchedCaseType,
+                            cp.Value.Type
+                        ) {
+                            TypeSymbol.Object
+                        } else {
+                            matchedCaseType
+                        }
+                        let innerInput = if innerCompareType == TypeSymbol.Object &&
+                            matchedCaseType != TypeSymbol.Object {
+                            cast[BoundExpression](
+                                BoundConversionExpression(
+                                    nil,
+                                    TypeSymbol.Object,
+                                    BoundVariableExpression(nil, caseLocal)
+                                )
+                            )
+                        } else {
+                            cast[BoundExpression](BoundVariableExpression(nil, caseLocal))
+                        }
+                        EmitSpilledPatternTest(
+                            BoundConstantPattern(cp.Syntax, innerCompareType, cp.Value),
+                            innerInput,
+                            locals,
+                            sideEffects,
+                            failLabel
+                        )
+                        return
+                    }
                     if BoundConstantPattern.ClassifyTest(cp.Type, cp.Value) == ConstantPatternTestKind
                         .BoxedFloatEquals {
                         let patternValue = BoundConstantPattern.UnwrapInputConversion(cp.Type, cp.Value)
@@ -2561,7 +2613,9 @@ shared class SpillSequenceSpiller {
                             conversion.IsChecked
                         ){IsPatternInputConversion = conversion.IsPatternInputConversion}
                         conversion.CopyImplicitConversionTo(convertedValue)
-                        let rebuiltCp = BoundConstantPattern(cp.Syntax, cp.Type, convertedValue)
+                        let rebuiltCp = BoundConstantPattern(cp.Syntax, cp.Type, convertedValue){
+                            UnionUnwrap = cp.UnionUnwrap
+                        }
                         let isMatch = BoundIsExpression(cp.Syntax, input, rebuiltCp)
                         sideEffects.Add(BoundConditionalGotoStatement(cp.Syntax, failLabel, isMatch, jumpIfTrue: false))
                         return
@@ -2569,13 +2623,68 @@ shared class SpillSequenceSpiller {
                     let spilledValue = SpillExpression(cp.Value)
                     locals.AddRange(spilledValue.Locals)
                     sideEffects.AddRange(spilledValue.SideEffects)
-                    let rebuiltConstant = BoundConstantPattern(cp.Syntax, cp.Type, spilledValue.Value)
+                    let rebuiltConstant = BoundConstantPattern(cp.Syntax, cp.Type, spilledValue.Value){
+                        UnionUnwrap = cp.UnionUnwrap
+                    }
                     let isConstantMatch = BoundIsExpression(cp.Syntax, input, rebuiltConstant)
                     sideEffects.Add(
                         BoundConditionalGotoStatement(cp.Syntax, failLabel, isConstantMatch, jumpIfTrue: false)
                     )
                 }
                 case rp is BoundRelationalPattern {
+                    if rp.UnionUnwrap is {} unionUnwrap && unionUnwrap.MatchedCaseType is {} matchedCaseType {
+                        // Unwrap the union case before evaluating the awaited RHS, preserving accessor-before-RHS order
+                        // and retaining rp.Test (overloaded == / != operator and operand conversions) (#6366).
+                        let caseLocal = LocalVariableSymbol("<union-rel-case>", isReadOnly: true, matchedCaseType)
+                        locals.Add(caseLocal)
+                        let unwrapPlan = UnionTypeOperations.TryCreateValuePatternPlan(input.Type, matchedCaseType)
+                        let unwrapPattern = BoundTypePattern(
+                            rp.Syntax,
+                            input.Type,
+                            matchedCaseType,
+                            caseLocal,
+                            hasBinding: true,
+                            propertyPattern: nil
+                        ){UnionUnwrap = unwrapPlan}
+                        let isUnwrapped = BoundIsExpression(rp.Syntax, input, unwrapPattern)
+                        sideEffects.Add(
+                            BoundConditionalGotoStatement(rp.Syntax, failLabel, isUnwrapped, jumpIfTrue: false)
+                        )
+                        let unwrappedInput = BoundVariableExpression(nil, caseLocal)
+                        if rp.Test is {} unionTest {
+                            let substitutedTest = PatternOperandSubstituter.Replace(
+                                unionTest,
+                                rp.InputVariable!!,
+                                unwrappedInput
+                            )
+                            let spilledTest = SpillExpression(substitutedTest)
+                            locals.AddRange(spilledTest.Locals)
+                            sideEffects.AddRange(spilledTest.SideEffects)
+                            sideEffects.Add(
+                                BoundConditionalGotoStatement(
+                                    rp.Syntax,
+                                    failLabel,
+                                    spilledTest.Value,
+                                    jumpIfTrue: false
+                                )
+                            )
+                            return
+                        }
+                        let spilledUnionValue = SpillExpression(rp.Value)
+                        locals.AddRange(spilledUnionValue.Locals)
+                        sideEffects.AddRange(spilledUnionValue.SideEffects)
+                        let innerRel = BoundRelationalPattern(
+                            rp.Syntax,
+                            matchedCaseType,
+                            rp.Op,
+                            spilledUnionValue.Value
+                        )
+                        let isInnerMatch = BoundIsExpression(rp.Syntax, unwrappedInput, innerRel)
+                        sideEffects.Add(
+                            BoundConditionalGotoStatement(rp.Syntax, failLabel, isInnerMatch, jumpIfTrue: false)
+                        )
+                        return
+                    }
                     if rp.Test is {} test {
                         let substitutedTest = PatternOperandSubstituter.Replace(test, rp.InputVariable!!, input)
                         let spilledTest = SpillExpression(substitutedTest)
@@ -2589,7 +2698,9 @@ shared class SpillSequenceSpiller {
                     let spilledValue = SpillExpression(rp.Value)
                     locals.AddRange(spilledValue.Locals)
                     sideEffects.AddRange(spilledValue.SideEffects)
-                    let rebuiltRp = BoundRelationalPattern(rp.Syntax, rp.Type, rp.Op, spilledValue.Value)
+                    let rebuiltRp = BoundRelationalPattern(rp.Syntax, rp.Type, rp.Op, spilledValue.Value){
+                        UnionUnwrap = rp.UnionUnwrap
+                    }
                     let isMatch = BoundIsExpression(rp.Syntax, input, rebuiltRp)
                     sideEffects.Add(BoundConditionalGotoStatement(rp.Syntax, failLabel, isMatch, jumpIfTrue: false))
                 }
@@ -2601,7 +2712,7 @@ shared class SpillSequenceSpiller {
                         tp.Variable,
                         hasBinding: true,
                         propertyPattern: nil
-                    )
+                    ){UnionUnwrap = tp.UnionUnwrap}
                     let isTypeMatch = BoundIsExpression(tp.Syntax, input, headPattern)
                     sideEffects.Add(BoundConditionalGotoStatement(tp.Syntax, failLabel, isTypeMatch, jumpIfTrue: false))
                     if tp.PropertyPattern is {} propertyPattern {
@@ -4146,7 +4257,7 @@ shared class SpillSequenceSpiller {
                         tp.Variable,
                         hasBinding: true,
                         tp.PropertyPattern
-                    )
+                    ){UnionUnwrap = tp.UnionUnwrap}
                 }
                 case BoundBinaryPattern{IsConjunction: true} bp:
                 BoundBinaryPattern(
