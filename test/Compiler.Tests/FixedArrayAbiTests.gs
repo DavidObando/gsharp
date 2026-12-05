@@ -24,6 +24,8 @@ import System.Runtime.CompilerServices
 import System.Runtime.Loader
 import System.Security.Cryptography
 import System.Text
+import System.Threading
+import System.Threading.Tasks
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Xunit
@@ -1547,7 +1549,189 @@ using System.Runtime.CompilerServices;
         )
         Assert.Equal(1, exitCode)
         Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
-        Assert.Contains("incompatible fixed-array value definition", output, StringComparison.Ordinal)
+        Assert.Contains("cyclic", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func MarkedFacadeFieldTypeCycleFailsClosedBeforeReflection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let cycleAPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "FieldCycleA.dll"),
+            "FieldCycleA",
+            "FieldCycleB",
+            "",
+            "LoopFieldType",
+            marked: false
+        )
+        let cycleBPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "FieldCycleB.dll"),
+            "FieldCycleB",
+            "FieldCycleA",
+            "",
+            "LoopFieldType",
+            marked: false
+        )
+        let targetPath = EmitSyntheticFieldTypeRefAssembly(
+            Path.Combine(fixture.Directory, "FieldCycleTarget.dll"),
+            "FieldCycleTarget",
+            "FieldCycleApi",
+            "FieldCycleA",
+            "LoopFieldType"
+        )
+        let facadePath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "FieldCycleFacade.dll"),
+            "FieldCycleFacade",
+            "FieldCycleTarget",
+            "",
+            "FieldCycleApi",
+            marked: true
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "field-cycle-consumer.gs")
+        let outputPath = Path.Combine(fixture.Directory, "field-cycle-consumer.dll")
+        File.WriteAllText(sourcePath, "package FieldCycleConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{
+                "/out:" + outputPath,
+                "/reference:" + facadePath,
+                "/reference:" + targetPath,
+                "/reference:" + cycleAPath,
+                "/reference:" + cycleBPath,
+                sourcePath
+            }
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains("cyclic", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CanonicalOwnerCarrierFieldCycleFailsClosedBeforeReflection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let cycleAPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "OwnerCycleA.dll"),
+            "OwnerCycleA",
+            "OwnerCycleB",
+            "",
+            "LoopCarrierType",
+            marked: false
+        )
+        let cycleBPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "OwnerCycleB.dll"),
+            "OwnerCycleB",
+            "OwnerCycleA",
+            "",
+            "LoopCarrierType",
+            marked: false
+        )
+        let ownerPath = EmitSyntheticOwnerWithCyclicCarrierFieldAssembly(
+            Path.Combine(fixture.Directory, "Gsharp.Runtime.Values.dll"),
+            FixedArrayAbi.ExpectedOwnerVersion,
+            "OwnerCycleA",
+            "LoopCarrierType"
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "owner-field-cycle-consumer.gs")
+        let outputPath = Path.Combine(fixture.Directory, "owner-field-cycle-consumer.dll")
+        File.WriteAllText(sourcePath, "package OwnerFieldCycleConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{
+                "/out:" + outputPath,
+                "/reference:" + ownerPath,
+                "/reference:" + cycleAPath,
+                "/reference:" + cycleBPath,
+                sourcePath
+            }
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains("cyclic", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ConcurrentDirectStreamPreloadCannotRegisterAlteredIlAsCapturedImage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "IlRaceTarget_" + tag
+        let facadeName = "IlRaceFacade_" + tag
+        let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ilrace-probe")).FullName
+        let probeTargetPath = Path.Combine(probeDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class IlRaceApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+    public static int Tag() => 0x11223344;
+}
+`, targetName), probeTargetPath)
+        let v1Bytes = File.ReadAllBytes(probeTargetPath)
+        let v2Bytes = cast[[]uint8](v1Bytes.Clone())
+        let oldImm = []uint8{0x44, 0x33, 0x22, 0x11}
+        let newImm = []uint8{0x88, 0x77, 0x66, 0x55}
+        let immOffset = v2Bytes.AsSpan().IndexOf(oldImm.AsSpan())
+        Assert.True(immOffset >= 0)
+        newImm.AsSpan().CopyTo(v2Bytes.AsSpan(immOffset, 4))
+        let facadePath = Path.Combine(probeDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(IlRaceApi))]
+`, facadeName, probeTargetPath), facadePath)
+        let snapshot = ReferenceResolver.CaptureHostAssemblies()
+        let targetId = GSharp
+            .Core
+            .CodeAnalysis
+            .Symbols
+            .AssemblyIdentity(targetName, Version(0, 0, 0, 0), string.Empty, ImmutableArray[uint8].Empty)
+        for var attempt = 0; attempt < 200; attempt++ {
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{facadePath}, snapshot)
+            let facade = resolver.Assemblies.Single((item Assembly) -> item.GetName().Name == facadeName)
+            Assert.True(resolver.TryResolveForwarderTarget(facade, targetId, out var resolved, out var missingImage))
+            Assert.False(missingImage)
+            let alc = AssemblyLoadContext.GetLoadContext(facade)!!
+            let loadCaptured = alc.GetType().GetMethod(
+                "LoadFromCapturedBytes",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            )!!
+            using let start = Barrier(2)
+            var preloaded Assembly? = nil
+            let jitter = attempt % 25
+            let worker = Task.Run(
+                () -> {
+                    start.SignalAndWait()
+                    if jitter > 0 {
+                        Thread.SpinWait(jitter * 4)
+                    }
+                    preloaded = alc.LoadFromStream(MemoryStream(v2Bytes, writable: false))
+                }
+            )
+            var capturedAsm Assembly? = nil
+            var rejected = false
+            start.SignalAndWait()
+            try {
+                capturedAsm = cast[Assembly](loadCaptured.Invoke(alc, []object{probeTargetPath, v1Bytes})!!)
+            } catch (ex TargetInvocationException) when ex.InnerException is InvalidDataException {
+                rejected = true
+            }
+            worker.GetAwaiter().GetResult()
+            let loadedPreload = preloaded!!
+            let preloadTag = cast[int32](loadedPreload.GetType("IlRaceApi")!!.GetMethod("Tag")!!.Invoke(nil, nil)!!)
+            if rejected {
+                // Concurrent altered-IL preload won the bind; LoadFromCapturedBytes rejected it and left it unregistered.
+                Assert.Equal(0x55667788, preloadTag)
+                Assert.False(ReferenceResolver.TryGetLoadedAssemblyImage(loadedPreload, out _))
+            } else {
+                // Fresh load of v1Bytes won the bind; the executing code MUST be v1 (0x11223344), never altered v2.
+                Assert.NotNull(capturedAsm)
+                let resolvedTag = cast[int32](
+                    capturedAsm!!.GetType("IlRaceApi")!!.GetMethod("Tag")!!.Invoke(nil, nil)!!
+                )
+                Assert.Equal(0x11223344, resolvedTag)
+                Assert.Equal(0x11223344, preloadTag)
+                Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(capturedAsm!!, out var stored))
+                Assert.True(stored.AsSpan().SequenceEqual(v1Bytes))
+            }
+        }
     }
 
     @Theory
@@ -4052,6 +4236,252 @@ public static class FixedClient {
                 return (-1, "isolated gsc child timed out")
             }
             return (process.ExitCode, stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult())
+        }
+
+        private func EmitSyntheticFieldTypeRefAssembly(
+            outputPath string,
+            assemblyName string,
+            typeName string,
+            fieldTargetAssembly string,
+            fieldTargetTypeName string
+        ) string {
+            let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString(assemblyName + ".dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.Sha1
+            )
+            let runtimeRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let targetRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString(fieldTargetAssembly),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtimeRef,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let fieldTypeRef = metadata.AddTypeReference(
+                targetRef,
+                default(StringHandle),
+                metadata.GetOrAddString(fieldTargetTypeName)
+            )
+            metadata.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                metadata.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let fieldSig = BlobBuilder()
+            BlobEncoder(fieldSig).FieldSignature().Type(fieldTypeRef, isValueType: false)
+            let fieldHandle = metadata.AddFieldDefinition(
+                FieldAttributes.Public | FieldAttributes.Static,
+                metadata.GetOrAddString("Bad"),
+                metadata.GetOrAddBlob(fieldSig)
+            )
+            metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                default(StringHandle),
+                metadata.GetOrAddString(typeName),
+                objectRef,
+                fieldHandle,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            peBuilder.Serialize(peBlob)
+            File.WriteAllBytes(outputPath, peBlob.ToArray())
+            return outputPath
+        }
+
+        private func EmitSyntheticOwnerWithCyclicCarrierFieldAssembly(
+            outputPath string,
+            ownerVersion Version,
+            fieldTargetAssembly string,
+            fieldTargetTypeName string
+        ) string {
+            let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("Gsharp.Runtime.Values.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            let asmHandle = metadata.AddAssembly(
+                metadata.GetOrAddString("Gsharp.Runtime.Values"),
+                ownerVersion,
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                AssemblyHashAlgorithm.Sha1
+            )
+            let runtimeRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let targetRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString(fieldTargetAssembly),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let valueTypeRef = metadata.AddTypeReference(
+                runtimeRef,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("ValueType")
+            )
+            let attrType = metadata.AddTypeReference(
+                runtimeRef,
+                metadata.GetOrAddString("System.Reflection"),
+                metadata.GetOrAddString("AssemblyMetadataAttribute")
+            )
+            let ctorSig = BlobBuilder()
+            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                2,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    p.AddParameter().Type().String()
+                    p.AddParameter().Type().String()
+                }
+            )
+            let ctorRef = metadata.AddMemberReference(
+                attrType,
+                metadata.GetOrAddString(".ctor"),
+                metadata.GetOrAddBlob(ctorSig)
+            )
+            let capBlob = BlobBuilder()
+            capBlob.WriteUInt16(1)
+            capBlob.WriteSerializedString("GSharp.FixedArrays")
+            capBlob.WriteSerializedString("1")
+            capBlob.WriteUInt16(0)
+            metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(capBlob))
+            let ownerBlob = BlobBuilder()
+            ownerBlob.WriteUInt16(1)
+            ownerBlob.WriteSerializedString("GSharp.FixedArrayAbi")
+            ownerBlob.WriteSerializedString("1")
+            ownerBlob.WriteUInt16(0)
+            metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(ownerBlob))
+            let fieldTypeRef = metadata.AddTypeReference(
+                targetRef,
+                default(StringHandle),
+                metadata.GetOrAddString(fieldTargetTypeName)
+            )
+            metadata.AddTypeDefinition(
+                default(TypeAttributes),
+                default(StringHandle),
+                metadata.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let ns = metadata.GetOrAddString("Gsharp.Values.FixedArrays.V1")
+            let emptyType = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+                ns,
+                metadata.GetOrAddString("Empty`1"),
+                valueTypeRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddGenericParameter(emptyType, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            let itemSig = BlobBuilder()
+            BlobEncoder(itemSig).FieldSignature().Type(fieldTypeRef, isValueType: false)
+            let itemField = metadata.AddFieldDefinition(
+                FieldAttributes.Public,
+                metadata.GetOrAddString("Item"),
+                metadata.GetOrAddBlob(itemSig)
+            )
+            let leafType = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+                ns,
+                metadata.GetOrAddString("Leaf`1"),
+                valueTypeRef,
+                itemField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddGenericParameter(leafType, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            let leftSig = BlobBuilder()
+            BlobEncoder(leftSig).FieldSignature().GenericTypeParameter(1)
+            let leftField = metadata.AddFieldDefinition(
+                FieldAttributes.Public,
+                metadata.GetOrAddString("Left"),
+                metadata.GetOrAddBlob(leftSig)
+            )
+            let rightSig = BlobBuilder()
+            BlobEncoder(rightSig).FieldSignature().GenericTypeParameter(2)
+            metadata.AddFieldDefinition(
+                FieldAttributes.Public,
+                metadata.GetOrAddString("Right"),
+                metadata.GetOrAddBlob(rightSig)
+            )
+            let branchType = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+                ns,
+                metadata.GetOrAddString("Branch`3"),
+                valueTypeRef,
+                leftField,
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddGenericParameter(branchType, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            let gpL = metadata.AddGenericParameter(
+                branchType,
+                GenericParameterAttributes.NotNullableValueTypeConstraint |
+                GenericParameterAttributes.DefaultConstructorConstraint,
+                metadata.GetOrAddString("L"),
+                1
+            )
+            let gpR = metadata.AddGenericParameter(
+                branchType,
+                GenericParameterAttributes.NotNullableValueTypeConstraint |
+                GenericParameterAttributes.DefaultConstructorConstraint,
+                metadata.GetOrAddString("R"),
+                2
+            )
+            metadata.AddGenericParameterConstraint(gpL, valueTypeRef)
+            metadata.AddGenericParameterConstraint(gpR, valueTypeRef)
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
+            let peBlob = BlobBuilder()
+            peBuilder.Serialize(peBlob)
+            File.WriteAllBytes(outputPath, peBlob.ToArray())
+            return outputPath
         }
 
         private func EmitSyntheticForwarderAssembly(

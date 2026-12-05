@@ -19,6 +19,8 @@ partial class Binder {
         if $scope.References is not{} references {
             return
         }
+        let parsedTargets = Dictionary[string, ParsedForwarderTargetMetadata](StringComparer.OrdinalIgnoreCase)
+        let validatedClosureKeys = HashSet[string](StringComparer.OrdinalIgnoreCase)
         for assembly in references.Assemblies.OrderBy((item Assembly) -> item.FullName, StringComparer.Ordinal) {
             try {
                 let capability = FixedArrayAbi.ReadMarker(assembly, FixedArrayAbi.CapabilityKey)
@@ -38,8 +40,10 @@ partial class Binder {
                 if owners.Length != 1 {
                     throw InvalidDataException("one canonical fixed-array ABI owner is required")
                 }
+                ValidateReachableMetadataClosure(owners[0], references, parsedTargets, validatedClosureKeys)
                 let abi = FixedArrayAbi(owners[0])
-                ValidateFixedArraySignatures(assembly, references, abi)
+                ValidateReachableMetadataClosure(assembly, references, parsedTargets, validatedClosureKeys)
+                ValidateFixedArraySignatures(assembly, references, abi, parsedTargets)
             } catch (error Exception) when error is InvalidDataException ||
                 error is TypeLoadException ||
                 error is ReflectionTypeLoadException ||
@@ -65,15 +69,101 @@ partial class Binder {
         internal let Forwarders Dictionary[string, AssemblyIdentity] = Dictionary[string, AssemblyIdentity](
             StringComparer.Ordinal
         )
+        internal let ReferencedAssemblies List[AssemblyIdentity] = List[AssemblyIdentity]()
     }
 
     shared {
         private const MaxFixedArrayForwarderHops int32 = 32
         private const MaxFixedArrayNestingDepth int32 = 256
 
-        private func ValidateFixedArraySignatures(assembly Assembly, references ReferenceResolver, abi FixedArrayAbi) {
+        private func ValidateReachableMetadataClosure(
+            root Assembly,
+            references ReferenceResolver,
+            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
+            validatedClosureKeys HashSet[string]
+        ) {
+            if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(root, out var rootMetadata) {
+                return
+            }
+            let rootKey = references.GetAssemblyIdentityKey(root)
+            if validatedClosureKeys.Contains(rootKey) {
+                return
+            }
+            let pending = Queue[(Origin Assembly, Key string, Metadata ReferenceResolver.AssemblyMetadataImage)]()
+            pending.Enqueue((root, rootKey, rootMetadata))
+            while pending.Count > 0 {
+                let (origin, key, metadata) = pending.Dequeue()
+                if !validatedClosureKeys.Add(key) {
+                    continue
+                }
+                let parsed = ParseAssemblyMetadata(key, metadata, parsedTargets)
+                for refIdentity in parsed.ReferencedAssemblies {
+                    if references.TryResolveForwarderTarget(origin, refIdentity, out var resolvedRef, out _) &&
+                        resolvedRef != nil &&
+                        !validatedClosureKeys.Contains(resolvedRef.IdentityKey) {
+                        pending.Enqueue(
+                            (resolvedRef.LoadedAssembly ?? origin, resolvedRef.IdentityKey, resolvedRef.Metadata)
+                        )
+                    }
+                }
+                for (fullName, initialTarget) in parsed.Forwarders {
+                    let visited = HashSet[string](StringComparer.OrdinalIgnoreCase)
+                    visited.Add(key)
+                    var curOrigin = origin
+                    var curTarget = initialTarget
+                    var hops = 0
+                    while true {
+                        hops++
+                        if hops > MaxFixedArrayForwarderHops {
+                            throw InvalidDataException(
+                                "fixed-array type-forwarder chain exceeds the metadata complexity limit"
+                            )
+                        }
+                        if !references.TryResolveForwarderTarget(curOrigin, curTarget, out var nextResolved, out _) ||
+                            nextResolved == nil {
+                            break
+                        }
+                        if !visited.Add(nextResolved.IdentityKey) {
+                            throw InvalidDataException("cyclic fixed-array type forwarder: " + fullName)
+                        }
+                        if !validatedClosureKeys.Contains(nextResolved.IdentityKey) {
+                            pending.Enqueue(
+                                (
+                                    nextResolved.LoadedAssembly ?? curOrigin,
+                                    nextResolved.IdentityKey,
+                                    nextResolved.Metadata
+                                )
+                            )
+                        }
+                        let nextMeta = ParseAssemblyMetadata(
+                            nextResolved.IdentityKey,
+                            nextResolved.Metadata,
+                            parsedTargets
+                        )
+                        if nextMeta.TopLevelDefinitions.ContainsKey(fullName) {
+                            break
+                        }
+                        if nextMeta.Forwarders.TryGetValue(fullName, out var chainedTarget) {
+                            if nextResolved.LoadedAssembly is {} nextOrigin {
+                                curOrigin = nextOrigin
+                            }
+                            curTarget = chainedTarget
+                            continue
+                        }
+                        break
+                    }
+                }
+            }
+        }
+
+        private func ValidateFixedArraySignatures(
+            assembly Assembly,
+            references ReferenceResolver,
+            abi FixedArrayAbi,
+            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata]
+        ) {
             let mark = ClrNullability.MarkMetadataReadFailures()
-            let (types, missingImage) = CollectExportedAndForwardedTypes(assembly, references)
+            let (types, missingImage) = CollectExportedAndForwardedTypes(assembly, references, parsedTargets)
             for type in types {
                 let receiver = TypeSymbol.FromClrTypeWithoutNullability(type, NullabilityFreeReason.ResolvedTypeName)
                 ValidateFixedArrayRelationships(receiver, abi)
@@ -86,10 +176,11 @@ partial class Binder {
             }
         }
 
-        private func CollectExportedAndForwardedTypes(assembly Assembly, references ReferenceResolver)(
-            Types[]Type,
-            MissingImage bool
-        ) {
+        private func CollectExportedAndForwardedTypes(
+            assembly Assembly,
+            references ReferenceResolver,
+            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata]
+        )(Types[]Type, MissingImage bool) {
             let collected = HashSet[Type]()
             if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var assemblyMetadata) {
                 for type in assembly.GetExportedTypes() {
@@ -104,39 +195,19 @@ partial class Binder {
                 )
             }
             let validatedForwards = List[(Target ReferenceResolver.ResolvedForwarderTarget, FullName string)]()
-            let _ = assemblyMetadata.Read(
-                (reader MetadataReader) -> {
-                    ValidateDefinedTypeNestingDepth(reader)
-                    ValidateExportedTypeNestingDepth(reader)
-                    let parsedTargets = Dictionary[string, ParsedForwarderTargetMetadata](
-                        StringComparer.OrdinalIgnoreCase
-                    )
-                    let originKey = references.GetAssemblyIdentityKey(assembly)
-                    for handle in reader.ExportedTypes {
-                        let exported = reader.GetExportedType(handle)
-                        if !exported.IsForwarder || exported.Implementation.Kind != HandleKind.AssemblyReference {
-                            continue
-                        }
-                        let fullName = MetadataTypeNameReader.QualifyEscaped(
-                            reader.GetString(exported.Namespace),
-                            reader.GetString(exported.Name)
-                        )
-                        let initialTarget = AssemblyIdentity.FromReference(
-                            reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
-                        )
-                        ResolveBoundedForwardedType(
-                            assembly,
-                            originKey,
-                            fullName,
-                            initialTarget,
-                            references,
-                            parsedTargets,
-                            validatedForwards
-                        )
-                    }
-                    return true
-                }
-            )
+            let originKey = references.GetAssemblyIdentityKey(assembly)
+            let originMeta = ParseAssemblyMetadata(originKey, assemblyMetadata, parsedTargets)
+            for (fullName, initialTarget) in originMeta.Forwarders {
+                ResolveBoundedForwardedType(
+                    assembly,
+                    originKey,
+                    fullName,
+                    initialTarget,
+                    references,
+                    parsedTargets,
+                    validatedForwards
+                )
+            }
             for type in assembly.GetExportedTypes() {
                 collected.Add(type)
             }
@@ -157,15 +228,21 @@ partial class Binder {
         }
 
         private func ValidateDefinedTypeNestingDepth(reader MetadataReader) {
+            let visiting = HashSet[TypeDefinitionHandle]()
             for handle in reader.TypeDefinitions {
                 if MetadataTokens.GetRowNumber(handle) == 1 {
                     continue
                 }
                 var current = reader.GetTypeDefinition(handle).GetDeclaringType()
+                if current.IsNil {
+                    continue
+                }
+                visiting.Clear()
+                visiting.Add(handle)
                 var depth = 0
                 while !current.IsNil {
                     depth++
-                    if depth >= MaxFixedArrayNestingDepth {
+                    if depth >= MaxFixedArrayNestingDepth || !visiting.Add(current) {
                         throw InvalidDataException("fixed-array type hierarchy exceeds the metadata complexity limit")
                     }
                     current = reader.GetTypeDefinition(current).GetDeclaringType()
@@ -174,17 +251,34 @@ partial class Binder {
         }
 
         private func ValidateExportedTypeNestingDepth(reader MetadataReader) {
+            let visiting = HashSet[ExportedTypeHandle]()
             for handle in reader.ExportedTypes {
                 var impl = reader.GetExportedType(handle).Implementation
+                if impl.Kind != HandleKind.ExportedType {
+                    continue
+                }
+                visiting.Clear()
+                visiting.Add(handle)
                 var depth = 0
                 while impl.Kind == HandleKind.ExportedType {
                     depth++
-                    if depth >= MaxFixedArrayNestingDepth {
+                    let next = cast[ExportedTypeHandle](impl)
+                    if depth >= MaxFixedArrayNestingDepth || !visiting.Add(next) {
                         throw InvalidDataException(
                             "fixed-array exported type hierarchy exceeds the metadata complexity limit"
                         )
                     }
-                    impl = reader.GetExportedType(cast[ExportedTypeHandle](impl)).Implementation
+                    impl = reader.GetExportedType(next).Implementation
+                }
+            }
+        }
+
+        private func ValidateTypeReferenceNestingDepth(reader MetadataReader) {
+            for handle in reader.TypeReferences {
+                if MetadataTypeNameReader.IsEnclosingChainTooDeep(reader, handle) {
+                    throw InvalidDataException(
+                        "fixed-array type reference hierarchy exceeds the metadata complexity limit"
+                    )
                 }
             }
         }
@@ -225,7 +319,11 @@ partial class Binder {
                 if !visitedTargets.Add(resolvedTarget.IdentityKey) {
                     throw InvalidDataException("cyclic fixed-array type forwarder: " + fullName)
                 }
-                let targetMeta = LoadParsedForwarderTarget(resolvedTarget, parsedTargets)
+                let targetMeta = ParseAssemblyMetadata(
+                    resolvedTarget.IdentityKey,
+                    resolvedTarget.Metadata,
+                    parsedTargets
+                )
                 if targetMeta.TopLevelDefinitions.TryGetValue(fullName, out var targetHandle) {
                     ExpandBoundedPublicNestedTypes(resolvedTarget, targetMeta, targetHandle, fullName, destination)
                     return
@@ -241,17 +339,27 @@ partial class Binder {
             }
         }
 
-        private func LoadParsedForwarderTarget(
-            target ReferenceResolver.ResolvedForwarderTarget,
+        private func ParseAssemblyMetadata(
+            identityKey string,
+            metadata ReferenceResolver.AssemblyMetadataImage,
             cache Dictionary[string, ParsedForwarderTargetMetadata]
         ) ParsedForwarderTargetMetadata {
-            if cache.TryGetValue(target.IdentityKey, out var existing) {
+            if cache.TryGetValue(identityKey, out var existing) {
                 return existing
             }
-            let parsed = target.Metadata.Read(
+            let parsed = metadata.Read(
                 (reader MetadataReader) -> {
                     ValidateDefinedTypeNestingDepth(reader)
+                    ValidateExportedTypeNestingDepth(reader)
+                    ValidateTypeReferenceNestingDepth(reader)
                     let meta = ParsedForwarderTargetMetadata()
+                    let seenRefs = HashSet[AssemblyIdentity]()
+                    for refHandle in reader.AssemblyReferences {
+                        let refId = AssemblyIdentity.FromReference(reader.GetAssemblyReference(refHandle))
+                        if seenRefs.Add(refId) {
+                            meta.ReferencedAssemblies.Add(refId)
+                        }
+                    }
                     for handle in reader.TypeDefinitions {
                         if MetadataTokens.GetRowNumber(handle) == 1 {
                             continue
@@ -291,7 +399,7 @@ partial class Binder {
                     return meta
                 }
             )
-            cache[target.IdentityKey] = parsed
+            cache[identityKey] = parsed
             return parsed
         }
 

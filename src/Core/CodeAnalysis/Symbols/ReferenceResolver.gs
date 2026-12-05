@@ -774,8 +774,22 @@ class ReferenceResolver : IDisposable {
         private func LoadFromCapturedBytes(fullPath string, bytes[]uint8) Assembly {
             lock loadGate {
                 let alreadyLoaded = HashSet[Assembly](Assemblies, ReferenceEqualityComparer.Instance)
-                let assembly = LoadFromStream(MemoryStream(bytes, writable: false))
-                if alreadyLoaded.Contains(assembly) {
+                let callerThreadId = Environment.CurrentManagedThreadId
+                let freshOnCallerThread = HashSet[Assembly](ReferenceEqualityComparer.Instance)
+                let handler AssemblyLoadEventHandler = (sender object?, args AssemblyLoadEventArgs) -> {
+                    if Environment.CurrentManagedThreadId == callerThreadId {
+                        freshOnCallerThread.Add(args.LoadedAssembly)
+                    }
+                }
+                AppDomain.CurrentDomain.AssemblyLoad += handler
+                var assembly Assembly
+                try {
+                    assembly = LoadFromStream(MemoryStream(bytes, writable: false))
+                } finally {
+                    AppDomain.CurrentDomain.AssemblyLoad -= handler
+                }
+                let wasFreshLoad = !alreadyLoaded.Contains(assembly) && freshOnCallerThread.Contains(assembly)
+                if !wasFreshLoad {
                     if !HasExactRegisteredImage(assembly, bytes) {
                         throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
                     }
