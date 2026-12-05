@@ -2251,6 +2251,10 @@ class ReferenceResolver : IDisposable {
         // They give the type names from the metadata tables.
         // The fingerprint above already keeps the same array alive.
         private let AssemblyImages ConditionalWeakTable[Assembly, []uint8] = ConditionalWeakTable[Assembly, []uint8]()
+        private let RawMetadataImages ConditionalWeakTable[Assembly, []uint8] = ConditionalWeakTable[
+            Assembly,
+            []uint8
+        ]()
         private let RuntimeEffectFingerprints ConditionalWeakTable[Assembly, Lazy[string]] =
         ConditionalWeakTable[Assembly, Lazy[string]]()
 
@@ -2345,8 +2349,13 @@ class ReferenceResolver : IDisposable {
                 metadata = AssemblyMetadataImage(image, isRawMetadata: false)
                 return true
             }
+            if RawMetadataImages.TryGetValue(assembly, out var cachedRaw) {
+                metadata = AssemblyMetadataImage(cachedRaw, isRawMetadata: true)
+                return true
+            }
             if TryCopyRawMetadataBytes(assembly, out var rawBytes) {
-                metadata = AssemblyMetadataImage(rawBytes, isRawMetadata: true)
+                let stored = RawMetadataImages.GetValue(assembly, (_ Assembly) -> rawBytes)
+                metadata = AssemblyMetadataImage(stored, isRawMetadata: true)
                 return true
             }
             metadata = nil

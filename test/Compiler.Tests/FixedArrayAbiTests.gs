@@ -1960,6 +1960,41 @@ public static class SecondMarkedConsumer { }
         }
     }
 
+    @Fact
+    func HostAssemblyRawMetadataCaptureReusesWeaklyCachedSnapshot() {
+        let hostAssembly = typeof(object).Assembly
+        Assert.False(ReferenceResolver.TryGetLoadedAssemblyImage(hostAssembly, out _))
+        Assert.True(ReferenceResolver.TryCaptureLoadedAssemblyMetadata(hostAssembly, out var first))
+        Assert.True(ReferenceResolver.TryCaptureLoadedAssemblyMetadata(hostAssembly, out var second))
+        Assert.True(first.IsRawMetadata)
+        Assert.True(second.IsRawMetadata)
+        Assert.True(object.ReferenceEquals(first.Bytes, second.Bytes))
+        Assert.False(ReferenceResolver.TryGetLoadedAssemblyImage(hostAssembly, out _))
+    }
+
+    @Fact
+    func MarkedAssemblyCrtpGenericInheritanceCompilesCleanly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let markedPath = fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public class CrtpBase<T> {
+    public Branch<int, Leaf<int>, Leaf<int>> Value;
+}
+public sealed class CrtpDerived : CrtpBase<CrtpDerived> { }
+public interface ICrtpNumber<TSelf> where TSelf : ICrtpNumber<TSelf> { }
+public struct CrtpNum : ICrtpNumber<CrtpNum> { }
+`, "MarkedCrtpAssembly")
+        let (code, diagnostics) = fixture.TryCompile(
+            "package CrtpConsumer\nfunc Main() { }\n",
+            "crtp-consumer",
+            true,
+            "/reference:" + markedPath
+        )
+        Assert.True(code == 0, diagnostics)
+    }
+
     private func EmitSyntheticIntraInheritanceCycleAssembly(
         outputPath string,
         assemblyName string,
