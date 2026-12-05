@@ -1322,6 +1322,20 @@ func Bad(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) ReadOnlySpan[
     let ref readonly r = Forward(ref s, other)
     return r
 }`)
+    @InlineData("explicitly-scoped-ref-alias-to-ref-param-preserves-caller-target-through-pointer", `package P
+func Bad(ref dst readonly span[byte], scoped other readonly span[byte]) {
+    var scoped ref alias = dst
+    let p = &alias
+    *p = other
+}`)
+    @InlineData("explicitly-scoped-ref-alias-to-local-preserves-local-target-through-pointer", `package P
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    var scoped ref alias = s
+    let p = &alias
+    *p = other
+    return s
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(

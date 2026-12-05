@@ -3340,21 +3340,11 @@ internal partial class StatementBinder {
                         case local is LocalVariableSymbol {
                             if IsExplicitlyScopedLocal(local) {
                                 captured.HasScopedTarget = true
-                            } else if local.RefKind != RefKind.None &&
+                            }
+                            if local.RefKind != RefKind.None &&
                                 TryReadCapturedAliasFromState(local, state) is {} refAlias {
-                                for t in refAlias.Targets {
-                                    captured.Targets.Add(t)
-                                }
-                                if refAlias.HasCallerTarget {
-                                    captured.HasCallerTarget = true
-                                }
-                                if refAlias.HasScopedTarget {
-                                    captured.HasScopedTarget = true
-                                }
-                                if refAlias.IsPartialTarget {
-                                    captured.IsPartialTarget = true
-                                }
-                            } else {
+                                MergeCapturedAddress(captured, refAlias)
+                            } else if !IsExplicitlyScopedLocal(local) {
                                 if local.RefKind != RefKind.None {
                                     captured.IsPartialTarget = true
                                 }
