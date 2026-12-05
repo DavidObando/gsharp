@@ -11481,28 +11481,7 @@ internal partial class StatementBinder {
         receiver BoundExpression,
         bareReceiverType TypeSymbol,
         isReadOnlyMember bool = false
-    ) bool {
-        if Binder.IsReferenceTypeForConstraint(receiver.Type) {
-            return false
-        }
-        if HasFunctionLocalRefScope(receiver) || RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
-            receiver,
-            isReadOnlyMember && bareReceiverType is not TypeParameterSymbol
-        ) {
-            return true
-        }
-        if !RefCapabilities.IsDirectlyAddressableForImplicitIn(receiver) {
-            let unboxedInPlace = (
-                bareReceiverType is StructSymbol{IsClass: false} || bareReceiverType.ClrType?.IsValueType == true
-            ) &&
-                receiver is BoundVariableExpression{NarrowedType: not nil} bve &&
-                Binder.IsReferenceTypeForConstraint(bve.Variable.Type)
-            if !unboxedInPlace {
-                return true
-            }
-        }
-        return false
-    }
+    ) bool -> HasLocalOrSpilledReceiverStorageScope(receiver, bareReceiverType, function, isReadOnlyMember)
 
     private func ReportByRefLikeDeconstructOutputEscapeIfNeeded(
         identifier SyntaxToken,
