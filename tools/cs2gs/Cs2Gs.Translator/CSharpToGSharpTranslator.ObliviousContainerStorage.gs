@@ -292,11 +292,20 @@ partial class CSharpToGSharpTranslator {
             this.context.Compilation
         )
 
-        private func ObliviousContainerFlowStateFor(targetCompilation Compilation) ObliviousContainerFlow ->
-        ObliviousContainerFlowCache.GetOrCreateValue(this.context.CatalogIdentity).GetValue(
-            targetCompilation,
-            (compilation Compilation) -> this.CollectObliviousContainerFlow(compilation)
-        )
+        private let activeContainerFlows Dictionary[Compilation, ObliviousContainerFlow] = Dictionary[
+            Compilation,
+            ObliviousContainerFlow
+        ]()
+
+        private func ObliviousContainerFlowStateFor(targetCompilation Compilation) ObliviousContainerFlow {
+            if this.activeContainerFlows.TryGetValue(targetCompilation, out var active) {
+                return active
+            }
+            return ObliviousContainerFlowCache.GetOrCreateValue(this.context.CatalogIdentity).GetValue(
+                targetCompilation,
+                (compilation Compilation) -> this.CollectObliviousContainerFlow(compilation)
+            )
+        }
 
         internal func ReportObliviousContainerFlowDiagnostics(
             tree SyntaxTree,
@@ -3139,7 +3148,7 @@ partial class CSharpToGSharpTranslator {
                     this.MethodAwaitedReturnIsEmittedNullable(invokedMethod, model.Compilation) {
                     positions.Nullable.Add("0")
                 }
-                if this.EmittedTopLevelIsNullable(symbol, model.Compilation) {
+                if symbol is IPropertySymbol efProp && this.IsObliviousEfEntityProperty(efProp, model.Compilation) {
                     positions.Nullable.Add("")
                 }
                 // A local that a G# nil test narrows reads as non-null at its top level,
@@ -3289,6 +3298,43 @@ partial class CSharpToGSharpTranslator {
             return projected
         }
 
+        private func IsObliviousEfEntityProperty(property IPropertySymbol, compilation Compilation) bool {
+            let unreduced = UnreducedDefinition(property) as IPropertySymbol
+            if unreduced == nil ||
+                !unreduced.Type.IsReferenceType ||
+                unreduced.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return false
+            }
+            if unreduced.ContainingAssembly != nil && !SymbolEqualityComparer.Default.Equals(
+                unreduced.ContainingAssembly,
+                compilation.Assembly
+            ) {
+                if this.TryResolveDependencySymbol(compilation, unreduced, out var dep, out var depSym) &&
+                    dep is CSharpCompilation depComp &&
+                    depSym is IPropertySymbol depProp {
+                    if depComp.Options.NullableContextOptions == NullableContextOptions.Disable &&
+                        ObliviousNullabilityAnalyzer.CollectEfEntityTypes(depComp).Contains(
+                        depProp.ContainingType.OriginalDefinition
+                    ) {
+                        return true
+                    }
+                    if depProp.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                        depProp.ContainingType.IsRecord &&
+                        NormalizePositionalRecordProperty(depProp) is IParameterSymbol depRecordParam &&
+                        PartialPartnerAllowsObliviousPromotion(depProp) &&
+                        ObliviousNullabilityAnalyzer.IsTainted(depComp, depRecordParam, nil) {
+                        return true
+                    }
+                }
+                return false
+            }
+            return compilation is CSharpCompilation csharp &&
+                csharp.Options.NullableContextOptions == NullableContextOptions.Disable &&
+                ObliviousNullabilityAnalyzer.CollectEfEntityTypes(compilation).Contains(
+                unreduced.ContainingType.OriginalDefinition
+            )
+        }
+
         private func ObliviousLambdaDelegatePositions(
             lambda AnonymousFunctionExpressionSyntax,
             model SemanticModel,
@@ -3314,9 +3360,21 @@ partial class CSharpToGSharpTranslator {
             } else {
                 delegateReturnType
             }
+            let allowAmbientNullability = isAsync || IsGenericTaskLike(delegateReturnType)
             let combined = ObliviousPositionSet()
             for result in LambdaResults(lambda) {
-                this.CollectProjectedLambdaResultPositions(result, targetLogicalReturn, model, flow, combined)
+                this.CollectProjectedLambdaResultPositions(
+                    result,
+                    targetLogicalReturn,
+                    allowAmbientNullability,
+                    model,
+                    flow,
+                    combined
+                )
+            }
+            if targetLogicalReturn.IsReferenceType &&
+                targetLogicalReturn.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                combined.Nullable.Remove("")
             }
             if combined.IsEmpty {
                 return nil
@@ -3338,6 +3396,7 @@ partial class CSharpToGSharpTranslator {
         private func CollectProjectedLambdaResultPositions(
             expression ExpressionSyntax?,
             targetLogicalReturn ITypeSymbol,
+            allowAmbientNullability bool,
             model SemanticModel,
             flow ObliviousContainerFlow,
             combined ObliviousPositionSet
@@ -3351,6 +3410,7 @@ partial class CSharpToGSharpTranslator {
                     this.CollectProjectedLambdaResultPositions(
                         conditional.WhenTrue,
                         targetLogicalReturn,
+                        allowAmbientNullability,
                         model,
                         flow,
                         combined
@@ -3358,6 +3418,7 @@ partial class CSharpToGSharpTranslator {
                     this.CollectProjectedLambdaResultPositions(
                         conditional.WhenFalse,
                         targetLogicalReturn,
+                        allowAmbientNullability,
                         model,
                         flow,
                         combined
@@ -3369,6 +3430,7 @@ partial class CSharpToGSharpTranslator {
                     this.CollectProjectedLambdaResultPositions(
                         coalesce.Left,
                         targetLogicalReturn,
+                        allowAmbientNullability,
                         model,
                         flow,
                         leftCombined
@@ -3379,6 +3441,7 @@ partial class CSharpToGSharpTranslator {
                     this.CollectProjectedLambdaResultPositions(
                         coalesce.Right,
                         targetLogicalReturn,
+                        allowAmbientNullability,
                         model,
                         flow,
                         combined
@@ -3390,6 +3453,7 @@ partial class CSharpToGSharpTranslator {
                         this.CollectProjectedLambdaResultPositions(
                             arm.Expression,
                             targetLogicalReturn,
+                            allowAmbientNullability,
                             model,
                             flow,
                             combined
@@ -3398,7 +3462,7 @@ partial class CSharpToGSharpTranslator {
                     return
                 }
             }
-            if this.LambdaResultPositionsOf(unwrapped, model, flow) is {} resultPositions {
+            if this.LambdaResultPositionsOf(unwrapped, allowAmbientNullability, model, flow) is {} resultPositions {
                 let resultType ITypeSymbol? = if this.UserDefinedConversionOperator(unwrapped, model) is {} op {
                     op.ReturnType
                 } else {
@@ -3416,6 +3480,7 @@ partial class CSharpToGSharpTranslator {
 
         private func LambdaResultPositionsOf(
             result ExpressionSyntax,
+            allowAmbientNullability bool,
             model SemanticModel,
             flow ObliviousContainerFlow
         ) ObliviousPositionSet? {
@@ -3423,7 +3488,13 @@ partial class CSharpToGSharpTranslator {
             if this.ConvertedObliviousPositionsOf(result, model, flow) is {} flowPositions {
                 positions.UnionWith(flowPositions)
             }
-            if this.ExpressionMayBeNullAtTopLevel(result, model) {
+            if !allowAmbientNullability && !model.GetNullableContext(result.SpanStart).HasFlag(
+                NullableContext.AnnotationsEnabled
+            ) &&
+                Unparenthesize(result) is ConditionalAccessExpressionSyntax {
+                positions.Nullable.Remove("")
+            }
+            if this.ExpressionMayBeNullAtTopLevel(result, model, allowAmbientNullability) {
                 positions.Nullable.Add("")
             }
             return if positions.IsEmpty {
@@ -3433,7 +3504,11 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
-        private func ExpressionMayBeNullAtTopLevel(expression ExpressionSyntax?, model SemanticModel) bool {
+        private func ExpressionMayBeNullAtTopLevel(
+            expression ExpressionSyntax?,
+            model SemanticModel,
+            allowAmbientNullability bool = true
+        ) bool {
             let unwrapped = Unparenthesize(expression)
             if unwrapped == nil {
                 return false
@@ -3477,27 +3552,35 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             if unwrapped is ConditionalExpressionSyntax conditional {
-                return this.ExpressionMayBeNullAtTopLevel(conditional.WhenTrue, model) ||
-                    this.ExpressionMayBeNullAtTopLevel(conditional.WhenFalse, model)
+                return this.ExpressionMayBeNullAtTopLevel(conditional.WhenTrue, model, allowAmbientNullability) ||
+                    this.ExpressionMayBeNullAtTopLevel(conditional.WhenFalse, model, allowAmbientNullability)
             }
             if unwrapped is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
-                return this.ExpressionMayBeNullAtTopLevel(coalesce.Right, model)
+                return this.ExpressionMayBeNullAtTopLevel(coalesce.Right, model, allowAmbientNullability)
             }
             if unwrapped is SwitchExpressionSyntax switchExpression {
                 return switchExpression.Arms.Any(
-                    (arm SwitchExpressionArmSyntax) -> this.ExpressionMayBeNullAtTopLevel(arm.Expression, model)
+                    (arm SwitchExpressionArmSyntax) -> this.ExpressionMayBeNullAtTopLevel(
+                        arm.Expression,
+                        model,
+                        allowAmbientNullability
+                    )
                 )
             }
+            let annotationsEnabled = model.GetNullableContext(unwrapped.SpanStart).HasFlag(
+                NullableContext.AnnotationsEnabled
+            )
             if unwrapped is ConditionalAccessExpressionSyntax {
-                return true
+                return allowAmbientNullability || annotationsEnabled
             }
             if unwrapped is BinaryExpressionSyntax asExpr && asExpr.IsKind(SyntaxKind.AsExpression) {
-                return true
+                return allowAmbientNullability || annotationsEnabled
             }
             if unwrapped is IdentifierNameSyntax && this.IsNarrowedLocalRead(unwrapped) {
                 return false
             }
-            if model
+            if (allowAmbientNullability || annotationsEnabled) &&
+                model
                 .GetTypeInfo(unwrapped)
                 .Nullability
                 .Annotation == Microsoft
@@ -3516,6 +3599,14 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             let sym ISymbol? = model.GetSymbolInfo(unwrapped).Symbol
+            if !allowAmbientNullability &&
+                !annotationsEnabled &&
+                sym is IMethodSymbol m &&
+                m.Name == "ToString" &&
+                m.Parameters.Length == 0 &&
+                !ObliviousNullabilityAnalyzer.IsTainted(model.Compilation as CSharpCompilation, m, nil) {
+                return false
+            }
             return sym != nil && this.EmittedTopLevelIsNullable(sym, model.Compilation)
         }
 
@@ -3558,6 +3649,10 @@ partial class CSharpToGSharpTranslator {
                 returnPositions,
                 model.Compilation
             )
+            if targetReturnType.IsReferenceType &&
+                targetReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                projectedReturn.Nullable.Remove("")
+            }
             if projectedReturn.IsEmpty {
                 return nil
             }
@@ -3718,7 +3813,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     var writtenPositions = this.ConvertedObliviousPositionsOf(written.Value, model, flow)
                     if !model.GetNullableContext(written.Value.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) &&
-                        this.IsNullPreservingElementExpression(written.Value, model) {
+                        IsNullOrSuppressedNull(written.Value) {
                         let seeded = ObliviousPositionSet()
                         seeded.UnionWith(writtenPositions)
                         seeded.Nullable.Add("")
@@ -3879,6 +3974,16 @@ partial class CSharpToGSharpTranslator {
 
         private func CollectObliviousContainerFlow(compilation Compilation) ObliviousContainerFlow {
             let flow = ObliviousContainerFlow()
+            this.activeContainerFlows[compilation] = flow
+            try {
+                this.CollectObliviousContainerFlowCore(compilation, flow)
+            } finally {
+                this.activeContainerFlows.Remove(compilation)
+            }
+            return flow
+        }
+
+        private func CollectObliviousContainerFlowCore(compilation Compilation, flow ObliviousContainerFlow) {
             let assignedLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let initializedLocals = List[(Local ILocalSymbol, Value ExpressionSyntax, Model SemanticModel)]()
             // Kind 0 stores a value in declared storage, 1 in an inferred local, 2
@@ -4690,7 +4795,6 @@ partial class CSharpToGSharpTranslator {
             flow.FrozenDelegates = nil
             flow.Memo = nil
             flow.Seal(spellsNullablePosition)
-            return flow
         }
 
         private func SeedDependencyGroupAndSinkPositions(
@@ -6121,6 +6225,14 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 if uncoveredPos == nil {
+                    continue
+                }
+                if Unparenthesize(value) is AnonymousFunctionExpressionSyntax directLambda &&
+                    !directLambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword) &&
+                    DelegateReturnPositionIsDirectCovariant(destType, uncoveredPos) &&
+                    !LambdaResults(directLambda).Any(
+                    (r ExpressionSyntax) -> this.IsNullPreservingElementExpression(r, model)
+                ) {
                     continue
                 }
                 let destKey ISymbol? = if SymbolEqualityComparer.Default.Equals(
