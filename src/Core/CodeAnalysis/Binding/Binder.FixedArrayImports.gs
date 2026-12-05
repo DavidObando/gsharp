@@ -1361,21 +1361,24 @@ partial class Binder {
                         reader.GetTypeSpecification(cast[TypeSpecificationHandle](current)).Signature
                     )
                     if blob.RemainingBytes <= 0 {
-                        return nil
+                        throw BadImageFormatException("invalid fixed-array inheritance TypeSpecification")
                     }
                     var code = blob.ReadByte()
                     while (code == 0x1F || code == 0x20) && blob.RemainingBytes > 0 {
                         let _ = blob.ReadTypeHandle()
                         if blob.RemainingBytes <= 0 {
-                            return nil
+                            throw BadImageFormatException("invalid fixed-array inheritance TypeSpecification")
                         }
                         code = blob.ReadByte()
                     }
                     if code == 0x15 {
                         if blob.RemainingBytes <= 0 {
-                            return nil
+                            throw BadImageFormatException("invalid fixed-array inheritance TypeSpecification")
                         }
-                        let _ = blob.ReadByte()
+                        let kindByte = blob.ReadByte()
+                        if kindByte != 0x11 && kindByte != 0x12 {
+                            throw BadImageFormatException("unsupported fixed-array inheritance TypeSpecification")
+                        }
                         let nextTarget = blob.ReadTypeHandle()
                         let argCount = blob.ReadCompressedInteger()
                         if genericArgs == nil && argCount > 0 {
@@ -1392,11 +1395,13 @@ partial class Binder {
                         current = blob.ReadTypeHandle()
                         continue
                     }
-                    return nil
+                    throw BadImageFormatException("unsupported fixed-array inheritance TypeSpecification")
                 }
-                return nil
+                throw BadImageFormatException("unsupported fixed-array inheritance target handle")
             }
-            return nil
+            throw BadImageFormatException(
+                "fixed-array inheritance TypeSpecification exceeds the metadata complexity limit"
+            )
         }
 
         private func ValidateFixedArraySignatures(

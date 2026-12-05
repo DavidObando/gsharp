@@ -2140,6 +2140,126 @@ public static class SecondMarkedConsumer { }
         Assert.Contains("cyclic", output, StringComparison.Ordinal)
     }
 
+    @Fact
+    func MarkedAssemblyVarBaseConstraintCycleFailsClosedBeforeReflection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let markedPath = EmitSyntheticVarBaseConstraintCycleAssembly(
+            Path.Combine(fixture.Directory, "VarBaseConstraintCycle.dll"),
+            "VarBaseConstraintCycle"
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "var-base-cycle.gs")
+        let outputPath = Path.Combine(fixture.Directory, "var-base-cycle.dll")
+        File.WriteAllText(sourcePath, "package VarBaseCycleConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+    }
+
+    private func EmitSyntheticVarBaseConstraintCycleAssembly(outputPath string, assemblyName string) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let attrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let ctorRef = metadata.AddMemberReference(
+            attrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig)
+        )
+        let attrBlob = BlobBuilder()
+        attrBlob.WriteUInt16(1)
+        attrBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        attrBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        attrBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(attrBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // TypeSpec#1: VAR 0 (0x13 0x00) used as A<T>.BaseType
+        let var0Blob = BlobBuilder()
+        var0Blob.WriteByte(0x13)
+        var0Blob.WriteCompressedInteger(0)
+        let var0Spec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(var0Blob))
+        let typeA = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("VarBaseCycle`1"),
+            var0Spec,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let paramT = metadata.AddGenericParameter(
+            typeA,
+            GenericParameterAttributes.None,
+            metadata.GetOrAddString("T"),
+            0
+        )
+        // TypeSpec#2: GENERICINST CLASS VarBaseCycle`1<VAR 0> used as T's constraint (T : A<T>)
+        let selfInstBlob = BlobBuilder()
+        selfInstBlob.WriteByte(0x15)
+        selfInstBlob.WriteByte(0x12)
+        selfInstBlob.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(typeA))
+        selfInstBlob.WriteCompressedInteger(1)
+        selfInstBlob.WriteByte(0x13)
+        selfInstBlob.WriteCompressedInteger(0)
+        let selfInstSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(selfInstBlob))
+        metadata.AddGenericParameterConstraint(paramT, selfInstSpec)
+        let peBuilder = System
+            .Reflection
+            .PortableExecutable
+            .ManagedPEBuilder(
+            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+        return outputPath
+    }
+
     @Theory
     @InlineData(3, true)
     @InlineData(30, false)
