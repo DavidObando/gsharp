@@ -254,6 +254,12 @@ Console.WriteLine("done")
         using let stream = File.OpenRead(assemblyPath)
         using let pe = PEReader(stream)
         let reader = pe.GetMetadataReader()
+        if RuntimeAsyncTestHarness.IsEnabled {
+            Assert.True(RuntimeAsyncTestHarness.HasRuntimeAsyncFlag(reader, "Holder`1", "FetchShared"))
+            Assert.True(RuntimeAsyncTestHarness.HasRuntimeAsyncFlag(reader, "Holder`1", "FetchInstance"))
+            Assert.True(RuntimeAsyncTestHarness.HasRuntimeAsyncFlag(reader, "Flat", "FetchShared"))
+            return
+        }
         Assert.Equal(1, StateMachineGenericParameterCount(reader, "FetchShared", "Holder`1"))
         Assert.Equal(1, StateMachineGenericParameterCount(reader, "FetchInstance", "Holder`1"))
         // Control, in metadata: the non-generic encloser's state machine must

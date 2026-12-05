@@ -221,9 +221,14 @@ Console.WriteLine(result.ToString())`
             )
             AssertNoUnreachableStoreOrBranchAfterThrow(instructions, exceptionRegions)
             Assert.Equal(0, minStack)
+            let expectedMinMaxStack = if RuntimeAsyncTestHarness.IsEnabled {
+                2
+            } else {
+                4
+            }
             Assert.True(
-                cecilMaxStack >= 4,
-                "Expected Cecil/ILLink linear maxstack >= 4 for '${name}' MoveNext, got ${cecilMaxStack}."
+                cecilMaxStack >= expectedMinMaxStack,
+                "Expected Cecil/ILLink linear maxstack >= ${expectedMinMaxStack} for '${name}', got ${cecilMaxStack}."
             )
 
             let (okExit, okStdout, okStderr) = RunExe(dllPath, "enabled")
@@ -493,6 +498,23 @@ Console.WriteLine(result.ToString())`
                         instructions
                     )
                     return (instructions, body.ExceptionRegions, cecilMaxStack, minStack)
+                }
+            }
+            if RuntimeAsyncTestHarness.IsEnabled {
+                for methodHandle in reader.MethodDefinitions {
+                    let method = reader.GetMethodDefinition(methodHandle)
+                    if reader.GetString(method.Name) == asyncMethodName &&
+                        (int32(method.ImplAttributes) & 0x2000) != 0 {
+                        let body = pe.GetMethodBody(method.RelativeVirtualAddress)
+                        let instructions = IlInstructionReader.Read(body.GetILBytes())
+                        let (cecilMaxStack, minStack) = ComputeCecilMaxStack(
+                            reader,
+                            method,
+                            body.ExceptionRegions,
+                            instructions
+                        )
+                        return (instructions, body.ExceptionRegions, cecilMaxStack, minStack)
+                    }
                 }
             }
             throw InvalidOperationException(

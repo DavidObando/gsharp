@@ -1010,6 +1010,10 @@ public class PdbHost {
         )
         let defaultPeBytes = File.ReadAllBytes(defaultLib)
         let defaultPdbBytes = File.ReadAllBytes(Path.ChangeExtension(defaultLib, ".pdb"))
+        if RuntimeAsyncTestHarness.IsEnabled {
+            AssertHasRuntimeAsyncFlag(defaultLib, "PdbStruct", "StructStepAsync", expected: true)
+            AssertHasRuntimeAsyncFlag(defaultLib, "PdbHost", "TryStepAsync", expected: true)
+        }
         let explicitOffLib = work.CompileLibrary(
             "Probe.Slice2.PdbOff.dll",
             "PdbOff.gs",
@@ -1017,8 +1021,13 @@ public class PdbHost {
             runtimeAsync: false,
             extraArgs: []string{"/runtime-async-", "/debug:portable", "/deterministic+"}
         )
-        Assert.Equal(defaultPeBytes, File.ReadAllBytes(explicitOffLib))
-        Assert.Equal(defaultPdbBytes, File.ReadAllBytes(Path.ChangeExtension(explicitOffLib, ".pdb")))
+        if RuntimeAsyncTestHarness.IsEnabled {
+            AssertHasRuntimeAsyncFlag(explicitOffLib, "PdbStruct", "StructStepAsync", expected: false)
+            AssertHasRuntimeAsyncFlag(explicitOffLib, "PdbHost", "TryStepAsync", expected: false)
+        } else {
+            Assert.Equal(defaultPeBytes, File.ReadAllBytes(explicitOffLib))
+            Assert.Equal(defaultPdbBytes, File.ReadAllBytes(Path.ChangeExtension(explicitOffLib, ".pdb")))
+        }
     }
 
     @Fact

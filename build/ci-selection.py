@@ -53,7 +53,7 @@ BUILD_JOBS = {
     "build", "fixpoint", "discover-tests", "tests", "test-partition", "harness", "e2e",
     "ilverify", "release-version-refs", "cs2gs-corpus", "vscode-extension",
     "vsix", "visual-studio-extension", "desktop-msbuild-sdk-smoke", "r2r-compiler-smoke",
-    "dotnet10-smoke",
+    "dotnet10-smoke", "runtime-async-conformance",
 }
 EDITOR_JOBS = {"vscode-extension", "vsix", "visual-studio-extension"}
 COMPILER_JOBS = BUILD_JOBS - EDITOR_JOBS
@@ -170,6 +170,7 @@ def select(paths, event, projects=None, go_exists=None):
             # Core and all frontends consume the bundled runtimes.
             suites.update(all_tests)
             jobs.update(EDITOR_JOBS)
+            jobs.add("runtime-async-conformance")
         if "cs2gs" in areas:
             suites.update({CS2GS, GENERATOR})
             jobs.update({"cs2gs-corpus", "e2e"})
