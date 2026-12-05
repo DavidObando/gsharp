@@ -423,18 +423,24 @@ struct C : I[int32] {
         )
     }
 
+    /// Issue #6395: `List[T]` with `T = int32` is the same runtime type as `List[int32]`, so `IntSeq`
+    /// implements `ISeq[int32].Items`. This was rejected with GS0187 only because the closed
+    /// `List<int>` and the substituted symbolic `List[int32]` were compared as different types. It
+    /// now emits, verifies and loads. A real element mismatch still reports GS0504 with distinct types.
     @Fact
-    func ImportedGenericDisplayCollision_ReportsGS0187InsteadOfMisleadingGS0504() {
-        const source = `package ImportedGenericMismatch
+    func ImportedGenericSubstitutedMember_ImplementsTheInterface() {
+        const source = `package ImportedGenericMatch
 import System.Collections.Generic
 
 interface ISeq[T] { prop Items List[T] { get; } }
 class IntSeq : ISeq[int32] {
     prop Items List[int32] { get; }
 }`
-        let output = CompileExpectingFailure(source)
-        Assert.Contains("GS0187", output, StringComparison.Ordinal)
-        Assert.DoesNotContain("GS0504", output, StringComparison.Ordinal)
+        AssertEmitsAndLoads(source)
+        let mismatch = CompileExpectingFailure(source.Replace("prop Items List[int32]", "prop Items List[int64]"))
+        Assert.Equal(1, CountOccurrences(mismatch, "error GS0504:"))
+        Assert.Contains("actual type 'System.Collections.Generic.List[int64]'", mismatch, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS0187", mismatch, StringComparison.Ordinal)
     }
 
     @Fact

@@ -40,6 +40,31 @@ var otherTuple (int64, List[string?]) = (1, List[string?]())
         )
     }
 
+    /// A value-type `T?` in the symbolic construction must match `Nullable<T>` in the closed
+    /// CLR arguments. It does not block the comparison, and it is not erased to `T`.
+    @Fact
+    func ValueNullableArguments_MatchTheClosedNullableArgument() {
+        let types = BindGlobals(`var closed List[KeyValuePair[int32?, List[string]]] = List[KeyValuePair[int32?, List[string]]]()
+var annotated List[KeyValuePair[int32?, List[string?]]] = List[KeyValuePair[int32?, List[string?]]]()
+var plainKey List[KeyValuePair[int32, List[string?]]] = List[KeyValuePair[int32, List[string?]]]()
+var closedTuple List[(int32?, string)] = List[(int32?, string)]()
+var annotatedTuple List[(int32?, string?)] = List[(int32?, string?)]()
+var plainTuple List[(int32, string?)] = List[(int32, string?)]()
+`)
+        let closed = types["closed"]
+        Assert.True(closed is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: true}})
+        Assert.True(types["annotated"] is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}})
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closed, types["annotated"]))
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(types["annotated"], closed))
+        Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closed, types["plainKey"]))
+        Assert.True(
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(types["closedTuple"], types["annotatedTuple"])
+        )
+        Assert.False(
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(types["closedTuple"], types["plainTuple"])
+        )
+    }
+
     @Fact
     func ClosedConstruction_IsNotEquivalentToASameCompilationArgument() {
         let types = BindGlobals(`class Node {

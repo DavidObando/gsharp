@@ -1278,13 +1278,11 @@ open partial class TypeSymbol : Symbol {
             // Issue #6395: `List[string]` binds to the closed metadata type, which has
             // no symbolic type arguments, and `List[string?]` binds to a symbolic
             // construction of the same definition. The two differ only in the
-            // annotations that the CLR type erases. When the symbolic side carries
-            // nothing but reference nullability (no type parameter, same-compilation
-            // user type, function pointer, optional contract or value-type `T?`), its
-            // CLR type is the exact erasure, so the CLR types decide. A value-type
-            // `T?` is excluded because a substituted unconstrained `T?` can erase to
-            // `T` in the CLR type (`List[T?]` with `T = int32` is `List<int>`), while
-            // G# keeps `int32?` and `int32` distinct.
+            // annotations that the CLR type erases. When the symbolic side has no
+            // type parameter, same-compilation user type, function pointer or
+            // optional contract, its arguments are matched against the closed CLR
+            // arguments (see (cref:MatchesClosedClrType)): reference `?` erases and
+            // a value-type `T?` must be `Nullable<T>`.
             if left is ImportedTypeSymbol leftMixed &&
                 right is ImportedTypeSymbol rightMixed &&
                 leftMixed.TypeArguments.IsDefaultOrEmpty != rightMixed.TypeArguments.IsDefaultOrEmpty {
@@ -1301,13 +1299,11 @@ open partial class TypeSymbol : Symbol {
                 return closed.ClrType is {} closedClr &&
                     closedClr.IsConstructedGenericType &&
                     !closedClr.ContainsGenericParameters &&
-                    symbolic.ClrType is {} symbolicClr &&
                     !ContainsTypeParameter(symbolic) &&
                     !ContainsSameCompilationUserType(symbolic) &&
                     !ContainsFunctionPointer(symbolic) &&
                     !FunctionTypeSymbol.ContainsOptionalContract(symbolic) &&
-                    !ContainsValueTypeNullable(symbolic) &&
-                    ClrTypeUtilities.AreSame(closedClr, symbolicClr)
+                    MatchesClosedClrType(symbolic, closedClr)
             }
             if left is ImportedTypeSymbol &&
                 right is ImportedTypeSymbol &&
@@ -1367,6 +1363,64 @@ open partial class TypeSymbol : Symbol {
                 return true
             }
             return left.ClrType != nil && right.ClrType != nil && ClrTypeUtilities.AreSame(left.ClrType, right.ClrType)
+        }
+
+        /// Returns `true` when [`clr`](paramref) is exactly the CLR type of
+        /// [`symbolic`](paramref), position by position (issue #6395). A reference `?`
+        /// erases, so it matches the unannotated CLR argument. A value-type `T?` must be
+        /// `Nullable<T>`, because a symbolic CLR type can erase a substituted `T?` to `T`
+        /// while G# keeps `int32?` and `int32` distinct. Constructed imported generics and
+        /// tuples are matched argument by argument. Any other shape matches by its own CLR
+        /// type only when it contains no value-type `T?`.
+        /// @param symbolic The symbolic type.
+        /// @param clr The closed CLR type.
+        /// @returns `true` when the two describe one runtime type.
+        private func MatchesClosedClrType(symbolic TypeSymbol, clr Type) bool {
+            if symbolic is NullableTypeSymbol nullable {
+                let underlying = Invariant.Required(
+                    nullable.UnderlyingType,
+                    "a nullable type has an underlying type",
+                    expression: "nullable.UnderlyingType"
+                )
+                if !NullableLifting.IsAnyValueTypeNullable(nullable) {
+                    return MatchesClosedClrType(underlying, clr)
+                }
+                return clr.IsConstructedGenericType &&
+                    string.Equals(
+                        clr.GetGenericTypeDefinition().FullName,
+                        "System.Nullable`1",
+                        StringComparison.Ordinal
+                    ) &&
+                    MatchesClosedClrType(underlying, clr.GetGenericArguments()[0])
+            }
+            if symbolic is ImportedTypeSymbol imported &&
+                imported.OpenDefinition is {} openDefinition &&
+                !imported.TypeArguments.IsDefaultOrEmpty {
+                return clr.IsConstructedGenericType &&
+                    ClrTypeUtilities.AreSame(openDefinition, clr.GetGenericTypeDefinition()) &&
+                    MatchClosedClrArguments(imported.TypeArguments, clr.GetGenericArguments())
+            }
+            if symbolic is TupleTypeSymbol tuple && tuple.ElementTypes.Length <= 7 {
+                return clr.IsConstructedGenericType &&
+                    (clr.GetGenericTypeDefinition().FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ??
+                    false) &&
+                    MatchClosedClrArguments(tuple.ElementTypes, clr.GetGenericArguments())
+            }
+            return !ContainsValueTypeNullable(symbolic) &&
+                symbolic.ClrType is {} symbolicClr &&
+                ClrTypeUtilities.AreSame(clr, symbolicClr)
+        }
+
+        private func MatchClosedClrArguments(symbolic ImmutableArray[TypeSymbol], clr[]Type) bool {
+            if symbolic.Length != clr.Length {
+                return false
+            }
+            for var i = 0; i < clr.Length; i++ {
+                if !MatchesClosedClrType(symbolic[i], clr[i]) {
+                    return false
+                }
+            }
+            return true
         }
 
         /// Returns `true` when [`type`](paramref) contains a value-type `T?` at any
