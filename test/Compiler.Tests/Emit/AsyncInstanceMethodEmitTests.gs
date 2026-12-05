@@ -286,6 +286,13 @@ class Box {
         let assembly = CompileToAssembly(source, library: true)
         let box = assembly.GetTypes().Single((t Type) -> t.Name == "Box")
         let nested = box.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+        if RuntimeAsyncTestHarness.IsEnabled {
+            let inc = box.GetMethod("Inc", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            Assert.NotNull(inc)
+            Assert.True((int32(inc!!.MethodImplementationFlags) & 0x2000) != 0)
+            Assert.DoesNotContain(nested, (t Type) -> t.Name.Contains("Inc") && t.Name.Contains("d__"))
+            return
+        }
         Assert.Contains(nested, (t Type) -> t.Name.Contains("Inc") && t.Name.Contains("d__"))
     }
 

@@ -17,6 +17,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Diagnostics
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Execution
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -258,6 +259,10 @@ open class Program {
 
         /// Gets or sets whether eligible async methods emit .NET 11 Runtime Async IL (ADR-0232, #6340).
         prop RuntimeAsync bool
+
+        /// Gets or sets a value indicating whether an explicit /runtime-async switch was observed on the
+        /// command line so test-harness defaults never override explicit switches (ADR-0232, #6400).
+        internal prop RuntimeAsyncFlagSeen bool
 
         /// Gets or sets a value indicating whether a /debug, /debug+, or /debug- switch was observed on the
         /// command line. Used so that a bare /pdb:<path> can default the format to Portable without overriding
@@ -505,6 +510,13 @@ open class Program {
                 } else {
                     cast[ILogger](NullLogger.Instance)
                 }
+                let runtimeAsync = parsed.RuntimeAsync ||
+                    (
+                    !parsed.RuntimeAsyncFlagSeen &&
+                        IsRuntimeAsyncTestModeEnabled() &&
+                        RuntimeAsyncCapabilities.TryProbe(references, parsed.AssemblyName) != nil
+                )
+                CompilationMeasurements.SetProperty("runtime-async", runtimeAsync.ToString())
                 try {
                     logger.LogInfo(
                         "Starting compiler. Sources: ${parsed.SourceFiles.Count}; Output: ${parsed.OutputPath ?? "<none>"}"
@@ -521,7 +533,7 @@ open class Program {
                         PreprocessorSymbols = parsed.ConditionalSymbols.ToImmutableHashSet(StringComparer.Ordinal),
                         IsLibrary = parsed.Target == OutputTarget.Library,
                         Optimize = parsed.Optimize,
-                        RuntimeAsync = parsed.RuntimeAsync,
+                        RuntimeAsync = runtimeAsync,
                         Logger = logger,
                         AssemblyName = parsed.AssemblyName,
                         EmbeddedResources = parsed
@@ -770,6 +782,9 @@ open class Program {
         /// @returns The folder, or `null` when neither input gives one.
         internal func ResolveRuntimeDirectory(parsed CommandLineArgs) string? ->
         parsed.SdkToolsDir ?? Environment.GetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR")
+
+        private func IsRuntimeAsyncTestModeEnabled() bool ->
+        Environment.GetEnvironmentVariable("GSHARP_TEST_RUNTIME_ASYNC") == "1"
 
         private func IsReferenceAssembly(reader MetadataReader) bool {
             for attrHandle in reader.GetAssemblyDefinition().GetCustomAttributes() {
@@ -1575,12 +1590,15 @@ Options:
                         }
                         case "runtime-async", "runtimeasync" {
                             result.RuntimeAsync = ParseBoolFlag(value!!, defaultIfEmpty: true)
+                            result.RuntimeAsyncFlagSeen = true
                         }
                         case "runtime-async+", "runtimeasync+" {
                             result.RuntimeAsync = true
+                            result.RuntimeAsyncFlagSeen = true
                         }
                         case "runtime-async-", "runtimeasync-" {
                             result.RuntimeAsync = false
+                            result.RuntimeAsyncFlagSeen = true
                         }
                         case "debug" {
                             result.DebugFormat = ParseDebugValue(value!!)

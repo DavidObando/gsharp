@@ -49,6 +49,25 @@ open class Issue2771AsyncNullConditionalHoistEmitTests {
                     .GetTypes()
                     .Where((type Type) -> type.Name.Contains("d__", StringComparison.Ordinal))
                     .ToArray()
+                if RuntimeAsyncTestHarness.IsEnabled {
+                    Assert.Empty(stateMachines)
+                    let runner = assembly.GetTypes().Single((type Type) -> type.Name == "Runner")
+                    let refMethod = runner.GetMethod(
+                        "Ref",
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
+                    )
+                    let valMethod = runner.GetMethod(
+                        "Val",
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
+                    )
+                    Assert.NotNull(refMethod)
+                    Assert.NotNull(valMethod)
+                    Assert.True((int32(refMethod!!.MethodImplementationFlags) & 0x2000) != 0)
+                    Assert.True((int32(valMethod!!.MethodImplementationFlags) & 0x2000) != 0)
+                    Assert.Equal(typeof(System.Threading.Tasks.Task[string]), refMethod!!.ReturnType)
+                    Assert.Equal(typeof(System.Threading.Tasks.Task[int32?]), valMethod!!.ReturnType)
+                    return
+                }
                 let refMachine = Assert.Single(
                     stateMachines,
                     (type Type) -> type.Name.Contains("<Ref>", StringComparison.Ordinal)
