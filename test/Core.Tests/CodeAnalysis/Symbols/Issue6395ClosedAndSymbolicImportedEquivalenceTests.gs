@@ -65,6 +65,31 @@ var plainTuple List[(int32, string?)] = List[(int32, string?)]()
         )
     }
 
+    /// Arrays match by shape and element, so a value-type `T?` element is matched
+    /// against `Nullable<T>`. A tuple longer than seven elements matches through its
+    /// `TRest` chain. The closed side comes from metadata, as a member signature
+    /// imports it; source binds these annotated shapes symbolically on both sides.
+    @Fact
+    func MetadataArrayAndLongTupleArguments_MatchTheClosedArguments() {
+        let types = BindGlobals(`var annotatedArray List[KeyValuePair[[]int32?, List[string?]]] = List[KeyValuePair[[]int32?, List[string?]]]()
+var plainArray List[KeyValuePair[[]int32, List[string?]]] = List[KeyValuePair[[]int32, List[string?]]]()
+var annotatedLong List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, int32, List[string?])]] = List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, int32, List[string?])]]()
+var otherLong List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, int64, List[string?])]] = List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, int64, List[string?])]]()
+`)
+        let closedArray = TypeSymbol.FromClrType(typeof(List[KeyValuePair[[]int32?, List[string]]]))
+        let closedLong = TypeSymbol.FromClrType(
+            typeof(List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, int32, List[string])]])
+        )
+        Assert.True(closedArray is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: true}})
+        Assert.True(closedLong is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: true}})
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedArray, types["annotatedArray"]))
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(types["annotatedArray"], closedArray))
+        Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedArray, types["plainArray"]))
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedLong, types["annotatedLong"]))
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(types["annotatedLong"], closedLong))
+        Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedLong, types["otherLong"]))
+    }
+
     @Fact
     func ClosedConstruction_IsNotEquivalentToASameCompilationArgument() {
         let types = BindGlobals(`class Node {

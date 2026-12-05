@@ -1369,8 +1369,10 @@ open partial class TypeSymbol : Symbol {
         /// erases, so it matches the unannotated CLR argument. A value-type `T?` must be
         /// `Nullable<T>`, because a symbolic CLR type can erase a substituted `T?` to `T`
         /// while G# keeps `int32?` and `int32` distinct. Constructed imported generics and
-        /// tuples are matched argument by argument. Any other shape matches by its own CLR
-        /// type only when it contains no value-type `T?`.
+        /// tuples are matched argument by argument; a tuple longer than seven elements is
+        /// matched through its `TRest` chain. Arrays are matched by shape (vector or
+        /// rank) and element. Any other shape matches by its own CLR type only when it
+        /// contains no value-type `T?`.
         /// @param symbolic The symbolic type.
         /// @param clr The closed CLR type.
         /// @returns `true` when the two describe one runtime type.
@@ -1400,20 +1402,58 @@ open partial class TypeSymbol : Symbol {
                 ) &&
                     MatchClosedClrArguments(imported.TypeArguments, clr.GetGenericArguments())
             }
-            if symbolic is TupleTypeSymbol tuple && tuple.ElementTypes.Length <= 7 {
-                return clr.IsConstructedGenericType &&
-                    (
-                    clr
-                        .GetGenericTypeDefinition()
-                        .FullName
-                        ?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ??
-                        false
-                ) &&
-                    MatchClosedClrArguments(tuple.ElementTypes, clr.GetGenericArguments())
+            if symbolic is TupleTypeSymbol tuple {
+                return MatchClosedClrTuple(tuple.ElementTypes, 0, clr)
+            }
+            if symbolic is SliceTypeSymbol slice {
+                return clr.IsSZArray && MatchesClosedClrType(slice.ElementType, clr.GetElementType()!!)
+            }
+            if symbolic is ArrayTypeSymbol fixedArray {
+                return clr.IsSZArray && MatchesClosedClrType(fixedArray.ElementType, clr.GetElementType()!!)
+            }
+            if symbolic is MetadataArrayTypeSymbol metadataArray {
+                return clr.IsArray && clr.IsSZArray == metadataArray.IsVector && clr.GetArrayRank() == 1 &&
+                    MatchesClosedClrType(metadataArray.ElementType, clr.GetElementType()!!)
+            }
+            if symbolic is RectangularArrayTypeSymbol rectangular {
+                return clr.IsArray && !clr.IsSZArray && clr.GetArrayRank() == rectangular.Rank &&
+                    MatchesClosedClrType(rectangular.ElementType, clr.GetElementType()!!)
             }
             return !ContainsValueTypeNullable(symbolic) &&
                 symbolic.ClrType is {} symbolicClr &&
                 ClrTypeUtilities.AreSame(clr, symbolicClr)
+        }
+
+        /// Matches the tuple elements from [`start`](paramref) on against the closed
+        /// `System.ValueTuple` [`clr`](paramref) (issue #6395). Up to seven elements are
+        /// the type's own arguments; past seven, the eighth argument is `TRest`, the
+        /// `System.ValueTuple` of the remaining elements.
+        /// @param elements The symbolic tuple elements.
+        /// @param start The first element to match.
+        /// @param clr The closed CLR tuple type.
+        /// @returns `true` when the elements describe the CLR tuple.
+        private func MatchClosedClrTuple(elements ImmutableArray[TypeSymbol], start int32, clr Type) bool {
+            if !clr.IsConstructedGenericType ||
+                !(
+                clr.GetGenericTypeDefinition().FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ??
+                    false
+            ) {
+                return false
+            }
+            let arguments = clr.GetGenericArguments()
+            let remaining = elements.Length - start
+            if remaining <= 7 {
+                return MatchClosedClrArguments(elements.RemoveRange(0, start), arguments)
+            }
+            if arguments.Length != 8 {
+                return false
+            }
+            for var i = 0; i < 7; i++ {
+                if !MatchesClosedClrType(elements[start + i], arguments[i]) {
+                    return false
+                }
+            }
+            return MatchClosedClrTuple(elements, start + 7, arguments[7])
         }
 
         private func MatchClosedClrArguments(symbolic ImmutableArray[TypeSymbol], clr[]Type) bool {
