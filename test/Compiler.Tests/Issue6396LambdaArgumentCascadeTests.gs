@@ -9,7 +9,8 @@ import Xunit
 /// Issue #6396: when an explicitly typed lambda parameter does not accept the
 /// element type of the candidate's delegate parameter, the call reports that
 /// error and not also GS0159 "Cannot find function". A misspelled function, or
-/// a call with no lambda parameter mismatch, still reports GS0159.
+/// a call with no lambda parameter mismatch, still reports GS0159. So does an
+/// enclosing call whose argument holds the mismatched call.
 class Issue6396LambdaArgumentCascadeTests {
     @Theory
     @InlineData("instance-reference-element", "List[string]().Find((s int32) -> true)", "GS0155", "int32")
@@ -26,6 +27,16 @@ class Issue6396LambdaArgumentCascadeTests {
         let match = Assert.Single(ErrorPattern().Matches(output))
         Assert.Equal(id, match.Groups[5].Value)
         Assert.Equal(snippet, Span(source, match))
+    }
+
+    @Fact
+    func EnclosingMissingCall_KeepsItsGS0159() {
+        let (source, output) = CompileRejected("enclosing-call", "\"\".Fnd(List[string]().Find((s int32) -> true))")
+        let errors = ErrorPattern()
+            .Matches(output)
+            .Select((m Match) -> m.Groups[5].Value + " " + Span(source, m))
+            .ToArray()
+        Assert.Equal([]string{"GS0159 Fnd(List[string]().Find((s int32) -> true))", "GS0155 int32"}, errors)
     }
 
     private func CompileRejected(name string, call string)(string, string) {

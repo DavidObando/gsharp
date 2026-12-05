@@ -400,16 +400,23 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
 
     /// Issue #6396: marks the errors reported since [`startCount`](paramref) as
     /// the rejection of an explicitly typed lambda parameter by the delegate
-    /// parameter of a call candidate. That candidate exists, so a GS0159 for the
-    /// same call only repeats this error (see (cref:IsArgumentCascade)). The mark
-    /// is kept on the diagnostic itself, so it holds after the binder moves the
-    /// diagnostic to another bag or holds it for a literal target.
+    /// parameter of a candidate of the call at [`owningCall`](paramref). That
+    /// candidate exists, so a GS0159 for that call only repeats this error (see
+    /// (cref:IsArgumentCascade)). The mark and its call are kept on the
+    /// diagnostic itself, so they hold after the binder moves the diagnostic to
+    /// another bag or holds it for a literal target. A literal that is not a
+    /// call argument has no call to repeat, so nothing is marked.
     /// @param startCount The diagnostic count before the parameter was reported.
-    internal func MarkLambdaParameterMismatchSince(startCount int32) {
+    /// @param owningCall The call whose argument list holds the literal.
+    internal func MarkLambdaParameterMismatchSince(startCount int32, owningCall TextLocation?) {
+        if owningCall == nil {
+            return
+        }
+        let call object = owningCall
         let start = Math.Clamp(startCount, 0, diagnostics.Count)
         for var i = start; i < diagnostics.Count; i++ {
             if diagnostics[i].Severity == DiagnosticSeverity.Error {
-                LambdaParameterMismatches.AddOrUpdate(diagnostics[i], LambdaParameterMismatches)
+                LambdaParameterMismatches.AddOrUpdate(diagnostics[i], call)
             }
         }
     }
@@ -419,8 +426,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// A call reports GS0159 at the call syntax when no candidate takes its
     /// arguments. When a lambda parameter mismatch (see
     /// (cref:MarkLambdaParameterMismatchSince)) is reported strictly inside that
-    /// span, a candidate exists and the lambda is why it does not apply, so
-    /// GS0159 would name a function that exists. Every call path that reports
+    /// span, and the GS0159 lies within the call that owns the literal, a
+    /// candidate exists and the lambda is why it does not apply, so GS0159
+    /// would name a function that exists. A GS0159 for an enclosing call is
+    /// not within the owning call, so it is kept. Every call path that reports
     /// GS0159 shares this rule. Other errors inside the call, such as an unknown
     /// type argument or a lambda arity mismatch, keep GS0159. As with
     /// (cref:SuppressMemberLookupCascadeIn{T}), the entry stays in the bag, so
@@ -434,15 +443,19 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         }
         let owner = candidate.Location
         for other in diagnostics {
-            if !object.ReferenceEquals(other, candidate) && LambdaParameterMismatches.TryGetValue(other, out _) &&
-                other.Severity == DiagnosticSeverity.Error &&
-                !cascadeSuppressed.Contains(other) && !reboundSuppressed.Contains(other) && object.ReferenceEquals(
-                other.Location.Text,
-                owner.Text
-            ) &&
+            if object.ReferenceEquals(other, candidate) ||
+                other.Severity != DiagnosticSeverity.Error ||
+                cascadeSuppressed.Contains(other) || reboundSuppressed.Contains(other) ||
+                !LambdaParameterMismatches.TryGetValue(other, out var marked) {
+                continue
+            }
+            if marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&
+                object.ReferenceEquals(call.Text, owner.Text) &&
                 other.Location.Span.Start >= owner.Span.Start &&
                 other.Location.Span.End <= owner.Span.End &&
-                other.Location.Span.Length < owner.Span.Length {
+                other.Location.Span.Length < owner.Span.Length &&
+                owner.Span.Start >= call.Span.Start &&
+                owner.Span.End <= call.Span.End {
                 return true
             }
         }

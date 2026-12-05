@@ -1173,6 +1173,24 @@ internal class LambdaBinder {
         return result
     }
 
+    /// Issue #6396: the call whose argument list holds [`syntax`](paramref), or `nil` when the
+    /// literal is not inside a call argument (a statement or another literal comes first).
+    /// @param syntax The function literal.
+    /// @returns The location of the owning call syntax.
+    private func GetOwningCallLocation(syntax LambdaExpressionSyntax) TextLocation? {
+        var node SyntaxNode? = syntax.Parent
+        while node != nil {
+            if node is CallExpressionSyntax call {
+                return call.Location
+            }
+            if node is StatementSyntax || node is LambdaExpressionSyntax {
+                return nil
+            }
+            node = node.Parent
+        }
+        return nil
+    }
+
     private func BindLambdaExpressionCore(
         syntax LambdaExpressionSyntax,
         targetFunctionType FunctionTypeSymbol?,
@@ -1320,7 +1338,7 @@ internal class LambdaBinder {
                             )
                         }
                         // Issue #6396: a GS0159 for this call repeats this error.
-                        Diagnostics.MarkLambdaParameterMismatchSince(parameterMark)
+                        Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, GetOwningCallLocation(syntax))
                         // Issue #5569: held as for an ordinary written parameter type.
                         if naturalTypeAvailable {
                             parameterTargetDiagnostics.AddRange(Diagnostics.VisibleSince(parameterMark))
@@ -1487,7 +1505,7 @@ internal class LambdaBinder {
                         Diagnostics.ReportCannotConvert(p.Type!!.Location, targetParameterType, parameterType)
                     }
                     // Issue #6396: a GS0159 for this call repeats this error.
-                    Diagnostics.MarkLambdaParameterMismatchSince(parameterMark)
+                    Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, GetOwningCallLocation(syntax))
                     if naturalTypeAvailable {
                         parameterTargetDiagnostics.AddRange(Diagnostics.VisibleSince(parameterMark))
                         Diagnostics.TruncateTo(parameterMark)
