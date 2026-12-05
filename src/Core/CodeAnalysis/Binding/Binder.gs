@@ -8961,6 +8961,13 @@ partial class Binder {
             )
             diagnostics.AddRange(topLevelFeatureDiagnostics.ToImmutableArray())
             var statement = Lowerer.Lower(unloweredTopLevel)
+            let topLevelEscapeDiagnostics = DiagnosticBag()
+            StatementBinder.ValidateByRefLikeEscapes(
+                statement.PreEmitAnalysisBody ?? statement,
+                globalScope.EntryPoint,
+                topLevelEscapeDiagnostics
+            )
+            diagnostics.AddRange(topLevelEscapeDiagnostics.ToImmutableArray())
             // If the entry point is the synthesized top-level function, its body is
             // the lowered top-level statements block. Register it under EntryPoint so
             // the emitter sees a uniform "Functions[EntryPoint]" view.
@@ -9941,6 +9948,11 @@ partial class Binder {
                 ProtectedReceiverDiagnostics.Report(combined, context, binder.Diagnostics)
                 CompilerFeatureRequiredAnalyzer.AnalyzeStatement(combined, structSym.Declaration, binder.Diagnostics)
                 let lowered = Lowerer.Lower(combined, structSym)
+                StatementBinder.ValidateByRefLikeEscapes(
+                    lowered.PreEmitAnalysisBody ?? lowered,
+                    context,
+                    binder.Diagnostics
+                )
                 MethodGroupDiagnostics.ReportUnresolved(lowered, binder.Diagnostics)
                 diagnostics.AddRange(binder.Diagnostics.ToImmutableArray())
                 if parentScope.GetBindingServices().BodyBindingOptions.IsFork &&

@@ -1246,7 +1246,7 @@ internal shared class RefCapabilities {
         }
     }
 
-    private func ImportParameters(parameters[]ParameterInfo) ImmutableArray[ParameterSymbol] -> parameters.Select(
+    internal func ImportParameters(parameters[]ParameterInfo) ImmutableArray[ParameterSymbol] -> parameters.Select(
         (parameter ParameterInfo) -> CreateParameterSymbol(
             parameter,
             ClrNullability.GetParameterTypeSymbol(parameter).StripToBareShape(),

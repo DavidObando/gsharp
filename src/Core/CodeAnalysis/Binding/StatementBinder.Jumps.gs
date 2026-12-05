@@ -2356,22 +2356,10 @@ internal partial class StatementBinder {
                     "a managed pointer (*T) cannot be returned from a function; managed references must not outlive their declaring scope"
                 )
             }
-            // ADR-0058 / issue #376: a ref struct value with function-local escape scope
-            // cannot be returned. This covers:
-            // - direct reference to a `scoped` parameter or local
-            // - value derived from a scoped source through constructor, member access, etc.
-            if !isRefReturn && TypeSymbol.IsByRefLike(expression.Type) && HasFunctionLocalEscapeScope(expression) {
-                Diagnostics.ReportByRefLikeEscape(
-                    Invariant.Required(
-                        syntax.Expression,
-                        "a by-ref-like return expression is present",
-                        expression: "syntax.Expression"
-                    )
-                        .Location,
-                    expression.Type,
-                    "be returned from a function (value has function-local safe-to-escape scope due to a `scoped` source)"
-                )
-            }
+            // ADR-0058 / issue #376 / #6393: by-value ref struct return and store
+            // escape checks run after the full body finishes binding in
+            // ValidateByRefLikeEscapes (invoked by ValidateRefReturnEscapes).
+
         }
         // Issue #490: convert a `return ref <lvalue>` into a BoundAddressOfExpression so the
         // emitter knows to take the address (ldloca / ldarga / ldflda / ldelema) and the
@@ -2840,6 +2828,1677 @@ internal partial class StatementBinder {
         return BoundExpressionStatement(syntax, expression)
     }
 
+    private sealed class ByRefLikePresenceScanner : BoundTreeWalker {
+        internal var Found bool
+
+        override func VisitExpression(node BoundExpression?) {
+            if Found || node == nil {
+                return
+            }
+            if node is BoundStackAllocExpression || TypeSymbol.IsByRefLike(node.Type) {
+                Found = true
+                return
+            }
+            base.VisitExpression(node)
+        }
+
+        protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
+            if Found {
+                return
+            }
+            if TypeSymbol.IsByRefLike(node.Variable.Type) {
+                Found = true
+                return
+            }
+            base.VisitVariableDeclaration(node)
+        }
+    }
+
+    private sealed class ByRefLikeEscapeAnalyzer {
+        private let function FunctionSymbol?
+        private let diagnostics DiagnosticBag?
+        private let fallbackLocalIsScoped bool
+        private var tryTaintedAccumulator HashSet[LocalVariableSymbol]?
+
+        internal init(function FunctionSymbol?, diagnostics DiagnosticBag?, fallbackLocalIsScoped bool = false) {
+            this.function = function
+            this.diagnostics = diagnostics
+            this.fallbackLocalIsScoped = fallbackLocalIsScoped
+        }
+
+        internal func Analyze(block BoundBlockStatement) {
+            let _ = AnalyzeBlock(block, NewState(), emitDiagnostics: true)
+        }
+
+        internal func EvaluatePure(expression BoundExpression) bool -> EvaluateExpression(
+            expression,
+            NewState(),
+            emitDiagnostics: false
+        )
+
+        private func NewState() HashSet[LocalVariableSymbol] -> HashSet[LocalVariableSymbol](
+            ReferenceEqualityComparer.Instance
+        )
+
+        private func CloneState(source HashSet[LocalVariableSymbol]) HashSet[LocalVariableSymbol] -> HashSet[
+            LocalVariableSymbol
+        ](source, ReferenceEqualityComparer.Instance)
+
+        private func MarkLocalScoped(state HashSet[LocalVariableSymbol], local LocalVariableSymbol) {
+            state.Add(local)
+            if tryTaintedAccumulator is {} acc {
+                acc.Add(local)
+            }
+        }
+
+        private func UnionInto(target HashSet[LocalVariableSymbol], source HashSet[LocalVariableSymbol]) {
+            for item in source {
+                target.Add(item)
+            }
+        }
+
+        private func ReplaceState(target HashSet[LocalVariableSymbol], source HashSet[LocalVariableSymbol]) {
+            target.Clear()
+            for item in source {
+                target.Add(item)
+            }
+        }
+
+        private func ContainsControlFlowTransfer(block BoundBlockStatement) bool {
+            for stmt in block.Statements {
+                if stmt is BoundLabelStatement or BoundGotoStatement or BoundConditionalGotoStatement {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func AnalyzeBlock(
+            block BoundBlockStatement,
+            entryState HashSet[LocalVariableSymbol],
+            emitDiagnostics bool
+        ) HashSet[LocalVariableSymbol] {
+            if !ContainsControlFlowTransfer(block) {
+                let state = CloneState(entryState)
+                for stmt in block.Statements {
+                    SimulateStatement(stmt, state, emitDiagnostics)
+                }
+                return state
+            }
+            let graph = ControlFlowGraph.Create(Lowerer.Flatten(block))
+            let inStates = Dictionary[ControlFlowGraph.BasicBlock, HashSet[LocalVariableSymbol]](
+                ReferenceEqualityComparer.Instance
+            )
+            let outStates = Dictionary[ControlFlowGraph.BasicBlock, HashSet[LocalVariableSymbol]](
+                ReferenceEqualityComparer.Instance
+            )
+            let startState = CloneState(entryState)
+            inStates[graph.Start] = startState
+            outStates[graph.Start] = CloneState(startState)
+            let worklist = Queue[ControlFlowGraph.BasicBlock]()
+            let queued = HashSet[ControlFlowGraph.BasicBlock](ReferenceEqualityComparer.Instance)
+            for edge in graph.Start.Outgoing {
+                if queued.Add(edge.To) {
+                    worklist.Enqueue(edge.To)
+                }
+            }
+            while worklist.Count > 0 {
+                let current = worklist.Dequeue()
+                queued.Remove(current)
+                let merged = NewState()
+                for edge in current.Incoming {
+                    if outStates.TryGetValue(edge.From, out var predOut) {
+                        UnionInto(merged, predOut)
+                    }
+                }
+                if inStates.TryGetValue(current, out var existingIn) && existingIn.SetEquals(merged) {
+                    continue
+                }
+                inStates[current] = merged
+                let blockOut = CloneState(merged)
+                if !current.IsStart && !current.IsEnd {
+                    for stmt in current.Statements {
+                        SimulateStatement(stmt, blockOut, emitDiagnostics: false)
+                    }
+                }
+                if !outStates.TryGetValue(current, out var existingOut) || !existingOut.SetEquals(blockOut) {
+                    outStates[current] = blockOut
+                    for edge in current.Outgoing {
+                        if queued.Add(edge.To) {
+                            worklist.Enqueue(edge.To)
+                        }
+                    }
+                }
+            }
+            if emitDiagnostics {
+                for current in graph.Blocks {
+                    if current.IsStart || current.IsEnd {
+                        continue
+                    }
+                    let blockIn = if inStates.TryGetValue(current, out var convergedIn) {
+                        CloneState(convergedIn)
+                    } else {
+                        NewState()
+                    }
+                    for stmt in current.Statements {
+                        SimulateStatement(stmt, blockIn, emitDiagnostics: true)
+                    }
+                }
+            }
+            return if outStates.TryGetValue(graph.End, out var endOut) {
+                CloneState(endOut)
+            } else {
+                NewState()
+            }
+        }
+
+        private func SimulateLoopBody(body BoundStatement, state HashSet[LocalVariableSymbol], emitDiagnostics bool) {
+            let loopIn = CloneState(state)
+            var changed = true
+            while changed {
+                changed = false
+                let iterState = CloneState(loopIn)
+                SimulateStatement(body, iterState, emitDiagnostics: false)
+                for item in iterState {
+                    if loopIn.Add(item) {
+                        changed = true
+                    }
+                }
+            }
+            if emitDiagnostics {
+                let checkState = CloneState(loopIn)
+                SimulateStatement(body, checkState, emitDiagnostics: true)
+                UnionInto(loopIn, checkState)
+            }
+            ReplaceState(state, loopIn)
+        }
+
+        private func SimulateStatement(
+            statement BoundStatement,
+            state HashSet[LocalVariableSymbol],
+            emitDiagnostics bool
+        ) {
+            switch statement {
+                case block is BoundBlockStatement {
+                    let outState = AnalyzeBlock(block, state, emitDiagnostics)
+                    ReplaceState(state, outState)
+                }
+                case decl is BoundVariableDeclaration {
+                    var initScoped = false
+                    if decl.Initializer is {} init {
+                        initScoped = EvaluateExpression(init, state, emitDiagnostics)
+                    }
+                    if decl.Variable is LocalVariableSymbol local &&
+                        local is not ParameterSymbol &&
+                        local.RefKind == RefKind.None &&
+                        TypeSymbol.IsByRefLike(local.Type) {
+                        if initScoped || IsExplicitlyScopedLocal(local) {
+                            MarkLocalScoped(state, local)
+                        } else {
+                            state.Remove(local)
+                        }
+                    }
+                }
+                case exprStmt is BoundExpressionStatement {
+                    let _ = EvaluateExpression(exprStmt.Expression, state, emitDiagnostics)
+                }
+                case ret is BoundReturnStatement {
+                    if ret.Expression is {} expr {
+                        let valueScoped = EvaluateExpression(expr, state, emitDiagnostics)
+                        if emitDiagnostics && !ret.IsRef && TypeSymbol.IsByRefLike(expr.Type) &&
+                            valueScoped &&
+                            expr is not BoundVariableExpression{Variable: LocalVariableSymbol{Name: "$$returnTemp"}} {
+                            let location = if ret.Syntax is ReturnStatementSyntax retSyntax &&
+                                retSyntax.Expression != nil {
+                                retSyntax.Expression.Location
+                            } else {
+                                expr.Syntax?.Location ?? ret.Syntax?.Location ?? default(TextLocation)
+                            }
+                            ReportReturnEscape(location, expr.Type)
+                        }
+                    }
+                }
+                case condGoto is BoundConditionalGotoStatement {
+                    let _ = EvaluateExpression(condGoto.Condition, state, emitDiagnostics)
+                }
+                case ifStmt is BoundIfStatement {
+                    let _ = EvaluateExpression(ifStmt.Condition, state, emitDiagnostics)
+                    let thenState = CloneState(state)
+                    SimulateStatement(ifStmt.ThenStatement, thenState, emitDiagnostics)
+                    let elseState = CloneState(state)
+                    if ifStmt.ElseStatement is {} elseStmt {
+                        SimulateStatement(elseStmt, elseState, emitDiagnostics)
+                    }
+                    UnionInto(thenState, elseState)
+                    ReplaceState(state, thenState)
+                }
+                case sw is BoundPatternSwitchStatement {
+                    let discScoped = EvaluateExpression(sw.Discriminant, state, emitDiagnostics)
+                    let joined = NewState()
+                    var hasCatchAll = false
+                    for arm in sw.Arms {
+                        let armState = CloneState(state)
+                        RecordPatternBindings(arm.Pattern, discScoped, armState)
+                        if arm.Guard is {} guardExpr {
+                            let _ = EvaluateExpression(guardExpr, armState, emitDiagnostics)
+                        }
+                        SimulateStatement(arm.Body, armState, emitDiagnostics)
+                        UnionInto(joined, armState)
+                        if arm.Guard == nil && (arm.Pattern is BoundDiscardPattern || arm.IsDefault) {
+                            hasCatchAll = true
+                        }
+                    }
+                    if !hasCatchAll {
+                        UnionInto(joined, state)
+                    }
+                    ReplaceState(state, joined)
+                }
+                case tryStmt is BoundTryStatement {
+                    let prevAcc = tryTaintedAccumulator
+                    let tryAnyState = CloneState(state)
+                    tryTaintedAccumulator = tryAnyState
+                    let tryState = CloneState(state)
+                    try {
+                        SimulateStatement(tryStmt.TryBlock, tryState, emitDiagnostics)
+                    } finally {
+                        tryTaintedAccumulator = prevAcc
+                    }
+                    if prevAcc != nil {
+                        UnionInto(prevAcc, tryAnyState)
+                    }
+                    let afterTryCatch = CloneState(tryState)
+                    for clause in tryStmt.CatchClauses {
+                        let catchState = CloneState(tryAnyState)
+                        if clause.Filter is {} filterExpr {
+                            let _ = EvaluateExpression(filterExpr, catchState, emitDiagnostics)
+                        }
+                        SimulateStatement(clause.Body, catchState, emitDiagnostics)
+                        UnionInto(afterTryCatch, catchState)
+                    }
+                    if tryStmt.FinallyBlock is {} finallyBlock {
+                        let finallyState = CloneState(afterTryCatch)
+                        UnionInto(finallyState, tryAnyState)
+                        SimulateStatement(finallyBlock, finallyState, emitDiagnostics)
+                        ReplaceState(state, finallyState)
+                    } else {
+                        ReplaceState(state, afterTryCatch)
+                    }
+                }
+                case forRange is BoundForRangeStatement {
+                    let collScoped = EvaluateExpression(forRange.Collection, state, emitDiagnostics)
+                    if forRange.ValueVariable is LocalVariableSymbol valLocal && TypeSymbol.IsByRefLike(
+                        valLocal.Type
+                    ) &&
+                        (collScoped || IsExplicitlyScopedLocal(valLocal)) {
+                        MarkLocalScoped(state, valLocal)
+                    }
+                    SimulateLoopBody(forRange.Body, state, emitDiagnostics)
+                }
+                case awaitForRange is BoundAwaitForRangeStatement {
+                    let _ = EvaluateExpression(awaitForRange.Stream, state, emitDiagnostics)
+                    SimulateLoopBody(awaitForRange.Body, state, emitDiagnostics)
+                }
+                case forInf is BoundForInfiniteStatement {
+                    SimulateLoopBody(forInf.Body, state, emitDiagnostics)
+                }
+                case forEllipsis is BoundForEllipsisStatement {
+                    let _ = EvaluateExpression(forEllipsis.LowerBound, state, emitDiagnostics)
+                    let _ = EvaluateExpression(forEllipsis.UpperBound, state, emitDiagnostics)
+                    SimulateLoopBody(forEllipsis.Body, state, emitDiagnostics)
+                }
+                case fixedStmt is BoundFixedStatement {
+                    let _ = EvaluateExpression(fixedStmt.PinnedSource, state, emitDiagnostics)
+                    SimulateStatement(fixedStmt.Body, state, emitDiagnostics)
+                }
+                case throwStmt is BoundThrowStatement {
+                    if throwStmt.Expression is {} expr {
+                        let _ = EvaluateExpression(expr, state, emitDiagnostics)
+                    }
+                }
+                case yieldStmt is BoundYieldStatement {
+                    if yieldStmt.Expression is {} expr {
+                        let _ = EvaluateExpression(expr, state, emitDiagnostics)
+                    }
+                }
+                case goStmt is BoundGoStatement {
+                    let _ = EvaluateExpression(goStmt.Expression, state, emitDiagnostics)
+                }
+            }
+        }
+
+        private func RecordPatternBindings(
+            pattern BoundPattern?,
+            subjectIsFunctionLocal bool,
+            state HashSet[LocalVariableSymbol]
+        ) {
+            if !subjectIsFunctionLocal || pattern == nil {
+                return
+            }
+            switch pattern {
+                case discard is BoundDiscardPattern {
+                    if discard.Variable is {} v && TypeSymbol.IsByRefLike(v.Type) {
+                        MarkLocalScoped(state, v)
+                    }
+                }
+                case typePattern is BoundTypePattern {
+                    if TypeSymbol.IsByRefLike(typePattern.Variable.Type) {
+                        MarkLocalScoped(state, typePattern.Variable)
+                    }
+                    if typePattern.PropertyPattern is {} pp {
+                        RecordPatternBindings(pp, subjectIsFunctionLocal: true, state)
+                    }
+                }
+                case propPattern is BoundPropertyPattern {
+                    for field in propPattern.Fields {
+                        RecordPatternBindings(field.Pattern, subjectIsFunctionLocal: true, state)
+                    }
+                }
+                case listPattern is BoundListPattern {
+                    for elem in listPattern.Elements {
+                        RecordPatternBindings(elem, subjectIsFunctionLocal: true, state)
+                    }
+                }
+                case slicePattern is BoundSlicePattern {
+                    if slicePattern.Pattern is {} subPattern {
+                        RecordPatternBindings(subPattern, subjectIsFunctionLocal: true, state)
+                    }
+                }
+                case binary is BoundBinaryPattern {
+                    RecordPatternBindings(binary.Left, subjectIsFunctionLocal: true, state)
+                    RecordPatternBindings(binary.Right, subjectIsFunctionLocal: true, state)
+                }
+                case negated is BoundNotPattern {
+                    RecordPatternBindings(negated.Pattern, subjectIsFunctionLocal: true, state)
+                }
+            }
+        }
+
+        private func IsExplicitlyScopedReceiver(parameter ParameterSymbol) bool -> parameter.IsReceiverParameter &&
+            parameter.DeclaringSyntax is ParameterSyntax{IsScoped: true}
+
+        private func HasFunctionLocalVariableEscapeScope(
+            variable VariableSymbol,
+            state HashSet[LocalVariableSymbol],
+            visited HashSet[LocalVariableSymbol]?
+        ) bool {
+            switch variable {
+                case parameter is ParameterSymbol {
+                    if parameter.IsReceiverParameter {
+                        return IsExplicitlyScopedReceiver(parameter)
+                    }
+                    return parameter.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal
+                }
+                case local is LocalVariableSymbol {
+                    if IsExplicitlyScopedLocal(local) {
+                        return true
+                    }
+                    if local.RefKind != RefKind.None {
+                        if local.IsScoped {
+                            return true
+                        }
+                        if local.ManagedReferenceOrigin is {} origin {
+                            let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
+                            if !seen.Add(local) {
+                                return true
+                            }
+                            try {
+                                return EvaluateExpression(origin, state, emitDiagnostics: false, seen)
+                            } finally {
+                                seen.Remove(local)
+                            }
+                        }
+                        return false
+                    }
+                    return state.Contains(local) || (fallbackLocalIsScoped && local.IsScoped)
+                }
+                default {
+                    return false
+                }
+            }
+        }
+
+        private func EvaluateExpression(
+            expression BoundExpression,
+            state HashSet[LocalVariableSymbol],
+            emitDiagnostics bool,
+            visited HashSet[LocalVariableSymbol]? = nil
+        ) bool {
+            if expression is BoundCallOperationExpression{IsElidedConditionalCall: true} {
+                return false
+            }
+            switch expression {
+                case BoundStackAllocExpression {
+                    return true
+                }
+                case varExpr is BoundVariableExpression {
+                    return HasFunctionLocalVariableEscapeScope(varExpr.Variable, state, visited)
+                }
+                case conv is BoundConversionExpression {
+                    let innerScoped = EvaluateExpression(conv.Expression, state, emitDiagnostics, visited)
+                    return innerScoped &&
+                        (
+                        TypeSymbol.IsByRefLike(conv.Expression.Type) ||
+                            conv.Expression is BoundStackAllocExpression ||
+                            conv.Expression.Type is ByRefTypeSymbol ||
+                            conv.Expression.Type is PointerTypeSymbol
+                    )
+                }
+                case asExpr is BoundAsExpression {
+                    return EvaluateExpression(asExpr.Expression, state, emitDiagnostics, visited)
+                }
+                case unary is BoundUnaryExpression {
+                    let operandScoped = EvaluateExpression(unary.Operand, state, emitDiagnostics, visited)
+                    return TypeSymbol.IsByRefLike(unary.Type) && operandScoped
+                }
+                case binary is BoundBinaryExpression {
+                    let leftScoped = EvaluateExpression(binary.Left, state, emitDiagnostics, visited)
+                    if binary.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
+                        BoundBinaryOperatorKind.LogicalOr or
+                        BoundBinaryOperatorKind.NullCoalesce {
+                        let rightState = CloneState(state)
+                        let rightScoped = EvaluateExpression(binary.Right, rightState, emitDiagnostics, visited)
+                        UnionInto(state, rightState)
+                        return TypeSymbol.IsByRefLike(binary.Type) && (leftScoped || rightScoped)
+                    }
+                    let rightScoped = EvaluateExpression(binary.Right, state, emitDiagnostics, visited)
+                    return TypeSymbol.IsByRefLike(binary.Type) && (leftScoped || rightScoped)
+                }
+                case cond is BoundConditionalExpression {
+                    let _ = EvaluateExpression(cond.Condition, state, emitDiagnostics, visited)
+                    let trueState = CloneState(state)
+                    let trueScoped = EvaluateExpression(cond.WhenTrue, trueState, emitDiagnostics, visited)
+                    let falseState = CloneState(state)
+                    let falseScoped = EvaluateExpression(cond.WhenFalse, falseState, emitDiagnostics, visited)
+                    UnionInto(trueState, falseState)
+                    ReplaceState(state, trueState)
+                    return trueScoped || falseScoped
+                }
+                case condAddr is BoundConditionalAddressExpression {
+                    let _ = EvaluateExpression(condAddr.Condition, state, emitDiagnostics, visited)
+                    let trueState = CloneState(state)
+                    let trueScoped = EvaluateExpression(condAddr.WhenTrueOperand, trueState, emitDiagnostics, visited)
+                    let falseState = CloneState(state)
+                    let falseScoped = EvaluateExpression(
+                        condAddr.WhenFalseOperand,
+                        falseState,
+                        emitDiagnostics,
+                        visited
+                    )
+                    UnionInto(trueState, falseState)
+                    ReplaceState(state, trueState)
+                    return trueScoped || falseScoped
+                }
+                case block is BoundBlockExpression {
+                    if !block.Statements.IsDefaultOrEmpty {
+                        let outState = AnalyzeBlock(
+                            BoundBlockStatement(block.Syntax, block.Statements),
+                            state,
+                            emitDiagnostics
+                        )
+                        ReplaceState(state, outState)
+                    }
+                    return EvaluateExpression(block.Expression, state, emitDiagnostics, visited)
+                }
+                case spill is BoundSpillSequenceExpression {
+                    if !spill.SideEffects.IsDefaultOrEmpty {
+                        let outState = AnalyzeBlock(
+                            BoundBlockStatement(spill.Syntax, spill.SideEffects),
+                            state,
+                            emitDiagnostics
+                        )
+                        ReplaceState(state, outState)
+                    }
+                    return EvaluateExpression(spill.Value, state, emitDiagnostics, visited)
+                }
+                case sw is BoundSwitchExpression {
+                    let discScoped = EvaluateExpression(sw.Discriminant, state, emitDiagnostics, visited)
+                    let joined = NewState()
+                    var resultScoped = false
+                    for arm in sw.Arms {
+                        let armState = CloneState(state)
+                        RecordPatternBindings(arm.Pattern, discScoped, armState)
+                        if arm.Guard is {} guardExpr {
+                            let _ = EvaluateExpression(guardExpr, armState, emitDiagnostics, visited)
+                        }
+                        if EvaluateExpression(arm.Result, armState, emitDiagnostics, visited) {
+                            resultScoped = true
+                        }
+                        UnionInto(joined, armState)
+                    }
+                    if !sw.Arms.IsDefaultOrEmpty {
+                        ReplaceState(state, joined)
+                    }
+                    return resultScoped
+                }
+                case nullCond is BoundNullConditionalAccessExpression {
+                    let recvScoped = EvaluateExpression(nullCond.Receiver, state, emitDiagnostics, visited)
+                    let notNullState = CloneState(state)
+                    if recvScoped && nullCond.Capture is LocalVariableSymbol captureLocal && TypeSymbol.IsByRefLike(
+                        captureLocal.Type
+                    ) {
+                        MarkLocalScoped(notNullState, captureLocal)
+                    }
+                    let whenNotNullScoped = EvaluateExpression(
+                        nullCond.WhenNotNull,
+                        notNullState,
+                        emitDiagnostics,
+                        visited
+                    )
+                    UnionInto(state, notNullState)
+                    return whenNotNullScoped
+                }
+                case isExpr is BoundIsExpression {
+                    let subjectScoped = EvaluateExpression(isExpr.Expression, state, emitDiagnostics, visited)
+                    RecordPatternBindings(isExpr.Pattern, subjectScoped, state)
+                    return false
+                }
+                case lit is BoundStructLiteralExpression {
+                    var resultScoped = false
+                    if lit.CopySource is {} copySource {
+                        if EvaluateExpression(copySource, state, emitDiagnostics, visited) && TypeSymbol.IsByRefLike(
+                            lit.Type
+                        ) {
+                            resultScoped = true
+                        }
+                    }
+                    let primaryParams = if lit.CallsPrimaryConstructor {
+                        lit.StructType.PrimaryConstructorParameters
+                    } else {
+                        ImmutableArray[ParameterSymbol].Empty
+                    }
+                    for init in lit.Initializers {
+                        let valScoped = EvaluateExpression(init.Value, state, emitDiagnostics, visited)
+                        if valScoped && TypeSymbol.IsByRefLike(lit.Type) &&
+                            (TypeSymbol.IsByRefLike(init.MemberType) || TypeSymbol.IsByRefLike(init.Value.Type)) {
+                            var paramScoped = false
+                            if !primaryParams.IsDefaultOrEmpty {
+                                for p in primaryParams {
+                                    if p.Name == init.MemberName {
+                                        paramScoped = !p.CanEscapeIncomingValueToCaller()
+                                        break
+                                    }
+                                }
+                            }
+                            if !paramScoped {
+                                resultScoped = true
+                            }
+                        }
+                    }
+                    return resultScoped
+                }
+                case fa is BoundFieldAccessExpression {
+                    if fa.Receiver is {} recv {
+                        let recvScoped = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                        return TypeSymbol.IsByRefLike(fa.Type) && TypeSymbol.IsByRefLike(recv.Type) && recvScoped
+                    }
+                    return false
+                }
+                case prop is BoundPropertyAccessExpression {
+                    if prop.Receiver is {} recv {
+                        let recvScoped = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                        if !TypeSymbol.IsByRefLike(prop.Type) {
+                            return false
+                        }
+                        if TypeSymbol.IsByRefLike(recv.Type) && recvScoped {
+                            return true
+                        }
+                        if !Binder.IsReferenceTypeForConstraint(recv.Type) &&
+                            RefCapabilities.ReceiverContributesRefScope(prop, recv) &&
+                            HasLocalOrSpilledReceiverStorageScope(
+                            recv,
+                            recv.Type.StripToBareShape(),
+                            function,
+                            isReadOnlyMember: prop.Property.IsAutoProperty,
+                            visited
+                        ) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case clrProp is BoundClrPropertyAccessExpression {
+                    if clrProp.Receiver is {} recv {
+                        let recvScoped = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                        if !TypeSymbol.IsByRefLike(clrProp.Type) {
+                            return false
+                        }
+                        if TypeSymbol.IsByRefLike(recv.Type) && recvScoped {
+                            return true
+                        }
+                        if clrProp.Member is PropertyInfo propertyInfo && !Binder.IsReferenceTypeForConstraint(
+                            recv.Type
+                        ) &&
+                            RefCapabilities.ReceiverContributesRefScope(clrProp, recv) {
+                            let isReadOnlyGetter = propertyInfo.GetGetMethod(nonPublic: true) is {} getter &&
+                                RefCapabilities.IsReadOnlyMethod(getter)
+                            if HasLocalOrSpilledReceiverStorageScope(
+                                recv,
+                                recv.Type.StripToBareShape(),
+                                function,
+                                isReadOnlyGetter,
+                                visited
+                            ) {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                case idx is BoundIndexExpression {
+                    let targetScoped = EvaluateExpression(idx.Target, state, emitDiagnostics, visited)
+                    var argScoped = false
+                    for indexExpr in idx.Indices {
+                        if EvaluateExpression(indexExpr, state, emitDiagnostics, visited) && TypeSymbol.IsByRefLike(
+                            indexExpr.Type
+                        ) {
+                            argScoped = true
+                        }
+                    }
+                    return TypeSymbol.IsByRefLike(idx.Type) &&
+                        ((TypeSymbol.IsByRefLike(idx.Target.Type) && targetScoped) || argScoped)
+                }
+                case clrIdx is BoundClrIndexExpression {
+                    let getter = clrIdx.Indexer.GetGetMethod(nonPublic: true)
+                    let parameters = if getter != nil {
+                        RefCapabilities.ImportParameters(getter.GetParameters())
+                    } else {
+                        ImmutableArray[ParameterSymbol].Empty
+                    }
+                    let isReadOnlyGetter = getter != nil && RefCapabilities.IsReadOnlyMethod(getter)
+                    return EvaluateCallLike(
+                        clrIdx,
+                        clrIdx.Target,
+                        isReadOnlyGetter,
+                        parameters,
+                        paramOffset: 0,
+                        clrIdx.Arguments,
+                        clrIdx.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case deref is BoundDereferenceExpression {
+                    let innerScoped = EvaluateExpression(deref.Operand, state, emitDiagnostics, visited)
+                    if deref.Operand is BoundVariableExpression{Variable: ParameterSymbol pointerParam} {
+                        return pointerParam.IsScoped ||
+                            pointerParam.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal
+                    }
+                    return innerScoped
+                }
+                case addr is BoundAddressOfExpression {
+                    return EvaluateExpression(addr.Operand, state, emitDiagnostics, visited)
+                }
+                case assign is BoundAssignmentExpression {
+                    let valScoped = EvaluateExpression(assign.Expression, state, emitDiagnostics, visited)
+                    if assign.Variable is LocalVariableSymbol{Name: "$$returnTemp"} {
+                        if emitDiagnostics && TypeSymbol.IsByRefLike(assign.Expression.Type) && valScoped {
+                            let loc = assign.Expression.Syntax?.Location ??
+                                assign.Syntax?.Location ??
+                                default(TextLocation)
+                            ReportReturnEscape(loc, assign.Expression.Type)
+                        }
+                        return valScoped
+                    }
+                    if TypeSymbol.IsByRefLike(assign.Expression.Type) || TypeSymbol.IsByRefLike(assign.Variable.Type) {
+                        let loc = assign.Expression.Syntax?.Location ?? assign.Syntax?.Location ?? default(TextLocation)
+                        ApplyVariableStore(
+                            assign.Variable,
+                            valScoped,
+                            isWholeOverwrite: true,
+                            assign.Expression.Type,
+                            loc,
+                            state,
+                            emitDiagnostics
+                        )
+                    }
+                    return valScoped
+                }
+                case fieldAssign is BoundFieldAssignmentExpression {
+                    if fieldAssign.ReceiverExpression is {} recvExpr {
+                        let _ = EvaluateExpression(recvExpr, state, emitDiagnostics, visited)
+                    }
+                    let valScoped = EvaluateExpression(fieldAssign.Value, state, emitDiagnostics, visited)
+                    if valScoped &&
+                        (
+                        TypeSymbol.IsByRefLike(fieldAssign.Value.Type) || TypeSymbol.IsByRefLike(fieldAssign.Field.Type)
+                    ) {
+                        let loc = fieldAssign.Value.Syntax?.Location ??
+                            fieldAssign.Syntax?.Location ??
+                            default(TextLocation)
+                        if fieldAssign.ReceiverExpression is {} recvExpr {
+                            ApplyExpressionStore(
+                                recvExpr,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                fieldAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if fieldAssign.Receiver is {} recvVar {
+                            ApplyVariableStore(
+                                recvVar,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                fieldAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if emitDiagnostics {
+                            ReportStoreEscape(loc, fieldAssign.Value.Type)
+                        }
+                    }
+                    return valScoped
+                }
+                case propAssign is BoundPropertyAssignmentExpression {
+                    if propAssign.Receiver is {} recv {
+                        let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                    }
+                    let valScoped = EvaluateExpression(propAssign.Value, state, emitDiagnostics, visited)
+                    let setter = propAssign.Property.SetterSymbol
+                    let valueParam = if setter != nil && !setter.Parameters.IsDefaultOrEmpty {
+                        setter.Parameters[^1]
+                    } else {
+                        default(ParameterSymbol?)
+                    }
+                    let valueCanEscape = valueParam == nil || valueParam.CanEscapeIncomingValueToCaller()
+                    if valScoped &&
+                        valueCanEscape &&
+                        (
+                        TypeSymbol.IsByRefLike(propAssign.Value.Type) || TypeSymbol.IsByRefLike(
+                            propAssign.Property.Type
+                        )
+                    ) {
+                        let loc = propAssign.Value.Syntax?.Location ??
+                            propAssign.Syntax?.Location ??
+                            default(TextLocation)
+                        if propAssign.Receiver is {} recv {
+                            ApplyExpressionStore(
+                                recv,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                propAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if emitDiagnostics {
+                            ReportStoreEscape(loc, propAssign.Value.Type)
+                        }
+                    }
+                    return valScoped
+                }
+                case clrPropAssign is BoundClrPropertyAssignmentExpression {
+                    if clrPropAssign.Receiver is {} recv {
+                        let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                    }
+                    let valScoped = EvaluateExpression(clrPropAssign.Value, state, emitDiagnostics, visited)
+                    var valueCanEscape = true
+                    if clrPropAssign.Member is PropertyInfo propInfo && propInfo.GetSetMethod(
+                        nonPublic: true
+                    ) is {} setter {
+                        let setParams = setter.GetParameters()
+                        if setParams.Length > 0 && RefCapabilities.IsScoped(setParams[^1]) {
+                            valueCanEscape = false
+                        }
+                    }
+                    if valScoped && valueCanEscape && TypeSymbol.IsByRefLike(clrPropAssign.Value.Type) {
+                        let loc = clrPropAssign.Value.Syntax?.Location ??
+                            clrPropAssign.Syntax?.Location ??
+                            default(TextLocation)
+                        if clrPropAssign.Receiver is {} recv {
+                            ApplyExpressionStore(
+                                recv,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                clrPropAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if emitDiagnostics {
+                            ReportStoreEscape(loc, clrPropAssign.Value.Type)
+                        }
+                    }
+                    return valScoped
+                }
+                case idxAssign is BoundIndexAssignmentExpression {
+                    if idxAssign.TargetExpression is {} targetExpr {
+                        let _ = EvaluateExpression(targetExpr, state, emitDiagnostics, visited)
+                    }
+                    for indexExpr in idxAssign.Indices {
+                        let _ = EvaluateExpression(indexExpr, state, emitDiagnostics, visited)
+                    }
+                    let valScoped = EvaluateExpression(idxAssign.Value, state, emitDiagnostics, visited)
+                    if valScoped && TypeSymbol.IsByRefLike(idxAssign.Value.Type) {
+                        let loc = idxAssign.Value.Syntax?.Location ??
+                            idxAssign.Syntax?.Location ??
+                            default(TextLocation)
+                        if idxAssign.TargetExpression is {} targetExpr {
+                            ApplyExpressionStore(
+                                targetExpr,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                idxAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if idxAssign.Target is {} targetVar {
+                            ApplyVariableStore(
+                                targetVar,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                idxAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if emitDiagnostics {
+                            ReportStoreEscape(loc, idxAssign.Value.Type)
+                        }
+                    }
+                    return valScoped
+                }
+                case clrIdxAssign is BoundClrIndexAssignmentExpression {
+                    if clrIdxAssign.TargetExpression is {} targetExpr {
+                        let _ = EvaluateExpression(targetExpr, state, emitDiagnostics, visited)
+                    }
+                    for arg in clrIdxAssign.Arguments {
+                        let _ = EvaluateExpression(arg, state, emitDiagnostics, visited)
+                    }
+                    let valScoped = EvaluateExpression(clrIdxAssign.Value, state, emitDiagnostics, visited)
+                    var valueCanEscape = true
+                    if clrIdxAssign.Indexer.GetSetMethod(nonPublic: true) is {} setter {
+                        let setParams = setter.GetParameters()
+                        if setParams.Length > 0 && RefCapabilities.IsScoped(setParams[^1]) {
+                            valueCanEscape = false
+                        }
+                    }
+                    if valScoped && valueCanEscape && TypeSymbol.IsByRefLike(clrIdxAssign.Value.Type) {
+                        let loc = clrIdxAssign.Value.Syntax?.Location ??
+                            clrIdxAssign.Syntax?.Location ??
+                            default(TextLocation)
+                        if clrIdxAssign.TargetExpression is {} targetExpr {
+                            ApplyExpressionStore(
+                                targetExpr,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                clrIdxAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if clrIdxAssign.Target is {} targetVar {
+                            ApplyVariableStore(
+                                targetVar,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                clrIdxAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if emitDiagnostics {
+                            ReportStoreEscape(loc, clrIdxAssign.Value.Type)
+                        }
+                    }
+                    return valScoped
+                }
+                case indirectAssign is BoundIndirectAssignmentExpression {
+                    let _ = EvaluateExpression(indirectAssign.Pointer, state, emitDiagnostics, visited)
+                    let valScoped = EvaluateExpression(indirectAssign.Value, state, emitDiagnostics, visited)
+                    if valScoped && TypeSymbol.IsByRefLike(indirectAssign.Value.Type) {
+                        let loc = indirectAssign.Value.Syntax?.Location ??
+                            indirectAssign.Syntax?.Location ??
+                            default(TextLocation)
+                        if indirectAssign.Pointer is BoundAddressOfExpression addr {
+                            ApplyExpressionStore(
+                                addr.Operand,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                indirectAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if emitDiagnostics {
+                            ReportStoreEscape(loc, indirectAssign.Value.Type)
+                        }
+                    }
+                    return valScoped
+                }
+                case call is BoundCallExpression {
+                    return EvaluateCallLike(
+                        call,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        call.Function.Parameters,
+                        paramOffset: 0,
+                        call.Arguments,
+                        call.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case userCall is BoundUserInstanceCallExpression {
+                    let offset = if userCall.Method.ExplicitReceiverParameter != nil &&
+                        userCall.Method.Parameters.Length == userCall.Arguments.Length +
+                        1 {
+                        1
+                    } else {
+                        0
+                    }
+                    return EvaluateCallLike(
+                        userCall,
+                        userCall.Receiver,
+                        isReadOnlyMember: false,
+                        userCall.Method.Parameters,
+                        offset,
+                        userCall.Arguments,
+                        userCall.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case importedStatic is BoundImportedCallExpression {
+                    return EvaluateCallLike(
+                        importedStatic,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        RefCapabilities.ImportParameters(importedStatic.Function.Method.GetParameters()),
+                        paramOffset: 0,
+                        importedStatic.Arguments,
+                        importedStatic.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case importedCall is BoundImportedInstanceCallExpression {
+                    return EvaluateCallLike(
+                        importedCall,
+                        importedCall.Receiver,
+                        RefCapabilities.IsReadOnlyMethod(importedCall.Method),
+                        RefCapabilities.ImportParameters(importedCall.Method.GetParameters()),
+                        paramOffset: 0,
+                        importedCall.Arguments,
+                        importedCall.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case clrStatic is BoundClrStaticCallExpression {
+                    return EvaluateCallLike(
+                        clrStatic,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        RefCapabilities.ImportParameters(clrStatic.Method.GetParameters()),
+                        paramOffset: 0,
+                        clrStatic.Arguments,
+                        clrStatic.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case constrained is BoundConstrainedStaticCallExpression {
+                    let parameters = if constrained.InterfaceMethod is {} ifaceMethod {
+                        ifaceMethod.Parameters
+                    } else if constrained.ClrMethod is {} clrMethod {
+                        RefCapabilities.ImportParameters(clrMethod.GetParameters())
+                    } else {
+                        ImmutableArray[ParameterSymbol].Empty
+                    }
+                    return EvaluateCallLike(
+                        constrained,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        parameters,
+                        paramOffset: 0,
+                        constrained.Arguments,
+                        constrained.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case baseCall is BoundBaseClassCallExpression {
+                    let parameters = baseCall.Method?.Parameters ?? ImmutableArray[ParameterSymbol].Empty
+                    return EvaluateCallLike(
+                        baseCall,
+                        baseCall.Receiver,
+                        isReadOnlyMember: false,
+                        parameters,
+                        paramOffset: 0,
+                        baseCall.Arguments,
+                        baseCall.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case baseIface is BoundBaseInterfaceCallExpression {
+                    return EvaluateCallLike(
+                        baseIface,
+                        baseIface.Receiver,
+                        isReadOnlyMember: false,
+                        baseIface.Method.Parameters,
+                        paramOffset: 0,
+                        baseIface.Arguments,
+                        baseIface.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case ctor is BoundConstructorCallExpression {
+                    let parameters = ctor.SelectedConstructor?.Parameters ??
+                        ctor.StructType.PrimaryConstructorParameters
+                    return EvaluateCallLike(
+                        ctor,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        parameters,
+                        paramOffset: 0,
+                        ctor.Arguments,
+                        ctor.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case clrCtor is BoundClrConstructorCallExpression {
+                    return EvaluateCallLike(
+                        clrCtor,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        RefCapabilities.ImportParameters(clrCtor.Constructor.GetParameters()),
+                        paramOffset: 0,
+                        clrCtor.Arguments,
+                        clrCtor.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case chain is BoundConstructorChainingExpression {
+                    return EvaluateCallLike(
+                        chain,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        chain.SelectedConstructor.Parameters,
+                        paramOffset: 0,
+                        chain.Arguments,
+                        chain.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case clrConv is BoundClrConversionCallExpression {
+                    let parameters = if clrConv.Function is {} fn {
+                        fn.Parameters
+                    } else if clrConv.Method is {} method {
+                        RefCapabilities.ImportParameters(method.GetParameters())
+                    } else {
+                        ImmutableArray[ParameterSymbol].Empty
+                    }
+                    return EvaluateCallLike(
+                        clrConv,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        parameters,
+                        paramOffset: 0,
+                        ImmutableArray.Create(clrConv.Source),
+                        clrConv.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case clrUnary is BoundClrUnaryOperatorExpression {
+                    return EvaluateCallLike(
+                        clrUnary,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        RefCapabilities.ImportParameters(clrUnary.Method.GetParameters()),
+                        paramOffset: 0,
+                        ImmutableArray.Create(clrUnary.Operand),
+                        clrUnary.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case clrBin is BoundClrBinaryOperatorExpression {
+                    let parameters = if clrBin.Function is {} fn {
+                        fn.Parameters
+                    } else if clrBin.Method is {} method {
+                        RefCapabilities.ImportParameters(method.GetParameters())
+                    } else {
+                        ImmutableArray[ParameterSymbol].Empty
+                    }
+                    return EvaluateCallLike(
+                        clrBin,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        parameters,
+                        paramOffset: 0,
+                        ImmutableArray.Create(clrBin.Left, clrBin.Right),
+                        clrBin.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case indirectCall is BoundIndirectCallExpression {
+                    let _ = EvaluateExpression(indirectCall.Target, state, emitDiagnostics, visited)
+                    return EvaluateCallLike(
+                        indirectCall,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        indirectCall.FunctionType.Parameters,
+                        paramOffset: 0,
+                        indirectCall.Arguments,
+                        indirectCall.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case fnPtr is BoundFunctionPointerInvocationExpression {
+                    let _ = EvaluateExpression(fnPtr.Pointer, state, emitDiagnostics, visited)
+                    return EvaluateCallLike(
+                        fnPtr,
+                        receiver: nil,
+                        isReadOnlyMember: false,
+                        ImmutableArray[ParameterSymbol].Empty,
+                        paramOffset: 0,
+                        fnPtr.Arguments,
+                        fnPtr.Type,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                case arrayCreate is BoundArrayCreationExpression {
+                    if arrayCreate.LengthExpression is {} lenExpr {
+                        let _ = EvaluateExpression(lenExpr, state, emitDiagnostics, visited)
+                    }
+                    for dim in arrayCreate.DimensionExpressions {
+                        let _ = EvaluateExpression(dim, state, emitDiagnostics, visited)
+                    }
+                    for elem in arrayCreate.Elements {
+                        let _ = EvaluateExpression(elem, state, emitDiagnostics, visited)
+                    }
+                    return false
+                }
+                case mapLit is BoundMapLiteralExpression {
+                    for entry in mapLit.Entries {
+                        let _ = EvaluateExpression(entry.Key, state, emitDiagnostics, visited)
+                        let _ = EvaluateExpression(entry.Value, state, emitDiagnostics, visited)
+                    }
+                    return false
+                }
+                case tupleLit is BoundTupleLiteralExpression {
+                    for elem in tupleLit.Elements {
+                        let _ = EvaluateExpression(elem, state, emitDiagnostics, visited)
+                    }
+                    return false
+                }
+                case tupleAccess is BoundTupleElementAccessExpression {
+                    let _ = EvaluateExpression(tupleAccess.Receiver, state, emitDiagnostics, visited)
+                    return false
+                }
+                case interp is BoundInterpolatedStringExpression {
+                    if interp.Handler != nil && !interp.Handler.ForwardedArguments.IsDefaultOrEmpty {
+                        for fwd in interp.Handler.ForwardedArguments {
+                            let _ = EvaluateExpression(fwd, state, emitDiagnostics, visited)
+                        }
+                    }
+                    for part in interp.Parts {
+                        if !part.IsLiteral && part.Value is {} partVal {
+                            let _ = EvaluateExpression(partVal, state, emitDiagnostics, visited)
+                        }
+                    }
+                    return false
+                }
+                case awaitExpr is BoundAwaitExpression {
+                    let _ = EvaluateExpression(awaitExpr.Expression, state, emitDiagnostics, visited)
+                    return false
+                }
+                case lenExpr is BoundLenExpression {
+                    let _ = EvaluateExpression(lenExpr.Operand, state, emitDiagnostics, visited)
+                    return false
+                }
+                case throwExpr is BoundThrowExpression {
+                    let _ = EvaluateExpression(throwExpr.Expression, state, emitDiagnostics, visited)
+                    return false
+                }
+                case evSub is BoundEventSubscriptionExpression {
+                    if evSub.Receiver is {} recv {
+                        let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                    }
+                    let _ = EvaluateExpression(evSub.Handler, state, emitDiagnostics, visited)
+                    return false
+                }
+                case clrEvSub is BoundClrEventSubscriptionExpression {
+                    if clrEvSub.Receiver is {} recv {
+                        let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                    }
+                    let _ = EvaluateExpression(clrEvSub.Handler, state, emitDiagnostics, visited)
+                    return false
+                }
+                default {
+                    return false
+                }
+            }
+        }
+
+        private func EvaluateCallLike(
+            callExpression BoundExpression,
+            receiver BoundExpression?,
+            isReadOnlyMember bool,
+            parameters ImmutableArray[ParameterSymbol],
+            paramOffset int32,
+            arguments ImmutableArray[BoundExpression],
+            resultType TypeSymbol,
+            state HashSet[LocalVariableSymbol],
+            emitDiagnostics bool,
+            visited HashSet[LocalVariableSymbol]?
+        ) bool {
+            var receiverValueScoped = false
+            var receiverRefScoped = false
+            if receiver != nil {
+                receiverValueScoped = EvaluateExpression(receiver, state, emitDiagnostics, visited)
+                if !Binder.IsReferenceTypeForConstraint(receiver.Type) && RefCapabilities.ReceiverContributesRefScope(
+                    callExpression,
+                    receiver
+                ) &&
+                    HasLocalOrSpilledReceiverStorageScope(
+                    receiver,
+                    receiver.Type.StripToBareShape(),
+                    function,
+                    isReadOnlyMember,
+                    visited
+                ) {
+                    receiverRefScoped = true
+                }
+            }
+            let argCount = if arguments.IsDefault {
+                0
+            } else {
+                arguments.Length
+            }
+            let paramCount = if parameters.IsDefault {
+                0
+            } else {
+                parameters.Length
+            }
+            var returnFromArgsScoped = false
+            var escapeInputForTargetsScoped = false
+            var escapeInputLocation = default(TextLocation)
+            var escapeInputType TypeSymbol? = nil
+            let outputArgs = List[(Operand BoundExpression, IsOut bool, PointeeType TypeSymbol)]()
+            for var i = 0; i < argCount; i++ {
+                let arg = arguments[i]
+                let paramIndex = i + paramOffset
+                let parameter = if paramIndex >= 0 && paramIndex < paramCount {
+                    parameters[paramIndex]
+                } else {
+                    default(ParameterSymbol?)
+                }
+                let isByRef = (parameter != nil && parameter.RefKind != RefKind.None) ||
+                    arg is BoundAddressOfExpression ||
+                    arg.Type is ByRefTypeSymbol
+                let argOperand = if isByRef && arg is BoundAddressOfExpression addr {
+                    addr.Operand
+                } else {
+                    arg
+                }
+                let argPointeeType = if argOperand.Type is ByRefTypeSymbol byRef {
+                    byRef.PointeeType
+                } else {
+                    argOperand.Type
+                }
+                let argValScoped = EvaluateExpression(argOperand, state, emitDiagnostics, visited)
+                let isByRefLikeArg = TypeSymbol.IsByRefLike(argPointeeType) ||
+                    (parameter != nil && TypeSymbol.IsByRefLike(parameter.Type))
+                let canEscapeValue = parameter == nil || parameter.CanEscapeIncomingValueToCaller()
+                if isByRefLikeArg && canEscapeValue && argValScoped {
+                    returnFromArgsScoped = true
+                    escapeInputForTargetsScoped = true
+                    if escapeInputType == nil {
+                        escapeInputType = argPointeeType
+                        escapeInputLocation = arg.Syntax?.Location ??
+                            argOperand.Syntax?.Location ??
+                            callExpression.Syntax?.Location ??
+                            default(TextLocation)
+                    }
+                }
+                if isByRef {
+                    let refScope = if parameter != nil {
+                        parameter.GetEffectiveRefScope()
+                    } else {
+                        ParameterRefScope.ReturnOnly
+                    }
+                    if refScope != ParameterRefScope.FunctionLocal &&
+                        HasFunctionLocalRefScope(argOperand, function, nil, nil, nil, visited) {
+                        returnFromArgsScoped = true
+                        if refScope == ParameterRefScope.Caller {
+                            escapeInputForTargetsScoped = true
+                            if escapeInputType == nil {
+                                escapeInputType = argPointeeType
+                                escapeInputLocation = arg.Syntax?.Location ??
+                                    argOperand.Syntax?.Location ??
+                                    callExpression.Syntax?.Location ??
+                                    default(TextLocation)
+                            }
+                        }
+                    }
+                    let refKind = if parameter != nil {
+                        parameter.RefKind
+                    } else if arg is BoundAddressOfExpression{IsReadOnly: true} {
+                        RefKind.In
+                    } else {
+                        RefKind.Ref
+                    }
+                    if (refKind is RefKind.Ref or RefKind.Out) && isByRefLikeArg {
+                        outputArgs.Add((argOperand, refKind == RefKind.Out, argPointeeType))
+                    }
+                }
+            }
+            if receiver != nil && TypeSymbol.IsByRefLike(receiver.Type) &&
+                RefCapabilities.ReceiverMayBeMutatedByMemberAccess(receiver, isReadOnlyMember) &&
+                escapeInputForTargetsScoped {
+                let loc = if escapeInputLocation.Text != nil {
+                    escapeInputLocation
+                } else {
+                    callExpression.Syntax?.Location ?? default(TextLocation)
+                }
+                ApplyExpressionStore(
+                    receiver,
+                    sourceIsFunctionLocal: true,
+                    isWholeOverwrite: false,
+                    escapeInputType ?? receiver.Type,
+                    loc,
+                    state,
+                    emitDiagnostics
+                )
+            }
+            let receiverInputScopedForOutArgs = receiver != nil &&
+                ((TypeSymbol.IsByRefLike(receiver.Type) && receiverValueScoped) || receiverRefScoped)
+            for output in outputArgs {
+                let sourceScoped = escapeInputForTargetsScoped || receiverInputScopedForOutArgs
+                if sourceScoped {
+                    let loc = if escapeInputLocation.Text != nil {
+                        escapeInputLocation
+                    } else {
+                        output.Operand.Syntax?.Location ?? callExpression.Syntax?.Location ?? default(TextLocation)
+                    }
+                    ApplyExpressionStore(
+                        output.Operand,
+                        sourceIsFunctionLocal: true,
+                        isWholeOverwrite: output.IsOut,
+                        escapeInputType ?? output.PointeeType,
+                        loc,
+                        state,
+                        emitDiagnostics
+                    )
+                } else if output.IsOut {
+                    ApplyExpressionStore(
+                        output.Operand,
+                        sourceIsFunctionLocal: false,
+                        isWholeOverwrite: true,
+                        output.PointeeType,
+                        output.Operand.Syntax?.Location ?? default(TextLocation),
+                        state,
+                        emitDiagnostics
+                    )
+                }
+            }
+            if !TypeSymbol.IsByRefLike(resultType) {
+                return false
+            }
+            return returnFromArgsScoped ||
+                (receiver != nil && TypeSymbol.IsByRefLike(receiver.Type) && receiverValueScoped) ||
+                receiverRefScoped
+        }
+
+        private func ApplyVariableStore(
+            variable VariableSymbol,
+            sourceIsFunctionLocal bool,
+            isWholeOverwrite bool,
+            valueType TypeSymbol,
+            location TextLocation,
+            state HashSet[LocalVariableSymbol],
+            emitDiagnostics bool
+        ) {
+            switch variable {
+                case parameter is ParameterSymbol {
+                    if !sourceIsFunctionLocal {
+                        return
+                    }
+                    let destinationIsScoped = (
+                        parameter.RefKind == RefKind.None && !parameter.IsReceiverParameter && parameter.IsScoped
+                    ) ||
+                        IsExplicitlyScopedReceiver(parameter)
+                    if !destinationIsScoped && emitDiagnostics {
+                        ReportStoreEscape(location, valueType)
+                    }
+                }
+                case local is LocalVariableSymbol {
+                    if local.RefKind != RefKind.None {
+                        if local.ManagedReferenceOrigin is {} origin {
+                            ApplyExpressionStore(
+                                origin,
+                                sourceIsFunctionLocal,
+                                isWholeOverwrite: false,
+                                valueType,
+                                location,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if sourceIsFunctionLocal && emitDiagnostics {
+                            ReportStoreEscape(location, valueType)
+                        }
+                        return
+                    }
+                    if sourceIsFunctionLocal {
+                        MarkLocalScoped(state, local)
+                    } else if isWholeOverwrite && !IsExplicitlyScopedLocal(local) {
+                        state.Remove(local)
+                    }
+                }
+                default {
+                    if sourceIsFunctionLocal && emitDiagnostics {
+                        ReportStoreEscape(location, valueType)
+                    }
+                }
+            }
+        }
+
+        private func ApplyExpressionStore(
+            target BoundExpression,
+            sourceIsFunctionLocal bool,
+            isWholeOverwrite bool,
+            valueType TypeSymbol,
+            location TextLocation,
+            state HashSet[LocalVariableSymbol],
+            emitDiagnostics bool
+        ) {
+            switch target {
+                case varExpr is BoundVariableExpression {
+                    ApplyVariableStore(
+                        varExpr.Variable,
+                        sourceIsFunctionLocal,
+                        isWholeOverwrite,
+                        valueType,
+                        location,
+                        state,
+                        emitDiagnostics
+                    )
+                }
+                case fa is BoundFieldAccessExpression {
+                    if fa.Receiver is {} recv && !Binder.IsReferenceTypeForConstraint(recv.Type) {
+                        ApplyExpressionStore(
+                            recv,
+                            sourceIsFunctionLocal,
+                            isWholeOverwrite: false,
+                            valueType,
+                            location,
+                            state,
+                            emitDiagnostics
+                        )
+                    } else if sourceIsFunctionLocal && emitDiagnostics {
+                        ReportStoreEscape(location, valueType)
+                    }
+                }
+                case clrField is BoundClrPropertyAccessExpression when clrField.Member is FieldInfo {
+                    if clrField.Receiver is {} recv && !Binder.IsReferenceTypeForConstraint(recv.Type) {
+                        ApplyExpressionStore(
+                            recv,
+                            sourceIsFunctionLocal,
+                            isWholeOverwrite: false,
+                            valueType,
+                            location,
+                            state,
+                            emitDiagnostics
+                        )
+                    } else if sourceIsFunctionLocal && emitDiagnostics {
+                        ReportStoreEscape(location, valueType)
+                    }
+                }
+                case tuple is BoundTupleElementAccessExpression {
+                    ApplyExpressionStore(
+                        tuple.Receiver,
+                        sourceIsFunctionLocal,
+                        isWholeOverwrite: false,
+                        valueType,
+                        location,
+                        state,
+                        emitDiagnostics
+                    )
+                }
+                case block is BoundBlockExpression {
+                    ApplyExpressionStore(
+                        block.Expression,
+                        sourceIsFunctionLocal,
+                        isWholeOverwrite,
+                        valueType,
+                        location,
+                        state,
+                        emitDiagnostics
+                    )
+                }
+                case spill is BoundSpillSequenceExpression {
+                    ApplyExpressionStore(
+                        spill.Value,
+                        sourceIsFunctionLocal,
+                        isWholeOverwrite,
+                        valueType,
+                        location,
+                        state,
+                        emitDiagnostics
+                    )
+                }
+                case addr is BoundAddressOfExpression {
+                    ApplyExpressionStore(
+                        addr.Operand,
+                        sourceIsFunctionLocal,
+                        isWholeOverwrite,
+                        valueType,
+                        location,
+                        state,
+                        emitDiagnostics
+                    )
+                }
+                case deref is BoundDereferenceExpression {
+                    if deref.Operand is BoundAddressOfExpression addr {
+                        ApplyExpressionStore(
+                            addr.Operand,
+                            sourceIsFunctionLocal,
+                            isWholeOverwrite: false,
+                            valueType,
+                            location,
+                            state,
+                            emitDiagnostics
+                        )
+                    } else if sourceIsFunctionLocal && emitDiagnostics {
+                        ReportStoreEscape(location, valueType)
+                    }
+                }
+                case condAddr is BoundConditionalAddressExpression {
+                    ApplyExpressionStore(
+                        condAddr.WhenTrueOperand,
+                        sourceIsFunctionLocal,
+                        isWholeOverwrite: false,
+                        valueType,
+                        location,
+                        state,
+                        emitDiagnostics
+                    )
+                    ApplyExpressionStore(
+                        condAddr.WhenFalseOperand,
+                        sourceIsFunctionLocal,
+                        isWholeOverwrite: false,
+                        valueType,
+                        location,
+                        state,
+                        emitDiagnostics
+                    )
+                }
+                case cond is BoundConditionalExpression {
+                    ApplyExpressionStore(
+                        cond.WhenTrue,
+                        sourceIsFunctionLocal,
+                        isWholeOverwrite: false,
+                        valueType,
+                        location,
+                        state,
+                        emitDiagnostics
+                    )
+                    ApplyExpressionStore(
+                        cond.WhenFalse,
+                        sourceIsFunctionLocal,
+                        isWholeOverwrite: false,
+                        valueType,
+                        location,
+                        state,
+                        emitDiagnostics
+                    )
+                }
+                default {
+                    if sourceIsFunctionLocal && emitDiagnostics {
+                        ReportStoreEscape(location, valueType)
+                    }
+                }
+            }
+        }
+
+        private func ReportReturnEscape(location TextLocation, type TypeSymbol) {
+            diagnostics?.ReportByRefLikeEscape(
+                location,
+                type,
+                "be returned from a function (value has function-local safe-to-escape scope due to a `scoped` source)"
+            )
+        }
+
+        private func ReportStoreEscape(location TextLocation, type TypeSymbol) {
+            diagnostics?.ReportByRefLikeEscape(
+                location,
+                type,
+                "be assigned to a target with wider safe-to-escape scope (value has function-local safe-to-escape scope)"
+            )
+        }
+    }
+
     shared {
         internal var SpeculativeRollbackWorkCount int64
 
@@ -3161,6 +4820,7 @@ internal partial class StatementBinder {
             function FunctionSymbol?,
             diagnostics DiagnosticBag
         ) {
+            ValidateByRefLikeEscapes(lowered, function, diagnostics)
             if body == nil || function == nil || function.ReturnRefKind == RefKind.None {
                 return
             }
@@ -3860,88 +5520,78 @@ internal partial class StatementBinder {
             return !hasProvenSource
         }
 
-        // ADR-0058 / issue #376: determines whether a bound expression has function-local
-        // safe-to-escape scope. Used by the return-statement check and by STE propagation
-        // through initializers to detect when a ref struct value is rooted in a scoped source.
-        private func HasFunctionLocalEscapeScope(expression BoundExpression) bool {
-            switch expression {
-                case varExpr is BoundVariableExpression {
-                    return switch varExpr.Variable {
-                        case parameterSymbol is ParameterSymbol when parameterSymbol.IsReceiverParameter == true: false
-                        case parameter is ParameterSymbol: parameter.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal
-                        case local is LocalVariableSymbol: local.IsScoped
-                        default: false
-                    }
+        /// Returns whether a body or signature can produce or store a by-ref-like value.
+        internal func MayNeedByRefLikeEscapeAnalysis(body BoundNode?, function FunctionSymbol?) bool {
+            if body == nil {
+                return false
+            }
+            if function != nil {
+                if TypeSymbol.IsByRefLike(function.Type) || TypeSymbol.IsByRefLike(function.ReceiverType) {
+                    return true
                 }
-                case conv is BoundConversionExpression {
-                    return HasFunctionLocalEscapeScope(conv.Expression)
-                }
-                case ctor is BoundConstructorCallExpression {
-                    for arg in ctor.Arguments {
-                        if TypeSymbol.IsByRefLike(arg.Type) && HasFunctionLocalEscapeScope(arg) {
+                if !function.Parameters.IsDefaultOrEmpty {
+                    for p in function.Parameters {
+                        if TypeSymbol.IsByRefLike(p.Type) {
                             return true
                         }
                     }
-                    return false
-                }
-                case clrCtor is BoundClrConstructorCallExpression {
-                    for arg in clrCtor.Arguments {
-                        if TypeSymbol.IsByRefLike(arg.Type) && HasFunctionLocalEscapeScope(arg) {
-                            return true
-                        }
-                    }
-                    return false
-                }
-                case fieldAccess is BoundFieldAccessExpression {
-                    if fieldAccess.Receiver != nil && TypeSymbol.IsByRefLike(fieldAccess.Receiver.Type) {
-                        return HasFunctionLocalEscapeScope(fieldAccess.Receiver)
-                    }
-                    return false
-                }
-                case userCall is BoundUserInstanceCallExpression {
-                    if userCall.Receiver != nil && TypeSymbol.IsByRefLike(userCall.Receiver.Type) &&
-                        HasFunctionLocalEscapeScope(userCall.Receiver) {
-                        return true
-                    }
-                    for arg in userCall.Arguments {
-                        if TypeSymbol.IsByRefLike(arg.Type) && HasFunctionLocalEscapeScope(arg) {
-                            return true
-                        }
-                    }
-                    return false
-                }
-                case importedCall is BoundImportedInstanceCallExpression {
-                    if importedCall.Receiver != nil && TypeSymbol.IsByRefLike(importedCall.Receiver.Type) &&
-                        HasFunctionLocalEscapeScope(importedCall.Receiver) {
-                        return true
-                    }
-                    for arg in importedCall.Arguments {
-                        if TypeSymbol.IsByRefLike(arg.Type) && HasFunctionLocalEscapeScope(arg) {
-                            return true
-                        }
-                    }
-                    return false
-                }
-                case call is BoundCallExpression {
-                    for arg in call.Arguments {
-                        if TypeSymbol.IsByRefLike(arg.Type) && HasFunctionLocalEscapeScope(arg) {
-                            return true
-                        }
-                    }
-                    return false
-                }
-                case importedStatic is BoundImportedCallExpression {
-                    for arg in importedStatic.Arguments {
-                        if TypeSymbol.IsByRefLike(arg.Type) && HasFunctionLocalEscapeScope(arg) {
-                            return true
-                        }
-                    }
-                    return false
-                }
-                default {
-                    return false
                 }
             }
+            let scanner = ByRefLikePresenceScanner()
+            scanner.Visit(body)
+            return scanner.Found
         }
+
+        /// Validates every by-value ref struct return, field/parameter store, and
+        /// call-site receiver/ref/out mutation over a complete lowered callable body
+        /// (ADR-0058 / #6393).
+        internal func ValidateByRefLikeEscapes(
+            lowered BoundBlockStatement?,
+            function FunctionSymbol?,
+            diagnostics DiagnosticBag
+        ) {
+            if lowered == nil || !MayNeedByRefLikeEscapeAnalysis(lowered, function) {
+                return
+            }
+            ByRefLikeEscapeAnalyzer(function, diagnostics).Analyze(lowered)
+        }
+
+        private func HasLocalOrSpilledReceiverStorageScope(
+            receiver BoundExpression,
+            bareReceiverType TypeSymbol,
+            function FunctionSymbol?,
+            isReadOnlyMember bool = false,
+            visited HashSet[LocalVariableSymbol]? = nil
+        ) bool {
+            if Binder.IsReferenceTypeForConstraint(receiver.Type) {
+                return false
+            }
+            if HasFunctionLocalRefScope(receiver, function, nil, nil, nil, visited) ||
+                RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
+                receiver,
+                isReadOnlyMember && bareReceiverType is not TypeParameterSymbol
+            ) {
+                return true
+            }
+            if !RefCapabilities.IsDirectlyAddressableForImplicitIn(receiver) {
+                let unboxedInPlace = (
+                    bareReceiverType is StructSymbol{IsClass: false} || bareReceiverType.ClrType?.IsValueType == true
+                ) &&
+                    receiver is BoundVariableExpression{NarrowedType: not nil} bve &&
+                    Binder.IsReferenceTypeForConstraint(bve.Variable.Type)
+                if !unboxedInPlace {
+                    return true
+                }
+            }
+            return false
+        }
+
+        // ADR-0058 / issue #376 / #6393: determines whether a bound expression has
+        // function-local safe-to-escape scope using the shared expression evaluator.
+        private func HasFunctionLocalEscapeScope(expression BoundExpression) bool -> ByRefLikeEscapeAnalyzer(
+            function: nil,
+            diagnostics: nil,
+            fallbackLocalIsScoped: true
+        ).EvaluatePure(expression)
     }
 }
