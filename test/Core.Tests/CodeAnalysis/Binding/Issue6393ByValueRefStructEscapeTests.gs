@@ -558,21 +558,6 @@ func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly sp
         0
     })
 }`)
-    @InlineData("in-arg-mutated-during-later-argument-evaluation", `package P
-ref struct Holder {
-    var Data readonly span[byte]
-}
-func ReadScopedIn(scoped in h Holder, ignored int32) readonly span[byte] {
-    let _ = ignored
-    return h.Data
-}
-func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
-    var h = Holder{ Data: safe }
-    return ReadScopedIn(in h, {
-        h.Data = other
-        0
-    })
-}`)
     @InlineData("unscoped-ref-holder-self-storage-escape", `package P
 import System.Diagnostics.CodeAnalysis
 ref struct Holder {
@@ -2440,6 +2425,55 @@ func Good(safe readonly span[byte], handler Action) readonly span[byte] {
                 Directory.Delete(tempDir, recursive: true)
             } catch { }
         }
+    }
+
+    @Fact
+    func InArgMutatedDuringLaterArgumentEvaluation_ReportsGS0219AtReturnAndAllowsUnmutatedCall() {
+        const badSource = `package P
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func ReadScopedIn(scoped in h Holder, ignored int32) readonly span[byte] {
+    let _ = h.Data.Length
+    let _ = ignored
+    return u8"ok"
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var h = Holder{ Data: safe }
+    return ReadScopedIn(in h, {
+        h.Data = other
+        0
+    })
+}`
+        let badDiagnostics = Bind(badSource)
+        Assert.Equal(1, badDiagnostics.Length)
+        Assert.Equal("GS0219", badDiagnostics[0].Id)
+        Assert.Equal(
+            badSource.IndexOf("ReadScopedIn(in h,", StringComparison.Ordinal),
+            badDiagnostics[0].Location.Span.Start
+        )
+
+        const goodSource = `package P
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func ReadScopedIn(scoped in h Holder, ignored int32) readonly span[byte] {
+    let _ = h.Data.Length
+    let _ = ignored
+    return u8"ok"
+}
+func Good(safe readonly span[byte]) readonly span[byte] {
+    var h = Holder{ Data: safe }
+    return ReadScopedIn(in h, 0)
+}`
+        let goodDiagnostics = Bind(goodSource)
+        Assert.True(
+            goodDiagnostics.IsEmpty,
+            "Expected no diagnostics for unmutated scoped-in call, got: " + string.Join(
+                ", ",
+                goodDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
     }
 
     shared {
