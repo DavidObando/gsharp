@@ -1667,6 +1667,107 @@ namespace Corpus.Issue6353EchoLambdaParam
         AssertBinds(echoLambdaRendered)
     }
 
+    @Fact
+    func ReviewRound4Regressions_LambdaInArmOrCast_ExpressionLambdaRuntimeNull_AndHierarchyReturnSinkProjection() {
+        // 1. Lambdas inside conditional/switch arms or transparent casts must resolve their
+        // promoted delegate sink without inserting spurious `value!!`.
+        let armAndCastRendered = Render(`using System;
+
+namespace Corpus.Issue6353LambdaInArmsAndCast
+{
+    public static class Host
+    {
+        public static string Take(Func<string> cb) => cb();
+
+        public static string Drive(bool flag)
+        {
+            string value = null;
+            var a = Take(flag ? (Func<string>)(() => { return value; }) : (() => { return "ok"; }));
+            var b = Take(flag switch { true => () => value, _ => () => "ok" });
+            return a ?? b ?? "nil";
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Take(cb () -> string?)", armAndCastRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("value!!", armAndCastRendered, StringComparison.Ordinal)
+        AssertBinds(armAndCastRendered)
+
+        // 2. Execution regression: oblivious `string value = null; Take(() => value)` must NOT
+        // emit `value!!` and must return null at runtime instead of throwing NullReferenceException.
+        let execRendered = Render(`using System;
+
+namespace Corpus.Issue6353ExprLambdaNullExec
+{
+    public static class Host
+    {
+        public static string Take(Func<string> cb)
+        {
+            var r = cb();
+            return r == null ? "null-ok" : r;
+        }
+
+        public static string Run()
+        {
+            string value = null;
+            return Take(() => value);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Take(cb () -> string?)", execRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("value!!", execRendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            execRendered,
+            "Console.WriteLine(Corpus.Issue6353ExprLambdaNullExec.Host.Run())",
+            "null-ok"
+        )
+
+        // 3. Hierarchy projection of promoted lambda sink positions into `new Dictionary<string, string>()`
+        // for both expression-bodied and block-bodied/async callers returning into
+        // `Func<IEnumerable<KeyValuePair<string, string>>>` / `Func<Task<IEnumerable<KeyValuePair<string, string>>>>`.
+        let hierarchySinkRendered = Render(`using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353HierarchyReturnSink
+{
+    public class Host
+    {
+#nullable enable
+        private static Dictionary<string, string?> GetNullableDict() => new Dictionary<string, string?>();
+#nullable disable
+
+        public void TakeSync(Func<IEnumerable<KeyValuePair<string, string>>> provider) { _ = provider(); }
+        public void TakeAsync(Func<Task<IEnumerable<KeyValuePair<string, string>>>> provider) { _ = provider(); }
+
+        public void Drive()
+        {
+            TakeSync(() => GetNullableDict());
+            TakeSync(() => new Dictionary<string, string>());
+            TakeSync(() => { return new Dictionary<string, string>(); });
+
+            TakeAsync(async () => { await Task.Yield(); return GetNullableDict(); });
+            TakeAsync(async () => { await Task.Yield(); return new Dictionary<string, string>(); });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            "func TakeSync(provider () -> IEnumerable[KeyValuePair[string, string?]])",
+            hierarchySinkRendered,
+            StringComparison.Ordinal
+        )
+        Assert.Contains(
+            "func TakeAsync(provider async () -> IEnumerable[KeyValuePair[string, string?]])",
+            hierarchySinkRendered,
+            StringComparison.Ordinal
+        )
+        Assert.DoesNotContain("Dictionary[string, string]()", hierarchySinkRendered, StringComparison.Ordinal)
+        Assert.Contains("Dictionary[string, string?]()", hierarchySinkRendered, StringComparison.Ordinal)
+        AssertBinds(hierarchySinkRendered)
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()

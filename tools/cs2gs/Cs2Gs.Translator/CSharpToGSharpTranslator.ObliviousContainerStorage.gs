@@ -1005,9 +1005,14 @@ partial class CSharpToGSharpTranslator {
             }
             if parent is AnonymousFunctionExpressionSyntax expressionLambda &&
                 expressionLambda.ExpressionBody == whole {
-                let lambdaSink = this.LambdaSinkReturnPositions(expressionLambda, activeModel, activeFlow)
-                lambdaSink.Remove("")
-                positions.UnionWith(lambdaSink)
+                this.CollectLambdaSinkReturnPositionsForValue(
+                    expressionLambda,
+                    value,
+                    valueType,
+                    activeModel,
+                    activeFlow,
+                    positions
+                )
                 return positions
             }
             if parent is ReturnStatementSyntax lambdaReturn {
@@ -1020,9 +1025,14 @@ partial class CSharpToGSharpTranslator {
                     enclosingNode = enclosingNode.Parent
                 }
                 if enclosingNode is AnonymousFunctionExpressionSyntax blockLambda {
-                    let lambdaSink = this.LambdaSinkReturnPositions(blockLambda, activeModel, activeFlow)
-                    lambdaSink.Remove("")
-                    positions.UnionWith(lambdaSink)
+                    this.CollectLambdaSinkReturnPositionsForValue(
+                        blockLambda,
+                        value,
+                        valueType,
+                        activeModel,
+                        activeFlow,
+                        positions
+                    )
                     return positions
                 }
             }
@@ -2401,19 +2411,42 @@ partial class CSharpToGSharpTranslator {
             return slot
         }
 
-        // The nullable positions that a lambda's receiving delegate sink states for
-        // the lambda's return value (unwrapped below `"0"` for an `async` lambda).
-        private func LambdaSinkReturnPositions(
+        // The nullable positions and logical return type that a lambda's receiving
+        // delegate sink states for the lambda's return value (unwrapped below `"0"`
+        // for an `async` lambda). Walks enclosing conditional/coalesce/switch arms
+        // and transparent wrappers while stopping at user-defined conversions.
+        private func LambdaSinkReturnContract(
             lambda AnonymousFunctionExpressionSyntax,
             model SemanticModel? = nil,
             flow ObliviousContainerFlow? = nil
-        ) HashSet[string] {
+        )(Positions HashSet[string], LogicalReturnType ITypeSymbol?) {
             let result = HashSet[string](System.StringComparer.Ordinal)
             let activeModel = model ?? this.context.SemanticModel
             let activeFlow = flow ?? this.ObliviousContainerFlowState()
             var whole ExpressionSyntax = lambda
-            while whole.Parent is ParenthesizedExpressionSyntax parenthesized {
-                whole = parenthesized
+            while true {
+                if this.UserDefinedConversionOperator(whole, activeModel) != nil {
+                    break
+                }
+                let next ExpressionSyntax? = switch whole.Parent {
+                    case parenthesized is ParenthesizedExpressionSyntax: parenthesized
+                    case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                        SyntaxKind.SuppressNullableWarningExpression
+                    ): suppress
+                    case castExpr is CastExpressionSyntax when this.IsTransparentDelegateCast(
+                        castExpr,
+                        activeModel
+                    ): castExpr
+                    case conditional is ConditionalExpressionSyntax when conditional.Condition != whole: conditional
+                    case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression):
+                    coalesce
+                    case arm is SwitchExpressionArmSyntax when arm.Expression == whole: arm.Parent as SwitchExpressionSyntax
+                    default: default(ExpressionSyntax?)
+                }
+                if next == nil {
+                    break
+                }
+                whole = next
             }
             let sink ISymbol? = switch whole.Parent {
                 case argument is ArgumentSyntax: ArgumentDestination(argument, activeModel).Parameter
@@ -2439,14 +2472,21 @@ partial class CSharpToGSharpTranslator {
                 default: default(ISymbol?)
             }
             if sink == nil {
-                return result
+                return (result, nil)
             }
             let sinkType = StorageType(UnreducedDefinition(sink)) as INamedTypeSymbol
             if sinkType == nil ||
                 sinkType.TypeKind != TypeKind.Delegate ||
+                sinkType.DelegateInvokeMethod is not{} invoke ||
                 sinkType.OriginalDefinition.DelegateInvokeMethod is not{} invokeDef ||
                 invokeDef.ReturnsVoid {
-                return result
+                return (result, nil)
+            }
+            let isAsync = lambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword)
+            let logicalReturnType ITypeSymbol = if isAsync && IsGenericTaskLike(invoke.ReturnType) {
+                (invoke.ReturnType as INamedTypeSymbol)!!.TypeArguments[0]
+            } else {
+                invoke.ReturnType
             }
             let combined = HashSet[string](System.StringComparer.Ordinal)
             if this.EffectiveDeclaredPositions(activeFlow, sink, activeModel.Compilation) is {} declared {
@@ -2454,7 +2494,7 @@ partial class CSharpToGSharpTranslator {
             }
             CollectAnnotatedPositions(sinkType, "", combined)
             if combined.Count == 0 {
-                return result
+                return (result, logicalReturnType)
             }
             let posSet = ObliviousPositionSet()
             posSet.Nullable.UnionWith(combined)
@@ -2467,12 +2507,46 @@ partial class CSharpToGSharpTranslator {
             }
             let returnPositions = ObliviousPositionSet()
             Substitute(invokeDef.ReturnType, bindings, "", returnPositions)
-            if lambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword) {
+            if isAsync {
                 SubtreeInto(returnPositions.Nullable, "0", result)
             } else {
                 result.UnionWith(returnPositions.Nullable)
             }
-            return result
+            return (result, logicalReturnType)
+        }
+
+        private func LambdaSinkReturnPositions(
+            lambda AnonymousFunctionExpressionSyntax,
+            model SemanticModel? = nil,
+            flow ObliviousContainerFlow? = nil
+        ) HashSet[string] -> this
+            .LambdaSinkReturnContract(lambda, model, flow).Positions
+
+        private func CollectLambdaSinkReturnPositionsForValue(
+            lambda AnonymousFunctionExpressionSyntax,
+            value ExpressionSyntax,
+            valueType ITypeSymbol?,
+            model SemanticModel,
+            flow ObliviousContainerFlow,
+            positions HashSet[string]
+        ) {
+            let (lambdaSink, logicalReturnType) = this.LambdaSinkReturnContract(lambda, model, flow)
+            lambdaSink.Remove("")
+            if lambdaSink.Count == 0 {
+                return
+            }
+            if logicalReturnType == nil ||
+                SameContainerShape(valueType, logicalReturnType) ||
+                (
+                value is CollectionExpressionSyntax &&
+                    ElementIsPositionZero(valueType) &&
+                    ElementIsPositionZero(logicalReturnType)
+            ) {
+                positions.UnionWith(lambdaSink)
+            } else if MapSinkPositionsThroughHierarchy(valueType, logicalReturnType, lambdaSink) is {} mapped {
+                positions.UnionWith(mapped)
+                positions.Remove("")
+            }
         }
 
         private func PromoteObliviousLambdaReturn(
@@ -4336,7 +4410,10 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let conv = model.GetConversion(castExpression.Expression)
-            return !conv.IsUserDefined && (conv.IsIdentity || conv.IsReference || conv.IsExplicit)
+            return !conv.IsUserDefined &&
+                (
+                conv.IsIdentity || conv.IsReference || conv.IsExplicit || conv.IsAnonymousFunction || conv.IsMethodGroup
+            )
         }
 
         // Unwraps transparent parentheses, null-forgiving `!`, and non-user-defined
