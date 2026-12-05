@@ -642,6 +642,118 @@ func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly sp
     }
     return safe
 }`)
+    @InlineData("unscoped-ref-property-getter-mutates-local-receiver", `package P
+import System.Diagnostics.CodeAnalysis
+ref struct Holder {
+    var Data readonly span[byte]
+    @UnscopedRef
+    prop SelfView int32 {
+        get {
+            return this.Data.Length
+        }
+    }
+}
+func Bad(safe readonly span[byte]) Holder {
+    var h = Holder{ Data: safe }
+    let _ = h.SelfView
+    return h
+}`)
+    @InlineData("property-pattern-unscoped-ref-span-getter-escape", `package P
+import System.Diagnostics.CodeAnalysis
+struct PlainStruct {
+    var B byte
+    @UnscopedRef
+    prop View readonly span[byte] {
+        get {
+            return default(readonly span[byte])
+        }
+    }
+}
+func Bad(h PlainStruct) readonly span[byte] {
+    if h is { View: var d } {
+        return d
+    }
+    return u8"ok"
+}`)
+    @InlineData("catch-throwing-filter-mid-mutation-propagates-to-later-catch", `package P
+import System
+func MayThrow() { }
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    try {
+        MayThrow()
+    } catch (e Exception) when {
+        let _ = e
+        s = other
+        MayThrow()
+        s = safe
+        false
+    } {
+        return safe
+    } catch {
+        return s
+    }
+    return safe
+}`)
+    @InlineData("pattern-subexpression-mutation-propagates-on-failure", `package P
+func OverwriteAndInt(ref dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 1
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte], x int32) readonly span[byte] {
+    var s = safe
+    switch x {
+        case OverwriteAndInt(ref s, other) {
+            return safe
+        }
+        default {
+            return s
+        }
+    }
+}`)
+    @InlineData("outer-catch-filter-taints-inner-finally-two-pass-eh", `package P
+import System
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func MayThrow() { }
+func Bad(ref dst readonly span[byte], safe readonly span[byte], scoped other readonly span[byte]) {
+    var s = safe
+    try {
+        try {
+            MayThrow()
+        } finally {
+            dst = s
+        }
+    } catch (e Exception) when TaintLocalAndFalse(ref s, other) {
+        let _ = e
+    }
+}`)
+    @InlineData("ref-returning-receiver-mutated-during-argument-evaluation", `package P
+ref struct Holder {
+    var Data readonly span[byte]
+    func Read(ignored int32) readonly span[byte] {
+        let _ = ignored
+        return this.Data
+    }
+}
+func Forward(ref h Holder) ref Holder {
+    return ref h
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var h = Holder{ Data: safe }
+    return Forward(ref h).Read({
+        h.Data = other
+        0
+    })
+}`)
+    @InlineData("ref-local-to-scoped-local-returned-by-value", `package P
+func Bad(scoped other readonly span[byte]) readonly span[byte] {
+    var s = other
+    var ref r = s
+    return r
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -889,6 +1001,27 @@ func Good(safe readonly span[byte], scoped other readonly span[byte], mode int32
         }: safe
         default: s
     }
+}`)
+    @InlineData("property-pattern-non-unscoped-span-getter-allowed", `package P
+struct PlainStruct {
+    var B byte
+    prop SafeView readonly span[byte] {
+        get {
+            return u8"ok"
+        }
+    }
+}
+func Good(h PlainStruct) readonly span[byte] {
+    if h is { SafeView: var d } {
+        return d
+    }
+    return u8"ok"
+}`)
+    @InlineData("ref-local-to-caller-safe-local-returned-by-value", `package P
+func Good(safe readonly span[byte]) readonly span[byte] {
+    var s = safe
+    var ref r = s
+    return r
 }`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
         let diagnostics = Bind(source)
