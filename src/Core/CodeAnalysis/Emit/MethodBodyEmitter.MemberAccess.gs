@@ -1025,6 +1025,18 @@ internal partial class MethodBodyEmitter {
         let receiverIsValueType = receiver != nil && ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type)
         switch access.Member {
             case property is PropertyInfo {
+                // Issue #6402: emit `ldlen; conv.i4` for `Length` on 1D SZ-arrays.
+                // This matches Roslyn and lets the JIT eliminate bounds checks.
+                if !isStatic && receiver != nil && property.Name == "Length" && ClrTypeUtilities.AreSame(
+                    property.DeclaringType,
+                    typeof(Array)
+                ) &&
+                    IsSzArrayType(receiver.Type) {
+                    this.il.OpCode(ILOpCode.Ldlen)
+                    this.il.OpCode(ILOpCode.Conv_i4)
+                    this.EmitNarrowingCastIfNeeded(access.EffectiveDeclaredType, access.NarrowedType)
+                    break
+                }
                 // Issue #1582: an inherited property from a metadata base may
                 // expose only a `protected` / `protected internal` getter. Try
                 // the public accessor first (unchanged IL for existing samples),
@@ -1997,6 +2009,19 @@ internal partial class MethodBodyEmitter {
     private func TryGetEmittedFieldDefHandle(field FieldSymbol, out handle FieldDefinitionHandle) bool ->
     this.outer.cache.StructFieldDefs.TryGetValue(field, out handle) ||
         this.outer.cache.DeclaredFieldDefs.TryGetValue(field, out handle)
+
+    private func IsSzArrayType(type TypeSymbol) bool {
+        let coreType = if type is PlatformTypeSymbol platform {
+            platform.UnderlyingType
+        } else if type is NullableTypeSymbol nullable && nullable.UnderlyingType.ClrType?.IsValueType != true {
+            nullable.UnderlyingType
+        } else {
+            type
+        }
+        return coreType is ArrayTypeSymbol or
+            SliceTypeSymbol ||
+            (coreType is not RectangularArrayTypeSymbol && coreType.ClrType is {IsArray: true, IsSZArray: true})
+    }
 
     /// ADR-0039: Emits ldelema for array element address.
     private func EmitLoadElementAddress(elementType TypeSymbol) {
