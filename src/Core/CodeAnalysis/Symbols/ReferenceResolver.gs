@@ -239,7 +239,7 @@ class ReferenceResolver : IDisposable {
         if AssemblyImageLookups.TryGetValue(assembly, out var imageOf) {
             return "mlc:" + RuntimeHelpers.GetHashCode(imageOf).ToString() +
                 ":" +
-                (assembly.GetName().Name ?? string.Empty)
+                (assembly.GetName().Name ?? string.Empty).ToUpperInvariant()
         }
         let context = AssemblyLoadContext.GetLoadContext(assembly)
         let contextId = if context != nil {
@@ -247,7 +247,7 @@ class ReferenceResolver : IDisposable {
         } else {
             "0"
         }
-        return "alc:" + contextId + ":" + (assembly.GetName().FullName ?? string.Empty)
+        return "alc:" + contextId + ":" + (assembly.GetName().FullName ?? string.Empty).ToUpperInvariant()
     }
 
     internal func TryResolveForwarderTarget(
@@ -274,7 +274,8 @@ class ReferenceResolver : IDisposable {
                     break
                 }
             }
-            let key = "mlc:" + RuntimeHelpers.GetHashCode(imageOf).ToString() + ":" + targetIdentity.Name
+            let manifestName = loadedMlc?.GetName().Name ?? ReadAssemblyIdentityFromBytes(image).Name
+            let key = "mlc:" + RuntimeHelpers.GetHashCode(imageOf).ToString() + ":" + manifestName.ToUpperInvariant()
             resolved = ResolvedForwarderTarget(
                 key,
                 AssemblyMetadataImage(image, isRawMetadata: false),

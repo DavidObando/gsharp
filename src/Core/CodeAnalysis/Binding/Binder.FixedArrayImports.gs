@@ -203,6 +203,191 @@ partial class Binder {
                     ValidateEntityHandle(eventType, 0)
                 }
             }
+            ValidateInspectedCustomAttributes()
+        }
+
+        private func ValidateInspectedCustomAttributes() {
+            for handle in reader.CustomAttributes {
+                let ca = reader.GetCustomAttribute(handle)
+                if !TryReadCustomAttributeCtor(ca.Constructor, out var attrNs, out var attrName, out var sigHandle) {
+                    continue
+                }
+                if attrNs == "System.Runtime.CompilerServices" && attrName == "NullableAttribute" {
+                    ValidateNullableAttribute(sigHandle, ca.Value)
+                } else if attrNs == "System.Runtime.CompilerServices" && attrName == "NullableContextAttribute" {
+                    ValidateNullableContextAttribute(sigHandle, ca.Value)
+                } else if attrNs == "System.Runtime.CompilerServices" && attrName == "TupleElementNamesAttribute" {
+                    ValidateTupleElementNamesAttribute(sigHandle, ca.Value)
+                } else if attrNs == "System.Reflection" && attrName == "AssemblyMetadataAttribute" {
+                    ValidateAssemblyMetadataAttribute(sigHandle, ca.Value)
+                }
+            }
+        }
+
+        private func TryReadCustomAttributeCtor(
+            ctorHandle EntityHandle,
+            out attrNs string,
+            out attrName string,
+            out sigHandle BlobHandle
+        ) bool {
+            attrNs = ""
+            attrName = ""
+            sigHandle = default(BlobHandle)
+            if ctorHandle.Kind == HandleKind.MethodDefinition {
+                let md = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctorHandle))
+                let declaring = md.GetDeclaringType()
+                if declaring.IsNil {
+                    return false
+                }
+                let td = reader.GetTypeDefinition(declaring)
+                attrNs = reader.GetString(td.Namespace)
+                attrName = reader.GetString(td.Name)
+                sigHandle = md.Signature
+                return true
+            }
+            if ctorHandle.Kind == HandleKind.MemberReference {
+                let mr = reader.GetMemberReference(cast[MemberReferenceHandle](ctorHandle))
+                if mr.Parent.Kind == HandleKind.TypeReference {
+                    let tr = reader.GetTypeReference(cast[TypeReferenceHandle](mr.Parent))
+                    attrNs = reader.GetString(tr.Namespace)
+                    attrName = reader.GetString(tr.Name)
+                    sigHandle = mr.Signature
+                    return true
+                }
+                if mr.Parent.Kind == HandleKind.TypeDefinition {
+                    let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](mr.Parent))
+                    attrNs = reader.GetString(td.Namespace)
+                    attrName = reader.GetString(td.Name)
+                    sigHandle = mr.Signature
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ReadAttributeCtorParamCount(sigHandle BlobHandle, out sigBlob BlobReader) int32 {
+            sigBlob = reader.GetBlobReader(sigHandle)
+            let header = sigBlob.ReadSignatureHeader()
+            if header.Kind != SignatureKind.Method || header.IsGeneric {
+                throw BadImageFormatException("invalid inspected custom attribute constructor signature")
+            }
+            let paramCount = sigBlob.ReadCompressedInteger()
+            if sigBlob.RemainingBytes <= 0 || sigBlob.ReadByte() != 0x01 {
+                throw BadImageFormatException("invalid inspected custom attribute constructor return type")
+            }
+            return paramCount
+        }
+
+        private func ReadCustomAttributeProlog(valueHandle BlobHandle, out valBlob BlobReader) {
+            valBlob = reader.GetBlobReader(valueHandle)
+            if valBlob.RemainingBytes < 2 || valBlob.ReadUInt16() != 1 {
+                throw BadImageFormatException("invalid inspected custom attribute prolog")
+            }
+        }
+
+        private func SkipSerString(ref blob BlobReader) {
+            if blob.RemainingBytes <= 0 {
+                throw BadImageFormatException("truncated custom attribute string")
+            }
+            let peek = blob.ReadByte()
+            if peek == 0xFF {
+                return
+            }
+            blob.Offset = blob.Offset - 1
+            let len = blob.ReadCompressedInteger()
+            if len < 0 || len > blob.RemainingBytes {
+                throw BadImageFormatException("invalid custom attribute string length")
+            }
+            blob.Offset = blob.Offset + len
+        }
+
+        private func RequireNoNamedArgs(ref valBlob BlobReader) {
+            if valBlob.RemainingBytes < 2 || valBlob.ReadUInt16() != 0 || valBlob.RemainingBytes != 0 {
+                throw BadImageFormatException("unsupported named arguments on inspected custom attribute")
+            }
+        }
+
+        private func ValidateNullableAttribute(sigHandle BlobHandle, valueHandle BlobHandle) {
+            let paramCount = ReadAttributeCtorParamCount(sigHandle, out var sigBlob)
+            if paramCount != 1 || sigBlob.RemainingBytes <= 0 {
+                throw BadImageFormatException("invalid NullableAttribute constructor signature")
+            }
+            let paramCode = sigBlob.ReadByte()
+            ReadCustomAttributeProlog(valueHandle, out var valBlob)
+            if paramCode == 0x05 && sigBlob.RemainingBytes == 0 {
+                if valBlob.RemainingBytes < 1 {
+                    throw BadImageFormatException("truncated NullableAttribute(byte) value")
+                }
+                let _ = valBlob.ReadByte()
+                RequireNoNamedArgs(ref valBlob)
+                return
+            }
+            if paramCode == 0x1D && sigBlob.RemainingBytes == 1 && sigBlob.ReadByte() == 0x05 {
+                if valBlob.RemainingBytes < 4 {
+                    throw BadImageFormatException("truncated NullableAttribute(byte[]) length")
+                }
+                let len = valBlob.ReadInt32()
+                if len != -1 {
+                    if len < 0 || len > valBlob.RemainingBytes || len > MaxFixedArraySignatureNodes {
+                        throw BadImageFormatException("invalid NullableAttribute(byte[]) length")
+                    }
+                    valBlob.Offset = valBlob.Offset + len
+                }
+                RequireNoNamedArgs(ref valBlob)
+                return
+            }
+            throw BadImageFormatException("unsupported NullableAttribute constructor parameter type")
+        }
+
+        private func ValidateNullableContextAttribute(sigHandle BlobHandle, valueHandle BlobHandle) {
+            let paramCount = ReadAttributeCtorParamCount(sigHandle, out var sigBlob)
+            if paramCount != 1 || sigBlob.RemainingBytes != 1 || sigBlob.ReadByte() != 0x05 {
+                throw BadImageFormatException("invalid NullableContextAttribute constructor signature")
+            }
+            ReadCustomAttributeProlog(valueHandle, out var valBlob)
+            if valBlob.RemainingBytes < 1 {
+                throw BadImageFormatException("truncated NullableContextAttribute(byte) value")
+            }
+            let _ = valBlob.ReadByte()
+            RequireNoNamedArgs(ref valBlob)
+        }
+
+        private func ValidateTupleElementNamesAttribute(sigHandle BlobHandle, valueHandle BlobHandle) {
+            let paramCount = ReadAttributeCtorParamCount(sigHandle, out var sigBlob)
+            ReadCustomAttributeProlog(valueHandle, out var valBlob)
+            if paramCount == 0 && sigBlob.RemainingBytes == 0 {
+                RequireNoNamedArgs(ref valBlob)
+                return
+            }
+            if paramCount != 1 || sigBlob.RemainingBytes != 2 || sigBlob.ReadByte() != 0x1D || sigBlob.ReadByte() !=
+            0x0E {
+                throw BadImageFormatException("invalid TupleElementNamesAttribute constructor signature")
+            }
+            if valBlob.RemainingBytes < 4 {
+                throw BadImageFormatException("truncated TupleElementNamesAttribute(string[]) length")
+            }
+            let count = valBlob.ReadInt32()
+            if count != -1 {
+                if count < 0 || count > valBlob.RemainingBytes || count > MaxFixedArraySignatureNodes {
+                    throw BadImageFormatException("invalid TupleElementNamesAttribute(string[]) length")
+                }
+                for var i = 0; i < count; i++ {
+                    SkipSerString(ref valBlob)
+                }
+            }
+            RequireNoNamedArgs(ref valBlob)
+        }
+
+        private func ValidateAssemblyMetadataAttribute(sigHandle BlobHandle, valueHandle BlobHandle) {
+            let paramCount = ReadAttributeCtorParamCount(sigHandle, out var sigBlob)
+            if paramCount != 2 || sigBlob.RemainingBytes != 2 || sigBlob.ReadByte() != 0x0E || sigBlob.ReadByte() !=
+            0x0E {
+                throw BadImageFormatException("invalid AssemblyMetadataAttribute constructor signature")
+            }
+            ReadCustomAttributeProlog(valueHandle, out var valBlob)
+            SkipSerString(ref valBlob)
+            SkipSerString(ref valBlob)
+            RequireNoNamedArgs(ref valBlob)
         }
 
         private func ValidateEntityHandle(handle EntityHandle, depth int32)(Height int32, Nodes int32) {

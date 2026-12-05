@@ -1876,10 +1876,156 @@ public static class SecondMarkedConsumer { }
         Assert.Contains("MarkedTypeSpecCycle", output, StringComparison.Ordinal)
     }
 
+    @Fact
+    func MarkedAssemblyNestedTaggedObjectNullableAttributeFailsClosedBeforeReflection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let markedPath = EmitSyntheticNestedObjectNullableAttributeAssembly(
+            Path.Combine(fixture.Directory, "MarkedNestedNullableAttr.dll"),
+            "MarkedNestedNullableAttr"
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "nested-nullable-attr-consumer.gs")
+        let outputPath = Path.Combine(fixture.Directory, "nested-nullable-attr-consumer.dll")
+        File.WriteAllText(sourcePath, "package NestedNullableAttrConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains("MarkedNestedNullableAttr", output, StringComparison.Ordinal)
+    }
+
+    private func EmitSyntheticNestedObjectNullableAttributeAssembly(outputPath string, assemblyName string) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let attributeRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtorRef = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let capabilityBlob = BlobBuilder()
+        capabilityBlob.WriteUInt16(1)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        capabilityBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let nullableCtorSig = BlobBuilder()
+        BlobEncoder(nullableCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().Object()
+        )
+        let nullableCtorHandle = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(nullableCtorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("NullableAttribute"),
+            attributeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            nullableCtorHandle
+        )
+        let fieldHandle = metadata.AddFieldDefinition(
+            FieldAttributes.Public | FieldAttributes.Static,
+            metadata.GetOrAddString("Value"),
+            metadata.GetOrAddBlob([]uint8{0x06, 0x1C})
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("BadNullableApi"),
+            objectRef,
+            fieldHandle,
+            MetadataTokens.MethodDefinitionHandle(2)
+        )
+        let nestedBlob = BlobBuilder()
+        nestedBlob.WriteUInt16(1)
+        for var i = 0; i < 50000; i++ {
+            nestedBlob.WriteByte(0x1D)
+            nestedBlob.WriteByte(0x51)
+            nestedBlob.WriteInt32(1)
+        }
+        nestedBlob.WriteByte(0x08)
+        nestedBlob.WriteInt32(0)
+        nestedBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(fieldHandle, nullableCtorHandle, metadata.GetOrAddBlob(nestedBlob))
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        File.WriteAllBytes(outputPath, peBlob.ToArray())
+        return outputPath
+    }
+
     @Theory
     @InlineData("self-base")
     @InlineData("mutual-base")
     @InlineData("cross-assembly-mutual-base")
+    @InlineData("mixed-case-cross-assembly-mutual-base")
     @InlineData("module-scoped-local-forwarder-cycle")
     @InlineData("cyclic-interface")
     func MarkedAssemblyCyclicInheritanceFailsClosedBeforeReflection(scenario string) {
@@ -1915,6 +2061,25 @@ public static class SecondMarkedConsumer { }
                 marked: true
             )
             args.Add("/reference:" + facadePath)
+            args.Add("/reference:" + asmAPath)
+            args.Add("/reference:" + asmBPath)
+        } else if scenario == "mixed-case-cross-assembly-mutual-base" {
+            let asmAPath = EmitSyntheticCrossBaseAssembly(
+                Path.Combine(fixture.Directory, "MixedCaseA.dll"),
+                "MixedCaseA",
+                "MixedA",
+                "mixedcaseb",
+                "MixedB",
+                marked: true
+            )
+            let asmBPath = EmitSyntheticCrossBaseAssembly(
+                Path.Combine(fixture.Directory, "MixedCaseB.dll"),
+                "MixedCaseB",
+                "MixedB",
+                "mixedcasea",
+                "MixedA",
+                marked: false
+            )
             args.Add("/reference:" + asmAPath)
             args.Add("/reference:" + asmBPath)
         } else if scenario == "module-scoped-local-forwarder-cycle" {
