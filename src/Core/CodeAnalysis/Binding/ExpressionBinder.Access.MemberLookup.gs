@@ -4718,13 +4718,19 @@ internal partial class ExpressionBinder {
         let element TypeSymbol? = GetArraySliceElementType(target.Type)
         if element != nil {
             let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-            let srcLocal = DeclareRangeTemp("src", target.Type, target, statements)
-            let idx = BuildSystemIndexOffset(
-                indexValue,
-                BoundLenExpression(nil, BoundVariableExpression(nil, srcLocal)),
-                statements
-            )
-            let read = BoundIndexExpression(nil, BoundVariableExpression(nil, srcLocal), idx, element)
+            let reuseTarget = TryGetNonNegativeConstantSystemIndex(indexValue, out _, out _) &&
+                CanReuseCountedIndexReceiverWithoutSpill(target, allowCountedClr: false)
+            let srcRef BoundExpression = if reuseTarget {
+                target
+            } else {
+                let srcLocal = DeclareRangeTemp("src", target.Type, target, statements)
+                BoundVariableExpression(nil, srcLocal)
+            }
+            let idx = BuildSystemIndexOffset(indexValue, BoundLenExpression(nil, srcRef), statements)
+            let read = BoundIndexExpression(nil, srcRef, idx, element)
+            if statements.Count == 0 {
+                return read
+            }
             return BoundBlockExpression(nil, statements.ToImmutable(), read)
         }
         // ADR-0187 / issue #4350: a user type that declares a
@@ -4770,8 +4776,14 @@ internal partial class ExpressionBinder {
             }
             if TryFindCountedIntIndexer(clrType, out var lengthMember, out var intIndexer) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-                let srcLocal = DeclareRangeTemp("src", target.Type, target, statements)
-                let srcRef = BoundVariableExpression(nil, srcLocal)
+                let reuseTarget = TryGetNonNegativeConstantSystemIndex(indexValue, out _, out _) &&
+                    CanReuseCountedIndexReceiverWithoutSpill(target, allowCountedClr: true)
+                let srcRef BoundExpression = if reuseTarget {
+                    target
+                } else {
+                    let srcLocal = DeclareRangeTemp("src", target.Type, target, statements)
+                    BoundVariableExpression(nil, srcLocal)
+                }
                 if !TryBuildCountedReceiverLength(
                     srcRef,
                     lengthMember,
@@ -4804,18 +4816,24 @@ internal partial class ExpressionBinder {
                         targetLocation,
                         receiverTypeOverride: srcRef.Type
                     )
+                    if statements.Count == 0 {
+                        return userRead
+                    }
                     return BoundBlockExpression(nil, statements.ToImmutable(), userRead)
                 }
                 let resultType = ResolveIndexerElementType(target.Type, intIndexer)
                 let read = ConversionClassifier.AutoDereferenceRefReturn(
                     BoundClrIndexExpression(
                         nil,
-                        BoundVariableExpression(nil, srcLocal),
+                        srcRef,
                         intIndexer,
                         ImmutableArray.Create[BoundExpression](idx),
                         resultType
                     )
                 )
+                if statements.Count == 0 {
+                    return read
+                }
                 return BoundBlockExpression(nil, statements.ToImmutable(), read)
             }
         }
@@ -4847,6 +4865,9 @@ internal partial class ExpressionBinder {
                 BoundIndexAssignmentExpression.WithExpressionTarget(nil, target, idx, bindValue(element), element)
             } else {
                 BoundIndexAssignmentExpression(nil, variable, idx, bindValue(element), element)
+            }
+            if statements.Count == 0 {
+                return assignment
             }
             return BoundBlockExpression(nil, statements.ToImmutable(), assignment)
         }
@@ -5094,6 +5115,9 @@ internal partial class ExpressionBinder {
             } else {
                 BoundClrIndexAssignmentExpression(nil, variable, indexer, arguments, bindValue(valueType), valueType)
             }
+            if statements.Count == 0 {
+                return assignment
+            }
             return BoundBlockExpression(nil, statements.ToImmutable(), assignment)
         }
         Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
@@ -5185,11 +5209,77 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    // Issue #6402: a direct `System.Index(c, fromEnd)` with a non-negative int32
+    // constant cannot throw, so `length - c` matches `Index.GetOffset`.
+    private func TryGetNonNegativeConstantSystemIndex(
+        indexValue BoundExpression,
+        out constantOffset int32,
+        out isFromEnd bool
+    ) bool {
+        if indexValue is BoundClrConstructorCallExpression ctor && ClrTypeUtilities.AreSame(
+            ctor.ClrType,
+            typeof(Index)
+        ) &&
+            ctor.Arguments.Length == 2 &&
+            TryGetNonNegativeConstantInt32(ctor.Arguments[0], out var offset) &&
+            ctor.Arguments[1] is BoundLiteralExpression{Value: bool fromEnd} {
+            constantOffset = offset
+            isFromEnd = fromEnd
+            return true
+        }
+        constantOffset = 0
+        isFromEnd = false
+        return false
+    }
+
+    private func TryGetNonNegativeConstantInt32(expr BoundExpression, out value int32) bool {
+        if expr is BoundLiteralExpression{Value: int32 lit} && lit >= 0 {
+            value = lit
+            return true
+        }
+        if expr is BoundVariableExpression{
+            Variable: LocalVariableSymbol{IsConst: true, ConstantValue: int32 localConst}
+        } &&
+            localConst >= 0 {
+            value = localConst
+            return true
+        }
+        value = 0
+        return false
+    }
+
+    // Issue #6402: reuse a local or parameter directly when the offset is a
+    // non-negative constant and the receiver's length lookup is pure.
+    private func CanReuseCountedIndexReceiverWithoutSpill(target BoundExpression, allowCountedClr bool) bool {
+        if target is not BoundVariableExpression{NarrowedType: nil, Variable: LocalVariableSymbol or ParameterSymbol} {
+            return false
+        }
+        if !allowCountedClr {
+            return true
+        }
+        if target.Type == TypeSymbol.String {
+            return true
+        }
+        if target.Type.ClrType is {IsGenericType: true} clrType {
+            let defName = clrType.GetGenericTypeDefinition().FullName
+            return defName is "System.Span`1" or "System.ReadOnlySpan`1"
+        }
+        return false
+    }
+
     private func BuildSystemIndexOffset(
         indexValue BoundExpression,
         length BoundExpression,
         statements ImmutableArray[BoundStatement].Builder
     ) BoundExpression {
+        if TryGetNonNegativeConstantSystemIndex(indexValue, out var constantOffset, out var isFromEnd) {
+            let offsetLiteral = BoundLiteralExpression(nil, constantOffset)
+            if !isFromEnd {
+                return offsetLiteral
+            }
+            let subtractOp = BoundBinaryOperator.Bind(SyntaxKind.MinusToken, TypeSymbol.Int32, TypeSymbol.Int32)!!
+            return BoundBinaryExpression(nil, length, subtractOp, offsetLiteral)
+        }
         let indexLocal = DeclareRangeTemp("index", indexValue.Type, indexValue, statements)
         // System.Index always declares the exact GetOffset(int) instance method.
         let getOffset = typeof(Index).GetMethod("GetOffset", []Type{typeof(int32)})!!
