@@ -1236,6 +1236,12 @@ partial class Binder {
             child.statements.FinalizeUserLabels()
             child.Diagnostics.PopPremiseIf(labelsPushed)
             var lowered = Lowerer.Lower(body, classSymbol)
+            StatementBinder.ValidateRefReturnEscapes(
+                body,
+                lowered.PreEmitAnalysisBody ?? lowered,
+                bindingMethod,
+                child.Diagnostics
+            )
             if bindingParameterMap.Count > 0 {
                 let rebound = cast[BoundBlockStatement](
                     RichBindingParameterRewriter(bindingParameterMap).RewriteStatement(lowered)
@@ -9449,6 +9455,12 @@ partial class Binder {
             } else {
                 Lowerer.Lower(body, owner)
             }
+            StatementBinder.ValidateRefReturnEscapes(
+                body,
+                lowered.PreEmitAnalysisBody ?? lowered,
+                member,
+                binder.Diagnostics
+            )
             if allPathsReturnLocation != nil &&
                 !IsIteratorReturnType(member.Type) &&
                 !binder.statements.HasInvalidUserGoto &&

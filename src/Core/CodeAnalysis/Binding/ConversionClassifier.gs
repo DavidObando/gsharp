@@ -3991,7 +3991,8 @@ internal class ConversionClassifier {
                 mergedPointeeType,
                 "conditional ref branches have matching types",
                 expression: "mergedPointeeType"
-            )
+            ),
+            isReadOnly: !requiresWritable
         )
     }
 

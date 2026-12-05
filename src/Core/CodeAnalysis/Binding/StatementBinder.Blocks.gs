@@ -1612,7 +1612,8 @@ internal partial class StatementBinder {
                         condition,
                         whenTrue,
                         whenFalse,
-                        address.PointeeType
+                        address.PointeeType,
+                        address.IsReadOnly
                     )
                 )
             }
