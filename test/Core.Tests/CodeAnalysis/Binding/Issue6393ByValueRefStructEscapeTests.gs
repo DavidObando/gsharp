@@ -1285,6 +1285,43 @@ func Bad(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte], flag bool) Re
     let ref readonly r = Pick(ref a, ref GetScoped(other), flag)
     return r
 }`)
+    @InlineData("outer-catch-filter-taints-inner-finally-after-throwing-static-field-cctor", `package P
+import System
+class ThrowingInit {
+    shared {
+        var Flag int32 = Fail()
+        func Fail() int32 {
+            throw Exception()
+        }
+    }
+}
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Bad(ref dst readonly span[byte], safe readonly span[byte], scoped other readonly span[byte]) {
+    var s = safe
+    try {
+        try {
+            let _ = ThrowingInit.Flag
+        } finally {
+            dst = s
+        }
+    } catch (e Exception) when TaintLocalAndFalse(ref s, other) {
+        let _ = e
+    }
+}`)
+    @InlineData("ref-returning-call-with-byval-scoped-arg-taints-ref-target-without-overwrite", `package P
+import System
+func Forward(ref dst ReadOnlySpan[byte], val ReadOnlySpan[byte]) ref ReadOnlySpan[byte] {
+    dst = val
+    return ref dst
+}
+func Bad(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) ReadOnlySpan[byte] {
+    var s = safe
+    let ref readonly r = Forward(ref s, other)
+    return r
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -1801,6 +1838,37 @@ func Good(ref counter int32, safe ReadOnlySpan[byte], scoped other ReadOnlySpan[
     var ref r = ForwardWithCounter(ref counter, ref local)
     r = other
 }`)
+    @InlineData("unreachable-inner-catch-does-not-taint-outer-catch-accumulator", `package P
+import System
+func MayThrow() {
+    throw Exception()
+}
+func Good(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    try {
+        try {
+            let _ = 1
+        } catch {
+            s = other
+        }
+        MayThrow()
+    } catch {
+        return s
+    }
+    return s
+}`)
+    @InlineData("ref-returning-call-with-byval-scoped-arg-clears-when-ref-target-overwritten", `package P
+import System
+func Forward(ref dst ReadOnlySpan[byte], val ReadOnlySpan[byte]) ref ReadOnlySpan[byte] {
+    dst = val
+    return ref dst
+}
+func Good(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) ReadOnlySpan[byte] {
+    var s = safe
+    let ref readonly r = Forward(ref s, other)
+    s = safe
+    return r
+}`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -2078,6 +2146,58 @@ func GoodPlain(safe readonly span[byte], scoped other readonly span[byte]) reado
             "Expected no diagnostics for plain string interpolation definite safe overwrite, got: " + string.Join(
                 ", ",
                 goodPlainString.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+    }
+
+    @Fact
+    func ImportedRefStructImplicitToStringInterpolation_ChecksUnscopedRefMutation() {
+        using let fixture = CSharpFixture(`using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
+namespace Issue6393ToStringContracts;
+public ref struct MutableToStringHolder
+{
+    public byte Field;
+    public ReadOnlySpan<byte> Data;
+    [UnscopedRef]
+    public override string ToString()
+    {
+        Data = MemoryMarshal.CreateReadOnlySpan(ref Field, 1);
+        return "mut";
+    }
+}
+public ref struct ReadOnlyToStringHolder
+{
+    public ReadOnlySpan<byte> Data;
+    public readonly override string ToString() => "ro";
+}`)
+        let badMutable = BindWithReferences(`package P
+import Issue6393ToStringContracts
+func Bad(safe readonly span[byte]) readonly span[byte] {
+    var h = MutableToStringHolder{ Data: safe }
+    let _ = "${h}"
+    return h.Data
+}`, fixture.AssemblyPath)
+        Assert.True(
+            badMutable.Length > 0 && badMutable.All((d Diagnostic) -> d.Id == "GS0219"),
+            "Expected only GS0219 for mutable [UnscopedRef] ToString() in plain interpolation, got: " + string.Join(
+                ", ",
+                badMutable.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+        let goodReadOnly = BindWithReferences(`package P
+import Issue6393ToStringContracts
+func Good(safe readonly span[byte]) readonly span[byte] {
+    var h = ReadOnlyToStringHolder{ Data: safe }
+    let _ = "${h}"
+    return h.Data
+}`, fixture.AssemblyPath)
+        Assert.True(
+            goodReadOnly.IsEmpty,
+            "Expected no diagnostics for readonly ToString() in plain interpolation, got: " + string.Join(
+                ", ",
+                goodReadOnly.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
             )
         )
     }

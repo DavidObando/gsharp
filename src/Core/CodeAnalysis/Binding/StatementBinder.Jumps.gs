@@ -3618,6 +3618,9 @@ internal partial class StatementBinder {
             if expression == nil {
                 return false
             }
+            if StatementBinder.StaticMemberAccessRunsUserCode(expression) {
+                return true
+            }
             switch expression {
                 case BoundLiteralExpression or
                     BoundDefaultExpression or
@@ -3949,11 +3952,17 @@ internal partial class StatementBinder {
                     let hasNested = blockNestedJumps.Count > 0
                     if !hasNormal && !hasNested {
                         // Still check unreachable top-level blocks with empty state so direct scoped escapes report.
-                        let emptyState = NewState()
-                        for stmt in current.Statements {
-                            if !SimulateStatement(stmt, emptyState, emitDiagnostics: true, outerJumpExits: nil) {
-                                break
+                        let savedAcc = tryTaintedAccumulator
+                        tryTaintedAccumulator = nil
+                        try {
+                            let emptyState = NewState()
+                            for stmt in current.Statements {
+                                if !SimulateStatement(stmt, emptyState, emitDiagnostics: true, outerJumpExits: nil) {
+                                    break
+                                }
                             }
+                        } finally {
+                            tryTaintedAccumulator = savedAcc
                         }
                         continue
                     }
@@ -4380,17 +4389,22 @@ internal partial class StatementBinder {
                         }
                     } else if emitDiagnostics {
                         // Still validate direct escapes inside unreachable catch filters/bodies.
-                        for clause in tryStmt.CatchClauses {
-                            let unreachableState = NewState()
-                            if clause.Filter is {} filterExpr {
-                                let _ = EvaluateExpression(filterExpr, unreachableState, emitDiagnostics: true)
+                        tryTaintedAccumulator = nil
+                        try {
+                            for clause in tryStmt.CatchClauses {
+                                let unreachableState = NewState()
+                                if clause.Filter is {} filterExpr {
+                                    let _ = EvaluateExpression(filterExpr, unreachableState, emitDiagnostics: true)
+                                }
+                                let _ = SimulateStatement(
+                                    clause.Body,
+                                    unreachableState,
+                                    emitDiagnostics: true,
+                                    outerJumpExits: nil
+                                )
                             }
-                            let _ = SimulateStatement(
-                                clause.Body,
-                                unreachableState,
-                                emitDiagnostics: true,
-                                outerJumpExits: nil
-                            )
+                        } finally {
+                            tryTaintedAccumulator = prevAcc
                         }
                     }
                     if tryStmt.FinallyBlock is {} finallyBlock {
@@ -6586,7 +6600,8 @@ internal partial class StatementBinder {
             let postCallReceiverValueScoped = receiverValueScoped || receiverTaintedByCall
             let receiverStorageEscapesReturn = receiverRefScoped &&
                 (!isRefReturning || RefCapabilities.MayContainByRefLikeRefField(resultPointeeType))
-            if refReturnTarget != nil && (nonTrackedRefReturnScoped || receiverStorageEscapesReturn) {
+            if refReturnTarget != nil &&
+                ((nonTrackedRefReturnScoped && refReturnTarget.HasCallerTarget) || receiverStorageEscapesReturn) {
                 refReturnTarget.HasScopedTarget = true
             }
             return returnFromArgsScoped ||
@@ -6604,7 +6619,30 @@ internal partial class StatementBinder {
             if interp.Handler is not{} handler {
                 for part in interp.Parts {
                     if !part.IsLiteral && part.Value is {} partVal {
-                        let _ = EvaluateExpression(partVal, state, emitDiagnostics, visited)
+                        if TypeSymbol.IsByRefLike(partVal.Type) &&
+                            partVal.Type.ClrType?.GetMethodSafe("ToString", Type.EmptyTypes) is {} toStringMethod {
+                            let toStringCall = BoundImportedInstanceCallExpression(
+                                interp.Syntax,
+                                partVal,
+                                toStringMethod,
+                                TypeSymbol.String,
+                                ImmutableArray[BoundExpression].Empty
+                            )
+                            let _ = EvaluateCallLike(
+                                toStringCall,
+                                partVal,
+                                RefCapabilities.IsReadOnlyMethod(toStringMethod),
+                                ImmutableArray[ParameterSymbol].Empty,
+                                paramOffset: 0,
+                                ImmutableArray[BoundExpression].Empty,
+                                TypeSymbol.String,
+                                state,
+                                emitDiagnostics,
+                                visited
+                            )
+                        } else {
+                            let _ = EvaluateExpression(partVal, state, emitDiagnostics, visited)
+                        }
                     }
                 }
                 return false
