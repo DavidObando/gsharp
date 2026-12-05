@@ -1139,7 +1139,7 @@ using System.Runtime.CompilerServices;
     @InlineData("malformed", true)
     @InlineData("valid", true)
     @InlineData("malformed", false)
-    func InMemoryMarkedFacadeWithoutImageFailsClosed(scenario string, marked bool) {
+    func InMemoryMarkedFacadeIsValidatedViaRawMetadata(scenario string, marked bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let shape = if scenario == "valid" {
             "Branch<string?,Leaf<string?>,Leaf<string?>>"
@@ -1192,20 +1192,64 @@ using System.Runtime.CompilerServices;
             )
             using let image = MemoryStream()
             let result = compilation.Emit(image)
-            if marked {
+            if marked && scenario == "malformed" {
                 Assert.False(result.Success)
                 let diagnostic = Assert.Single(
                     result.Diagnostics,
                     (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
                 )
                 Assert.Equal(0, diagnostic.Location.Span.Start)
-                Assert.Contains("metadata image is unavailable", diagnostic.Message, StringComparison.Ordinal)
+                Assert.Contains("noncanonical", diagnostic.Message, StringComparison.Ordinal)
             } else {
                 Assert.True(result.Success, string.Join("\n", result.Diagnostics))
             }
         } finally {
             alc.Unload()
         }
+    }
+
+    @Fact
+    func MarkedFacadeWithoutRawMetadataFailsClosed() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let targetPath = fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class NoMetaTargetApi {
+    public static Branch<int,Empty<int>,Leaf<int>> Value;
+}
+`, "NoMetaTarget")
+        let facadePath = fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(NoMetaTargetApi))]
+`, "NoMetaFacade", targetPath)
+        using let original = ReferenceResolver.WithReferences([]string{facadePath, targetPath})
+        let innerFacade = original.Assemblies.Single((item Assembly) -> item.GetName().Name == "NoMetaFacade")
+        let wrapped = NoRawMetadataFacadeAssembly(innerFacade)
+        let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(wrapped).ToImmutableArray()
+        using let resolver = ReferenceResolver.WithRuntimeReferences(nil, snapshot)
+        let compilation = GSharp
+            .Core
+            .CodeAnalysis
+            .Compilation
+            .Compilation(
+            resolver,
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Syntax
+                .SyntaxTree
+                .Parse(SourceText.From("package NoMetaConsumer\nfunc Main() { }\n"))
+        )
+        using let image = MemoryStream()
+        let result = compilation.Emit(image)
+        Assert.False(result.Success)
+        let diagnostic = Assert.Single(
+            result.Diagnostics,
+            (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
+        )
+        Assert.Equal(0, diagnostic.Location.Span.Start)
+        Assert.Contains("metadata image is unavailable", diagnostic.Message, StringComparison.Ordinal)
     }
 
     @Theory
@@ -1548,6 +1592,275 @@ return 1;
             Assert.True(exitCode == 0, output)
             Assert.Contains("SUCCESS", lines)
         }
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func EscapedNameWithCrossAssemblyForwarderCycleDoesNotOverflow(marked bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let prefix = if marked {
+            "MarkedEscapedFwdCycle"
+        } else {
+            "UnmarkedEscapedFwdCycle"
+        }
+        let aPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, prefix + "A.dll"),
+            prefix + "A",
+            prefix + "B",
+            "",
+            "LoopApi",
+            marked: marked,
+            extraDefinedTypeName: "Odd[Name"
+        )
+        let bPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, prefix + "B.dll"),
+            prefix + "B",
+            prefix + "A",
+            "",
+            "LoopApi",
+            marked: false
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "escaped-fwd-cycle-consumer.gs")
+        let outputPath = Path.Combine(fixture.Directory, "escaped-fwd-cycle-consumer.dll")
+        File.WriteAllText(sourcePath, "package EscapedFwdCycleConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + aPath, "/reference:" + bPath, sourcePath}
+        )
+        if marked {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+            Assert.Contains("cyclic", output, StringComparison.Ordinal)
+        } else {
+            Assert.True(exitCode == 0, output)
+        }
+    }
+
+    @Fact
+    func ProbedForwarderTargetLoadsCapturedImageEvenIfFileChangesOnDisk() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "probe-toctou")).FullName
+        let stagingDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "probe-staging")).FullName
+        let v1Path = Path.Combine(probeDir, "ToctouTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class ToctouApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, "ToctouTarget"), v1Path)
+        let v2Path = Path.Combine(stagingDir, "ToctouTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class ToctouApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+    public static class InjectedBadNested {
+        public static Branch<int,Empty<int>,Leaf<int>> Bad;
+    }
+}
+`, "ToctouTarget"), v2Path)
+        let facadePath = Path.Combine(probeDir, "ToctouFacade.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(ToctouApi))]
+`, "ToctouFacade", v1Path), facadePath)
+        using let resolver = ReferenceResolver.WithRuntimeReferences(
+            []string{facadePath},
+            ReferenceResolver.CaptureHostAssemblies()
+        )
+        let facade = resolver.Assemblies.Single((item Assembly) -> item.GetName().Name == "ToctouFacade")
+        let targetId = GSharp
+            .Core
+            .CodeAnalysis
+            .Symbols
+            .AssemblyIdentity("ToctouTarget", Version(0, 0, 0, 0), string.Empty, ImmutableArray[uint8].Empty)
+        Assert.True(resolver.TryResolveForwarderTarget(facade, targetId, out var resolved, out var missingImage))
+        Assert.False(missingImage)
+        Assert.NotNull(resolved)
+        // Swap the probed DLL on disk after preflight captured its bytes.
+        File.Copy(v2Path, v1Path, overwrite: true)
+        File.SetLastWriteTimeUtc(v1Path, DateTime.UtcNow.AddSeconds(10))
+        let resolvedType = resolved.ResolveType("ToctouApi")
+        Assert.NotNull(resolvedType)
+        Assert.Null(resolvedType!!.GetNestedType("InjectedBadNested"))
+    }
+
+    @Fact
+    func ProbedForwarderTargetRejectsMismatchedReusedHostAssembly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "MismatchReuseTarget_" + tag
+        let facadeName = "MismatchReuseFacade_" + tag
+        let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "probe-mismatch")).FullName
+        let stagingDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "probe-mismatch-stage")).FullName
+        let probeTargetPath = Path.Combine(probeDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class MismatchApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName), probeTargetPath)
+        let v2Path = Path.Combine(stagingDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class MismatchApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+    public static class InjectedBadNested {
+        public static Branch<int,Empty<int>,Leaf<int>> Bad;
+    }
+}
+`, targetName), v2Path)
+        let facadePath = Path.Combine(probeDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(MismatchApi))]
+`, facadeName, probeTargetPath), facadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Symbols;
+
+using var resolver = ReferenceResolver.WithRuntimeReferences(new[] { args[0] }, ReferenceResolver.CaptureHostAssemblies());
+var facade = resolver.Assemblies.Single(a => a.GetName().Name == args[3]);
+var coreAsm = typeof(ReferenceResolver).Assembly;
+var identityType = coreAsm.GetType("GSharp.Core.CodeAnalysis.Symbols.AssemblyIdentity", throwOnError: true)!;
+var targetId = Activator.CreateInstance(
+    identityType,
+    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+    null,
+    new object[] { args[4], new Version(0, 0, 0, 0), string.Empty, ImmutableArray<byte>.Empty },
+    null
+)!;
+var tryResolve = typeof(ReferenceResolver).GetMethod(
+    "TryResolveForwarderTarget",
+    BindingFlags.Instance | BindingFlags.NonPublic
+)!;
+var invokeArgs = new object?[] { facade, targetId, null, false };
+var ok = (bool)tryResolve.Invoke(resolver, invokeArgs)!;
+var resolved = invokeArgs[2];
+if (!ok || resolved == null) {
+    Console.Error.WriteLine("preflight failed");
+    return 2;
+}
+File.Copy(args[2], args[1], overwrite: true);
+var reused = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[1]);
+if (reused == null) {
+    Console.Error.WriteLine("host load failed");
+    return 3;
+}
+var resolveType = resolved.GetType().GetMethod("ResolveType", BindingFlags.Instance | BindingFlags.NonPublic)!;
+try {
+    resolveType.Invoke(resolved, new object[] { "MismatchApi" });
+    Console.WriteLine("UNEXPECTED_SUCCESS");
+    return 4;
+} catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException inner) {
+    Console.WriteLine("REJECTED:" + inner.Message);
+    return 0;
+}
+`, "MismatchReuseChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{facadePath, probeTargetPath, v2Path, facadeName, targetName}
+        )
+        Assert.True(exitCode == 0, output)
+        Assert.Contains("REJECTED:", output, StringComparison.Ordinal)
+        Assert.Contains("changed after preflight", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func HostLoadedMarkedFacadeUsesLoadedModuleMetadataEvenAfterDiskReplacement() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "AtomicTarget_" + tag
+        let facadeName = "AtomicFacade_" + tag
+        let liveDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "atomic-live")).FullName
+        let cleanDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "atomic-clean")).FullName
+        let liveTargetPath = Path.Combine(liveDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class AtomicApi {
+    public static Branch<int,Empty<int>,Leaf<int>> Value;
+}
+`, targetName), liveTargetPath)
+        let liveFacadePath = Path.Combine(liveDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(AtomicApi))]
+`, facadeName, liveTargetPath), liveFacadePath)
+        let cleanTargetPath = Path.Combine(cleanDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class AtomicApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName), cleanTargetPath)
+        let cleanFacadePath = Path.Combine(cleanDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public static class CleanReplacement { }
+`, facadeName), cleanFacadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.IO;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var loadedTarget = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[0]);
+var loadedFacade = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[1]);
+var valuesOwner = typeof(Gsharp.Values.Slice<int>).Assembly;
+if (loadedTarget == null || loadedFacade == null || valuesOwner == null) {
+    Console.Error.WriteLine("failed to load host assemblies");
+    return 2;
+}
+if (!OperatingSystem.IsWindows()) {
+    File.Move(args[2], args[0], overwrite: true);
+    File.Move(args[3], args[1], overwrite: true);
+}
+var snapshot = ReferenceResolver.CaptureHostAssemblies();
+using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+var compilation = new Compilation(
+    resolver,
+    SyntaxTree.Parse(SourceText.From("package AtomicReplaceConsumer\nfunc Main() { }\n"))
+);
+using var image = new MemoryStream();
+var result = compilation.Emit(image);
+if (result.Success) {
+    Console.WriteLine("SUCCESS");
+    return 0;
+}
+foreach (var diagnostic in result.Diagnostics) {
+    Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+}
+return 1;
+`, "AtomicReplaceChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{liveTargetPath, liveFacadePath, cleanTargetPath, cleanFacadePath}
+        )
+        let lines = output.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        Assert.Equal(1, exitCode)
+        let diagnosticLine = Assert.Single(
+            lines,
+            (line string) -> line.StartsWith("DIAG:GS0630:", StringComparison.Ordinal)
+        )
+        Assert.StartsWith("DIAG:GS0630:0:", diagnosticLine, StringComparison.Ordinal)
+        Assert.Contains("noncanonical", diagnosticLine, StringComparison.Ordinal)
     }
 
     @Theory
@@ -2959,6 +3272,29 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
         Assert.Contains("inherited-null-rejected.gs(5,21,5,46)", diagnostics, StringComparison.Ordinal)
     }
 
+    private class NoRawMetadataFacadeAssembly : Assembly {
+        private let assembly Assembly
+
+        internal init(assembly Assembly) {
+            this.assembly = assembly
+        }
+
+        override prop FullName string? -> assembly.FullName
+        override prop Location string -> string.Empty
+
+        override func GetName() AssemblyName -> assembly.GetName()
+
+        override func GetName(copiedName bool) AssemblyName -> assembly.GetName(copiedName)
+
+        override func GetReferencedAssemblies()[]AssemblyName -> assembly.GetReferencedAssemblies()
+
+        override func GetCustomAttributesData() IList[CustomAttributeData] -> assembly.GetCustomAttributesData()
+
+        override func GetTypes()[]Type -> Array.Empty[Type]()
+
+        override func GetExportedTypes()[]Type -> Array.Empty[Type]()
+    }
+
     private class UnreadableAnnotationAssembly : Assembly {
         private let assembly Assembly
         internal var ReadFailures int32
@@ -3339,7 +3675,8 @@ public static class FixedClient {
             targetAssemblyName string,
             typeNamespace string,
             typeName string,
-            marked bool
+            marked bool,
+            extraDefinedTypeName string? = nil
         ) string {
             let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
             metadata.AddModule(
@@ -3381,6 +3718,21 @@ public static class FixedClient {
                 MetadataTokens.FieldDefinitionHandle(1),
                 MetadataTokens.MethodDefinitionHandle(1)
             )
+            if extraDefinedTypeName != nil {
+                let objectRef = metadata.AddTypeReference(
+                    mscorlib,
+                    metadata.GetOrAddString("System"),
+                    metadata.GetOrAddString("Object")
+                )
+                metadata.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class,
+                    default(StringHandle),
+                    metadata.GetOrAddString(extraDefinedTypeName),
+                    objectRef,
+                    MetadataTokens.FieldDefinitionHandle(1),
+                    MetadataTokens.MethodDefinitionHandle(1)
+                )
+            }
             if marked {
                 let attrType = metadata.AddTypeReference(
                     mscorlib,

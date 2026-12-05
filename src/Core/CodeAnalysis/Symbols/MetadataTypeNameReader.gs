@@ -86,6 +86,32 @@ internal shared class MetadataTypeNameReader {
         }
     }
 
+    /// Reads all defined and forwarded type names of [`image`](paramref), spelling names
+    /// that reflection escapes directly from metadata (ADR-0209 section 5).
+    /// Returns `false` and clears all output collections when the metadata is malformed.
+    func TryReadAllNames(
+        image[]uint8,
+        defined List[string],
+        forwarded List[KeyValuePair[string, string]],
+        publicNested Dictionary[string, List[string]]
+    ) bool {
+        try {
+            using let peReader = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image))
+            if !peReader.HasMetadata {
+                ClearPartialResults(defined, forwarded, publicNested, nil)
+                return false
+            }
+            if ReadCore(peReader.GetMetadataReader(), defined, forwarded, publicNested, nil, true) {
+                return true
+            }
+            ClearPartialResults(defined, forwarded, publicNested, nil)
+            return false
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            ClearPartialResults(defined, forwarded, publicNested, nil)
+            return false
+        }
+    }
+
     /// Reads the defined and forwarded type names of an open metadata reader.
     /// A name that reflection escapes is spelled as reflection spells it (ADR-0209 section 5).
     /// @param reader The metadata reader of the assembly.

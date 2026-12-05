@@ -91,8 +91,7 @@ partial class Binder {
             MissingImage bool
         ) {
             let collected = HashSet[Type]()
-            using let image = ReferenceResolver.OpenAssemblyImage(assembly)
-            if image == nil {
+            if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var assemblyMetadata) {
                 for type in assembly.GetExportedTypes() {
                     collected.Add(type)
                 }
@@ -105,39 +104,39 @@ partial class Binder {
                 )
             }
             let validatedForwards = List[(Target ReferenceResolver.ResolvedForwarderTarget, FullName string)]()
-            {
-                using let pe = PEReader(image)
-                if !pe.HasMetadata {
-                    throw BadImageFormatException("fixed-array assembly has no CLR metadata")
-                }
-                let reader = pe.GetMetadataReader()
-                ValidateDefinedTypeNestingDepth(reader)
-                ValidateExportedTypeNestingDepth(reader)
-                let parsedTargets = Dictionary[string, ParsedForwarderTargetMetadata](StringComparer.OrdinalIgnoreCase)
-                let originKey = references.GetAssemblyIdentityKey(assembly)
-                for handle in reader.ExportedTypes {
-                    let exported = reader.GetExportedType(handle)
-                    if !exported.IsForwarder || exported.Implementation.Kind != HandleKind.AssemblyReference {
-                        continue
+            let _ = assemblyMetadata.Read(
+                (reader MetadataReader) -> {
+                    ValidateDefinedTypeNestingDepth(reader)
+                    ValidateExportedTypeNestingDepth(reader)
+                    let parsedTargets = Dictionary[string, ParsedForwarderTargetMetadata](
+                        StringComparer.OrdinalIgnoreCase
+                    )
+                    let originKey = references.GetAssemblyIdentityKey(assembly)
+                    for handle in reader.ExportedTypes {
+                        let exported = reader.GetExportedType(handle)
+                        if !exported.IsForwarder || exported.Implementation.Kind != HandleKind.AssemblyReference {
+                            continue
+                        }
+                        let fullName = MetadataTypeNameReader.QualifyEscaped(
+                            reader.GetString(exported.Namespace),
+                            reader.GetString(exported.Name)
+                        )
+                        let initialTarget = AssemblyIdentity.FromReference(
+                            reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
+                        )
+                        ResolveBoundedForwardedType(
+                            assembly,
+                            originKey,
+                            fullName,
+                            initialTarget,
+                            references,
+                            parsedTargets,
+                            validatedForwards
+                        )
                     }
-                    let fullName = MetadataTypeNameReader.QualifyEscaped(
-                        reader.GetString(exported.Namespace),
-                        reader.GetString(exported.Name)
-                    )
-                    let initialTarget = AssemblyIdentity.FromReference(
-                        reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
-                    )
-                    ResolveBoundedForwardedType(
-                        assembly,
-                        originKey,
-                        fullName,
-                        initialTarget,
-                        references,
-                        parsedTargets,
-                        validatedForwards
-                    )
+                    return true
                 }
-            }
+            )
             for type in assembly.GetExportedTypes() {
                 collected.Add(type)
             }
@@ -249,51 +248,49 @@ partial class Binder {
             if cache.TryGetValue(target.IdentityKey, out var existing) {
                 return existing
             }
-            using let stream = MemoryStream(target.Image, writable: false)
-            using let pe = PEReader(stream)
-            if !pe.HasMetadata {
-                throw BadImageFormatException(
-                    "fixed-array forwarded assembly has no CLR metadata: " + target.IdentityKey
-                )
-            }
-            let reader = pe.GetMetadataReader()
-            ValidateDefinedTypeNestingDepth(reader)
-            let parsed = ParsedForwarderTargetMetadata()
-            for handle in reader.TypeDefinitions {
-                if MetadataTokens.GetRowNumber(handle) == 1 {
-                    continue
-                }
-                let definition = reader.GetTypeDefinition(handle)
-                let declaring = definition.GetDeclaringType()
-                if declaring.IsNil {
-                    let topName = MetadataTypeNameReader.QualifyEscaped(
-                        reader.GetString(definition.Namespace),
-                        reader.GetString(definition.Name)
-                    )
-                    parsed.TopLevelDefinitions.TryAdd(topName, handle)
-                } else if (definition.Attributes & TypeAttributes.VisibilityMask) == TypeAttributes.NestedPublic {
-                    let escaped = MetadataTypeNameReader.Escape(reader.GetString(definition.Name))
-                    if !parsed.PublicNestedChildren.TryGetValue(declaring, out var children) {
-                        children = List[(Handle TypeDefinitionHandle, EscapedName string)]()
-                        parsed.PublicNestedChildren[declaring] = children
+            let parsed = target.Metadata.Read(
+                (reader MetadataReader) -> {
+                    ValidateDefinedTypeNestingDepth(reader)
+                    let meta = ParsedForwarderTargetMetadata()
+                    for handle in reader.TypeDefinitions {
+                        if MetadataTokens.GetRowNumber(handle) == 1 {
+                            continue
+                        }
+                        let definition = reader.GetTypeDefinition(handle)
+                        let declaring = definition.GetDeclaringType()
+                        if declaring.IsNil {
+                            let topName = MetadataTypeNameReader.QualifyEscaped(
+                                reader.GetString(definition.Namespace),
+                                reader.GetString(definition.Name)
+                            )
+                            meta.TopLevelDefinitions.TryAdd(topName, handle)
+                        } else if (definition.Attributes & TypeAttributes.VisibilityMask) == TypeAttributes
+                            .NestedPublic {
+                            let escaped = MetadataTypeNameReader.Escape(reader.GetString(definition.Name))
+                            if !meta.PublicNestedChildren.TryGetValue(declaring, out var children) {
+                                children = List[(Handle TypeDefinitionHandle, EscapedName string)]()
+                                meta.PublicNestedChildren[declaring] = children
+                            }
+                            children.Add((handle, escaped))
+                        }
                     }
-                    children.Add((handle, escaped))
+                    for handle in reader.ExportedTypes {
+                        let exported = reader.GetExportedType(handle)
+                        if !exported.IsForwarder || exported.Implementation.Kind != HandleKind.AssemblyReference {
+                            continue
+                        }
+                        let exportedName = MetadataTypeNameReader.QualifyEscaped(
+                            reader.GetString(exported.Namespace),
+                            reader.GetString(exported.Name)
+                        )
+                        let nextTarget = AssemblyIdentity.FromReference(
+                            reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
+                        )
+                        meta.Forwarders.TryAdd(exportedName, nextTarget)
+                    }
+                    return meta
                 }
-            }
-            for handle in reader.ExportedTypes {
-                let exported = reader.GetExportedType(handle)
-                if !exported.IsForwarder || exported.Implementation.Kind != HandleKind.AssemblyReference {
-                    continue
-                }
-                let exportedName = MetadataTypeNameReader.QualifyEscaped(
-                    reader.GetString(exported.Namespace),
-                    reader.GetString(exported.Name)
-                )
-                let nextTarget = AssemblyIdentity.FromReference(
-                    reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
-                )
-                parsed.Forwarders.TryAdd(exportedName, nextTarget)
-            }
+            )
             cache[target.IdentityKey] = parsed
             return parsed
         }

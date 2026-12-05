@@ -205,31 +205,33 @@ internal class FixedArrayAbi {
         }
 
         internal func ReadMarker(assembly Assembly, key string) string? {
-            // Inspect marker blobs without resolving unrelated attribute dependencies.
-            using let stream = ReferenceResolver.OpenAssemblyImage(assembly)
-            if stream != nil {
-                using let pe = PEReader(stream)
-                let reader = pe.GetMetadataReader()
-                var marker string? = nil
-                for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
-                    let attribute = reader.GetCustomAttribute(handle)
-                    if !IsMetadataAttribute(reader, attribute) {
-                        continue
+            // Inspect marker blobs directly from the loaded assembly metadata without resolving
+            // unrelated attribute dependencies or re-reading Assembly.Location from disk.
+            if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var metadata) {
+                return metadata.Read(
+                    (reader MetadataReader) -> {
+                        var marker string? = nil
+                        for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
+                            let attribute = reader.GetCustomAttribute(handle)
+                            if !IsMetadataAttribute(reader, attribute) {
+                                continue
+                            }
+                            var blob = reader.GetBlobReader(attribute.Value)
+                            if blob.ReadUInt16() != 1 {
+                                throw InvalidDataException("malformed fixed-array assembly metadata")
+                            }
+                            if blob.ReadSerializedString() != key {
+                                continue
+                            }
+                            let decoded = blob.ReadSerializedString()
+                            if marker != nil || decoded == nil || blob.RemainingBytes != 2 || blob.ReadUInt16() != 0 {
+                                throw InvalidDataException("duplicate or malformed fixed-array capability metadata")
+                            }
+                            marker = decoded
+                        }
+                        return marker
                     }
-                    var blob = reader.GetBlobReader(attribute.Value)
-                    if blob.ReadUInt16() != 1 {
-                        throw InvalidDataException("malformed fixed-array assembly metadata")
-                    }
-                    if blob.ReadSerializedString() != key {
-                        continue
-                    }
-                    let decoded = blob.ReadSerializedString()
-                    if marker != nil || decoded == nil || blob.RemainingBytes != 2 || blob.ReadUInt16() != 0 {
-                        throw InvalidDataException("duplicate or malformed fixed-array capability metadata")
-                    }
-                    marker = decoded
-                }
-                return marker
+                )
             }
             var value string? = nil
             for attribute in assembly.GetCustomAttributesData() {
