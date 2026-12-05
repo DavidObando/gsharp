@@ -2348,6 +2348,148 @@ namespace Second
         )
     }
 
+    @Fact
+    func ReviewRound8Regressions_InvariantStoredListContainer_EchoArrayLambdaParam_AndRepeatedAnonymousCreations() {
+        // 1. Invariant stored container conflict: oblivious `Run(List<Func<string>> callbacks)`
+        // receiving both a nullable-lambda list and a fixed enabled `List<Func<string>>` must
+        // report `Unsupported` because `List` is invariant (even though `Func` is covariant).
+        let invariantListDiags = TranslateDiagnostics(`using System;
+using System.Collections.Generic;
+
+namespace Corpus.Issue6353InvariantStoredList
+{
+    public class Host
+    {
+        public void Run(List<Func<string>> callbacks) { _ = callbacks; }
+
+#nullable enable
+        public void CallFixed(List<Func<string>> fixedList)
+        {
+            Run(fixedList);
+        }
+#nullable disable
+
+        public void CallNullable()
+        {
+            Run(new List<Func<string>> { () => null });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(invariantListDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // 1b. External PE assembly fixed `List<Func<string>>` passed alongside a nullable-lambda list
+        // must likewise freeze and report `Unsupported` because `List` is invariant.
+        let extListSource = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtFixedList6353
+{
+    public static class Provider
+    {
+        public static List<Func<string>> GetFixed() => new List<Func<string>> { () => "ok" };
+    }
+}
+`
+        let consumerListSource = `using System;
+using System.Collections.Generic;
+using ExtFixedList6353;
+
+namespace Corpus.Issue6353ExternalFixedList
+{
+    public class Host
+    {
+        public void Run(List<Func<string>> callbacks) { _ = callbacks; }
+
+        public void Drive()
+        {
+            Run(Provider.GetFixed());
+            Run(new List<Func<string>> { () => null });
+        }
+    }
+}
+`
+        let extListProj = LoadProject(extListSource, "ExtFixedList6353", NullableContextOptions.Enable, nil)
+        let extListRef = EmitPeReference(extListProj)
+        let consumerListProj = LoadProject(
+            consumerListSource,
+            "ConsumerFixedList6353",
+            NullableContextOptions.Disable,
+            []MetadataReference{extListRef}
+        )
+        let consumerListDoc = Assert.Single(consumerListProj.Documents)
+        let consumerListCtx = TranslationContext(
+            consumerListProj.Compilation,
+            consumerListDoc.SemanticModel,
+            consumerListDoc.FilePath
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(consumerListDoc, consumerListCtx)
+        Assert.Contains(
+            consumerListCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // 2. Container-element delegate input parameter propagation:
+        // passing `new Echo<string>[] { value => null }` to `Run(Echo<string>[] callbacks)`
+        // (and a second caller passing `new Echo<string>[] { value => value }`, plus `List<Echo<string>>`)
+        // must promote the lambda parameters to `value string?` and bind cleanly.
+        let echoContainerRendered = Render(`using System;
+using System.Collections.Generic;
+
+namespace Corpus.Issue6353EchoArrayLambdaParam
+{
+    public delegate T Echo<T>(T value);
+
+    public class Host
+    {
+        public void RunArray(Echo<string>[] callbacks) { _ = callbacks[0]("ok"); }
+        public void RunList(List<Echo<string>> callbacks) { _ = callbacks[0]("ok"); }
+
+        public void Drive()
+        {
+            RunArray(new Echo<string>[] { value => null });
+            RunArray(new Echo<string>[] { value => value });
+            RunList(new List<Echo<string>> { value => null });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func RunArray(callbacks []Echo[string?])", echoContainerRendered, StringComparison.Ordinal)
+        Assert.Contains("func RunList(callbacks List[Echo[string?]])", echoContainerRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("(value string) ->", echoContainerRendered, StringComparison.Ordinal)
+        Assert.Contains("(value string?) ->", echoContainerRendered, StringComparison.Ordinal)
+        AssertBinds(echoContainerRendered)
+
+        // 3. Repeated identical anonymous creations stay cached across provisional and sealed
+        // phases while converging to one finalized data class with promoted nested nullability.
+        let repeatedAnonRendered = Render(`using System;
+using System.Collections.Generic;
+
+namespace Corpus.Issue6353RepeatedAnonymousCreations
+{
+    public class Host
+    {
+        public static object[] Build(List<string> items)
+        {
+            items.Add(null);
+            return new[]
+            {
+                new { items = items },
+                new { items = new List<string>() },
+                new { items = new List<string>() },
+                new { items = new List<string>() },
+                new { items = new List<string>() },
+            };
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("items List[string?]", repeatedAnonRendered, StringComparison.Ordinal)
+        Assert.Equal(1, repeatedAnonRendered.Split("data class ").Length - 1)
+        AssertBinds(repeatedAnonRendered)
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()
