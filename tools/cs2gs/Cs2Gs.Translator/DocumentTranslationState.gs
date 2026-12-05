@@ -83,6 +83,8 @@ internal class DocumentTranslationState {
         LocalHoldsPromotedValueInProgress = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
         EmittedLocalTypeClauses = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
         InferredLocalDefaultTypedDeclarations = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
+        FreshLocalArrayPromotedToNullableElement = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
+        EnumerateOnlyNullableElementArrayLocal = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         VarCaptureInputNonNull = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         NilableOnlyInEmittedGSharpLocals = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         NilableOnlyInEmittedGSharpNodes = Dictionary[Microsoft.CodeAnalysis.SyntaxNode, bool]()
@@ -337,6 +339,15 @@ internal class DocumentTranslationState {
     // tests do) never gets a stale cross-document hit — different
     // compilations produce different (non-equal) symbol/node instances.
     prop SymbolReassignedCache Dictionary[(Symbol ISymbol?, Scope SyntaxNode?), bool] {
+        get;
+    }
+
+    // Memoized strictly-local array repairs (#6351, #6352).
+    prop FreshLocalArrayPromotedToNullableElement Dictionary[ILocalSymbol, bool] {
+        get;
+    }
+
+    prop EnumerateOnlyNullableElementArrayLocal Dictionary[ILocalSymbol, bool] {
         get;
     }
 
