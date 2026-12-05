@@ -1777,6 +1777,169 @@ try {
     }
 
     @Fact
+    func ImplicitDependencyLoadRejectsMismatchedDefaultHostAssembly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "ImplicitTarget_" + tag
+        let facadeName = "ImplicitFacade_" + tag
+        let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "implicit-probe")).FullName
+        let stagingDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "implicit-stage")).FullName
+        let probeTargetPath = Path.Combine(probeDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class ImplicitApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName), probeTargetPath)
+        let v2Path = Path.Combine(stagingDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class ImplicitApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+    public static class InjectedBadNested {
+        public static Branch<int,Empty<int>,Leaf<int>> Bad;
+    }
+}
+`, targetName), v2Path)
+        let facadePath = Path.Combine(probeDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(ImplicitApi))]
+`, facadeName, probeTargetPath), facadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Symbols;
+
+using var resolver = ReferenceResolver.WithRuntimeReferences(new[] { args[0] }, ReferenceResolver.CaptureHostAssemblies());
+var facade = resolver.Assemblies.Single(a => a.GetName().Name == args[3]);
+var coreAsm = typeof(ReferenceResolver).Assembly;
+var identityType = coreAsm.GetType("GSharp.Core.CodeAnalysis.Symbols.AssemblyIdentity", throwOnError: true)!;
+var targetId = Activator.CreateInstance(
+    identityType,
+    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+    null,
+    new object[] { args[4], new Version(0, 0, 0, 0), string.Empty, ImmutableArray<byte>.Empty },
+    null
+)!;
+var tryResolve = typeof(ReferenceResolver).GetMethod(
+    "TryResolveForwarderTarget",
+    BindingFlags.Instance | BindingFlags.NonPublic
+)!;
+var invokeArgs = new object?[] { facade, targetId, null, false };
+if (!(bool)tryResolve.Invoke(resolver, invokeArgs)! || invokeArgs[2] == null) {
+    Console.Error.WriteLine("preflight failed");
+    return 2;
+}
+File.Copy(args[2], args[1], overwrite: true);
+var reused = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[1]);
+if (reused == null) {
+    Console.Error.WriteLine("host load failed");
+    return 3;
+}
+try {
+    // Trigger implicit CoreCLR dependency binding through DriverReferenceLoadContext.Load
+    // (NOT ResolvedForwarderTarget.ResolveType). Returning null from Load would fall back
+    // to AssemblyLoadContext.Default and bind the rejected v2 assembly.
+    var resolved = facade.GetType("ImplicitApi", throwOnError: true);
+    Console.WriteLine("UNEXPECTED_BIND:" + (resolved?.GetNestedType("InjectedBadNested") != null));
+    return 4;
+} catch (FileLoadException ex) when (ex.InnerException is InvalidDataException inner) {
+    Console.WriteLine("REJECTED:" + inner.Message);
+    return 0;
+}
+`, "ImplicitLoadRejectChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{facadePath, probeTargetPath, v2Path, facadeName, targetName}
+        )
+        Assert.True(exitCode == 0, output)
+        Assert.Contains("REJECTED:", output, StringComparison.Ordinal)
+        Assert.Contains("changed after preflight", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ProbedForwarderLoadRejectsSameIdentitySameMvidDifferentPathAssembly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "SameMvidTarget_" + tag
+        let facadeName = "SameMvidFacade_" + tag
+        let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "same-mvid-probe")).FullName
+        let otherDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "same-mvid-other")).FullName
+        let probeTargetPath = Path.Combine(probeDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class SameMvidApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName), probeTargetPath)
+        let otherTargetPath = Path.Combine(otherDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class SameMvidApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+    public static class InjectedBadNested {
+        public static Branch<int,Empty<int>,Leaf<int>> Bad;
+    }
+}
+`, targetName), otherTargetPath)
+        // Patch otherTargetPath so its MVID matches probeTargetPath while keeping distinct metadata/types.
+        let v1Bytes = File.ReadAllBytes(probeTargetPath)
+        let v2Bytes = File.ReadAllBytes(otherTargetPath)
+        let v1Mvid = ReadPeModuleVersionId(v1Bytes).ToByteArray()
+        let v2Mvid = ReadPeModuleVersionId(v2Bytes).ToByteArray()
+        let mvidOffset = v2Bytes.AsSpan().IndexOf(v2Mvid.AsSpan())
+        Assert.True(mvidOffset >= 0)
+        v1Mvid.AsSpan().CopyTo(v2Bytes.AsSpan(mvidOffset, 16))
+        File.WriteAllBytes(otherTargetPath, v2Bytes)
+        Assert.Equal(ReadPeModuleVersionId(v1Bytes), ReadPeModuleVersionId(File.ReadAllBytes(otherTargetPath)))
+        let facadePath = Path.Combine(probeDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(SameMvidApi))]
+`, facadeName, probeTargetPath), facadePath)
+        using let resolver = ReferenceResolver.WithRuntimeReferences(
+            []string{facadePath},
+            ReferenceResolver.CaptureHostAssemblies()
+        )
+        let facade = resolver.Assemblies.Single((item Assembly) -> item.GetName().Name == facadeName)
+        let targetId = GSharp
+            .Core
+            .CodeAnalysis
+            .Symbols
+            .AssemblyIdentity(targetName, Version(0, 0, 0, 0), string.Empty, ImmutableArray[uint8].Empty)
+        Assert.True(resolver.TryResolveForwarderTarget(facade, targetId, out var resolved, out var missingImage))
+        Assert.False(missingImage)
+        Assert.NotNull(resolved)
+        // Load the different-path assembly with the same identity and same MVID into the same
+        // DriverReferenceLoadContext after preflight captured v1Bytes.
+        let alc = AssemblyLoadContext.GetLoadContext(facade)!!
+        let loadReference = alc.GetType().GetMethod("LoadReference", BindingFlags.Instance | BindingFlags.Public)!!
+        let otherLoaded = cast[Assembly](loadReference.Invoke(alc, []object{otherTargetPath})!!)
+        Assert.Equal(ReadPeModuleVersionId(v1Bytes), otherLoaded.ManifestModule.ModuleVersionId)
+        let ex = Assert.Throws[InvalidDataException](() -> resolved.ResolveType("SameMvidApi"))
+        Assert.Contains("changed after preflight", ex.Message, StringComparison.Ordinal)
+        // Existing assembly's registered image must NOT be overwritten with v1Bytes.
+        Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(otherLoaded, out var storedImage))
+        Assert.True(storedImage.AsSpan().SequenceEqual(v2Bytes))
+    }
+
+    private func ReadPeModuleVersionId(peBytes[]uint8) Guid {
+        using let pe = PEReader(MemoryStream(peBytes, writable: false))
+        let reader = pe.GetMetadataReader()
+        return reader.GetGuid(reader.GetModuleDefinition().Mvid)
+    }
+
+    @Fact
     func HostLoadedMarkedFacadeUsesLoadedModuleMetadataEvenAfterDiskReplacement() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let tag = Guid.NewGuid().ToString("N")

@@ -749,7 +749,7 @@ class ReferenceResolver : IDisposable {
                 }
                 if reused != nil {
                     if captured != nil && !MatchesExpectedPeImage(reused, captured) {
-                        return nil
+                        throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
                     }
                     return reused
                 }
@@ -790,6 +790,9 @@ class ReferenceResolver : IDisposable {
 
         private func LoadFromCapturedBytes(fullPath string, bytes[]uint8) Assembly {
             let assembly = LoadFromStream(MemoryStream(bytes, writable: false))
+            if !MatchesExpectedPeImage(assembly, bytes) {
+                throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
+            }
             ReferenceResolver.RegisterAssemblyOriginalPath(assembly, fullPath)
             ReferenceResolver.AssemblyImages.AddOrUpdate(assembly, bytes)
             ReferenceResolver.RuntimeEffectFingerprints.GetValue(
