@@ -1235,6 +1235,39 @@ func Bad(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) ReadOnlySpan[
     a = other
     return r
 }`)
+    @InlineData("managed-reference-location-side-effect-taints-local", `package P
+func Overwrite(ref dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 0
+}
+func Bad(values []int32, safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    let m = managed(values[Overwrite(ref s, other)])
+    let _ = m
+    return s
+}`)
+    @InlineData("ref-returning-call-receiver-reread-uses-captured-pre-arg-target", `package P
+import System
+ref struct Holder {
+    var Data ReadOnlySpan[byte]
+    func Read(tag int32) ReadOnlySpan[byte] {
+        let _ = tag
+        return this.Data
+    }
+}
+func Forward(ref h Holder) ref Holder {
+    return ref h
+}
+func Bad(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) ReadOnlySpan[byte] {
+    var a = Holder{ Data: safe }
+    var b = Holder{ Data: safe }
+    var p = &a
+    return Forward(ref (*p)).Read({
+        a.Data = other
+        p = &b
+        0
+    })
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -1727,6 +1760,29 @@ func Good(safe readonly span[byte], scoped other readonly span[byte], p Pair) re
             return s
         }
     }
+}`)
+    @InlineData("ref-returning-call-alias-clears-when-target-safely-overwritten", `package P
+import System
+func Forward(ref dst ReadOnlySpan[byte], tag int32) ref ReadOnlySpan[byte] {
+    let _ = tag
+    return ref dst
+}
+func Good(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) ReadOnlySpan[byte] {
+    var s = other
+    let ref readonly r = Forward(ref s, 0)
+    s = safe
+    return r
+}`)
+    @InlineData("ref-returning-call-ignores-unrelated-non-byreflike-ref-arg", `package P
+import System
+func ForwardWithCounter(ref counter int32, ref dst ReadOnlySpan[byte]) ref ReadOnlySpan[byte] {
+    counter = counter + 1
+    return ref dst
+}
+func Good(ref counter int32, safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) {
+    var local = safe
+    var ref r = ForwardWithCounter(ref counter, ref local)
+    r = other
 }`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
         let diagnostics = Bind(source)

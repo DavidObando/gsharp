@@ -3235,7 +3235,7 @@ internal partial class StatementBinder {
         ) {
             if evaluatedRefReturnTargets.TryGetValue(expression, out var evalRefTarget) {
                 MergeCapturedAddress(captured, evalRefTarget)
-                if fallbackScoped {
+                if fallbackScoped && evalRefTarget.Targets.Count == 0 {
                     captured.HasScopedTarget = true
                 }
                 return
@@ -3317,7 +3317,7 @@ internal partial class StatementBinder {
         ) {
             if evaluatedRefReturnTargets.TryGetValue(operand, out var evalRefTarget) {
                 MergeCapturedAddress(captured, evalRefTarget)
-                if fallbackScoped {
+                if fallbackScoped && evalRefTarget.Targets.Count == 0 {
                     captured.HasScopedTarget = true
                 }
                 return
@@ -5001,6 +5001,9 @@ internal partial class StatementBinder {
             state FlowState,
             visited HashSet[LocalVariableSymbol]?
         ) bool {
+            if evaluatedRefReturnTargets.TryGetValue(expression, out var evalRefTarget) {
+                return ReadCapturedAddressEscapeScope(evalRefTarget, state, visited)
+            }
             if IsPureAddressableStorage(expression) {
                 return ReadAddressBackedEscapeScope(expression, state, visited)
             }
@@ -6163,6 +6166,10 @@ internal partial class StatementBinder {
                     }
                     return false
                 }
+                case managedRef is BoundManagedReferenceExpression {
+                    let _ = EvaluateExpression(managedRef.Location, state, emitDiagnostics, visited)
+                    return false
+                }
                 default {
                     return false
                 }
@@ -6323,8 +6330,10 @@ internal partial class StatementBinder {
             }
             if isRefReturning {
                 let refReturnTarget = CapturedAddress(){IsPartialTarget = true}
+                let resultIsByRefLike = TypeSymbol.IsByRefLike(resultPointeeType)
                 if receiver != nil &&
                     receiverRefReturnCapture != nil &&
+                    (!resultIsByRefLike || TypeSymbol.IsByRefLike(receiver.Type)) &&
                     (
                     RefCapabilities.ReceiverContributesRefScope(callExpression, receiver) || TypeSymbol.IsByRefLike(
                         receiver.Type
@@ -6335,7 +6344,7 @@ internal partial class StatementBinder {
                 for entry in evaluatedArgs {
                     if entry.IsByRef && entry.RefReturnCapture is {} argCap {
                         let refScope = entry.Parameter?.GetEffectiveRefScope() ?? ParameterRefScope.ReturnOnly
-                        if refScope != ParameterRefScope.FunctionLocal {
+                        if refScope != ParameterRefScope.FunctionLocal && (!resultIsByRefLike || entry.IsByRefLike) {
                             MergeCapturedAddress(refReturnTarget, argCap)
                         }
                     }
