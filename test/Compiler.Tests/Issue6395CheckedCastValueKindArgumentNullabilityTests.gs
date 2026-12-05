@@ -26,6 +26,7 @@ func Main() {
     rows.Add((1, List[string]{"a"}))
     let same = cast[IEnumerable[(int32, List[string])]](rows)
     let back = cast[List[(int32, List[string])]](same)
+    let widened = cast[IEnumerable[(int32, string?)]](List[(int32, string)]{(2, "b")})
     let pairs = List[KeyValuePair[int32, List[string]]]()
     pairs.Add(KeyValuePair[int32, List[string]](3, List[string]{"c"}))
     let pairView = cast[IEnumerable[KeyValuePair[int32, List[string]]]](pairs)
@@ -41,6 +42,9 @@ func Main() {
     var total = 0
     for row in back {
         total += row.Item1 + row.Item2.Count
+    }
+    for item in widened {
+        total += item.Item1
     }
     for pair in pairView {
         total += pair.Key
@@ -58,7 +62,7 @@ func Main() {
         let references = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
         let dll = fixture.Compile(source, "SoundCasts6395", executable: true, references)
         IlVerifier.Verify(dll, runtimeReferences)
-        Assert.Equal(Encoding.UTF8.GetBytes("12|1" + Environment.NewLine), fixture.RunBytes(dll))
+        Assert.Equal(Encoding.UTF8.GetBytes("14|1" + Environment.NewLine), fixture.RunBytes(dll))
     }
 
     @Theory
