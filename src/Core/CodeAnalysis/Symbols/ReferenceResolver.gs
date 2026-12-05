@@ -662,6 +662,9 @@ class ReferenceResolver : IDisposable {
         private let capturedProbeImages Dictionary[string, []uint8] = Dictionary[string, []uint8](
             StringComparer.OrdinalIgnoreCase
         )
+        private let frozenHostReuse Dictionary[string, Assembly?] = Dictionary[string, Assembly?](
+            StringComparer.OrdinalIgnoreCase
+        )
         private let probeGate object = SystemObject()
         private let loadGate object = SystemObject()
 
@@ -677,6 +680,22 @@ class ReferenceResolver : IDisposable {
         // dependency sitting beside it stays resolvable from this context.
         func AddProbeDirectory(path string) -> directories.Add(Path.GetDirectoryName(path) ?? string.Empty)
 
+        private func ResolveOrFreezeHostReuse(fullPath string) Assembly? {
+            lock probeGate {
+                if frozenHostReuse.TryGetValue(fullPath, out var frozen) {
+                    return frozen
+                }
+            }
+            let current = ReferenceResolver.TryReuseHostLoadedAssembly(fullPath)
+            lock probeGate {
+                if frozenHostReuse.TryGetValue(fullPath, out var raced) {
+                    return raced
+                }
+                frozenHostReuse[fullPath] = current
+                return current
+            }
+        }
+
         internal func TryResolveProbeDecision(
             simpleName string,
             @NotNullWhen(true) out probedPath string?,
@@ -686,7 +705,7 @@ class ReferenceResolver : IDisposable {
                 let fullPath = Path.GetFullPath(Path.Combine(directory, simpleName + ".dll"))
                 if HasCapturedProbeBytes(fullPath) || File.Exists(fullPath) {
                     probedPath = fullPath
-                    hostReused = ReferenceResolver.TryReuseHostLoadedAssembly(fullPath)
+                    hostReused = ResolveOrFreezeHostReuse(fullPath)
                     return true
                 }
             }
@@ -720,7 +739,7 @@ class ReferenceResolver : IDisposable {
 
         internal func LoadOrGetLoadedReference(path string, expectedPeBytes[]uint8) Assembly {
             let fullPath = Path.GetFullPath(path)
-            if ReferenceResolver.TryReuseHostLoadedAssembly(fullPath) is {} reused {
+            if ResolveOrFreezeHostReuse(fullPath) is {} reused {
                 if !MatchesExpectedPeImage(reused, expectedPeBytes) {
                     throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
                 }
@@ -739,6 +758,9 @@ class ReferenceResolver : IDisposable {
                     return loaded
                 }
             }
+            if ReferenceResolver.TryReuseHostLoadedAssembly(fullPath) != nil {
+                throw InvalidDataException("fixed-array forwarded assembly binding context changed after preflight")
+            }
             AddProbeDirectory(fullPath)
             return LoadFromCapturedBytes(fullPath, expectedPeBytes)
         }
@@ -754,6 +776,9 @@ class ReferenceResolver : IDisposable {
                         throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
                     }
                     return reused
+                }
+                if ReferenceResolver.TryReuseHostLoadedAssembly(path) != nil {
+                    throw InvalidDataException("fixed-array forwarded assembly binding context changed after preflight")
                 }
                 if captured != nil {
                     return LoadFromCapturedBytes(path, captured)

@@ -2360,6 +2360,11 @@ public static class ExtNested65ConsumerApi {
 
     @Fact
     func RuntimeReferencesCanonicalOwnerRejectsHostMismatchAfterDiskReplacement() {
+        if OperatingSystem.IsWindows() {
+            // Windows maps LoadFromAssemblyPath images without write sharing, so overwriting the
+            // loaded file on disk throws IOException before the resolver is exercised.
+            return
+        }
         using let fixture = NativeSliceLanguageTests.Fixture()
         let runnerDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "owner-host-mismatch")).FullName
         let coreDll = typeof(ReferenceResolver).Assembly.Location
@@ -2501,6 +2506,144 @@ using System.Runtime.CompilerServices;
             "Expected fail-closed FileLoadException or InvalidDataException, got: " +
                 ex.InnerException?.GetType().FullName
         )
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func RuntimeResolverTwoHopLateHostLoadDoesNotRedirectBindingContext(implicitLoad bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "LateHostTarget_" + tag
+        let middleName = "LateHostMiddle_" + tag
+        let outerName = "LateHostOuter_" + tag
+        let hostDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "late-host")).FullName
+        let driverDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "late-driver")).FullName
+        let hostTargetPath = Path.Combine(hostDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("1.0.0.0")]
+public static class LateHostApi {
+    public static Branch<int,Empty<int>,Leaf<int>> Value;
+}
+`, targetName), hostTargetPath)
+        let driverTargetPath = Path.Combine(driverDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("1.0.0.0")]
+public static class LateHostApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName), driverTargetPath)
+        let driverMiddlePath = Path.Combine(driverDir, middleName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: TypeForwardedTo(typeof(LateHostApi))]
+`, middleName, driverTargetPath), driverMiddlePath)
+        let outerPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(driverDir, outerName + ".dll"),
+            outerName,
+            middleName,
+            "",
+            "LateHostApi",
+            marked: true
+        )
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Binding;
+using GSharp.Core.CodeAnalysis.Symbols;
+
+string hostTargetPath = args[0];
+string driverMiddlePath = args[1];
+string outerPath = args[2];
+string outerName = args[3];
+string middleName = args[4];
+bool implicitLoad = bool.Parse(args[5]);
+
+var hostTarget = AssemblyLoadContext.Default.LoadFromAssemblyPath(hostTargetPath);
+var snapshot = ReferenceResolver.CaptureHostAssemblies();
+using var resolver = ReferenceResolver.WithRuntimeReferences(new[] { outerPath }, snapshot);
+var outer = resolver.Assemblies.Single(a => a.GetName().Name == outerName);
+
+var binderType = typeof(GSharp.Core.CodeAnalysis.Binding.Binder);
+var validateClosure = binderType.GetMethod(
+    "ValidateReachableMetadataClosure",
+    BindingFlags.Static | BindingFlags.NonPublic
+)!;
+var parsedTargets = Activator.CreateInstance(
+    validateClosure.GetParameters()[2].ParameterType,
+    new object?[] { StringComparer.OrdinalIgnoreCase }
+)!;
+var validatedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+var resolvedTargets = Activator.CreateInstance(validateClosure.GetParameters()[4].ParameterType)!;
+validateClosure.Invoke(null, new object?[] { outer, resolver, parsedTargets, validatedKeys, resolvedTargets });
+
+var coreAsm = typeof(ReferenceResolver).Assembly;
+var identityType = coreAsm.GetType("GSharp.Core.CodeAnalysis.Symbols.AssemblyIdentity", throwOnError: true)!;
+var middleId = Activator.CreateInstance(
+    identityType,
+    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+    null,
+    new object[] { middleName, new Version(0, 0, 0, 0), string.Empty, ImmutableArray<byte>.Empty },
+    null
+)!;
+var tryResolve = typeof(ReferenceResolver).GetMethod(
+    "TryResolveForwarderTarget",
+    BindingFlags.Instance | BindingFlags.NonPublic
+)!;
+var resolveArgs = new object?[] { outer, middleId, null, false };
+if (!(bool)tryResolve.Invoke(resolver, resolveArgs)! || resolveArgs[2] == null) {
+    Console.Error.WriteLine("middle preflight lookup failed");
+    return 2;
+}
+var resolvedMiddle = resolveArgs[2]!;
+
+// Late byte-identical host load of Middle after preflight froze LoadIntoDriver.
+var lateHostMiddle = AssemblyLoadContext.Default.LoadFromAssemblyPath(driverMiddlePath);
+if (lateHostMiddle == null) {
+    Console.Error.WriteLine("late host load failed");
+    return 3;
+}
+
+if (implicitLoad) {
+    try {
+        var resolvedType = outer.GetType("LateHostApi", throwOnError: true);
+        Console.WriteLine("UNEXPECTED_BIND:HostTarget=" + ReferenceEquals(resolvedType?.Assembly, hostTarget));
+        return 4;
+    } catch (FileLoadException ex) when (ex.InnerException is InvalidDataException inner) {
+        Console.WriteLine("REJECTED:" + inner.Message);
+        return 0;
+    }
+} else {
+    var resolveType = resolvedMiddle.GetType().GetMethod("ResolveType", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    try {
+        var resolvedType = (Type?)resolveType.Invoke(resolvedMiddle, new object[] { "LateHostApi" });
+        Console.WriteLine("UNEXPECTED_BIND:HostTarget=" + ReferenceEquals(resolvedType?.Assembly, hostTarget));
+        return 4;
+    } catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException inner) {
+        Console.WriteLine("REJECTED:" + inner.Message);
+        return 0;
+    }
+}
+`, "LateHostTwoHopChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{hostTargetPath, driverMiddlePath, outerPath, outerName, middleName, implicitLoad.ToString()}
+        )
+        Assert.True(exitCode == 0, output)
+        Assert.Contains("REJECTED:", output, StringComparison.Ordinal)
+        Assert.Contains("changed after preflight", output, StringComparison.Ordinal)
     }
 
     private func EmitSyntheticAliasDiamondAssembly(
