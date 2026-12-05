@@ -1876,6 +1876,454 @@ public static class SecondMarkedConsumer { }
         Assert.Contains("MarkedTypeSpecCycle", output, StringComparison.Ordinal)
     }
 
+    @Theory
+    @InlineData("self-base")
+    @InlineData("mutual-base")
+    @InlineData("cross-assembly-mutual-base")
+    @InlineData("cyclic-interface")
+    func MarkedAssemblyCyclicInheritanceFailsClosedBeforeReflection(scenario string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let sourcePath = Path.Combine(fixture.Directory, "inheritance-cycle-" + scenario + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, "inheritance-cycle-" + scenario + ".dll")
+        File.WriteAllText(sourcePath, "package InheritanceCycleConsumer\nfunc Main() { }\n")
+        let args = List[string]()
+        args.Add("/out:" + outputPath)
+        if scenario == "cross-assembly-mutual-base" {
+            let asmAPath = EmitSyntheticCrossBaseAssembly(
+                Path.Combine(fixture.Directory, "CrossBaseA.dll"),
+                "CrossBaseA",
+                "CrossA",
+                "CrossBaseB",
+                "CrossB",
+                marked: false
+            )
+            let asmBPath = EmitSyntheticCrossBaseAssembly(
+                Path.Combine(fixture.Directory, "CrossBaseB.dll"),
+                "CrossBaseB",
+                "CrossB",
+                "CrossBaseA",
+                "CrossA",
+                marked: false
+            )
+            let facadePath = EmitSyntheticForwarderAssembly(
+                Path.Combine(fixture.Directory, "CrossBaseFacade.dll"),
+                "CrossBaseFacade",
+                "CrossBaseA",
+                "",
+                "CrossA",
+                marked: true
+            )
+            args.Add("/reference:" + facadePath)
+            args.Add("/reference:" + asmAPath)
+            args.Add("/reference:" + asmBPath)
+        } else {
+            let markedPath = EmitSyntheticIntraInheritanceCycleAssembly(
+                Path.Combine(fixture.Directory, "MarkedInheritanceCycle_" + scenario + ".dll"),
+                "MarkedInheritanceCycle_" + scenario,
+                scenario
+            )
+            args.Add("/reference:" + markedPath)
+        }
+        args.Add(sourcePath)
+        let (exitCode, output) = RunIsolatedCompilerChild(fixture.Directory, args.ToArray())
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains("cyclic", output, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("ptr-depth-at-limit", true)
+    @InlineData("ptr-depth-over-limit", false)
+    @InlineData("cached-typespec-depth-at-limit", true)
+    @InlineData("cached-typespec-depth-over-limit", false)
+    @InlineData("cached-typespec-dag-within-limit", true)
+    @InlineData("cached-typespec-dag-over-limit", false)
+    func MarkedAssemblyAcyclicSignatureBudgetsEnforceDepthAndDagLimits(scenario string, expectSuccess bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let markedPath = EmitSyntheticSignatureBudgetAssembly(
+            Path.Combine(fixture.Directory, "MarkedSigBudget_" + scenario + ".dll"),
+            "MarkedSigBudget_" + scenario,
+            scenario
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "sig-budget-" + scenario + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, "sig-budget-" + scenario + ".dll")
+        File.WriteAllText(sourcePath, "package SigBudgetConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        if expectSuccess {
+            Assert.True(exitCode == 0, output)
+        } else {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        }
+    }
+
+    private func EmitSyntheticIntraInheritanceCycleAssembly(
+        outputPath string,
+        assemblyName string,
+        scenario string
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let attrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let ctorRef = metadata.AddMemberReference(
+            attrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig)
+        )
+        let attrBlob = BlobBuilder()
+        attrBlob.WriteUInt16(1)
+        attrBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        attrBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        attrBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(attrBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let row2 = MetadataTokens.TypeDefinitionHandle(2)
+        let row3 = MetadataTokens.TypeDefinitionHandle(3)
+        if scenario == "self-base" {
+            metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                default(StringHandle),
+                metadata.GetOrAddString("SelfLoop"),
+                row2,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+        } else if scenario == "mutual-base" {
+            metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                default(StringHandle),
+                metadata.GetOrAddString("MutualA"),
+                row3,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                default(StringHandle),
+                metadata.GetOrAddString("MutualB"),
+                row2,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+        } else {
+            let ifaceA = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                default(StringHandle),
+                metadata.GetOrAddString("ICycleA"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let ifaceB = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                default(StringHandle),
+                metadata.GetOrAddString("ICycleB"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddInterfaceImplementation(ifaceA, ifaceB)
+            metadata.AddInterfaceImplementation(ifaceB, ifaceA)
+        }
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        File.WriteAllBytes(outputPath, peBlob.ToArray())
+        return outputPath
+    }
+
+    private func EmitSyntheticCrossBaseAssembly(
+        outputPath string,
+        assemblyName string,
+        typeName string,
+        baseAssemblyName string,
+        baseTypeName string,
+        marked bool
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let baseAsmRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString(baseAssemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let baseTypeRef = metadata.AddTypeReference(
+            baseAsmRef,
+            default(StringHandle),
+            metadata.GetOrAddString(baseTypeName)
+        )
+        if marked {
+            let attrType = metadata.AddTypeReference(
+                runtimeRef,
+                metadata.GetOrAddString("System.Reflection"),
+                metadata.GetOrAddString("AssemblyMetadataAttribute")
+            )
+            let ctorSig = BlobBuilder()
+            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                2,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    p.AddParameter().Type().String()
+                    p.AddParameter().Type().String()
+                }
+            )
+            let ctorRef = metadata.AddMemberReference(
+                attrType,
+                metadata.GetOrAddString(".ctor"),
+                metadata.GetOrAddBlob(ctorSig)
+            )
+            let attrBlob = BlobBuilder()
+            attrBlob.WriteUInt16(1)
+            attrBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+            attrBlob.WriteSerializedString(FixedArrayAbi.Revision)
+            attrBlob.WriteUInt16(0)
+            metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(attrBlob))
+        }
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString(typeName),
+            baseTypeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        File.WriteAllBytes(outputPath, peBlob.ToArray())
+        return outputPath
+    }
+
+    private func EmitSyntheticSignatureBudgetAssembly(outputPath string, assemblyName string, scenario string) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let attrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let ctorRef = metadata.AddMemberReference(
+            attrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig)
+        )
+        let attrBlob = BlobBuilder()
+        attrBlob.WriteUInt16(1)
+        attrBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        attrBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        attrBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(attrBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("SigBudgetApi"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let fieldSig = BlobBuilder()
+        fieldSig.WriteByte(0x06)
+        if scenario == "ptr-depth-at-limit" || scenario == "ptr-depth-over-limit" {
+            let count = if scenario == "ptr-depth-at-limit" {
+                255
+            } else {
+                256
+            }
+            for var i = 0; i < count; i++ {
+                fieldSig.WriteByte(0x0F)
+            }
+            fieldSig.WriteByte(0x08)
+        } else if scenario == "cached-typespec-depth-at-limit" || scenario == "cached-typespec-depth-over-limit" {
+            // TypeSpec #1: 98 PTRs -> I4 has Height=99, recorded Height=100.
+            let tsBlob = BlobBuilder()
+            for var i = 0; i < 98; i++ {
+                tsBlob.WriteByte(0x0F)
+            }
+            tsBlob.WriteByte(0x08)
+            metadata.AddTypeSpecification(metadata.GetOrAddBlob(tsBlob))
+            // Field has prefix PTRs + CMOD_OPT(TypeSpec#1) + I4:
+            // At depth = prefix, ValidateEntityHandle is called at depth = prefix + 1,
+            // checking (prefix + 1) + 100 <= 256 -> prefix <= 155 passes, prefix == 156 fails!
+            let prefix = if scenario == "cached-typespec-depth-at-limit" {
+                155
+            } else {
+                156
+            }
+            for var i = 0; i < prefix; i++ {
+                fieldSig.WriteByte(0x0F)
+            }
+            fieldSig.WriteByte(0x20)
+            fieldSig.WriteCompressedInteger((1 << 2) | 2)
+            fieldSig.WriteByte(0x08)
+        } else {
+            // Cached TypeSpec DAG expansion: TS_1 = I4 (Nodes=2); TS_{k+1} = CMOD_OPT(TS_k) CMOD_OPT(TS_k) I4 (Nodes = 2*n_k + 4).
+            // k=12 -> 12284 <= 16384 (passes); k=13 -> 24572 > 16384 (fails with GS0630).
+            let levels = if scenario == "cached-typespec-dag-within-limit" {
+                12
+            } else {
+                13
+            }
+            metadata.AddTypeSpecification(metadata.GetOrAddBlob([]uint8{0x08}))
+            for var k = 2; k <= levels; k++ {
+                let prevCoded = ((k - 1) << 2) | 2
+                let b = BlobBuilder()
+                b.WriteByte(0x20)
+                b.WriteCompressedInteger(prevCoded)
+                b.WriteByte(0x20)
+                b.WriteCompressedInteger(prevCoded)
+                b.WriteByte(0x08)
+                metadata.AddTypeSpecification(metadata.GetOrAddBlob(b))
+            }
+            fieldSig.WriteByte(0x20)
+            fieldSig.WriteCompressedInteger((levels << 2) | 2)
+            fieldSig.WriteByte(0x08)
+        }
+        metadata.AddFieldDefinition(
+            FieldAttributes.Public | FieldAttributes.Static,
+            metadata.GetOrAddString("Value"),
+            metadata.GetOrAddBlob(fieldSig)
+        )
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        File.WriteAllBytes(outputPath, peBlob.ToArray())
+        return outputPath
+    }
+
     private func EmitSyntheticTypeSpecCycleAssembly(outputPath string, assemblyName string) string {
         let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
         metadata.AddModule(

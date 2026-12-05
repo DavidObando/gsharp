@@ -78,6 +78,15 @@ partial class Binder {
             string,
             TypeDefinitionHandle
         ](StringComparer.Ordinal)
+        internal let DefinedFullNames HashSet[string] = HashSet[string](StringComparer.Ordinal)
+        internal let InheritanceTypeNames List[string] = List[string]()
+        internal let InheritanceEdges Dictionary[
+            string,
+            List[(TargetAssembly AssemblyIdentity?, TargetFullName string, TargetTopLevelName string)]
+        ] = Dictionary[
+            string,
+            List[(TargetAssembly AssemblyIdentity?, TargetFullName string, TargetTopLevelName string)]
+        ](StringComparer.Ordinal)
         internal let PublicNestedChildren Dictionary[
             TypeDefinitionHandle,
             List[(Handle TypeDefinitionHandle, EscapedName string)]
@@ -412,6 +421,7 @@ partial class Binder {
                 return
             }
             let inFlightKeys = HashSet[string](StringComparer.OrdinalIgnoreCase)
+            let inFlightOrder = List[string]()
             let pending = Queue[(Origin Assembly, Key string, Metadata ReferenceResolver.AssemblyMetadataImage)]()
             pending.Enqueue((root, rootKey, rootMetadata))
             while pending.Count > 0 {
@@ -419,6 +429,7 @@ partial class Binder {
                 if validatedClosureKeys.Contains(key) || !inFlightKeys.Add(key) {
                     continue
                 }
+                inFlightOrder.Add(key)
                 let parsed = ParseAssemblyMetadata(key, metadata, parsedTargets)
                 for refIdentity in parsed.ReferencedAssemblies {
                     let resolvedRef = TryResolveCachedClosureTarget(
@@ -493,7 +504,249 @@ partial class Binder {
                     }
                 }
             }
+            ValidateInheritanceClosure(inFlightOrder, parsedTargets, resolvedClosureTargets)
             validatedClosureKeys.UnionWith(inFlightKeys)
+        }
+
+        private func ValidateInheritanceClosure(
+            assemblyOrder List[string],
+            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
+            resolvedClosureTargets Dictionary[
+                (OriginKey string, Target AssemblyIdentity),
+                ReferenceResolver.ResolvedForwarderTarget?
+            ]
+        ) {
+            let validatedHeights = Dictionary[(AssemblyKey string, FullName string), int32]()
+            let visiting = HashSet[(AssemblyKey string, FullName string)]()
+            for assemblyKey in assemblyOrder {
+                if !parsedTargets.TryGetValue(assemblyKey, out var meta) {
+                    continue
+                }
+                for fullName in meta.InheritanceTypeNames {
+                    let _ = VisitInheritanceNode(
+                        assemblyKey,
+                        fullName,
+                        0,
+                        parsedTargets,
+                        resolvedClosureTargets,
+                        validatedHeights,
+                        visiting
+                    )
+                }
+            }
+        }
+
+        private func VisitInheritanceNode(
+            assemblyKey string,
+            fullName string,
+            depth int32,
+            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
+            resolvedClosureTargets Dictionary[
+                (OriginKey string, Target AssemblyIdentity),
+                ReferenceResolver.ResolvedForwarderTarget?
+            ],
+            validatedHeights Dictionary[(AssemblyKey string, FullName string), int32],
+            visiting HashSet[(AssemblyKey string, FullName string)]
+        ) int32 {
+            let node = (assemblyKey, fullName)
+            if validatedHeights.TryGetValue(node, out var cachedHeight) {
+                if depth + cachedHeight > MaxFixedArrayNestingDepth {
+                    throw BadImageFormatException(
+                        "fixed-array inheritance hierarchy exceeds the metadata complexity limit"
+                    )
+                }
+                return cachedHeight
+            }
+            if depth >= MaxFixedArrayNestingDepth {
+                throw BadImageFormatException("fixed-array inheritance hierarchy exceeds the metadata complexity limit")
+            }
+            if !visiting.Add(node) {
+                throw BadImageFormatException("cyclic fixed-array type inheritance: " + fullName)
+            }
+            var maxChildHeight = 0
+            try {
+                if parsedTargets.TryGetValue(assemblyKey, out var meta) && meta.InheritanceEdges.TryGetValue(
+                    fullName,
+                    out var edges
+                ) {
+                    for (targetAsm, targetFullName, targetTopLevelName) in edges {
+                        let nextKey = if targetAsm == nil {
+                            assemblyKey
+                        } else {
+                            ResolveInheritanceTargetAssembly(
+                                assemblyKey,
+                                targetAsm,
+                                targetTopLevelName,
+                                targetFullName,
+                                parsedTargets,
+                                resolvedClosureTargets
+                            )
+                        }
+                        if nextKey != nil {
+                            let childHeight = VisitInheritanceNode(
+                                nextKey,
+                                targetFullName,
+                                depth + 1,
+                                parsedTargets,
+                                resolvedClosureTargets,
+                                validatedHeights,
+                                visiting
+                            )
+                            if childHeight > maxChildHeight {
+                                maxChildHeight = childHeight
+                            }
+                        }
+                    }
+                }
+            } finally {
+                visiting.Remove(node)
+            }
+            let height = maxChildHeight + 1
+            if depth + height > MaxFixedArrayNestingDepth {
+                throw BadImageFormatException("fixed-array inheritance hierarchy exceeds the metadata complexity limit")
+            }
+            validatedHeights[node] = height
+            return height
+        }
+
+        private func ResolveInheritanceTargetAssembly(
+            originKey string,
+            targetAsm AssemblyIdentity,
+            targetTopLevelName string,
+            targetFullName string,
+            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
+            resolvedClosureTargets Dictionary[
+                (OriginKey string, Target AssemblyIdentity),
+                ReferenceResolver.ResolvedForwarderTarget?
+            ]
+        ) string? {
+            if !resolvedClosureTargets.TryGetValue((originKey, targetAsm), out var resolved) || resolved == nil {
+                return nil
+            }
+            var current = resolved
+            for var hops = 0; hops <= MaxFixedArrayForwarderHops; hops++ {
+                let curKey = current.IdentityKey
+                if !parsedTargets.TryGetValue(curKey, out var curMeta) {
+                    return nil
+                }
+                if curMeta.DefinedFullNames.Contains(targetFullName) {
+                    return curKey
+                }
+                if curMeta.Forwarders.TryGetValue(targetTopLevelName, out var nextAsm) {
+                    if !resolvedClosureTargets.TryGetValue((curKey, nextAsm), out var nextResolved) ||
+                        nextResolved == nil {
+                        return nil
+                    }
+                    current = nextResolved
+                    continue
+                }
+                return nil
+            }
+            throw InvalidDataException("fixed-array type-forwarder chain exceeds the metadata complexity limit")
+        }
+
+        private func SpellTypeDefinition(reader MetadataReader, handle TypeDefinitionHandle) string {
+            let parts = List[string]()
+            var current = handle
+            for var depth = 0; depth < MaxFixedArrayNestingDepth; depth++ {
+                let td = reader.GetTypeDefinition(current)
+                let declaring = td.GetDeclaringType()
+                if declaring.IsNil {
+                    var fullName = MetadataTypeNameReader.QualifyEscaped(
+                        reader.GetString(td.Namespace),
+                        reader.GetString(td.Name)
+                    )
+                    for var i = parts.Count - 1; i >= 0; i-- {
+                        fullName = fullName + "+" + parts[i]
+                    }
+                    return fullName
+                }
+                parts.Add(MetadataTypeNameReader.Escape(reader.GetString(td.Name)))
+                current = declaring
+            }
+            throw BadImageFormatException("fixed-array type hierarchy exceeds the metadata complexity limit")
+        }
+
+        private func TryReadInheritanceTarget(reader MetadataReader, handle EntityHandle)(
+            TargetAssembly AssemblyIdentity?,
+            TargetFullName string,
+            TargetTopLevelName string
+        )? {
+            var current = handle
+            for var step = 0; step < MaxFixedArraySignatureDepth; step++ {
+                if current.IsNil {
+                    return nil
+                }
+                if current.Kind == HandleKind.TypeDefinition {
+                    let fullName = SpellTypeDefinition(reader, cast[TypeDefinitionHandle](current))
+                    return (nil, fullName, fullName)
+                }
+                if current.Kind == HandleKind.TypeReference {
+                    let parts = List[string]()
+                    var refHandle = cast[TypeReferenceHandle](current)
+                    var resScope = default(EntityHandle)
+                    var topLevelName = ""
+                    for var depth = 0; depth < MaxFixedArrayNestingDepth; depth++ {
+                        let tr = reader.GetTypeReference(refHandle)
+                        resScope = tr.ResolutionScope
+                        if resScope.Kind == HandleKind.TypeReference {
+                            parts.Add(MetadataTypeNameReader.Escape(reader.GetString(tr.Name)))
+                            refHandle = cast[TypeReferenceHandle](resScope)
+                            continue
+                        }
+                        topLevelName = MetadataTypeNameReader.QualifyEscaped(
+                            reader.GetString(tr.Namespace),
+                            reader.GetString(tr.Name)
+                        )
+                        break
+                    }
+                    var fullName = topLevelName
+                    for var i = parts.Count - 1; i >= 0; i-- {
+                        fullName = fullName + "+" + parts[i]
+                    }
+                    if resScope.Kind == HandleKind.AssemblyReference {
+                        let asmId = AssemblyIdentity.FromReference(
+                            reader.GetAssemblyReference(cast[AssemblyReferenceHandle](resScope))
+                        )
+                        return (asmId, fullName, topLevelName)
+                    }
+                    if resScope.Kind == HandleKind.ModuleDefinition || resScope.IsNil {
+                        return (nil, fullName, topLevelName)
+                    }
+                    return nil
+                }
+                if current.Kind == HandleKind.TypeSpecification {
+                    var blob = reader.GetBlobReader(
+                        reader.GetTypeSpecification(cast[TypeSpecificationHandle](current)).Signature
+                    )
+                    if blob.RemainingBytes <= 0 {
+                        return nil
+                    }
+                    var code = blob.ReadByte()
+                    while (code == 0x1F || code == 0x20) && blob.RemainingBytes > 0 {
+                        let _ = blob.ReadTypeHandle()
+                        if blob.RemainingBytes <= 0 {
+                            return nil
+                        }
+                        code = blob.ReadByte()
+                    }
+                    if code == 0x15 {
+                        if blob.RemainingBytes <= 0 {
+                            return nil
+                        }
+                        let _ = blob.ReadByte()
+                        current = blob.ReadTypeHandle()
+                        continue
+                    }
+                    if code == 0x11 || code == 0x12 {
+                        current = blob.ReadTypeHandle()
+                        continue
+                    }
+                    return nil
+                }
+                return nil
+            }
+            return nil
         }
 
         private func ValidateFixedArraySignatures(
@@ -706,6 +959,44 @@ partial class Binder {
                             continue
                         }
                         let definition = reader.GetTypeDefinition(handle)
+                        let fullName = SpellTypeDefinition(reader, handle)
+                        meta.DefinedFullNames.Add(fullName)
+                        var edges List[
+                            (TargetAssembly AssemblyIdentity?, TargetFullName string, TargetTopLevelName string)
+                        ]? = nil
+                        if !definition.BaseType.IsNil {
+                            if TryReadInheritanceTarget(reader, definition.BaseType) is {} baseTarget {
+                                edges = List[
+                                    (TargetAssembly AssemblyIdentity?, TargetFullName string, TargetTopLevelName string)
+                                ]()
+                                edges.Add(baseTarget)
+                            }
+                        }
+                        for ifaceHandle in definition.GetInterfaceImplementations() {
+                            if TryReadInheritanceTarget(
+                                reader,
+                                reader.GetInterfaceImplementation(ifaceHandle).Interface
+                            ) is {} ifaceTarget {
+                                if edges == nil {
+                                    edges = List[
+                                        (
+                                            TargetAssembly AssemblyIdentity?,
+                                            TargetFullName string,
+                                            TargetTopLevelName string
+                                        )
+                                    ]()
+                                }
+                                edges.Add(ifaceTarget)
+                            }
+                        }
+                        if edges != nil {
+                            if meta.InheritanceEdges.TryGetValue(fullName, out var existingEdges) {
+                                existingEdges.AddRange(edges)
+                            } else {
+                                meta.InheritanceEdges[fullName] = edges
+                                meta.InheritanceTypeNames.Add(fullName)
+                            }
+                        }
                         let declaring = definition.GetDeclaringType()
                         if declaring.IsNil {
                             let topName = MetadataTypeNameReader.QualifyEscaped(
