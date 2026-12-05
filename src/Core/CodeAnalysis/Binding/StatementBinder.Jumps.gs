@@ -3439,13 +3439,72 @@ internal partial class StatementBinder {
             }
         }
 
-        private func ContainsControlFlowTransfer(block BoundBlockStatement) bool {
-            for stmt in block.Statements {
-                if stmt is BoundLabelStatement or BoundGotoStatement or BoundConditionalGotoStatement {
+        private func ContainsControlFlowTransfer(statement BoundStatement?) bool {
+            if statement == nil {
+                return false
+            }
+            switch statement {
+                case BoundLabelStatement or BoundGotoStatement or BoundConditionalGotoStatement {
                     return true
                 }
+                case block is BoundBlockStatement {
+                    for stmt in block.Statements {
+                        if ContainsControlFlowTransfer(stmt) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case ifStmt is BoundIfStatement {
+                    return ContainsControlFlowTransfer(ifStmt.ThenStatement) ||
+                        ContainsControlFlowTransfer(ifStmt.ElseStatement)
+                }
+                case sw is BoundPatternSwitchStatement {
+                    for arm in sw.Arms {
+                        if ContainsControlFlowTransfer(arm.Body) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case tryStmt is BoundTryStatement {
+                    if ContainsControlFlowTransfer(tryStmt.TryBlock) ||
+                        ContainsControlFlowTransfer(tryStmt.FinallyBlock) {
+                        return true
+                    }
+                    for clause in tryStmt.CatchClauses {
+                        if ContainsControlFlowTransfer(clause.Body) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case fixedStmt is BoundFixedStatement {
+                    return ContainsControlFlowTransfer(fixedStmt.Body)
+                }
+                case loop is BoundLoopStatement {
+                    switch loop {
+                        case forRange is BoundForRangeStatement {
+                            return ContainsControlFlowTransfer(forRange.Body)
+                        }
+                        case awaitForRange is BoundAwaitForRangeStatement {
+                            return ContainsControlFlowTransfer(awaitForRange.Body)
+                        }
+                        case forInf is BoundForInfiniteStatement {
+                            return ContainsControlFlowTransfer(forInf.Body)
+                        }
+                        case forEllipsis is BoundForEllipsisStatement {
+                            return ContainsControlFlowTransfer(forEllipsis.Body)
+                        }
+                        default {
+                            return true
+                        }
+                    }
+                }
+                default {
+                    return false
+                }
             }
-            return false
         }
 
         private func RecordJumpState(jumps Dictionary[BoundLabel, FlowState]?, target BoundLabel, source FlowState) {
@@ -4660,6 +4719,59 @@ internal partial class StatementBinder {
             }
         }
 
+        private func EvaluateListPatternElement(
+            listPattern BoundListPattern,
+            elem BoundPattern,
+            receiverVar BoundVariableExpression?,
+            subjectIsFunctionLocal bool,
+            state FlowState,
+            accumulatedFail FlowState,
+            emitDiagnostics bool,
+            visited HashSet[LocalVariableSymbol]?
+        ) {
+            var elemScoped = subjectIsFunctionLocal
+            if listPattern.IndexerProperty is {} indexerProp && receiverVar != nil {
+                let itemGetter = indexerProp.GetGetMethod(nonPublic: true)
+                let isReadOnlyItem = itemGetter != nil && RefCapabilities.IsReadOnlyMethod(itemGetter)
+                let itemParams = if itemGetter != nil {
+                    RefCapabilities.ImportParameters(itemGetter.GetParameters())
+                } else {
+                    ImmutableArray[ParameterSymbol].Empty
+                }
+                let indexArgs = ImmutableArray.Create[BoundExpression](BoundLiteralExpression(nil, 0))
+                let itemAccess = BoundClrIndexExpression(
+                    listPattern.Syntax,
+                    receiverVar,
+                    indexerProp,
+                    indexArgs,
+                    listPattern.ElementType
+                )
+                elemScoped = EvaluateCallLike(
+                    itemAccess,
+                    receiverVar,
+                    isReadOnlyItem,
+                    itemParams,
+                    paramOffset: 0,
+                    indexArgs,
+                    listPattern.ElementType,
+                    state,
+                    emitDiagnostics,
+                    visited
+                ) ||
+                    (subjectIsFunctionLocal && TypeSymbol.IsByRefLike(listPattern.ElementType))
+            }
+            EvaluatePattern(
+                elem,
+                listPattern.ElementType,
+                elemScoped,
+                state,
+                emitDiagnostics,
+                visited,
+                out var elemFail
+            )
+            UnionInto(accumulatedFail, elemFail)
+        }
+
         private func EvaluatePattern(
             pattern BoundPattern?,
             subjectType TypeSymbol?,
@@ -4756,22 +4868,115 @@ internal partial class StatementBinder {
                     }
                 }
                 case listPattern is BoundListPattern {
+                    let effectiveSubjectType = subjectType ?? listPattern.Type
+                    var receiverLocal LocalVariableSymbol? = nil
+                    var receiverVar BoundVariableExpression? = nil
+                    if listPattern.LengthProperty != nil || listPattern.IndexerProperty != nil {
+                        receiverLocal = listPattern.InputVariable ??
+                            LocalVariableSymbol("<list-pattern-input>", isReadOnly: false, effectiveSubjectType)
+                        receiverVar = BoundVariableExpression(listPattern.Syntax, receiverLocal)
+                        if subjectIsFunctionLocal && TypeSymbol.IsByRefLike(effectiveSubjectType) {
+                            MarkLocalScoped(state, receiverLocal)
+                        } else {
+                            state.ScopedLocals.Remove(receiverLocal)
+                        }
+                        if listPattern.LengthProperty is {} lengthProp {
+                            let lengthGetter = lengthProp.GetGetMethod(nonPublic: true)
+                            let isReadOnlyLength = lengthGetter != nil && RefCapabilities.IsReadOnlyMethod(lengthGetter)
+                            let lengthAccess = BoundClrPropertyAccessExpression(
+                                listPattern.Syntax,
+                                receiverVar,
+                                lengthProp,
+                                TypeSymbol.Int32
+                            )
+                            let _ = EvaluateCallLike(
+                                lengthAccess,
+                                receiverVar,
+                                isReadOnlyLength,
+                                ImmutableArray[ParameterSymbol].Empty,
+                                paramOffset: 0,
+                                ImmutableArray[BoundExpression].Empty,
+                                TypeSymbol.Int32,
+                                state,
+                                emitDiagnostics,
+                                visited
+                            )
+                        }
+                    }
                     let accumulatedFail = CloneState(state)
-                    for elem in listPattern.Elements {
+                    var sliceIndex = -1
+                    for var i = 0; i < listPattern.Elements.Length; i++ {
+                        if listPattern.Elements[i] is BoundSlicePattern {
+                            sliceIndex = i
+                            break
+                        }
+                    }
+                    if sliceIndex < 0 {
+                        for elem in listPattern.Elements {
+                            EvaluateListPatternElement(
+                                listPattern,
+                                elem,
+                                receiverVar,
+                                subjectIsFunctionLocal,
+                                state,
+                                accumulatedFail,
+                                emitDiagnostics,
+                                visited
+                            )
+                        }
+                    } else {
+                        for var i = 0; i < sliceIndex; i++ {
+                            EvaluateListPatternElement(
+                                listPattern,
+                                listPattern.Elements[i],
+                                receiverVar,
+                                subjectIsFunctionLocal,
+                                state,
+                                accumulatedFail,
+                                emitDiagnostics,
+                                visited
+                            )
+                        }
+                        for var i = sliceIndex + 1; i < listPattern.Elements.Length; i++ {
+                            EvaluateListPatternElement(
+                                listPattern,
+                                listPattern.Elements[i],
+                                receiverVar,
+                                subjectIsFunctionLocal,
+                                state,
+                                accumulatedFail,
+                                emitDiagnostics,
+                                visited
+                            )
+                        }
+                        let sliceSubjectScoped = subjectIsFunctionLocal ||
+                            (receiverLocal != nil && state.ScopedLocals.Contains(receiverLocal))
                         EvaluatePattern(
-                            elem,
+                            listPattern.Elements[sliceIndex],
                             listPattern.ElementType,
-                            subjectIsFunctionLocal,
+                            sliceSubjectScoped,
                             state,
                             emitDiagnostics,
                             visited,
-                            out var elemFail
+                            out var sliceFail
                         )
-                        UnionInto(accumulatedFail, elemFail)
+                        UnionInto(accumulatedFail, sliceFail)
+                    }
+                    if receiverLocal != nil {
+                        state.ScopedLocals.Remove(receiverLocal)
+                        accumulatedFail.ScopedLocals.Remove(receiverLocal)
+                        if tryTaintedAccumulator is {} acc {
+                            acc.ScopedLocals.Remove(receiverLocal)
+                        }
                     }
                     failState = accumulatedFail
                 }
                 case slicePattern is BoundSlicePattern {
+                    if subjectIsFunctionLocal && slicePattern.Variable is {} sliceVar && TypeSymbol.IsByRefLike(
+                        sliceVar.Type
+                    ) {
+                        MarkLocalScoped(state, sliceVar)
+                    }
                     if slicePattern.Pattern is {} subPattern {
                         EvaluatePattern(
                             subPattern,

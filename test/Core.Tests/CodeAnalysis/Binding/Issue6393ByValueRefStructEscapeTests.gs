@@ -1336,6 +1336,37 @@ func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly sp
     *p = other
     return s
 }`)
+    @InlineData("block-expression-nested-if-goto-preserves-scoped-state", `package P
+func Bad(safe readonly span[byte], scoped other readonly span[byte], flag bool) readonly span[byte] {
+    return {
+        var s = other
+        if flag {
+            goto Done
+        }
+        s = safe
+        if flag {
+            Done:
+            let _ = 0
+        }
+        s
+    }
+}`)
+    @InlineData("list-pattern-evaluates-suffix-before-slice-subpattern", `package P
+func Taint(ref dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 1
+}
+func Clear(out dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 2
+}
+func Bad(arr []int32, safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    return switch arr {
+        case [..[Taint(ref s, other)], Clear(out s, safe)]: s
+        default: safe
+    }
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -1883,6 +1914,22 @@ func Good(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) ReadOnlySpan
     s = safe
     return r
 }`)
+    @InlineData("list-pattern-slice-clear-runs-after-suffix-taint", `package P
+func Taint(ref dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 2
+}
+func Clear(out dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 1
+}
+func Good(arr []int32, safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    return switch arr {
+        case [..[Clear(out s, safe)], Taint(ref s, other)]: s
+        default: safe
+    }
+}`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -2212,6 +2259,83 @@ func Good(safe readonly span[byte]) readonly span[byte] {
             "Expected no diagnostics for readonly ToString() in plain interpolation, got: " + string.Join(
                 ", ",
                 goodReadOnly.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+    }
+
+    @Fact
+    func ImportedIndexableListPattern_ChecksUnscopedRefIndexerAndLengthOnSpilledReceiver() {
+        using let fixture = CSharpFixture(`using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
+namespace Issue6393ListPatternContracts;
+public struct UnscopedIndexableView
+{
+    public byte Field;
+    public int Length => 1;
+    [UnscopedRef]
+    public ReadOnlySpan<byte> this[int index] => MemoryMarshal.CreateReadOnlySpan(ref Field, 1);
+}
+public ref struct UnscopedLengthView
+{
+    public byte Field;
+    public ReadOnlySpan<byte> Data;
+    [UnscopedRef]
+    public int Length
+    {
+        get
+        {
+            Data = MemoryMarshal.CreateReadOnlySpan(ref Field, 1);
+            return 1;
+        }
+    }
+    public ReadOnlySpan<byte> this[int index] => Data;
+}
+public struct SafeIndexableView
+{
+    public int Length => 1;
+    public ReadOnlySpan<byte> this[int index] => ReadOnlySpan<byte>.Empty;
+}`)
+        let badIndexer = BindWithReferences(`package P
+import Issue6393ListPatternContracts
+func Bad(view UnscopedIndexableView) readonly span[byte] {
+    if view is [var item] {
+        return item
+    }
+    return u8"ok"
+}`, fixture.AssemblyPath)
+        Assert.True(
+            badIndexer.Length > 0 && badIndexer.All((d Diagnostic) -> d.Id == "GS0219"),
+            "Expected only GS0219 for [UnscopedRef] list-pattern indexer on spilled value receiver, got: " +
+                string.Join(", ", badIndexer.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
+        )
+        let badLength = BindWithReferences(`package P
+import Issue6393ListPatternContracts
+func BadLength(safe readonly span[byte]) readonly span[byte] {
+    let view = UnscopedLengthView{ Data: safe }
+    if view is [var item] {
+        return item
+    }
+    return u8"ok"
+}`, fixture.AssemblyPath)
+        Assert.True(
+            badLength.Length > 0 && badLength.All((d Diagnostic) -> d.Id == "GS0219"),
+            "Expected only GS0219 for [UnscopedRef] list-pattern Length mutating spilled ref-struct receiver, got: " +
+                string.Join(", ", badLength.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
+        )
+        let goodSafe = BindWithReferences(`package P
+import Issue6393ListPatternContracts
+func Good(view SafeIndexableView) readonly span[byte] {
+    if view is [var item] {
+        return item
+    }
+    return u8"ok"
+}`, fixture.AssemblyPath)
+        Assert.True(
+            goodSafe.IsEmpty,
+            "Expected no diagnostics for safe indexable list pattern, got: " + string.Join(
+                ", ",
+                goodSafe.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
             )
         )
     }
