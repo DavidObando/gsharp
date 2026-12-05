@@ -2358,6 +2358,151 @@ public static class ExtNested65ConsumerApi {
         Assert.True(exitCode == 0, output)
     }
 
+    @Fact
+    func RuntimeReferencesCanonicalOwnerRejectsHostMismatchAfterDiskReplacement() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let runnerDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "owner-host-mismatch")).FullName
+        let coreDll = typeof(ReferenceResolver).Assembly.Location
+        let coreDir = Path.GetDirectoryName(coreDll)!!
+        for dep in[]string{
+            "GSharp.Core.dll",
+            "System.Reflection.MetadataLoadContext.dll",
+            "System.Collections.Immutable.dll",
+            "System.Reflection.Metadata.dll"
+        } {
+            let src = Path.Combine(coreDir, dep)
+            if File.Exists(src) {
+                File.Copy(src, Path.Combine(runnerDir, dep), overwrite: true)
+            }
+        }
+        let ownerPath = Path.Combine(runnerDir, "Gsharp.Runtime.Values.dll")
+        let ownerBPath = Path.Combine(fixture.Directory, "copy-dir", "Gsharp.Runtime.Values.dll")
+        Directory.CreateDirectory(Path.GetDirectoryName(ownerBPath)!!)
+        let ownerABytes = File.ReadAllBytes(typeof(Gsharp.Values.FixedArrays.V1.Empty[int32]).Assembly.Location)
+        let ownerBBytes = File.ReadAllBytes(fixture.CompileCSharp(`
+[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
+[assembly: System.Reflection.AssemblyMetadata("GSharp.FixedArrayAbi", "1")]
+namespace Gsharp.Values.FixedArrays.V1 {
+    public struct Empty<T> { }
+    public struct Leaf<T> { public T Item; }
+    public struct Branch<T, L, R> { public L Left; public R Right; }
+}
+`, "Gsharp.Runtime.Values"))
+        File.WriteAllBytes(ownerPath, ownerABytes)
+        File.WriteAllBytes(ownerBPath, ownerBBytes)
+        let compiledRunner = fixture.CompileCSharpExecutable(`
+using System;
+using System.IO;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Symbols;
+string ownerPath = args[0];
+string ownerBPath = args[1];
+var loaded = AssemblyLoadContext.Default.LoadFromAssemblyPath(ownerPath);
+if (!string.Equals(Path.GetFullPath(loaded.Location), Path.GetFullPath(ownerPath), StringComparison.OrdinalIgnoreCase)) {
+    Console.WriteLine("WRONG_LOCATION:" + loaded.Location);
+    return 3;
+}
+File.Copy(ownerBPath, ownerPath, overwrite: true);
+var snapshot = ReferenceResolver.CaptureHostAssemblies();
+try {
+    using var resolver = ReferenceResolver.WithRuntimeReferences(new[] { ownerPath, ownerBPath }, snapshot);
+    Console.WriteLine("UNEXPECTED_SUCCESS");
+    return 2;
+} catch (InvalidDataException ex) {
+    Console.WriteLine("REJECTED:" + ex.Message);
+    return 0;
+}
+`, "OwnerHostMismatchChild")
+        let runnerPath = Path.Combine(runnerDir, Path.GetFileName(compiledRunner))
+        File.Copy(compiledRunner, runnerPath, overwrite: true)
+        let testAssembly = typeof(FixedArrayAbiTests).Assembly.Location
+        let runtimeConfig = Path.ChangeExtension(testAssembly, ".runtimeconfig.json")
+        let dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet"
+        let psi = ProcessStartInfo(dotnet){
+            WorkingDirectory = runnerDir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        }
+        psi.ArgumentList.Add("exec")
+        psi.ArgumentList.Add("--runtimeconfig")
+        psi.ArgumentList.Add(runtimeConfig)
+        psi.ArgumentList.Add(runnerPath)
+        psi.ArgumentList.Add(ownerPath)
+        psi.ArgumentList.Add(ownerBPath)
+        using let process = Process.Start(psi)!!
+        let stdoutTask = process.StandardOutput.ReadToEndAsync()
+        let stderrTask = process.StandardError.ReadToEndAsync()
+        Assert.True(process.WaitForExit(30000), "OwnerHostMismatchChild timed out")
+        let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
+        Assert.True(process.ExitCode == 0, output)
+        Assert.Contains("REJECTED:", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ForwardedTypeFinalTraversalReusesPreflightResolvedTargetEvenAfterConcurrentInjection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "SecondLookupTarget_" + tag
+        let facadeName = "SecondLookupFacade_" + tag
+        let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "second-lookup-probe")).FullName
+        let probeTargetPath = Path.Combine(probeDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class SecondLookupApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName), probeTargetPath)
+        let replacementBytes = File.ReadAllBytes(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class SecondLookupApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+    public static int InjectedMarker() => 0x55667788;
+}
+`, targetName))
+        let facadePath = Path.Combine(probeDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(SecondLookupApi))]
+`, facadeName, probeTargetPath), facadePath)
+        let snapshot = ReferenceResolver.CaptureHostAssemblies()
+        using let resolver = ReferenceResolver.WithRuntimeReferences([]string{facadePath}, snapshot)
+        let facade = resolver.Assemblies.Single((item Assembly) -> item.GetName().Name == facadeName)
+        let owner = resolver.Assemblies.Single((item Assembly) -> item.GetName().Name == "Gsharp.Runtime.Values")
+        let alc = AssemblyLoadContext.GetLoadContext(facade)!!
+        let binderType = typeof(GSharp.Core.CodeAnalysis.Binding.Binder)
+        let validateClosure = binderType.GetMethod(
+            "ValidateReachableMetadataClosure",
+            BindingFlags.Static | BindingFlags.NonPublic
+        )!!
+        let validateSigs = binderType.GetMethod(
+            "ValidateFixedArraySignatures",
+            BindingFlags.Static | BindingFlags.NonPublic
+        )!!
+        let parsedTargetsType = validateClosure.GetParameters()[2].ParameterType
+        let parsedTargets = Activator.CreateInstance(parsedTargetsType, []object? {StringComparer.OrdinalIgnoreCase})!!
+        let validatedKeys = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        let resolvedTargetsType = validateClosure.GetParameters()[4].ParameterType
+        let resolvedTargets = Activator.CreateInstance(resolvedTargetsType)!!
+        validateClosure.Invoke(nil, []object? {facade, resolver, parsedTargets, validatedKeys, resolvedTargets})
+        let _ = alc.LoadFromStream(MemoryStream(replacementBytes, writable: false))
+        let abi = FixedArrayAbi(owner)
+        let sigArgs = if validateSigs.GetParameters().Length == 5 {
+            []object? {facade, resolver, abi, parsedTargets, resolvedTargets}
+        } else {
+            []object? {facade, resolver, abi, parsedTargets}
+        }
+        let ex = Assert.Throws[TargetInvocationException](() -> validateSigs.Invoke(nil, sigArgs))
+        Assert.True(
+            ex.InnerException is FileLoadException || ex.InnerException is InvalidDataException,
+            "Expected fail-closed FileLoadException or InvalidDataException, got: " +
+                ex.InnerException?.GetType().FullName
+        )
+    }
+
     private func EmitSyntheticAliasDiamondAssembly(
         outputPath string,
         assemblyName string,

@@ -724,6 +724,7 @@ class ReferenceResolver : IDisposable {
                 if !MatchesExpectedPeImage(reused, expectedPeBytes) {
                     throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
                 }
+                AddProbeDirectory(fullPath)
                 return reused
             }
             for loaded in Assemblies {
@@ -2649,11 +2650,15 @@ class ReferenceResolver : IDisposable {
                     // rival copy. Same file plus same identity means reuse is
                     // always safe; a genuinely different assembly does not match by
                     // path and is still loaded privately.
-                    let reused Assembly? = TryReuseHostLoadedAssembly(fullPath)
-                    if reused != nil {
-                        runtimeContext.AddProbeDirectory(fullPath)
+                    let assembly = if isCanonicalValuesOwner {
+                        runtimeContext.LoadOrGetLoadedReference(fullPath, explicitBytes!!)
+                    } else {
+                        let reused Assembly? = TryReuseHostLoadedAssembly(fullPath)
+                        if reused != nil {
+                            runtimeContext.AddProbeDirectory(fullPath)
+                        }
+                        reused ?? runtimeContext.LoadReference(fullPath)
                     }
-                    let assembly = reused ?? runtimeContext.LoadReference(fullPath)
                     RegisterAssemblyOriginalPath(assembly, fullPath)
                     runtimeAssemblies.Add(assembly)
                     if isCanonicalValuesOwner {

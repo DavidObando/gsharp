@@ -59,7 +59,7 @@ partial class Binder {
                     validatedClosureKeys,
                     resolvedClosureTargets
                 )
-                ValidateFixedArraySignatures(assembly, references, abi, parsedTargets)
+                ValidateFixedArraySignatures(assembly, references, abi, parsedTargets, resolvedClosureTargets)
             } catch (error Exception) when error is InvalidDataException ||
                 error is TypeLoadException ||
                 error is ReflectionTypeLoadException ||
@@ -1288,10 +1288,19 @@ partial class Binder {
             assembly Assembly,
             references ReferenceResolver,
             abi FixedArrayAbi,
-            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata]
+            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
+            resolvedClosureTargets Dictionary[
+                (OriginKey string, Target AssemblyIdentity),
+                ReferenceResolver.ResolvedForwarderTarget?
+            ]
         ) {
             let mark = ClrNullability.MarkMetadataReadFailures()
-            let (types, missingImage) = CollectExportedAndForwardedTypes(assembly, references, parsedTargets)
+            let (types, missingImage) = CollectExportedAndForwardedTypes(
+                assembly,
+                references,
+                parsedTargets,
+                resolvedClosureTargets
+            )
             for type in types {
                 let receiver = TypeSymbol.FromClrTypeWithoutNullability(type, NullabilityFreeReason.ResolvedTypeName)
                 ValidateFixedArrayRelationships(receiver, abi)
@@ -1307,7 +1316,11 @@ partial class Binder {
         private func CollectExportedAndForwardedTypes(
             assembly Assembly,
             references ReferenceResolver,
-            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata]
+            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
+            resolvedClosureTargets Dictionary[
+                (OriginKey string, Target AssemblyIdentity),
+                ReferenceResolver.ResolvedForwarderTarget?
+            ]
         )(Types[]Type, MissingImage bool) {
             let collected = HashSet[Type]()
             if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var assemblyMetadata) {
@@ -1333,6 +1346,7 @@ partial class Binder {
                     initialTarget,
                     references,
                     parsedTargets,
+                    resolvedClosureTargets,
                     validatedForwards
                 )
             }
@@ -1431,11 +1445,16 @@ partial class Binder {
             initialTarget AssemblyIdentity,
             references ReferenceResolver,
             parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
+            resolvedClosureTargets Dictionary[
+                (OriginKey string, Target AssemblyIdentity),
+                ReferenceResolver.ResolvedForwarderTarget?
+            ],
             destination List[(Target ReferenceResolver.ResolvedForwarderTarget, FullName string)]
         ) {
             let visitedTargets = HashSet[string](StringComparer.OrdinalIgnoreCase)
             visitedTargets.Add(originKey)
             var currentOrigin = origin
+            var currentOriginKey = originKey
             var currentTarget = initialTarget
             var hops = 0
             while true {
@@ -1443,13 +1462,28 @@ partial class Binder {
                 if hops > MaxFixedArrayForwarderHops {
                     throw InvalidDataException("fixed-array type-forwarder chain exceeds the metadata complexity limit")
                 }
-                if !references.TryResolveForwarderTarget(
-                    currentOrigin,
-                    currentTarget,
-                    out var resolvedTarget,
-                    out var missingImage
-                ) ||
-                    resolvedTarget == nil {
+                var resolvedTarget ReferenceResolver.ResolvedForwarderTarget? = nil
+                var missingImage = false
+                if resolvedClosureTargets.TryGetValue((currentOriginKey, currentTarget), out var cachedTarget) {
+                    resolvedTarget = cachedTarget
+                    if resolvedTarget == nil {
+                        let _ = references.TryResolveForwarderTarget(
+                            currentOrigin,
+                            currentTarget,
+                            out _,
+                            out missingImage
+                        )
+                    }
+                } else {
+                    let _ = references.TryResolveForwarderTarget(
+                        currentOrigin,
+                        currentTarget,
+                        out resolvedTarget,
+                        out missingImage
+                    )
+                    resolvedClosureTargets[(currentOriginKey, currentTarget)] = resolvedTarget
+                }
+                if resolvedTarget == nil {
                     if missingImage {
                         throw InvalidDataException(
                             "fixed-array forwarded assembly metadata image is unavailable: " + currentTarget.Name
@@ -1473,6 +1507,7 @@ partial class Binder {
                     if resolvedTarget.LoadedAssembly is {} nextOrigin {
                         currentOrigin = nextOrigin
                     }
+                    currentOriginKey = resolvedTarget.IdentityKey
                     currentTarget = nextTarget
                     continue
                 }
