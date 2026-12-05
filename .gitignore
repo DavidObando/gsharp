@@ -357,6 +357,7 @@ tools/cs2gs/Cs2Gs.Tests/Fixtures/FrozenCompiler/*.actual
 # ADR-0174 D11: the concurrency benchmark's working directory. The runner
 # compiles the G# scenario program here, and a compiled program is not source.
 out/bench-concurrency/
+out/bench-runtime-async/
 
 # go2gs analysis/build output
 go2gs-runs/

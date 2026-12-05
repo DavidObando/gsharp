@@ -115,7 +115,7 @@ class SelectionTests(unittest.TestCase):
              ["vscode-extension", "vsix", "visual-studio-extension"]),
             ("src/Repl/Program.gs", ["interpreter", "compiler"], ["tests"]),
             ("src/Sdk/Gsharp.NET.Sdk/BuildTask.gs", ["sdk", "core", "compiler", "cs2gs"],
-             ["build", "e2e", "desktop-msbuild-sdk-smoke", "r2r-compiler-smoke", "dotnet10-smoke", "vscode-extension"]),
+             ["build", "e2e", "desktop-msbuild-sdk-smoke", "r2r-compiler-smoke", "dotnet10-smoke", "runtime-async-conformance", "vscode-extension"]),
             ("e2etests/r2r-compiler-e2e.sh", ["sdk", "core", "compiler", "cs2gs"],
              ["build", "e2e", "desktop-msbuild-sdk-smoke", "r2r-compiler-smoke", "dotnet10-smoke"]),
             ("tools/gsgen/Gsgen.Cli/Program.gs", ["generators", "compiler", "cs2gs"],

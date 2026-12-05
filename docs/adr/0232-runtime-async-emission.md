@@ -258,10 +258,10 @@ Implement across four scoped slices:
    - Implement by-value struct receiver snapshot lowering (`ldarg.0; ldobj T; stloc thisCopy` in prologue, rewriting `this` accesses to `thisCopy`) with ADR-0154 witnesses proving caller struct storage is not mutated before or after suspension, then lift the struct-receiver fallback.
    - Support async lambdas (display class + `Async` body), local functions, generic types/methods, virtual/override/DIM/explicit interface methods, and Portable PDB verification (sequence points, locals, no `AsyncMethodSteppingInformation`, `CompilationOptions` entry).
    - Verify byte-identical output when `/runtime-async` is off.
-3. **Slice 3 — CI validation, ILVerify 11.x, and ADR-0174 evaluation**:
-   - Add a `.NET 11` CI leg running the async conformance suite with `/runtime-async+`.
-   - Upgrade `dotnet-ilverify` to 11.x and remove any temporary `IlVerifier.KnownIssues.RuntimeAsync` scope.
-   - Run async throughput, allocation, and PE-size benchmarks comparing ADR-0023 vs ADR-0232 on `.NET 11`, and run ADR-0174 D11 benchmarks to decide in a follow-up ADR whether `suspend func` should move onto Runtime Async.
+3. **Slice 3 — CI validation, ILVerify 11.x, and ADR-0174 evaluation** (completed via [#6345](https://github.com/DavidObando/gsharp/issues/6345) and [#6400](https://github.com/DavidObando/gsharp/issues/6400)):
+   - Add a `.NET 11` CI leg (`runtime-async-conformance` in `.github/workflows/build.yml`) running the async/await conformance suites and async golden samples with opt-in Runtime Async enabled (`GSHARP_TEST_RUNTIME_ASYNC=1`).
+   - Upgrade `dotnet-ilverify` to 11.x and remove any temporary `IlVerifier.KnownIssues.RuntimeAsync` scope ([#6345](https://github.com/DavidObando/gsharp/issues/6345)).
+   - Run async throughput, allocation, and PE-size benchmarks comparing ADR-0023 vs ADR-0232 on `.NET 11`, and run ADR-0174 D11 benchmarks to decide in a follow-up ADR whether `suspend func` should move onto Runtime Async (recorded below).
 4. **Slice 4 — Graduation from opt-in to default on capable targets (future ADR amendment)**:
    Defaulting `net11.0+` builds to Runtime Async (with `/runtime-async-` opt-out) requires maintainer approval and all five gates:
    - 100% pass rate of the async conformance suite and `cs2gs-corpus` under Runtime Async on `.NET 11+`.
@@ -293,3 +293,74 @@ Implement across four scoped slices:
 - **Move `suspend func` and ADR-0174 goroutines onto Runtime Async in Phase 1:** Rejected. `suspend func` relies on `PoolingAsyncValueTaskMethodBuilder` for amortized zero-allocation goroutine parking, which had known allocation regressions under Runtime Async in `.NET 11` (`dotnet/runtime#129004`). Re-evaluating D4 belongs in Slice 3 behind D11 benchmark gates.
 - **Skip `SpillSequenceSpiller` and `RefInitializationHoister` for runtime-async methods:** Rejected. ECMA-335 §I.8.4.5 clears by-ref locals and forbids live byref evaluation-stack values across suspension points; skipping these passes would silently zero ref locals or emit unverifiable IL for compound expressions containing `await`.
 - **Replace `AsyncStateMachineRewriter` entirely:** Rejected. Pre-`net11.0` targets, `async ... void`, async iterators, custom `[AsyncMethodBuilder]` types, `localloc`, and `Synchronized` methods remain outside ECMA-335 Runtime Async scope.
+
+## Slice 3 Benchmarks & ADR-0174 Evaluation
+
+### Methodology & environment
+
+Measured on **2026-12-04** via `bench/runtime-async/run-bench.py` (`bench/runtime-async/AsyncBench.gs`), compiled in `Release` mode (`/optimize+ /deterministic+ /debug:portable /targetframework:net11.0`) with `/runtime-async-` (ADR-0023) vs `/runtime-async+` (ADR-0232) against the shipped `.NET 11.0.0` reference pack (`Microsoft.NETCore.App.Ref/11.0.0/ref/net11.0`).
+
+- **Hardware / OS**: Apple M5 Max (18 cores, arm64), macOS 27.2.1 (`macOS-27.2.1-arm64-arm-64bit-Mach-O`)
+- **Toolchain / Runtime**: .NET SDK `11.0.100`, `Microsoft.NETCore.App 11.0.0`
+- **JIT policy (matching ADR-0174 D11)**: `DOTNET_TieredCompilation=1`, `DOTNET_TieredPGO=1`, `DOTNET_TC_CallCountingDelayMs=0`, `DOTNET_TC_CallCountThreshold=30`, `DOTNET_ROLL_FORWARD=LatestMajor`, 240 call-counted warmup entries per scenario, 5 interleaved process launches (alternating `adr0023`/`adr0232` launch order), exact checksum parity enforced across all launches.
+- **Exact command**:
+
+```sh
+python3 bench/runtime-async/run-bench.py --launches 5 --json out/bench-runtime-async/results.json
+```
+
+### Emitted PE, Portable PDB, and metadata footprint (`AsyncBench.gs`)
+
+| Metric | ADR-0023 (`/runtime-async-`) | ADR-0232 (`/runtime-async+`) | Delta |
+| --- | ---: | ---: | ---: |
+| Emitted PE size (`AsyncBench.dll`) | 59,392 B | **28,672 B** | **−51.7%** (−30,720 B) |
+| Emitted Portable PDB size (`AsyncBench.pdb`) | 11,520 B | **7,428 B** | **−35.5%** (−4,092 B) |
+| Total `TypeDef` rows | 64 | **28** | **−56.3%** |
+| State-machine `<...>d__N` structs | 46 (36 `async` + 10 `suspend`/`go`) | **10** (0 `async` + 10 `suspend`/`go`) | **−78.3%** (100% of `async` SMs removed) |
+| Total `MethodDef` rows (`MethodImplAttributes.Async`) | 163 (0) | **91** (36) | **−44.2%** |
+
+### Async call-chain throughput and heap allocations (`async func`)
+
+All medians are over 5 interleaved launches; `bytes_per_op` measures exact process-wide allocated bytes via `GC.GetTotalAllocatedBytes(precise: true)`.
+
+| Scenario (3-deep `@MethodImpl(NoInlining)` chain) | ADR-0023 ns/op | ADR-0232 ns/op | Speedup | ADR-0023 B/op | ADR-0232 B/op |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `task-chain-sync` (`Task[int32]`, sync fast path) | 39.77 | **8.00** | **4.97×** | 216.0 | **0.0** (−100%) |
+| `valuetask-chain-sync` (`ValueTask[int32]`, sync fast path) | 25.05 | **7.97** | **3.14×** | 0.0 | **0.0** |
+| `task-chain-yield` (`Task[int32]`, `await Task.Yield()`) | 1,086.09 | **469.59** | **2.31×** | 299.5 | **184.0** (−38.6%) |
+| `valuetask-chain-yield` (`ValueTask[int32]`, `await Task.Yield()`) | 1,205.26 | **504.91** | **2.39×** | 320.0 | **184.0** (−42.5%) |
+| `task-chain-tcs` (`Task[int32]`, pending `TCS`) | 688.94 | **597.41** | **1.15×** | 432.0 | 488.0 (+13.0%) |
+
+Key observations for `async func`:
+
+- **Synchronous fast paths**: CoreCLR's direct runtime-async calling convention eliminates all three intermediate `Task<int32>` allocations (`216 B/op -> 0 B/op`) and accelerates 3-deep `Task` chains by **4.97×** and `ValueTask` chains by **3.14×**.
+- **Yielding / suspending paths**: `Task.Yield()` chains run **2.31×–2.39×** faster with **38.6%–42.5%** lower heap allocation per operation. Pending `TaskCompletionSource` chains are **1.15×** faster with slightly higher per-op allocation (+56 B/op for continuation frame headers).
+
+### ADR-0174 D11 channel & parked-goroutine evaluation (`async func` vs `suspend func`)
+
+To evaluate whether ADR-0174 D4 `suspend func` and `go` goroutines should move from `PoolingAsyncValueTaskMethodBuilder` state machines onto Runtime Async, `AsyncBench.gs` pairs explicit `async func ... ValueTask` channel workloads (which switch between ADR-0023 `AsyncValueTaskMethodBuilder` and ADR-0232 Runtime Async) against identical ADR-0174 `suspend func` / `go` controls (`PoolingAsyncValueTaskMethodBuilder`, which stay on D4 in both builds). For the `parked-200k-*` rows, `B/op` reports retained live-heap bytes per parked receiver (`GC.GetTotalMemory(forceFullCollection: true)` delta across 200,000 simultaneously parked receivers).
+
+| Scenario | ADR-0023 ns/op | ADR-0232 ns/op | Speedup | ADR-0023 B/op | ADR-0232 B/op |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `chan-buf64-async` (`chan[int32](64)`, `async func ValueTask` loop) | 89.79 | 108.52 | 0.83× | 0.0 | 0.0 |
+| `chan-buf64-suspend` (`chan[int32](64)`, ADR-0174 `suspend`/`go` control) | 98.43 | 112.39 | 0.88× | 0.0 | 0.0 |
+| `chan-rendezvous-async` (`chan[int32](0)`, `async func ValueTask` loop) | **81.64** | 107.50 | **0.76×** | 0.0 | 0.0 |
+| `chan-rendezvous-suspend` (`chan[int32](0)`, ADR-0174 `suspend`/`go` control) | 100.21 | 96.87 | 1.03× | 0.0 | 0.0 |
+| `chan-call-rendezvous-async` (`chan[int32](0)`, per-op `async ValueTask` call) | 160.74 | **146.32** | 1.10× | 144.0 | **64.0** |
+| `chan-call-rendezvous-suspend` (`chan[int32](0)`, per-op `suspend func` call) | 154.10 | 169.29 | 0.91× | **0.0** | **0.0** |
+| `parked-200k-d1-async` (200k parked `ValueTask`, depth 1) | **787.90** | 1,409.28 | **0.56×** | **288.0** | 416.0 |
+| `parked-200k-d4-async` (200k parked `ValueTask`, depth 4) | 2,172.88 | **2,071.34** | 1.05× | 648.0 | **584.0** |
+| `parked-200k-d1-suspend` (200k parked `go`+`scope`, depth 1 control) | 3,276.29 | 3,157.79 | 1.04× | 618.7 | 618.7 |
+| `parked-200k-d4-suspend` (200k parked `go`+`scope`, depth 4 control) | 4,723.43 | 4,859.86 | 0.97× | 1,026.7 | 1,026.7 |
+
+### ADR-0174 evaluation recommendation
+
+**Keep `suspend func`, inferred-suspending functions, and `go` goroutines on ADR-0174 D4's `PoolingAsyncValueTaskMethodBuilder` state-machine model in `.NET 11`. Do not propose moving `suspend func` onto Runtime Async yet.**
+
+Three measured regressions against ADR-0174 D11's budgets drive this decision:
+
+1. **Steady-state zero-allocation parking (`chan-call-rendezvous`)**: ADR-0174 D4's `PoolingAsyncValueTaskMethodBuilder` sustains **0.0 B/op** across per-call suspending rendezvous helpers (`chan-call-rendezvous-suspend`), whereas `.NET 11` Runtime Async still allocates **64.0 B/op** (`chan-call-rendezvous-async`, confirming `dotnet/runtime#129004` — CoreCLR Runtime Async does not pool `ValueTask` continuations).
+2. **Depth-1 parked-receiver memory and park/drain latency (`parked-200k-d1-async`)**: At suspension depth 1 (ADR-0174 D11's primary memory row), Runtime Async retains **416 B/receiver** vs **288 B/receiver** for ADR-0023 (**+44.4% live heap**) and is **1.79× slower** (`1,409 ns/op` vs `788 ns/op`). Runtime Async only wins on parked memory at deeper call stacks (depth 4: **584 B** vs **648 B**, −9.9%).
+3. **Loop-inline rendezvous hand-off throughput (`chan-rendezvous-async`)**: Continuous per-iteration suspension inside a loop is **24% slower** under Runtime Async (`107.5 ns/op` vs `81.6 ns/op`) than resuming a single already-boxed state machine.
+
+**Revisit criterion**: Re-open a follow-up ADR for `suspend func` on `.NET 12+` if CoreCLR adds pooled/reusable continuation allocation for `ValueTask` runtime-async methods that matches `PoolingAsyncValueTaskMethodBuilder`'s 0 B/op steady-state budget and depth-1 parked footprint. Conversely, for explicit `async func` methods, the measured **3.1–5.0×** sync-path speedups, **2.3–2.4×** yield-path speedups, **−51.7%** PE size reduction, strict unsuppressed `dotnet-ilverify 11.0.0` verification (#6345), and zero remaining async conformance failures strongly support proceeding toward Slice 4 graduation once `cs2gs-corpus` and NativeAOT/R2R gates clear.

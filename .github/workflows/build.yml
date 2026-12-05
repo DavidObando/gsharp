@@ -1289,6 +1289,66 @@ jobs:
           DOTNET_ROLL_FORWARD: ''
         run: bash e2etests/r2r-compiler-e2e.sh
 
+  runtime-async-conformance:
+    # ADR-0232 Slice 3 (#6400): run the async/await conformance suites and
+    # async golden samples on .NET 11 with opt-in Runtime Async emission
+    # enabled (`GSHARP_TEST_RUNTIME_ASYNC=1`), reusing the built test outputs
+    # from `test-partition`.
+    needs: [select, test-partition]
+    if: contains(fromJSON(needs.select.outputs.plan).jobs, 'runtime-async-conformance')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET SDK (main)
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Restore Compiler.Tests graph
+        run: python3 build/ci-projects.py restore --projects "test/Compiler.Tests/Compiler.Tests.gsproj"
+
+      - name: Restore .NET local tools
+        run: dotnet tool restore
+
+      - name: Download built test outputs
+        uses: actions/download-artifact@v8
+        with:
+          name: test-build-outputs
+          path: ${{ runner.temp }}/test-build-outputs
+
+      - name: Verify and extract built test outputs
+        run: |
+          bash build/artifact-manifest.sh verify "$RUNNER_TEMP/test-build-outputs"
+          rm -rf out
+          tar -xf "$RUNNER_TEMP/test-build-outputs/out.tar"
+          rm -rf "$RUNNER_TEMP/test-build-outputs"
+
+      - name: Run async conformance suite under .NET 11 Runtime Async
+        env:
+          MSBUILDDISABLENODEREUSE: 1
+          DOTNET_ROLL_FORWARD: LatestMajor
+          GSHARP_TEST_RUNTIME_ASYNC: '1'
+        run: |
+          dotnet test test/Compiler.Tests/Compiler.Tests.gsproj \
+            --configuration Release \
+            --no-build \
+            --no-restore \
+            --logger "trx" \
+            --results-directory TestResults \
+            --filter 'FullyQualifiedName~Async|FullyQualifiedName~Await|(FullyQualifiedName~SampleConformanceTests&DisplayName~Async)'
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-runtime-async-conformance
+          path: TestResults/**/*
+
   ci:
     if: always()
     permissions:
@@ -1297,7 +1357,7 @@ jobs:
       actions: read
     outputs:
       unverified_rids: ${{ steps.check.outputs.unverified_rids }}
-    needs: [select, build, fixpoint, discover-tests, tests, test-partition, harness, format, e2e, ilverify, release-version-refs, cs2gs-corpus, vscode-extension, vsix, visual-studio-extension, desktop-msbuild-sdk-smoke, r2r-compiler-smoke, dotnet10-smoke, go2gs, go2gs-windows, go2gs-macos]
+    needs: [select, build, fixpoint, discover-tests, tests, test-partition, harness, format, e2e, ilverify, release-version-refs, cs2gs-corpus, vscode-extension, vsix, visual-studio-extension, desktop-msbuild-sdk-smoke, r2r-compiler-smoke, dotnet10-smoke, runtime-async-conformance, go2gs, go2gs-windows, go2gs-macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
