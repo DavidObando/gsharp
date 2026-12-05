@@ -128,7 +128,91 @@ open class Issue5124TypeNameIndexTests {
         Assert.NotNull(okSet.TryResolveName("AfterCycle"))
     }
 
-    private func EmitNestedMetadataAssembly(assemblyName string, cyclic bool)[]uint8 {
+    @Fact
+    func EscapedNameBeforeCyclicNestedTypeIsMarkedMalformedAndNeverFallsBackToReflection() {
+        let escapedCyclicBytes = EmitNestedMetadataAssembly(
+            "EscapedCyclicNested5236",
+            cyclic: true,
+            escapedBeforeCycle: true
+        )
+        let tryDefined = List[string]()
+        let tryForwarded = List[KeyValuePair[string, string]]()
+        let tryNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+        Assert.False(
+            MetadataTypeNameReader.TryReadNames(
+                escapedCyclicBytes,
+                tryDefined,
+                tryForwarded,
+                tryNested,
+                out var malformed
+            )
+        )
+        Assert.True(malformed)
+        Assert.Empty(tryDefined)
+        Assert.Empty(tryForwarded)
+        Assert.Empty(tryNested)
+
+        using let pe = PEReader(MemoryStream(escapedCyclicBytes, writable: false))
+        let reader = pe.GetMetadataReader()
+        let allDefined = List[string]()
+        let allHandles = List[TypeDefinitionHandle]()
+        let allForwarded = List[KeyValuePair[string, string]]()
+        let allNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+        Assert.Throws[BadImageFormatException](
+            () -> MetadataTypeNameReader.ReadAllNames(reader, allDefined, allForwarded, allNested, allHandles)
+        )
+        Assert.Empty(allDefined)
+        Assert.Empty(allHandles)
+        Assert.Empty(allForwarded)
+        Assert.Empty(allNested)
+
+        let tempDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "escaped-cyclic-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let cyclicPath = Path.Combine(tempDir, "EscapedCyclicNested5236.dll")
+            File.WriteAllBytes(cyclicPath, escapedCyclicBytes)
+            using let cyclicResolver = ReferenceResolver.WithReferences([]string{cyclicPath})
+            Assert.False(cyclicResolver.TryResolveType("Odd\\[Name", out _))
+            Assert.False(cyclicResolver.TryResolveType("AfterCycle", out _))
+
+            // Valid control: escaped name with acyclic NestedClass still falls back to reflection cleanly.
+            let escapedAcyclicBytes = EmitNestedMetadataAssembly(
+                "EscapedAcyclicNested5236",
+                cyclic: false,
+                escapedBeforeCycle: true
+            )
+            let okDefined = List[string]()
+            let okForwarded = List[KeyValuePair[string, string]]()
+            let okNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+            Assert.False(
+                MetadataTypeNameReader.TryReadNames(
+                    escapedAcyclicBytes,
+                    okDefined,
+                    okForwarded,
+                    okNested,
+                    out var okMalformed
+                )
+            )
+            Assert.False(okMalformed)
+            Assert.Empty(okDefined)
+            let acyclicPath = Path.Combine(tempDir, "EscapedAcyclicNested5236.dll")
+            File.WriteAllBytes(acyclicPath, escapedAcyclicBytes)
+            using let acyclicResolver = ReferenceResolver.WithReferences([]string{acyclicPath})
+            Assert.True(acyclicResolver.TryResolveType("Odd\\[Name", out _))
+            Assert.True(acyclicResolver.TryResolveType("NodeA+NodeB", out _))
+            Assert.True(acyclicResolver.TryResolveType("AfterCycle", out _))
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch (IOException) { }
+        }
+    }
+
+    private func EmitNestedMetadataAssembly(assemblyName string, cyclic bool, escapedBeforeCycle bool = false)[]uint8 {
         let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
         metadata.AddModule(
             0,
@@ -169,7 +253,13 @@ open class Issue5124TypeNameIndexTests {
         metadata.AddTypeDefinition(
             TypeAttributes.Public | TypeAttributes.Class,
             default(StringHandle),
-            metadata.GetOrAddString("BeforeCycle"),
+            metadata.GetOrAddString(
+                if escapedBeforeCycle {
+                    "Odd[Name"
+                } else {
+                    "BeforeCycle"
+                }
+            ),
             objectRef,
             MetadataTokens.FieldDefinitionHandle(1),
             MetadataTokens.MethodDefinitionHandle(1)

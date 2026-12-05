@@ -20,6 +20,7 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
+import System.Runtime.CompilerServices
 import System.Runtime.Loader
 import System.Security.Cryptography
 import System.Text
@@ -1256,39 +1257,20 @@ using System.Runtime.CompilerServices;
                 ) + `
 [assembly: TypeForwardedTo(typeof(VersionedApi))]
 `, "VersionedFacade", v2Path), facadePath)
-        let hostAlc = AssemblyLoadContext("host-v1-context", isCollectible: true)
-        try {
-            let loadedV1 = hostAlc.LoadFromAssemblyPath(v1Path)
-            let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(loadedV1).ToImmutableArray()
-            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{facadePath, v2Path}, snapshot)
-            let compilation = GSharp
-                .Core
-                .CodeAnalysis
-                .Compilation
-                .Compilation(
-                resolver,
-                GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree
-                    .Parse(SourceText.From("package VersionedConsumer\nfunc Main() { }\n"))
-            )
-            using let image = MemoryStream()
-            let result = compilation.Emit(image)
-            if marked && !explicitValid {
-                Assert.False(result.Success)
-                let diagnostic = Assert.Single(
-                    result.Diagnostics,
-                    (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
-                )
-                Assert.Equal(0, diagnostic.Location.Span.Start)
-                Assert.Contains("noncanonical", diagnostic.Message, StringComparison.Ordinal)
-            } else {
-                Assert.True(result.Success, string.Join("\n", result.Diagnostics))
-            }
-        } finally {
-            hostAlc.Unload()
+        let (success, fixedDiagnostics, allDiagnostics, hostAlcRef) = RunWithCollectibleHostPathAssembly(
+            "host-v1-context",
+            v1Path,
+            []string{facadePath, v2Path},
+            "VersionedConsumer"
+        )
+        AssertCollectibleContextUnloaded(hostAlcRef)
+        if marked && !explicitValid {
+            Assert.False(success)
+            let diagnostic = Assert.Single(fixedDiagnostics)
+            Assert.Equal(0, diagnostic.SpanStart)
+            Assert.Contains("noncanonical", diagnostic.Message, StringComparison.Ordinal)
+        } else {
+            Assert.True(success, allDiagnostics)
         }
     }
 
@@ -1432,45 +1414,25 @@ using System.Runtime.CompilerServices;
             Assert.Contains("unresolved", diagnostic.Message, StringComparison.Ordinal)
             return
         }
-        let hostAlc = AssemblyLoadContext("downgrade-host-alc", isCollectible: true)
-        try {
-            let loadedHost = hostAlc.LoadFromAssemblyPath(
-                if scenario == "rollforward-valid" {
-                    v3Path
-                } else {
-                    v1Path
-                }
-            )
-            let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(loadedHost).ToImmutableArray()
-            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{facadePath}, snapshot)
-            let compilation = GSharp
-                .Core
-                .CodeAnalysis
-                .Compilation
-                .Compilation(
-                resolver,
-                GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree
-                    .Parse(SourceText.From("package DowngradeLoadedConsumer\nfunc Main() { }\n"))
-            )
-            using let image = MemoryStream()
-            let result = compilation.Emit(image)
-            if scenario == "rollforward-valid" {
-                Assert.True(result.Success, string.Join("\n", result.Diagnostics))
-            } else {
-                Assert.False(result.Success)
-                let diagnostic = Assert.Single(
-                    result.Diagnostics,
-                    (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
-                )
-                Assert.Equal(0, diagnostic.Location.Span.Start)
-                Assert.Contains("unresolved", diagnostic.Message, StringComparison.Ordinal)
-            }
-        } finally {
-            hostAlc.Unload()
+        let hostPath = if scenario == "rollforward-valid" {
+            v3Path
+        } else {
+            v1Path
+        }
+        let (success, fixedDiagnostics, allDiagnostics, hostAlcRef) = RunWithCollectibleHostPathAssembly(
+            "downgrade-host-alc",
+            hostPath,
+            []string{facadePath},
+            "DowngradeLoadedConsumer"
+        )
+        AssertCollectibleContextUnloaded(hostAlcRef)
+        if scenario == "rollforward-valid" {
+            Assert.True(success, allDiagnostics)
+        } else {
+            Assert.False(success)
+            let diagnostic = Assert.Single(fixedDiagnostics)
+            Assert.Equal(0, diagnostic.SpanStart)
+            Assert.Contains("unresolved", diagnostic.Message, StringComparison.Ordinal)
         }
     }
 
@@ -1532,59 +1494,85 @@ public static class ReuseApi {
             "ReuseApi",
             marked: true
         )
-        // Load HostTarget, HostMiddle, and Anchor into Default ALC so DriverReferenceLoadContext
-        // reuses Anchor and Middle from Default ALC when probing hostDir.
-        let loadedHostTarget = AssemblyLoadContext.Default.LoadFromAssemblyPath(hostTargetPath)
-        let loadedHostMiddle = AssemblyLoadContext.Default.LoadFromAssemblyPath(hostMiddlePath)
-        let loadedAnchor = AssemblyLoadContext.Default.LoadFromAssemblyPath(anchorPath)
-        Assert.NotNull(loadedHostTarget)
-        Assert.NotNull(loadedHostMiddle)
-        Assert.NotNull(loadedAnchor)
-        let snapshot = ReferenceResolver.CaptureHostAssemblies()
-        using let resolver = ReferenceResolver.WithRuntimeReferences(
-            []string{outerPath, driverTargetPath, anchorPath},
-            snapshot
+        // Run Default-ALC path loads in an isolated child process so Windows releases file
+        // mappings before Fixture.Dispose deletes the temporary workspace.
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.IO;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var hostTarget = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[0]);
+var hostMiddle = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[1]);
+var anchor = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[2]);
+var valuesOwner = typeof(Gsharp.Values.Slice<int>).Assembly;
+if (hostTarget == null || hostMiddle == null || anchor == null || valuesOwner == null) {
+    Console.Error.WriteLine("failed to load host assemblies");
+    return 2;
+}
+var snapshot = ReferenceResolver.CaptureHostAssemblies();
+using var resolver = ReferenceResolver.WithRuntimeReferences(new[] { args[3], args[4], args[2] }, snapshot);
+var compilation = new Compilation(
+    resolver,
+    SyntaxTree.Parse(SourceText.From("package HostReuseConsumer\nfunc Main() { }\n"))
+);
+using var image = new MemoryStream();
+var result = compilation.Emit(image);
+if (result.Success) {
+    Console.WriteLine("SUCCESS");
+    return 0;
+}
+foreach (var diagnostic in result.Diagnostics) {
+    Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+}
+return 1;
+`, "HostReuseChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{hostTargetPath, hostMiddlePath, anchorPath, outerPath, driverTargetPath}
         )
-        let compilation = GSharp
-            .Core
-            .CodeAnalysis
-            .Compilation
-            .Compilation(
-            resolver,
-            GSharp
-                .Core
-                .CodeAnalysis
-                .Syntax
-                .SyntaxTree
-                .Parse(SourceText.From("package HostReuseConsumer\nfunc Main() { }\n"))
-        )
-        using let image = MemoryStream()
-        let result = compilation.Emit(image)
+        let lines = output.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries)
         if hostTargetMalformed {
-            Assert.False(result.Success)
-            let diagnostic = Assert.Single(
-                result.Diagnostics,
-                (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
+            Assert.Equal(1, exitCode)
+            let diagnosticLine = Assert.Single(
+                lines,
+                (line string) -> line.StartsWith("DIAG:GS0630:", StringComparison.Ordinal)
             )
-            Assert.Equal(0, diagnostic.Location.Span.Start)
-            Assert.Contains("noncanonical", diagnostic.Message, StringComparison.Ordinal)
+            Assert.StartsWith("DIAG:GS0630:0:", diagnosticLine, StringComparison.Ordinal)
+            Assert.Contains("noncanonical", diagnosticLine, StringComparison.Ordinal)
         } else {
-            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            Assert.True(exitCode == 0, output)
+            Assert.Contains("SUCCESS", lines)
         }
     }
 
     @Theory
-    @InlineData(true)
-    @InlineData(false)
-    func CyclicNestedTypeDefinitionFailsClosedWhenMarkedAndStaysSafeWhenUnmarked(marked bool) {
+    @InlineData(true, false)
+    @InlineData(false, false)
+    @InlineData(true, true)
+    @InlineData(false, true)
+    func CyclicNestedTypeDefinitionFailsClosedWhenMarkedAndStaysSafeWhenUnmarked(marked bool, escapedBeforeCycle bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let asmName = if marked {
-            "MarkedCyclicNested5236"
-        } else {
-            "UnmarkedCyclicNested5236"
-        }
+        let asmName = (
+            if marked {
+                "Marked"
+            } else {
+                "Unmarked"
+            }
+        ) +
+            (
+            if escapedBeforeCycle {
+                "EscapedCyclicNested5236"
+            } else {
+                "CyclicNested5236"
+            }
+        )
         let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
-        EmitCyclicNestedTypeAssembly(dllPath, asmName, marked)
+        EmitCyclicNestedTypeAssembly(dllPath, asmName, marked, escapedBeforeCycle)
         let sourcePath = Path.Combine(fixture.Directory, "cyclic-nested-consumer.gs")
         let outputPath = Path.Combine(fixture.Directory, "cyclic-nested-consumer.dll")
         File.WriteAllText(sourcePath, "package CyclicNestedConsumer\nfunc Main() { }\n")
@@ -1601,7 +1589,12 @@ public static class ReuseApi {
         }
     }
 
-    private func EmitCyclicNestedTypeAssembly(outputPath string, assemblyName string, marked bool) {
+    private func EmitCyclicNestedTypeAssembly(
+        outputPath string,
+        assemblyName string,
+        marked bool,
+        escapedBeforeCycle bool
+    ) {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -1666,6 +1659,16 @@ public static class ReuseApi {
             MetadataTokens.FieldDefinitionHandle(1),
             MetadataTokens.MethodDefinitionHandle(1)
         )
+        if escapedBeforeCycle {
+            metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                default(StringHandle),
+                metadata.GetOrAddString("Odd[Name"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+        }
         let nodeA = metadata.AddTypeDefinition(
             TypeAttributes.NestedPublic | TypeAttributes.Class,
             default(StringHandle),
@@ -3211,6 +3214,98 @@ public static class FixedClient {
             name string,
             references ...string
         ) string -> CompileClientWithReference(fixture, source, name, nil, references)
+
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func RunWithCollectibleHostPathAssembly(
+            alcName string,
+            hostAssemblyPath string,
+            explicitReferences[]string,
+            packageName string
+        )(
+            Success bool,
+            FixedArrayDiagnostics[](SpanStart int32, Message string),
+            AllDiagnostics string,
+            ContextRef WeakReference
+        ) {
+            let hostAlc = AssemblyLoadContext(alcName, isCollectible: true)
+            let contextRef = WeakReference(hostAlc)
+            try {
+                let loadedHost = hostAlc.LoadFromAssemblyPath(hostAssemblyPath)
+                let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(loadedHost).ToImmutableArray()
+                using let resolver = ReferenceResolver.WithRuntimeReferences(explicitReferences, snapshot)
+                let compilation = GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Compilation
+                    .Compilation(
+                    resolver,
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Syntax
+                        .SyntaxTree
+                        .Parse(SourceText.From("package " + packageName + "\nfunc Main() { }\n"))
+                )
+                using let image = MemoryStream()
+                let result = compilation.Emit(image)
+                let fixedDiagnostics = result
+                    .Diagnostics
+                    .Where((item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630")
+                    .Select((item GSharp.Core.CodeAnalysis.Diagnostic) -> (item.Location.Span.Start, item.Message))
+                    .ToArray()
+                return (result.Success, fixedDiagnostics, string.Join("\n", result.Diagnostics), contextRef)
+            } finally {
+                hostAlc.Unload()
+            }
+        }
+
+        private func AssertCollectibleContextUnloaded(contextRef WeakReference) {
+            for var attempt = 0; attempt < 20 && contextRef.IsAlive; attempt++ {
+                GC.Collect()
+                GC.WaitForPendingFinalizers()
+                GC.Collect()
+            }
+            Assert.False(
+                contextRef.IsAlive,
+                "collectible host AssemblyLoadContext did not finish unloading before fixture cleanup"
+            )
+        }
+
+        private func RunIsolatedDotnetExecChild(workingDirectory string, runnerDll string, childArgs[]string)(
+            Code int32,
+            Output string
+        ) {
+            let testAssembly = typeof(FixedArrayAbiTests).Assembly.Location
+            let depsFile = Path.ChangeExtension(testAssembly, ".deps.json")
+            let runtimeConfig = Path.ChangeExtension(testAssembly, ".runtimeconfig.json")
+            let dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet"
+            let psi = ProcessStartInfo(dotnet){
+                WorkingDirectory = workingDirectory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+            psi.ArgumentList.Add("exec")
+            psi.ArgumentList.Add("--depsfile")
+            psi.ArgumentList.Add(depsFile)
+            psi.ArgumentList.Add("--runtimeconfig")
+            psi.ArgumentList.Add(runtimeConfig)
+            psi.ArgumentList.Add(runnerDll)
+            for arg in childArgs {
+                psi.ArgumentList.Add(arg)
+            }
+            using let process = Process.Start(psi)!!
+            let stdoutTask = process.StandardOutput.ReadToEndAsync()
+            let stderrTask = process.StandardError.ReadToEndAsync()
+            if !process.WaitForExit(30_000) {
+                try {
+                    process.Kill(entireProcessTree: true)
+                } catch { }
+                return (-1, "isolated child timed out")
+            }
+            return (process.ExitCode, stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult())
+        }
 
         private func RunIsolatedCompilerChild(workingDirectory string, gscArgs[]string)(Code int32, Output string) {
             let gscDll = typeof(GSharp.Compiler.Program).Assembly.Location

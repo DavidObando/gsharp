@@ -66,8 +66,16 @@ internal shared class MetadataTypeNameReader {
                 ClearPartialResults(defined, forwarded, publicNested, nil)
                 return false
             }
-            if ReadCore(peReader.GetMetadataReader(), defined, forwarded, publicNested, nil, false) {
+            let reader = peReader.GetMetadataReader()
+            if ReadCore(reader, defined, forwarded, publicNested, nil, false) {
                 return true
+            }
+            ClearPartialResults(defined, forwarded, publicNested, nil)
+            // Validate remaining rows with escaped spelling before allowing reflection fallback,
+            // so malformed metadata (such as a cyclic NestedClass row after an escaped name) sets
+            // malformed = true instead of falling back to unbounded reflection.
+            if !ReadCore(reader, defined, forwarded, publicNested, nil, true) {
+                malformed = true
             }
             ClearPartialResults(defined, forwarded, publicNested, nil)
             return false
