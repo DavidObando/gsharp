@@ -1119,6 +1119,22 @@ func Bad(ref s readonly span[byte]) ref readonly byte {
     let holder = ReadOnlyIndexHolder(u8"A")
     return ref holder[s, true]
 }`)
+    @InlineData("ScopedRefSpanImport", `import Utf8ImportContracts
+func Bad() ref readonly byte {
+    var buf span[byte] = stackalloc [1]byte
+    var local readonly span[byte] = buf
+    return ref Updated.PickScopedRef(u8"A", ref local)[0]
+}`)
+    @InlineData("ScopedInSpanImport", `import Utf8ImportContracts
+func Bad() ref readonly byte {
+    var buf span[byte] = stackalloc [1]byte
+    let local readonly span[byte] = buf
+    return ref Updated.PickScopedIn(u8"A", in local)[0]
+}`)
+    @InlineData("UnscopedRefMethodOnRefHolderImport", `import Utf8ImportContracts
+func Bad(ref holder UnscopedHolder) ref readonly byte {
+    return ref holder.View()[0]
+}`)
     func ImportedCallsEnforceRefSafetyRulesAndUnscopedRefBoundaries(caseName string, source string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (updated, legacyPath) = CompileImportedUtf8Contracts(fixture)
@@ -1171,12 +1187,17 @@ func ViaReadOnlyIndexerInSpanParam(in s readonly span[byte]) ref readonly byte {
 func ViaRefToDescriptorForwarding(ref s readonly span[byte]) ref readonly readonly span[byte] {
     return ref Updated.ForwardSpan(s)
 }
+func ViaScopedInLiteralArg() ref readonly byte {
+    let local = u8"D"
+    return ref Updated.PickScopedIn(u8"A", in local)[0]
+}
 func Main() {
     let ref readonly fromLiteralArg = ViaReadOnlyIndexerLiteralArg()
     let ref readonly fromScopedIgnored = ViaReadOnlyIndexerScopedIgnored(u8"Z")
     var literalSpan = u8"C"
     let ref readonly fromInSpan = ViaReadOnlyIndexerInSpanParam(literalSpan)
     let ref readonly forwardedSpan = ViaRefToDescriptorForwarding(ref literalSpan)
+    let ref readonly fromScopedIn = ViaScopedInLiteralArg()
     GC.Collect()
     GC.WaitForPendingFinalizers()
     GC.Collect()
@@ -1187,13 +1208,15 @@ func Main() {
     Console.WriteLine(int32(fromScopedIgnored))
     Console.WriteLine(int32(fromInSpan))
     Console.WriteLine(int32(forwardedSpan[0]))
+    Console.WriteLine(int32(fromScopedIn))
     Console.WriteLine(Unsafe.AreSame(u8"B"[0], fromLiteralArg))
     Console.WriteLine(Unsafe.AreSame(u8"A"[0], fromScopedIgnored))
     Console.WriteLine(Unsafe.AreSame(u8"C"[0], fromInSpan))
     Console.WriteLine(Unsafe.AreSame(u8"C"[0], forwardedSpan[0]))
+    Console.WriteLine(Unsafe.AreSame(u8"D"[0], fromScopedIn))
 }`, "Utf8ImportAllowed", true, "/r:" + updated)
         IlVerifier.Verify(allowed, []string{updated})
-        Assert.Equal("66\n65\n65\n66\n65\n67\n67\nTrue\nTrue\nTrue\nTrue\n", fixture.Run(allowed))
+        Assert.Equal("66\n65\n65\n66\n65\n67\n67\n68\nTrue\nTrue\nTrue\nTrue\nTrue\n", fixture.Run(allowed))
     }
 
     private func CompileImportedUtf8Contracts(fixture NativeSliceLanguageTests.Fixture)(
@@ -1210,14 +1233,21 @@ namespace Utf8ImportContracts {
         public static ReadOnlySpan<byte> IgnoreScoped(scoped ReadOnlySpan<byte> value) => default;
         public static ReadOnlySpan<byte> DropFirst(ReadOnlySpan<byte> value) => value.Slice(1);
         public static ref readonly ReadOnlySpan<byte> ForwardSpan(in ReadOnlySpan<byte> value) => ref value;
+        public static ReadOnlySpan<byte> PickScopedRef(ReadOnlySpan<byte> safe, scoped ref ReadOnlySpan<byte> other) => other;
+        public static ReadOnlySpan<byte> PickScopedIn(ReadOnlySpan<byte> safe, scoped in ReadOnlySpan<byte> other) => other;
     }
 
     public ref struct UnscopedHolder {
         private byte _value;
-        public UnscopedHolder(byte value) => _value = value;
+        public ReadOnlySpan<byte> Data;
+        public UnscopedHolder(byte value) { _value = value; Data = default; }
+        public UnscopedHolder(ReadOnlySpan<byte> data) { _value = 0; Data = data; }
 
         [UnscopedRef]
         public ReadOnlySpan<byte> SelfSpan() => MemoryMarshal.CreateReadOnlySpan(ref _value, 1);
+
+        [UnscopedRef]
+        public ReadOnlySpan<byte> View() => Data;
     }
 
     public ref struct MutableImportHolder {

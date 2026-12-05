@@ -3716,7 +3716,8 @@ internal partial class StatementBinder {
                                     return true
                                 }
                                 hasProvenSource = true
-                            } else if TypeSymbol.IsByRefLike(callReceiver.Type) {
+                            }
+                            if TypeSymbol.IsByRefLike(callReceiver.Type) {
                                 if HasFunctionLocalReferentScope(
                                     callReceiver,
                                     function,

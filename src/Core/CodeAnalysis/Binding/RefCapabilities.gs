@@ -1133,7 +1133,7 @@ internal shared class RefCapabilities {
             if isByRef && parameter.GetEffectiveRefScope() != ParameterRefScope.FunctionLocal {
                 refBuilder.Add(argOperand)
             }
-            if isByRefLike && parameter.GetEffectiveValueScope() != ParameterValueScope.FunctionLocal &&
+            if isByRefLike && parameter.CanEscapeIncomingValueToCaller() &&
                 (!isByRef || !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, argOperand.Type)) {
                 byValueBuilder.Add(argOperand)
             }
