@@ -9,6 +9,7 @@ import System.IO
 import System.Linq
 import System.Reflection
 import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
 
 /// Validates nominal ADR-0210 carriers without changing source array symbols.
@@ -31,6 +32,7 @@ internal class FixedArrayAbi {
             ReadMarker(owner, OwnerKey) != Revision {
             throw InvalidDataException("missing or incompatible canonical fixed-array ABI owner")
         }
+        ValidateLocalCarrierMetadata(owner)
         empty = RequireDefinition(owner, "Empty`1", 1, []string{})
         leaf = RequireDefinition(owner, "Leaf`1", 1, []string{"Item"})
         branch = RequireDefinition(owner, "Branch`3", 3, []string{"Left", "Right"})
@@ -289,6 +291,75 @@ internal class FixedArrayAbi {
                 (element.GenericParameterAttributes & GenericParameterAttributes.AllowByRefLike) != 0 {
                 throw InvalidDataException("fixed-array elements must be ordinary heap-storable generic arguments")
             }
+        }
+
+        private func ValidateLocalCarrierMetadata(owner Assembly) {
+            if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(owner, out var metadata) {
+                throw InvalidDataException("missing or incompatible canonical fixed-array ABI owner")
+            }
+            let _ = metadata.Read(
+                (reader MetadataReader) -> {
+                    var hasEmpty = false
+                    var hasLeaf = false
+                    var hasBranch = false
+                    let visiting = HashSet[TypeDefinitionHandle]()
+                    for handle in reader.TypeDefinitions {
+                        if MetadataTokens.GetRowNumber(handle) == 1 {
+                            continue
+                        }
+                        let definition = reader.GetTypeDefinition(handle)
+                        let declaring = definition.GetDeclaringType()
+                        if declaring.IsNil {
+                            if reader.GetString(definition.Namespace) == "Gsharp.Values.FixedArrays.V1" {
+                                let name = reader.GetString(definition.Name)
+                                if name == "Empty`1" {
+                                    hasEmpty = true
+                                } else if name == "Leaf`1" {
+                                    hasLeaf = true
+                                } else if name == "Branch`3" {
+                                    hasBranch = true
+                                }
+                            }
+                            continue
+                        }
+                        visiting.Clear()
+                        visiting.Add(handle)
+                        var current = declaring
+                        var depth = 0
+                        while !current.IsNil {
+                            depth++
+                            if depth >= MaxDepth || !visiting.Add(current) {
+                                throw InvalidDataException(
+                                    "fixed-array owner type hierarchy exceeds the metadata complexity limit"
+                                )
+                            }
+                            current = reader.GetTypeDefinition(current).GetDeclaringType()
+                        }
+                    }
+                    for handle in reader.ExportedTypes {
+                        let exported = reader.GetExportedType(handle)
+                        if !exported.IsForwarder {
+                            continue
+                        }
+                        if reader.GetString(exported.Namespace) == "Gsharp.Values.FixedArrays.V1" {
+                            let name = reader.GetString(exported.Name)
+                            if name == "Empty`1" || name == "Leaf`1" || name == "Branch`3" {
+                                throw InvalidDataException("incompatible fixed-array value definition " + name)
+                            }
+                        }
+                    }
+                    if !hasEmpty {
+                        throw InvalidDataException("incompatible fixed-array value definition Empty`1")
+                    }
+                    if !hasLeaf {
+                        throw InvalidDataException("incompatible fixed-array value definition Leaf`1")
+                    }
+                    if !hasBranch {
+                        throw InvalidDataException("incompatible fixed-array value definition Branch`3")
+                    }
+                    return true
+                }
+            )
         }
 
         private func RequireDefinition(owner Assembly, name string, arity int32, names[]string) Type {

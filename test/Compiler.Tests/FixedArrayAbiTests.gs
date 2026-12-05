@@ -1387,7 +1387,8 @@ using System.Runtime.CompilerServices;
     @Theory
     @InlineData("downgrade-loaded")
     @InlineData("downgrade-probed")
-    @InlineData("rollforward-valid")
+    @InlineData("rollforward-loaded")
+    @InlineData("rollforward-probed")
     func RuntimeResolverRejectsIncompatibleVersionDowngradeAndAllowsRollForward(scenario string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let v1Dir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ver-v1")).FullName
@@ -1428,27 +1429,48 @@ using System.Runtime.CompilerServices;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 [assembly: TypeForwardedTo(typeof(DowngradeApi))]
 `, "DowngradeFacade", v2Path), facadePath)
-        if scenario == "downgrade-probed" {
-            File.Copy(v1Path, Path.Combine(probeDir, "DowngradeTarget.dll"))
-            using let resolver = ReferenceResolver.WithRuntimeReferences(
-                []string{facadePath},
-                ReferenceResolver.CaptureHostAssemblies()
-            )
-            let compilation = GSharp
+        let isProbed = scenario == "downgrade-probed" || scenario == "rollforward-probed"
+        let isRollForward = scenario == "rollforward-loaded" || scenario == "rollforward-probed"
+        let targetSourcePath = if isRollForward {
+            v3Path
+        } else {
+            v1Path
+        }
+        if isProbed {
+            File.Copy(targetSourcePath, Path.Combine(probeDir, "DowngradeTarget.dll"))
+        }
+        let explicitRefs = if isProbed {
+            []string{facadePath}
+        } else {
+            []string{facadePath, targetSourcePath}
+        }
+        using let resolver = ReferenceResolver.WithRuntimeReferences(
+            explicitRefs,
+            ReferenceResolver.CaptureHostAssemblies()
+        )
+        let compilation = GSharp
+            .Core
+            .CodeAnalysis
+            .Compilation
+            .Compilation(
+            resolver,
+            GSharp
                 .Core
                 .CodeAnalysis
-                .Compilation
-                .Compilation(
-                resolver,
-                GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Syntax
-                    .SyntaxTree
-                    .Parse(SourceText.From("package DowngradeProbedConsumer\nfunc Main() { }\n"))
-            )
-            using let image = MemoryStream()
-            let result = compilation.Emit(image)
+                .Syntax
+                .SyntaxTree
+                .Parse(SourceText.From("package DowngradeConsumer\nfunc Main() { }\n"))
+        )
+        using let image = MemoryStream()
+        let result = compilation.Emit(image)
+        if isRollForward {
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            // Verify the loader itself genuinely resolves the rolled-forward type through the facade.
+            let facade = resolver.Assemblies.Single((item Assembly) -> item.GetName().Name == "DowngradeFacade")
+            let resolvedType = facade.GetType("DowngradeApi", throwOnError: true)
+            Assert.NotNull(resolvedType)
+            Assert.Equal(Version(3, 0, 0, 0), resolvedType!!.Assembly.GetName().Version)
+        } else {
             Assert.False(result.Success)
             let diagnostic = Assert.Single(
                 result.Diagnostics,
@@ -1456,28 +1478,76 @@ using System.Runtime.CompilerServices;
             )
             Assert.Equal(0, diagnostic.Location.Span.Start)
             Assert.Contains("unresolved", diagnostic.Message, StringComparison.Ordinal)
-            return
         }
-        let hostPath = if scenario == "rollforward-valid" {
-            v3Path
-        } else {
-            v1Path
-        }
-        let (success, fixedDiagnostics, allDiagnostics, hostAlcRef) = RunWithCollectibleHostPathAssembly(
-            "downgrade-host-alc",
-            hostPath,
+    }
+
+    @Fact
+    func RuntimeResolverRejectsTargetOnlyInUnrelatedCollectibleContext() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let v2Dir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "unrelated-v2")).FullName
+        let facadeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "unrelated-facade")).FullName
+        let v2Path = Path.Combine(v2Dir, "UnrelatedTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("2.0.0.0")]
+public static class UnrelatedApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, "UnrelatedTarget"), v2Path)
+        let facadePath = Path.Combine(facadeDir, "UnrelatedFacade.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(UnrelatedApi))]
+`, "UnrelatedFacade", v2Path), facadePath)
+        let (success, fixedDiagnostics, _, hostAlcRef) = RunWithCollectibleHostPathAssembly(
+            "unrelated-collectible-alc",
+            v2Path,
             []string{facadePath},
-            "DowngradeLoadedConsumer"
+            "UnrelatedCollectibleConsumer"
         )
         AssertCollectibleContextUnloaded(hostAlcRef)
-        if scenario == "rollforward-valid" {
-            Assert.True(success, allDiagnostics)
-        } else {
-            Assert.False(success)
-            let diagnostic = Assert.Single(fixedDiagnostics)
-            Assert.Equal(0, diagnostic.SpanStart)
-            Assert.Contains("unresolved", diagnostic.Message, StringComparison.Ordinal)
-        }
+        Assert.False(success)
+        let diagnostic = Assert.Single(fixedDiagnostics)
+        Assert.Equal(0, diagnostic.SpanStart)
+        Assert.Contains("unresolved", diagnostic.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CyclicCanonicalOwnerForwarderFailsClosedBeforeReflection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let ownerVersion = FixedArrayAbi.ExpectedOwnerVersion
+        let ownerPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "Gsharp.Runtime.Values.dll"),
+            "Gsharp.Runtime.Values",
+            "CyclicOwnerLoopB",
+            "Gsharp.Values.FixedArrays.V1",
+            "Empty`1",
+            marked: true,
+            assemblyVersion: ownerVersion,
+            ownerMarked: true
+        )
+        let loopBPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "CyclicOwnerLoopB.dll"),
+            "CyclicOwnerLoopB",
+            "Gsharp.Runtime.Values",
+            "Gsharp.Values.FixedArrays.V1",
+            "Empty`1",
+            marked: false,
+            targetVersion: ownerVersion
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "cyclic-owner-consumer.gs")
+        let outputPath = Path.Combine(fixture.Directory, "cyclic-owner-consumer.dll")
+        File.WriteAllText(sourcePath, "package CyclicOwnerConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + ownerPath, "/reference:" + loopBPath, sourcePath}
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains("incompatible fixed-array value definition", output, StringComparison.Ordinal)
     }
 
     @Theory
@@ -3981,7 +4051,10 @@ public static class FixedClient {
             typeNamespace string,
             typeName string,
             marked bool,
-            extraDefinedTypeName string? = nil
+            extraDefinedTypeName string? = nil,
+            assemblyVersion Version? = nil,
+            targetVersion Version? = nil,
+            ownerMarked bool = false
         ) string {
             let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
             metadata.AddModule(
@@ -3993,7 +4066,7 @@ public static class FixedClient {
             )
             let asmHandle = metadata.AddAssembly(
                 metadata.GetOrAddString(assemblyName),
-                Version(1, 0, 0, 0),
+                assemblyVersion ?? Version(1, 0, 0, 0),
                 default(StringHandle),
                 default(BlobHandle),
                 default(AssemblyFlags),
@@ -4009,7 +4082,7 @@ public static class FixedClient {
             )
             let targetRef = metadata.AddAssemblyReference(
                 metadata.GetOrAddString(targetAssemblyName),
-                Version(1, 0, 0, 0),
+                targetVersion ?? Version(1, 0, 0, 0),
                 default(StringHandle),
                 default(BlobHandle),
                 default(AssemblyFlags),
@@ -4038,7 +4111,7 @@ public static class FixedClient {
                     MetadataTokens.MethodDefinitionHandle(1)
                 )
             }
-            if marked {
+            if marked || ownerMarked {
                 let attrType = metadata.AddTypeReference(
                     mscorlib,
                     metadata.GetOrAddString("System.Reflection"),
@@ -4059,12 +4132,22 @@ public static class FixedClient {
                     metadata.GetOrAddString(".ctor"),
                     metadata.GetOrAddBlob(ctorSig)
                 )
-                let valueBlob = BlobBuilder()
-                valueBlob.WriteUInt16(1)
-                valueBlob.WriteSerializedString("GSharp.FixedArrays")
-                valueBlob.WriteSerializedString("1")
-                valueBlob.WriteUInt16(0)
-                metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(valueBlob))
+                if marked {
+                    let valueBlob = BlobBuilder()
+                    valueBlob.WriteUInt16(1)
+                    valueBlob.WriteSerializedString("GSharp.FixedArrays")
+                    valueBlob.WriteSerializedString("1")
+                    valueBlob.WriteUInt16(0)
+                    metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(valueBlob))
+                }
+                if ownerMarked {
+                    let ownerBlob = BlobBuilder()
+                    ownerBlob.WriteUInt16(1)
+                    ownerBlob.WriteSerializedString("GSharp.FixedArrayAbi")
+                    ownerBlob.WriteSerializedString("1")
+                    ownerBlob.WriteUInt16(0)
+                    metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(ownerBlob))
+                }
             }
             metadata.AddExportedType(
                 TypeAttributes.Public | cast[TypeAttributes](0x00200000),

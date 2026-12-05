@@ -287,7 +287,7 @@ class ReferenceResolver : IDisposable {
         }
         let originContext = AssemblyLoadContext.GetLoadContext(origin)
         if originContext != nil {
-            let inOrigin = SelectLoaderCompatibleAssembly(originContext.Assemblies, targetIdentity, nil)
+            let inOrigin = SelectLoaderCompatibleAssembly(originContext.Assemblies, targetIdentity)
             if inOrigin != nil {
                 if !TryCaptureLoadedAssemblyMetadata(inOrigin, out var originMetadata) {
                     missingImage = true
@@ -353,7 +353,7 @@ class ReferenceResolver : IDisposable {
         // CoreCLR falls back to AssemblyLoadContext.Default when a custom context does not supply the assembly.
         var inDefault Assembly? = nil
         if !object.ReferenceEquals(originContext, AssemblyLoadContext.Default) {
-            inDefault = SelectLoaderCompatibleAssembly(AssemblyLoadContext.Default.Assemblies, targetIdentity, nil)
+            inDefault = SelectLoaderCompatibleAssembly(AssemblyLoadContext.Default.Assemblies, targetIdentity)
         }
         inDefault ??= TryLoadFromDefaultContext(targetIdentity)
         if inDefault != nil {
@@ -370,24 +370,6 @@ class ReferenceResolver : IDisposable {
                 nil
             )
             return true
-        }
-        if originContext is DriverReferenceLoadContext {
-            let fallback = SelectLoaderCompatibleAssembly(assemblies, targetIdentity, explicitReferenceAssemblies)
-            if fallback != nil {
-                if !TryCaptureLoadedAssemblyMetadata(fallback, out var fallbackMetadata) {
-                    missingImage = true
-                    return false
-                }
-                resolved = ResolvedForwarderTarget(
-                    GetAssemblyIdentityKey(fallback),
-                    fallbackMetadata,
-                    origin,
-                    fallback,
-                    nil,
-                    nil
-                )
-                return true
-            }
         }
         return false
     }
@@ -428,31 +410,21 @@ class ReferenceResolver : IDisposable {
 
     private func SelectLoaderCompatibleAssembly(
         candidates IEnumerable[Assembly],
-        targetIdentity AssemblyIdentity,
-        preferred ImmutableHashSet[Assembly]?
+        targetIdentity AssemblyIdentity
     ) Assembly? {
-        var exactFallback Assembly? = nil
-        var compatiblePreferred Assembly? = nil
-        var compatibleFallback Assembly? = nil
+        var compatible Assembly? = nil
         for candidate in candidates {
             let candidateName = candidate.GetName()
             if !IsLoaderCompatibleAssemblyIdentity(candidateName, targetIdentity) {
                 continue
             }
-            let isPreferred = preferred != nil && preferred.Contains(candidate)
             let actualVersion = candidateName.Version ?? Version(0, 0, 0, 0)
             if actualVersion == targetIdentity.Version {
-                if isPreferred || preferred == nil {
-                    return candidate
-                }
-                exactFallback ??= candidate
-            } else if isPreferred {
-                compatiblePreferred ??= candidate
-            } else {
-                compatibleFallback ??= candidate
+                return candidate
             }
+            compatible ??= candidate
         }
-        return exactFallback ?? compatiblePreferred ?? compatibleFallback
+        return compatible
     }
 
     private func IsLoaderCompatibleAssemblyIdentity(actual AssemblyName, expected AssemblyIdentity) bool ->
