@@ -61,16 +61,16 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=3 sha256=A6F80CAFACBF54E4"
+      "rows=3 sha256=FF19436B7074A129"
     ],
     "FieldDef": [
       "rows=2 sha256=EFCD763D0DFFA711"
     ],
     "MemberRef": [
-      "rows=9 sha256=75BC2080675F57E3"
+      "rows=8 sha256=EBA705E204D001E7"
     ],
     "MethodBodies": [
-      "rows=4 sha256=AF6A1F0E301ACD3A"
+      "rows=4 sha256=7116DBA9A2C29EF3"
     ],
     "MethodDef": [
       "rows=4 sha256=47376A6BFB6D3828"
@@ -79,7 +79,7 @@
       "rows=2 sha256=4AFA87763067F1DE"
     ],
     "TypeRef": [
-      "rows=10 sha256=F9D3709C8C0BE4BF"
+      "rows=9 sha256=8C2413E79FC0D2AB"
     ]
   },
   "samples/Arithmetic.gs": {
@@ -1322,16 +1322,16 @@
       "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=4 sha256=F044CF5CF1690A5B"
+      "rows=4 sha256=457C47EA91EA4EE0"
     ],
     "FieldDef": [
       "rows=6 sha256=7C8A18F5562E1587"
     ],
     "MemberRef": [
-      "rows=17 sha256=4C49C51327682187"
+      "rows=16 sha256=9D547DE35826ABFB"
     ],
     "MethodBodies": [
-      "rows=2 sha256=93013373438D0510"
+      "rows=2 sha256=D966452DC4E7C661"
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
@@ -1349,16 +1349,16 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=5 sha256=17A7E187503E42AB"
+      "rows=5 sha256=AE0687461C254BCA"
     ],
     "FieldDef": [
       "rows=4 sha256=9A8FE943DFF4B99B"
     ],
     "MemberRef": [
-      "rows=8 sha256=4ADC3A5A061C889E"
+      "rows=7 sha256=C307764DE5CCB4D4"
     ],
     "MethodBodies": [
-      "rows=4 sha256=29DAF71416FDF05C"
+      "rows=4 sha256=F24E6DC1484618F3"
     ],
     "MethodDef": [
       "rows=4 sha256=BBFEC6762B37D7CC"
@@ -1650,16 +1650,16 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=7 sha256=031677FF9FB8F0EB"
+      "rows=7 sha256=CEC51F8F5891F3EB"
     ],
     "FieldDef": [
       "rows=3 sha256=C861371CF2BD8AFF"
     ],
     "MemberRef": [
-      "rows=17 sha256=4CF20F009D9E4479"
+      "rows=16 sha256=47CFDD10E6565EF3"
     ],
     "MethodBodies": [
-      "rows=5 sha256=AC16965CF61E24C5"
+      "rows=5 sha256=FFC75299B5A00A5E"
     ],
     "MethodDef": [
       "rows=5 sha256=5F1740447D616701"
@@ -1668,7 +1668,7 @@
       "rows=4 sha256=50611DD74C978C71"
     ],
     "TypeRef": [
-      "rows=9 sha256=58B9EEBAA5EDE9E0"
+      "rows=8 sha256=0F4F79B744395D59"
     ]
   },
   "samples/ImportedTypeCtorInFunc.gs": {
@@ -2749,16 +2749,16 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=45 sha256=723A210B092D3607"
+      "rows=45 sha256=8983CE9054844BD0"
     ],
     "FieldDef": [
       "rows=14 sha256=F6064DD17146AC07"
     ],
     "MemberRef": [
-      "rows=30 sha256=E7B686F7B38A5528"
+      "rows=29 sha256=968E21E7791E5960"
     ],
     "MethodBodies": [
-      "rows=30 sha256=B29C886D30A9029D"
+      "rows=30 sha256=5FC629027808E2D6"
     ],
     "MethodDef": [
       "rows=30 sha256=BB2AF4A81A4D3160"
@@ -2767,7 +2767,7 @@
       "rows=6 sha256=461C3B34D380C3A6"
     ],
     "TypeRef": [
-      "rows=20 sha256=27032AC93132F3B2"
+      "rows=19 sha256=C806E8DA1952FE3C"
     ]
   },
   "samples/PrivateInterfaceHelpers.gs": {
@@ -3083,16 +3083,16 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=3 sha256=5D4DE3B6A4D3E30B"
+      "rows=3 sha256=6016328CBDC99B7D"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
-      "rows=10 sha256=385B9DA7A2744B91"
+      "rows=9 sha256=4B1A2CCC0113204C"
     ],
     "MethodBodies": [
-      "rows=6 sha256=8537BC0727ADEEAD"
+      "rows=6 sha256=96A1B9477BB20B92"
     ],
     "MethodDef": [
       "rows=6 sha256=E9AAD7FD6F09CFA3"
@@ -3111,16 +3111,16 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=3 sha256=DEFBBF84875E9EBC"
+      "rows=3 sha256=8394B463081FCD5D"
     ],
     "FieldDef": [
       "rows=4 sha256=8A1641ED36D29664"
     ],
     "MemberRef": [
-      "rows=15 sha256=5D1B90B69959B768"
+      "rows=14 sha256=0DEAF38ECE450817"
     ],
     "MethodBodies": [
-      "rows=2 sha256=A0E6128B9F4A7B94"
+      "rows=2 sha256=A4C33A7AD3425A4E"
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
@@ -3129,7 +3129,7 @@
       "rows=2 sha256=30C66D6DA3FF2FCC"
     ],
     "TypeRef": [
-      "rows=9 sha256=2928E6F1061B559D"
+      "rows=8 sha256=D784AF8765D906AA"
     ]
   },
   "samples/SmartCast.gs": {
@@ -3490,16 +3490,16 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=6 sha256=FBC9279D037DBFBA"
+      "rows=6 sha256=C80BDD3179915BB3"
     ],
     "FieldDef": [
       "rows=3 sha256=FE9FA3171FE35EA1"
     ],
     "MemberRef": [
-      "rows=7 sha256=D7E33DEB8D234574"
+      "rows=6 sha256=9CCA896C2102156B"
     ],
     "MethodBodies": [
-      "rows=4 sha256=4E6CC9B7725A4738"
+      "rows=4 sha256=1EADBCAB63BB39AB"
     ],
     "MethodDef": [
       "rows=4 sha256=70B20868A6D410FE"
@@ -3508,7 +3508,7 @@
       "rows=2 sha256=9594732CC410F61B"
     ],
     "TypeRef": [
-      "rows=9 sha256=DF31EE64630364A1"
+      "rows=8 sha256=9E648D65F451898A"
     ]
   },
   "samples/VariadicCarriers.gs": {
@@ -3545,16 +3545,16 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=6 sha256=70142C2D1DA961D2"
+      "rows=6 sha256=19059D4925F86726"
     ],
     "FieldDef": [
       "rows=1 sha256=3936FB503565973E"
     ],
     "MemberRef": [
-      "rows=7 sha256=C2319894EB03260E"
+      "rows=6 sha256=F51B4120A5F2BB32"
     ],
     "MethodBodies": [
-      "rows=5 sha256=519FB853501FAAF1"
+      "rows=5 sha256=11DE3890D274628E"
     ],
     "MethodDef": [
       "rows=5 sha256=05183E3211322EA8"
@@ -3563,7 +3563,7 @@
       "rows=3 sha256=8F2CC3FC6218DB74"
     ],
     "TypeRef": [
-      "rows=9 sha256=C4DA4DEC5EDB2B13"
+      "rows=8 sha256=74604756FD639206"
     ]
   },
   "samples/VariadicMethods.gs": {
@@ -3572,16 +3572,16 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=19 sha256=46C1D202500FAFBE"
+      "rows=19 sha256=F3E7A1F03A276EE8"
     ],
     "FieldDef": [
-      "rows=12 sha256=532BE8678B82B1BE"
+      "rows=12 sha256=420651FCBADA4460"
     ],
     "MemberRef": [
-      "rows=12 sha256=B98ECA1F387D77FD"
+      "rows=11 sha256=D1F51BC851C1B5DC"
     ],
     "MethodBodies": [
-      "rows=12 sha256=AF740C37CDF8ABA3"
+      "rows=12 sha256=6522C9E61148EC61"
     ],
     "MethodDef": [
       "rows=12 sha256=C130D0CEE04A8D09"
@@ -3590,7 +3590,7 @@
       "rows=7 sha256=797902598B9B0D16"
     ],
     "TypeRef": [
-      "rows=12 sha256=4940DCC79BFFF489"
+      "rows=11 sha256=73B498B95D253046"
     ]
   },
   "samples/WebsiteBindings.gs": {
@@ -3824,16 +3824,16 @@
       "Gsharp.Extensions, 0.5.803.0, , flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=9 sha256=6EDF591863770451"
+      "rows=9 sha256=361F12E08BE64AC2"
     ],
     "FieldDef": [
       "rows=6 sha256=C4FD0CA23D368D1C"
     ],
     "MemberRef": [
-      "rows=27 sha256=D83ED042467B0693"
+      "rows=26 sha256=AA850B4908E13159"
     ],
     "MethodBodies": [
-      "rows=8 sha256=54965B518853BBFA"
+      "rows=8 sha256=FFD719C2298135B6"
     ],
     "MethodDef": [
       "rows=8 sha256=4E569C404F702A50"
@@ -3842,7 +3842,7 @@
       "rows=4 sha256=70064533CF274B89"
     ],
     "TypeRef": [
-      "rows=19 sha256=1F601A20DC39174C"
+      "rows=18 sha256=F022DFEF1911CDE5"
     ]
   },
   "samples/WebsiteSwift.gs": {
@@ -4098,16 +4098,16 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=5 sha256=032EC5EC8BEC0F49"
+      "rows=5 sha256=4B8FBE2A4559CA65"
     ],
     "FieldDef": [
       "rows=3 sha256=B794E61DDEA18AEA"
     ],
     "MemberRef": [
-      "rows=10 sha256=1BEF767BB664E12F"
+      "rows=9 sha256=9DA7EDD9B1893C63"
     ],
     "MethodBodies": [
-      "rows=3 sha256=B45645AA616D8408"
+      "rows=3 sha256=609E146ED6D8CC40"
     ],
     "MethodDef": [
       "rows=3 sha256=E7BEC0BA637A511A"
