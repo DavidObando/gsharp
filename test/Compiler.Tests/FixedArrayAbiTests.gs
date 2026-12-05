@@ -1880,6 +1880,7 @@ public static class SecondMarkedConsumer { }
     @InlineData("self-base")
     @InlineData("mutual-base")
     @InlineData("cross-assembly-mutual-base")
+    @InlineData("module-scoped-local-forwarder-cycle")
     @InlineData("cyclic-interface")
     func MarkedAssemblyCyclicInheritanceFailsClosedBeforeReflection(scenario string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -1916,6 +1917,24 @@ public static class SecondMarkedConsumer { }
             args.Add("/reference:" + facadePath)
             args.Add("/reference:" + asmAPath)
             args.Add("/reference:" + asmBPath)
+        } else if scenario == "module-scoped-local-forwarder-cycle" {
+            let asmAPath = EmitSyntheticModuleScopedForwarderCycleHostAssembly(
+                Path.Combine(fixture.Directory, "LocalFwdCycleA.dll"),
+                "LocalFwdCycleA",
+                "LocalFoo",
+                "LocalBar",
+                "LocalFwdCycleB"
+            )
+            let asmBPath = EmitSyntheticCrossBaseAssembly(
+                Path.Combine(fixture.Directory, "LocalFwdCycleB.dll"),
+                "LocalFwdCycleB",
+                "LocalBar",
+                "LocalFwdCycleA",
+                "LocalFoo",
+                marked: false
+            )
+            args.Add("/reference:" + asmAPath)
+            args.Add("/reference:" + asmBPath)
         } else {
             let markedPath = EmitSyntheticIntraInheritanceCycleAssembly(
                 Path.Combine(fixture.Directory, "MarkedInheritanceCycle_" + scenario + ".dll"),
@@ -1929,6 +1948,144 @@ public static class SecondMarkedConsumer { }
         Assert.Equal(1, exitCode)
         Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
         Assert.Contains("cyclic", output, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData(3, true)
+    @InlineData(30, false)
+    func MarkedFacadeForwardedGenericChainEnforcesSubstitutionBudget(levels int32, expectSuccess bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let sb = System.Text.StringBuilder()
+        sb.AppendLine("public class GenPair<A, B> { }")
+        sb.AppendLine("public class GenChain" + levels.ToString() + "<T> { }")
+        for var i = levels - 1; i >= 0; i-- {
+            sb.AppendLine(
+                "public class GenChain" + i.ToString() + "<T> : GenChain" + (i + 1).ToString() + "<GenPair<T, T>> { }"
+            )
+        }
+        let targetPath = fixture.CompileCSharp(sb.ToString(), "ExpGenericChainTarget_" + levels.ToString())
+        let facadePath = fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(GenChain0<>))]
+`, "ExpGenericChainFacade_" + levels.ToString(), targetPath)
+        let sourcePath = Path.Combine(fixture.Directory, "exp-generic-chain-" + levels.ToString() + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, "exp-generic-chain-" + levels.ToString() + ".dll")
+        File.WriteAllText(sourcePath, "package ExpGenericChainConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + facadePath, "/reference:" + targetPath, sourcePath}
+        )
+        if expectSuccess {
+            Assert.True(exitCode == 0, output)
+        } else {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        }
+    }
+
+    private func EmitSyntheticModuleScopedForwarderCycleHostAssembly(
+        outputPath string,
+        assemblyName string,
+        definedTypeName string,
+        forwardedBaseTypeName string,
+        forwardTargetAssemblyName string
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        let moduleHandle = metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let targetAsmRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString(forwardTargetAssemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let attrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let ctorRef = metadata.AddMemberReference(
+            attrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig)
+        )
+        let attrBlob = BlobBuilder()
+        attrBlob.WriteUInt16(1)
+        attrBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        attrBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        attrBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(attrBlob))
+        let localBaseRef = metadata.AddTypeReference(
+            moduleHandle,
+            default(StringHandle),
+            metadata.GetOrAddString(forwardedBaseTypeName)
+        )
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString(definedTypeName),
+            localBaseRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddExportedType(
+            TypeAttributes.Public | cast[TypeAttributes](0x00200000),
+            default(StringHandle),
+            metadata.GetOrAddString(forwardedBaseTypeName),
+            targetAsmRef,
+            0
+        )
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        File.WriteAllBytes(outputPath, peBlob.ToArray())
+        return outputPath
     }
 
     @Theory

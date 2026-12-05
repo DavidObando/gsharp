@@ -20,6 +20,7 @@ internal class FixedArrayAbi {
     internal const Revision string = "1"
     internal const MaxLength int32 = 32
     private const MaxDepth int32 = 256
+    private const MaxNodes int32 = 16384
 
     private let empty Type
     private let leaf Type
@@ -100,15 +101,22 @@ internal class FixedArrayAbi {
         return (element, length)
     }
 
-    internal func ValidateSignature(type TypeSymbol) -> ValidateSignatureCore(type, 0)
+    internal func ValidateSignature(type TypeSymbol) {
+        var remainingNodes = MaxNodes
+        ValidateSignatureCore(type, 0, ref remainingNodes)
+    }
 
-    private func ValidateSignatureCore(type TypeSymbol, depth int32) {
+    private func ValidateSignatureCore(type TypeSymbol, depth int32, ref remainingNodes int32) {
         if depth >= MaxDepth {
+            throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+        }
+        remainingNodes--
+        if remainingNodes <= 0 {
             throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
         }
         let core = type.StripToBareShape()
         if core is ByRefTypeSymbol byRef {
-            ValidateSignatureCore(byRef.PointeeType, depth + 1)
+            ValidateSignatureCore(byRef.PointeeType, depth + 1, ref remainingNodes)
             return
         }
         let positions = type.GetElementPositions()
@@ -149,46 +157,79 @@ internal class FixedArrayAbi {
             }
         }
         for position in positions {
-            ValidateSignatureCore(position, depth + 1)
+            ValidateSignatureCore(position, depth + 1, ref remainingNodes)
         }
     }
 
     shared {
-        internal func ContainsCandidate(type TypeSymbol) bool -> ContainsCandidateCore(type, 0)
+        internal func ContainsCandidate(type TypeSymbol) bool {
+            var remainingNodes = MaxNodes
+            return ContainsCandidateCore(type, 0, ref remainingNodes)
+        }
 
-        private func ContainsCandidateCore(type TypeSymbol, depth int32) bool {
+        private func ContainsCandidateCore(type TypeSymbol, depth int32, ref remainingNodes int32) bool {
             if depth >= MaxDepth {
                 throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
             }
-            return (type.ClrType is {} shape && ContainsCandidateCore(shape, depth)) || TypeSymbol.GetWrappedTypes(type)
-                .Any((position TypeSymbol) -> ContainsCandidateCore(position, depth + 1))
+            remainingNodes--
+            if remainingNodes <= 0 {
+                throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+            }
+            if IsCandidate(type.ClrType) {
+                return true
+            }
+            var hasWrapped = false
+            for position in TypeSymbol.GetWrappedTypes(type) {
+                hasWrapped = true
+                if ContainsCandidateCore(position, depth + 1, ref remainingNodes) {
+                    return true
+                }
+            }
+            return !hasWrapped && type.ClrType is {} shape && ContainsCandidateCore(shape, depth, ref remainingNodes)
         }
 
         internal prop ExpectedOwnerVersion Version ->
         typeof(FixedArrayAbi).Assembly.GetName().Version ??
             throw InvalidDataException("missing canonical fixed-array ABI owner version")
 
-        internal func ContainsCandidate(type Type) bool -> ContainsCandidateCore(type, 0)
+        internal func ContainsCandidate(type Type) bool {
+            var remainingNodes = MaxNodes
+            return ContainsCandidateCore(type, 0, ref remainingNodes)
+        }
 
-        private func ContainsCandidateCore(type Type, depth int32) bool {
+        private func ContainsCandidateCore(type Type, depth int32, ref remainingNodes int32) bool {
             if depth >= MaxDepth {
+                throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+            }
+            remainingNodes--
+            if remainingNodes <= 0 {
                 throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
             }
             if IsCandidate(type) {
                 return true
             }
             if type.HasElementType {
-                return ContainsCandidateCore(type.GetElementType()!!, depth + 1)
+                return ContainsCandidateCore(type.GetElementType()!!, depth + 1, ref remainingNodes)
             }
             if type.IsFunctionPointer {
-                return ContainsCandidateCore(type.GetFunctionPointerReturnType(), depth + 1) ||
-                    type.GetFunctionPointerParameterTypes().Any(
-                    (parameter Type) -> ContainsCandidateCore(parameter, depth + 1)
-                )
+                if ContainsCandidateCore(type.GetFunctionPointerReturnType(), depth + 1, ref remainingNodes) {
+                    return true
+                }
+                for parameter in type.GetFunctionPointerParameterTypes() {
+                    if ContainsCandidateCore(parameter, depth + 1, ref remainingNodes) {
+                        return true
+                    }
+                }
+                return false
             }
-            return type.IsGenericType && type.GetGenericArguments().Any(
-                (argument Type) -> ContainsCandidateCore(argument, depth + 1)
-            )
+            if type.IsGenericType {
+                for argument in type.GetGenericArguments() {
+                    if ContainsCandidateCore(argument, depth + 1, ref remainingNodes) {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         internal func IsCandidate(type Type?) bool {
