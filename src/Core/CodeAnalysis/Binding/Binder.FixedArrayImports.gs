@@ -103,8 +103,16 @@ partial class Binder {
     }
 
     private class ConstructedIdentityInterner {
+        private let references ReferenceResolver
+        private let primitiveDefiningKeys Dictionary[string, string?] = Dictionary[string, string?](
+            StringComparer.Ordinal
+        )
         private let table Dictionary[string, int32] = Dictionary[string, int32](StringComparer.Ordinal)
         private let sizes List[int32] = List[int32]()
+
+        internal init(references ReferenceResolver) {
+            this.references = references
+        }
 
         internal func Intern(tag string, childIds[]int32, nodeSize int32) int32 {
             let key = if childIds.Length == 0 {
@@ -158,7 +166,7 @@ partial class Binder {
                     resolvedClosureTargets
                 )
                 let primitiveTag = if template.Children == nil {
-                    TryCanonicalizeCorePrimitiveTag(target.TargetFullName, target.TargetAssembly?.Name, resolvedKey)
+                    TryCanonicalizeCorePrimitiveTag(target.TargetFullName, resolvedKey)
                 } else {
                     nil
                 }
@@ -190,112 +198,82 @@ partial class Binder {
             return Intern(resolvedTag, childIds, int32(size))
         }
 
-        private func IsCoreLibraryAssemblyName(name string?) bool ->
-        name != nil &&
-            (
-            string.Equals(name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                name,
-                "System.Runtime",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                name,
-                "netstandard",
-                StringComparison.OrdinalIgnoreCase
-            )
-        )
-
-        private func IsCoreLibraryKey(resolvedKey string) bool {
-            let firstColon = resolvedKey.IndexOf(':')
-            if firstColon < 0 {
-                return false
-            }
-            let secondColon = resolvedKey.IndexOf(':', firstColon + 1)
-            if secondColon < 0 || secondColon + 1 >= resolvedKey.Length {
-                return false
-            }
-            let tail = resolvedKey.Substring(secondColon + 1)
-            let comma = tail.IndexOf(',')
-            let simpleName = if comma >= 0 {
-                tail.Substring(0, comma)
-            } else {
-                tail
-            }
-            return IsCoreLibraryAssemblyName(simpleName)
-        }
-
-        private func TryCanonicalizeCorePrimitiveTag(
-            fullName string,
-            targetAssemblyName string?,
-            resolvedKey string?
-        ) string? {
-            let isCore = if resolvedKey != nil {
-                IsCoreLibraryKey(resolvedKey)
-            } else {
-                IsCoreLibraryAssemblyName(targetAssemblyName)
-            }
-            if !isCore {
+        private func TryCanonicalizeCorePrimitiveTag(fullName string, resolvedKey string?) string? {
+            if resolvedKey == nil {
                 return nil
             }
+            var primitiveTag string? = nil
             switch fullName {
                 case "System.Void" {
-                    return "P:1"
+                    primitiveTag = "P:1"
                 }
                 case "System.Boolean" {
-                    return "P:2"
+                    primitiveTag = "P:2"
                 }
                 case "System.Char" {
-                    return "P:3"
+                    primitiveTag = "P:3"
                 }
                 case "System.SByte" {
-                    return "P:4"
+                    primitiveTag = "P:4"
                 }
                 case "System.Byte" {
-                    return "P:5"
+                    primitiveTag = "P:5"
                 }
                 case "System.Int16" {
-                    return "P:6"
+                    primitiveTag = "P:6"
                 }
                 case "System.UInt16" {
-                    return "P:7"
+                    primitiveTag = "P:7"
                 }
                 case "System.Int32" {
-                    return "P:8"
+                    primitiveTag = "P:8"
                 }
                 case "System.UInt32" {
-                    return "P:9"
+                    primitiveTag = "P:9"
                 }
                 case "System.Int64" {
-                    return "P:10"
+                    primitiveTag = "P:10"
                 }
                 case "System.UInt64" {
-                    return "P:11"
+                    primitiveTag = "P:11"
                 }
                 case "System.Single" {
-                    return "P:12"
+                    primitiveTag = "P:12"
                 }
                 case "System.Double" {
-                    return "P:13"
+                    primitiveTag = "P:13"
                 }
                 case "System.String" {
-                    return "P:14"
+                    primitiveTag = "P:14"
                 }
                 case "System.TypedReference" {
-                    return "P:22"
+                    primitiveTag = "P:22"
                 }
                 case "System.IntPtr" {
-                    return "P:24"
+                    primitiveTag = "P:24"
                 }
                 case "System.UIntPtr" {
-                    return "P:25"
+                    primitiveTag = "P:25"
                 }
                 case "System.Object" {
-                    return "P:28"
+                    primitiveTag = "P:28"
                 }
                 default {
                     return nil
                 }
             }
+            if !primitiveDefiningKeys.TryGetValue(fullName, out var primitiveDefiningKey) {
+                primitiveDefiningKey = references.GetPrimitiveDefiningAssemblyIdentityKey(fullName)
+                primitiveDefiningKeys[fullName] = primitiveDefiningKey
+            }
+            if primitiveDefiningKey == nil || !string.Equals(
+                resolvedKey,
+                primitiveDefiningKey,
+                StringComparison.OrdinalIgnoreCase
+            ) {
+                return nil
+            }
+            return primitiveTag
         }
     }
 
@@ -895,7 +873,7 @@ partial class Binder {
                     }
                 }
             }
-            ValidateInheritanceClosure(inFlightOrder, parsedTargets, resolvedClosureTargets)
+            ValidateInheritanceClosure(inFlightOrder, parsedTargets, resolvedClosureTargets, references)
             validatedClosureKeys.UnionWith(inFlightKeys)
         }
 
@@ -905,7 +883,8 @@ partial class Binder {
             resolvedClosureTargets Dictionary[
                 (OriginKey string, Target AssemblyIdentity),
                 ReferenceResolver.ResolvedForwarderTarget?
-            ]
+            ],
+            references ReferenceResolver
         ) {
             let validatedHeights = Dictionary[(AssemblyKey string, FullName string), int32]()
             let visiting = HashSet[(AssemblyKey string, FullName string)]()
@@ -925,7 +904,7 @@ partial class Binder {
                     )
                 }
             }
-            let interner = ConstructedIdentityInterner()
+            let interner = ConstructedIdentityInterner(references)
             var remainingClosureSteps = 2000000
             let distinctSeen = HashSet[int32]()
             let queue = Queue[(AssemblyKey string, FullName string, Env[]int32)]()

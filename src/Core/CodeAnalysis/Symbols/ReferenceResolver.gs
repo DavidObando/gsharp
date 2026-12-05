@@ -250,6 +250,87 @@ class ReferenceResolver : IDisposable {
         return "alc:" + contextId + ":" + (assembly.GetName().FullName ?? string.Empty).ToUpperInvariant()
     }
 
+    internal func GetPrimitiveDefiningAssemblyIdentityKey(fullName string) string? {
+        let coreAsm Assembly? = if metadataContext is {} mlc {
+            mlc.CoreAssembly
+        } else {
+            typeof(SystemObject).Assembly
+        }
+        if coreAsm == nil {
+            return nil
+        }
+        if !TryCaptureLoadedAssemblyMetadata(coreAsm, out var initialMetadata) || initialMetadata == nil {
+            return nil
+        }
+        var curMetadata AssemblyMetadataImage = initialMetadata
+        var curOrigin = coreAsm
+        var curKey = GetAssemblyIdentityKey(coreAsm)
+        let visited = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        visited.Add(curKey)
+        for var hop = 0; hop <= 32; hop++ {
+            let (definedHere, forwardTarget) = curMetadata.Read(
+                (reader MetadataReader) -> {
+                    for handle in reader.TypeDefinitions {
+                        let td = reader.GetTypeDefinition(handle)
+                        if !td.GetDeclaringType().IsNil {
+                            continue
+                        }
+                        if string.Equals(
+                            MetadataTypeNameReader.QualifyEscaped(
+                                reader.GetString(td.Namespace),
+                                reader.GetString(td.Name)
+                            ),
+                            fullName,
+                            StringComparison.Ordinal
+                        ) {
+                            return (true, default(AssemblyIdentity?))
+                        }
+                    }
+                    for handle in reader.ExportedTypes {
+                        let exported = reader.GetExportedType(handle)
+                        if !exported.IsForwarder || exported.Implementation.Kind != HandleKind.AssemblyReference {
+                            continue
+                        }
+                        if string.Equals(
+                            MetadataTypeNameReader.QualifyEscaped(
+                                reader.GetString(exported.Namespace),
+                                reader.GetString(exported.Name)
+                            ),
+                            fullName,
+                            StringComparison.Ordinal
+                        ) {
+                            return (
+                                false,
+                                AssemblyIdentity.FromReference(
+                                    reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
+                                )
+                            )
+                        }
+                    }
+                    return (false, default(AssemblyIdentity?))
+                }
+            )
+            if definedHere {
+                return curKey
+            }
+            if forwardTarget is not{} nextTarget {
+                return nil
+            }
+            if !TryResolveForwarderTarget(curOrigin, nextTarget, out var resolved, out _) || resolved == nil {
+                return nil
+            }
+            if !visited.Add(resolved.IdentityKey) {
+                return nil
+            }
+            curKey = resolved.IdentityKey
+            curMetadata = resolved.Metadata
+            if resolved.LoadedAssembly is {} nextOrigin {
+                curOrigin = nextOrigin
+            }
+        }
+        return nil
+    }
+
     internal func TryResolveForwarderTarget(
         origin Assembly,
         targetIdentity AssemblyIdentity,
@@ -1923,6 +2004,7 @@ class ReferenceResolver : IDisposable {
         private let unresolved HashSet[string] = HashSet[string](StringComparer.OrdinalIgnoreCase)
         private let gate object = SystemObject()
         private let targetingPack TargetingPackEffectImages?
+        private let imageLookup Func[string, ([]uint8)?]
 
         init(
             explicitPaths IEnumerable[string],
@@ -1930,6 +2012,7 @@ class ReferenceResolver : IDisposable {
             targetingPack TargetingPackEffectImages? = nil
         ) {
             this.targetingPack = targetingPack
+            this.imageLookup = GetImage
             let shared = hostPaths.Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal)
             // Read each assembly into memory so no file handles are held open.
             // This prevents MSBuild CopyRefAssembly from being blocked (#853).
@@ -2007,13 +2090,13 @@ class ReferenceResolver : IDisposable {
             let bytes = GetImageFromPath(path)
             if bytes != nil {
                 asm = context.LoadFromByteArray(bytes)
-                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, GetImage, targetingPack)
+                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, imageLookup, targetingPack)
                 originalPath = assemblyPaths[assemblyNamesByPath[Path.GetFullPath(path)]]
             } else {
                 // Fallback: read from disk without holding file locks (#853, #6323).
                 let buffer = GetOrReadSharedReferenceBytes(Path.GetFullPath(path))
                 asm = context.LoadFromByteArray(buffer)
-                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, buffer, GetImage, targetingPack)
+                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, buffer, imageLookup, targetingPack)
             }
             ReferenceResolver.RegisterAssemblyOriginalPath(asm, originalPath)
             return asm
@@ -2067,7 +2150,7 @@ class ReferenceResolver : IDisposable {
             if !string.IsNullOrEmpty(simpleName) && assemblyBytes.TryGetValue(simpleName, out var bytes) {
                 try {
                     let asm = context.LoadFromByteArray(bytes)
-                    ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, GetImage, targetingPack)
+                    ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, imageLookup, targetingPack)
                     if assemblyPaths.TryGetValue(simpleName, out var originalPath) {
                         ReferenceResolver.RegisterAssemblyOriginalPath(asm, originalPath)
                     }
