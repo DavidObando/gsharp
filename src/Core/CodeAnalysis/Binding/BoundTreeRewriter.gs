@@ -1210,7 +1210,14 @@ abstract class BoundTreeRewriter {
         if condition == node.Condition && whenTrue == node.WhenTrueOperand && whenFalse == node.WhenFalseOperand {
             return node
         }
-        return BoundConditionalAddressExpression(node.Syntax, condition, whenTrue, whenFalse, node.PointeeType)
+        return BoundConditionalAddressExpression(
+            node.Syntax,
+            condition,
+            whenTrue,
+            whenFalse,
+            node.PointeeType,
+            node.IsReadOnly
+        )
     }
 
     /// ADR-0062: Rewrites a general two-arm conditional (ternary) expression.

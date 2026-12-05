@@ -251,6 +251,15 @@ class ParameterSymbol : LocalVariableSymbol {
         ParameterValueScope.Caller
     }
 
+    /// Returns whether a callee with this by-ref-like parameter may return its incoming
+    /// encapsulated referent to the caller under C# 11 / CLR ref-safety rules.
+    /// `[ScopedRef]` on a by-ref parameter (`scoped ref` / `scoped in`) restricts only
+    /// ref-safe-to-escape (descriptor storage), not safe-to-escape (encapsulated value);
+    /// only a by-value `scoped` parameter (`RefKind.None && IsScoped`) or an unreadable
+    /// `out` parameter guarantees the incoming referent cannot escape.
+    internal func CanEscapeIncomingValueToCaller() bool -> RefKind != RefKind.Out &&
+        !(RefKind == RefKind.None && IsScoped)
+
     /// Returns whether another parameter has the same effective ref-safety contract.
     /// @param other The parameter to compare.
     /// @returns `true` when ref kind and applicable effective ref/value scopes match.
