@@ -302,7 +302,7 @@ Measured on **2026-12-04** via `bench/runtime-async/run-bench.py` (`bench/runtim
 
 - **Hardware / OS**: Apple M5 Max (18 cores, arm64), macOS 27.2.1 (`macOS-27.2.1-arm64-arm-64bit-Mach-O`)
 - **Toolchain / Runtime**: .NET SDK `11.0.100`, `Microsoft.NETCore.App 11.0.0`
-- **JIT policy (matching ADR-0174 D11)**: `DOTNET_TieredCompilation=1`, `DOTNET_TieredPGO=1`, `DOTNET_TC_CallCountingDelayMs=0`, `DOTNET_TC_CallCountThreshold=30`, `DOTNET_ROLL_FORWARD=LatestMajor`, 240 call-counted warmup rounds per scenario (including bounded 128-receiver warmups for all four `parked-*` scenarios) followed by a 50 ms tier-promotion settle pause, 5 interleaved process launches (alternating `adr0023`/`adr0232` launch order), exact checksum parity enforced across all launches (with parked sinks pre-initialized to a `-1` sentinel and every slot validated post-drain).
+- **JIT policy (matching ADR-0174 D11)**: `DOTNET_TieredCompilation=1`, `DOTNET_TieredPGO=1`, `DOTNET_TC_CallCountingDelayMs=0`, `DOTNET_TC_CallCountThreshold=30`, `DOTNET_ROLL_FORWARD=LatestMinor` (validating `.NET 11` runtime major on every launch), 240 call-counted warmup rounds per scenario (including bounded 128-receiver warmups for all four `parked-*` scenarios) followed by a 50 ms tier-promotion settle pause, 5 interleaved process launches (alternating `adr0023`/`adr0232` launch order), exact checksum parity enforced across all launches (with parked sinks pre-initialized to a `-1` sentinel and every slot validated post-drain).
 - **Exact command**:
 
 ```sh

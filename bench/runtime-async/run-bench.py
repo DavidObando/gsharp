@@ -44,17 +44,17 @@ META_RE = re.compile(
     r"^metadata types (?P<types>[0-9]+) methods (?P<methods>[0-9]+) "
     r"state_machines (?P<sm>[0-9]+) runtime_async_methods (?P<ra>[0-9]+)$"
 )
+RUNTIME_RE = re.compile(r"^runtime (?P<version>(?P<major>[0-9]+)\.[0-9.]+) cores (?P<cores>[0-9]+)$")
 
 PINNED_JIT_ENV = {
     "DOTNET_TieredCompilation": "1",
     "DOTNET_TieredPGO": "1",
     "DOTNET_TC_CallCountingDelayMs": "0",
     "DOTNET_TC_CallCountThreshold": "30",
-    "DOTNET_ROLL_FORWARD": "LatestMajor",
 }
 
 
-def clean_env() -> dict[str, str]:
+def clean_env(roll_forward: str = "LatestMinor") -> dict[str, str]:
     env = dict(os.environ)
     for key in list(env):
         upper = key.upper()
@@ -62,6 +62,7 @@ def clean_env() -> dict[str, str]:
             del env[key]
     env.pop("GSHARP_TEST_RUNTIME_ASYNC", None)
     env.update(PINNED_JIT_ENV)
+    env["DOTNET_ROLL_FORWARD"] = roll_forward
     return env
 
 
@@ -110,7 +111,7 @@ def compile_mode(mode: str, gsc_dll: Path, channels_dll: Path, values_dll: Path,
         f"/r:{values_dll}",
         *[f"/r:{ref}" for ref in net11_refs],
     ]
-    res = subprocess.run(cmd, env=clean_env(), capture_output=True, text=True)
+    res = subprocess.run(cmd, env=clean_env(roll_forward="LatestMajor"), capture_output=True, text=True)
     if res.returncode != 0:
         raise RuntimeError(f"gsc failed for {mode}:\n{res.stdout}\n{res.stderr}")
     for dep in (channels_dll, values_dll):
@@ -156,13 +157,20 @@ def run_launch(dll_path: Path, scenario: str) -> dict[str, float | int | str]:
         str(dll_path),
         scenario,
     ]
-    res = subprocess.run(cmd, env=clean_env(), capture_output=True, text=True, check=True)
+    res = subprocess.run(cmd, env=clean_env(roll_forward="LatestMinor"), capture_output=True, text=True, check=True)
     runtime_line = ""
+    runtime_match = None
     for line in res.stdout.splitlines():
-        if line.startswith("runtime "):
-            runtime_line = line
-        m = ROW_RE.match(line.strip())
+        stripped = line.strip()
+        if stripped.startswith("runtime "):
+            runtime_line = stripped
+            runtime_match = RUNTIME_RE.match(stripped)
+        m = ROW_RE.match(stripped)
         if m and m.group("name") == scenario:
+            if runtime_match is None or int(runtime_match.group("major")) != 11:
+                raise RuntimeError(
+                    f"Expected .NET 11 runtime for {scenario}, got {runtime_line!r}:\n{res.stdout}\n{res.stderr}"
+                )
             return {
                 "runtime": runtime_line,
                 "ns_per_op": float(m.group("ns")),

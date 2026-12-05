@@ -3,9 +3,11 @@
 package GSharp.Compiler.Tests
 
 import GSharp.Compiler
+import GSharp.Core.Tests
 import System
 import System.Collections.Generic
 import System.IO
+import System.Linq
 import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
 import Xunit
@@ -45,7 +47,9 @@ async func NextIndex() int32 {
     ` + statement + `
 }`
             File.WriteAllText(srcPath, source)
-            let (exitCode, output) = RunGsc([]string{"/out:" + outPath, "/target:library", "/runtime-async+", srcPath})
+            let (exitCode, output) = RunGsc(
+                BuildNet11GscArgs([]string{"/out:" + outPath, "/target:library", "/runtime-async+", srcPath})
+            )
             Assert.NotEqual(0, exitCode)
             Assert.Contains("error GS0638:", output, StringComparison.Ordinal)
             Assert.DoesNotContain("error GS9998:", output, StringComparison.Ordinal)
@@ -91,12 +95,14 @@ public async func Work(x int32) int32 {
 }`)
 
             Environment.SetEnvironmentVariable(RuntimeAsyncTestHarness.EnvVarName, "1")
-            let (defaultExit, defaultLog) = RunGsc([]string{"/out:" + defaultOut, "/target:library", srcPath})
+            let (defaultExit, defaultLog) = RunGsc(
+                BuildNet11GscArgs([]string{"/out:" + defaultOut, "/target:library", srcPath})
+            )
             Assert.True(defaultExit == 0, defaultLog)
             Assert.True(HasMethodImplAsync(defaultOut, "<Program>", "Work"))
 
             let (offExit, offLog) = RunGsc(
-                []string{"/out:" + explicitOffOut, "/target:library", "/runtime-async-", srcPath}
+                BuildNet11GscArgs([]string{"/out:" + explicitOffOut, "/target:library", "/runtime-async-", srcPath})
             )
             Assert.True(offExit == 0, offLog)
             Assert.False(HasMethodImplAsync(explicitOffOut, "<Program>", "Work"))
@@ -109,6 +115,60 @@ public async func Work(x int32) int32 {
     }
 
     shared {
+        private func BuildNet11GscArgs(baseArgs[]string)[]string {
+            let args = List[string](baseArgs)
+            args.Add("/targetframework:net11.0")
+            for reference in LocateNet11ReferencePaths() {
+                args.Add("/r:" + reference)
+            }
+            return args.ToArray()
+        }
+
+        private func LocateNet11ReferencePaths()[]string {
+            let candidates = List[string]()
+            let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
+            if !string.IsNullOrEmpty(dotnetRoot) {
+                candidates.Add(dotnetRoot)
+            }
+            let processPath = Environment.ProcessPath
+            if !string.IsNullOrEmpty(processPath) {
+                let processDir = Path.GetDirectoryName(processPath)
+                if !string.IsNullOrEmpty(processDir) {
+                    candidates.Add(processDir)
+                }
+            }
+            candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet"))
+            candidates.Add("/usr/local/share/dotnet")
+            candidates.Add("/opt/homebrew/opt/dotnet/libexec")
+            candidates.Add("/opt/homebrew/Cellar/dotnet/11.0.100/libexec")
+            candidates.Add("/usr/share/dotnet")
+            for root in candidates {
+                let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
+                if !Directory.Exists(packRoot) {
+                    continue
+                }
+                for dir in Directory.GetDirectories(packRoot, "11.*").OrderByDescending(
+                    (d string) -> d,
+                    StringComparer.Ordinal
+                ) {
+                    let refDir = Path.Combine(dir, "ref", "net11.0")
+                    if Directory.Exists(refDir) {
+                        let dlls = Directory.GetFiles(refDir, "*.dll")
+                        Array.Sort(dlls, StringComparer.Ordinal)
+                        if dlls.Length > 0 {
+                            return dlls
+                        }
+                    }
+                }
+            }
+            if Environment.Version.Major >= 11 {
+                return ReferenceClosure.TrustedPlatformAssemblies().ToArray()
+            }
+            throw InvalidOperationException(
+                "Could not locate .NET 11 reference pack (packs/Microsoft.NETCore.App.Ref/11.*/ref/net11.0)."
+            )
+        }
+
         private func RunGsc(args[]string)(ExitCode int32, Output string) {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
