@@ -21,6 +21,10 @@ partial class Binder {
         }
         let parsedTargets = Dictionary[string, ParsedForwarderTargetMetadata](StringComparer.OrdinalIgnoreCase)
         let validatedClosureKeys = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        let resolvedClosureTargets = Dictionary[
+            (OriginKey string, Target AssemblyIdentity),
+            ReferenceResolver.ResolvedForwarderTarget?
+        ]()
         for assembly in references.Assemblies.OrderBy((item Assembly) -> item.FullName, StringComparer.Ordinal) {
             try {
                 let capability = FixedArrayAbi.ReadMarker(assembly, FixedArrayAbi.CapabilityKey)
@@ -40,9 +44,21 @@ partial class Binder {
                 if owners.Length != 1 {
                     throw InvalidDataException("one canonical fixed-array ABI owner is required")
                 }
-                ValidateReachableMetadataClosure(owners[0], references, parsedTargets, validatedClosureKeys)
+                ValidateReachableMetadataClosure(
+                    owners[0],
+                    references,
+                    parsedTargets,
+                    validatedClosureKeys,
+                    resolvedClosureTargets
+                )
                 let abi = FixedArrayAbi(owners[0])
-                ValidateReachableMetadataClosure(assembly, references, parsedTargets, validatedClosureKeys)
+                ValidateReachableMetadataClosure(
+                    assembly,
+                    references,
+                    parsedTargets,
+                    validatedClosureKeys,
+                    resolvedClosureTargets
+                )
                 ValidateFixedArraySignatures(assembly, references, abi, parsedTargets)
             } catch (error Exception) when error is InvalidDataException ||
                 error is TypeLoadException ||
@@ -76,11 +92,38 @@ partial class Binder {
         private const MaxFixedArrayForwarderHops int32 = 32
         private const MaxFixedArrayNestingDepth int32 = 256
 
+        private func TryResolveCachedClosureTarget(
+            origin Assembly,
+            originKey string,
+            targetIdentity AssemblyIdentity,
+            references ReferenceResolver,
+            resolvedCache Dictionary[
+                (OriginKey string, Target AssemblyIdentity),
+                ReferenceResolver.ResolvedForwarderTarget?
+            ]
+        ) ReferenceResolver.ResolvedForwarderTarget? {
+            let cacheKey = (originKey, targetIdentity)
+            if resolvedCache.TryGetValue(cacheKey, out var cached) {
+                return cached
+            }
+            let resolved = if references.TryResolveForwarderTarget(origin, targetIdentity, out var found, out _) {
+                found
+            } else {
+                nil
+            }
+            resolvedCache[cacheKey] = resolved
+            return resolved
+        }
+
         private func ValidateReachableMetadataClosure(
             root Assembly,
             references ReferenceResolver,
             parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
-            validatedClosureKeys HashSet[string]
+            validatedClosureKeys HashSet[string],
+            resolvedClosureTargets Dictionary[
+                (OriginKey string, Target AssemblyIdentity),
+                ReferenceResolver.ResolvedForwarderTarget?
+            ]
         ) {
             if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(root, out var rootMetadata) {
                 return
@@ -98,9 +141,14 @@ partial class Binder {
                 }
                 let parsed = ParseAssemblyMetadata(key, metadata, parsedTargets)
                 for refIdentity in parsed.ReferencedAssemblies {
-                    if references.TryResolveForwarderTarget(origin, refIdentity, out var resolvedRef, out _) &&
-                        resolvedRef != nil &&
-                        !validatedClosureKeys.Contains(resolvedRef.IdentityKey) {
+                    let resolvedRef = TryResolveCachedClosureTarget(
+                        origin,
+                        key,
+                        refIdentity,
+                        references,
+                        resolvedClosureTargets
+                    )
+                    if resolvedRef != nil && !validatedClosureKeys.Contains(resolvedRef.IdentityKey) {
                         pending.Enqueue(
                             (resolvedRef.LoadedAssembly ?? origin, resolvedRef.IdentityKey, resolvedRef.Metadata)
                         )
@@ -110,6 +158,7 @@ partial class Binder {
                     let visited = HashSet[string](StringComparer.OrdinalIgnoreCase)
                     visited.Add(key)
                     var curOrigin = origin
+                    var curOriginKey = key
                     var curTarget = initialTarget
                     var hops = 0
                     while true {
@@ -119,8 +168,14 @@ partial class Binder {
                                 "fixed-array type-forwarder chain exceeds the metadata complexity limit"
                             )
                         }
-                        if !references.TryResolveForwarderTarget(curOrigin, curTarget, out var nextResolved, out _) ||
-                            nextResolved == nil {
+                        let nextResolved = TryResolveCachedClosureTarget(
+                            curOrigin,
+                            curOriginKey,
+                            curTarget,
+                            references,
+                            resolvedClosureTargets
+                        )
+                        if nextResolved == nil {
                             break
                         }
                         if !visited.Add(nextResolved.IdentityKey) {
@@ -146,6 +201,7 @@ partial class Binder {
                         if nextMeta.Forwarders.TryGetValue(fullName, out var chainedTarget) {
                             if nextResolved.LoadedAssembly is {} nextOrigin {
                                 curOrigin = nextOrigin
+                                curOriginKey = nextResolved.IdentityKey
                             }
                             curTarget = chainedTarget
                             continue

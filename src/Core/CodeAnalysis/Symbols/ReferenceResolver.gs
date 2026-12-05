@@ -349,13 +349,35 @@ class ReferenceResolver : IDisposable {
                 )
                 return true
             }
+            if !(originContext is DriverReferenceLoadContext) && !object.ReferenceEquals(
+                originContext,
+                AssemblyLoadContext.Default
+            ) {
+                let loadedInOrigin = TryLoadFromContext(originContext, targetIdentity)
+                if loadedInOrigin == nil {
+                    return false
+                }
+                if !TryCaptureLoadedAssemblyMetadata(loadedInOrigin, out var customMetadata) {
+                    missingImage = true
+                    return false
+                }
+                resolved = ResolvedForwarderTarget(
+                    GetAssemblyIdentityKey(loadedInOrigin),
+                    customMetadata,
+                    origin,
+                    loadedInOrigin,
+                    nil,
+                    nil
+                )
+                return true
+            }
         }
         // CoreCLR falls back to AssemblyLoadContext.Default when a custom context does not supply the assembly.
         var inDefault Assembly? = nil
         if !object.ReferenceEquals(originContext, AssemblyLoadContext.Default) {
             inDefault = SelectLoaderCompatibleAssembly(AssemblyLoadContext.Default.Assemblies, targetIdentity)
         }
-        inDefault ??= TryLoadFromDefaultContext(targetIdentity)
+        inDefault ??= TryLoadFromContext(AssemblyLoadContext.Default, targetIdentity)
         if inDefault != nil {
             if !TryCaptureLoadedAssemblyMetadata(inDefault, out var defaultMetadata) {
                 missingImage = true
@@ -374,7 +396,7 @@ class ReferenceResolver : IDisposable {
         return false
     }
 
-    private func TryLoadFromDefaultContext(targetIdentity AssemblyIdentity) Assembly? {
+    private func TryLoadFromContext(context AssemblyLoadContext, targetIdentity AssemblyIdentity) Assembly? {
         let assemblyName = AssemblyName(targetIdentity.Name)
         assemblyName.Version = targetIdentity.Version
         if targetIdentity.CultureName.Length > 0 {
@@ -384,7 +406,7 @@ class ReferenceResolver : IDisposable {
             assemblyName.SetPublicKeyToken(targetIdentity.PublicKeyToken.ToArray())
         }
         try {
-            let loaded = AssemblyLoadContext.Default.LoadFromAssemblyName(assemblyName)
+            let loaded = context.LoadFromAssemblyName(assemblyName)
             if IsLoaderCompatibleAssemblyIdentity(loaded.GetName(), targetIdentity) {
                 return loaded
             }

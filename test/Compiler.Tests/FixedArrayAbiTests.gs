@@ -1518,6 +1518,209 @@ using System.Runtime.CompilerServices;
     }
 
     @Fact
+    func CustomLoadContextUnloadedMalformedTargetIsNotHiddenByCleanDefaultCopy() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "CustomShadowTarget_" + tag
+        let facadeName = "CustomShadowFacade_" + tag
+        let cleanDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "custom-clean")).FullName
+        let badDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "custom-bad")).FullName
+        let cleanTargetPath = Path.Combine(cleanDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("1.0.0.0")]
+public static class CustomShadowApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName), cleanTargetPath)
+        let badTargetPath = Path.Combine(badDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("1.0.0.0")]
+public static class CustomShadowApi {
+    public static Branch<int,Empty<int>,Leaf<int>> Value;
+}
+`, targetName), badTargetPath)
+        let facadePath = Path.Combine(badDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(CustomShadowApi))]
+`, facadeName, badTargetPath), facadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var cleanDefault = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[0]);
+var valuesOwner = typeof(Gsharp.Values.Slice<int>).Assembly;
+if (cleanDefault == null || valuesOwner == null) {
+    Console.Error.WriteLine("failed to load Default copy");
+    return 2;
+}
+var badBytes = File.ReadAllBytes(args[1]);
+var facadeBytes = File.ReadAllBytes(args[2]);
+var customAlc = new CustomTargetAlc(args[3], badBytes);
+try {
+    var loadedFacade = customAlc.LoadFromStream(new MemoryStream(facadeBytes, writable: false));
+    var snapshot = ReferenceResolver.CaptureHostAssemblies().Append(loadedFacade).ToImmutableArray();
+    using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+    // Verify TryResolveForwarderTarget honors customAlc.Load BEFORE any reflection scan runs.
+    var coreAsm = typeof(ReferenceResolver).Assembly;
+    var identityType = coreAsm.GetType("GSharp.Core.CodeAnalysis.Symbols.AssemblyIdentity", throwOnError: true)!;
+    var targetId = Activator.CreateInstance(
+        identityType,
+        BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+        null,
+        new object[] { args[3], new Version(1, 0, 0, 0), string.Empty, ImmutableArray<byte>.Empty },
+        null
+    )!;
+    var tryResolve = typeof(ReferenceResolver).GetMethod(
+        "TryResolveForwarderTarget",
+        BindingFlags.Instance | BindingFlags.NonPublic
+    )!;
+    var invokeArgs = new object?[] { loadedFacade, targetId, null, false };
+    var ok = (bool)tryResolve.Invoke(resolver, invokeArgs)!;
+    var resolvedTarget = invokeArgs[2];
+    if (!ok || resolvedTarget == null) {
+        Console.Error.WriteLine("preflight resolve returned false");
+        return 3;
+    }
+    var loadedAsm = (Assembly?)resolvedTarget.GetType()
+        .GetProperty("LoadedAssembly", BindingFlags.Instance | BindingFlags.NonPublic)!
+        .GetValue(resolvedTarget);
+    if (ReferenceEquals(loadedAsm, cleanDefault)) {
+        Console.WriteLine("SHADOWED_BY_DEFAULT");
+        return 4;
+    }
+    if (customAlc.LoadCalls == 0) {
+        Console.WriteLine("CUSTOM_LOAD_SKIPPED");
+        return 5;
+    }
+    var compilation = new Compilation(
+        resolver,
+        SyntaxTree.Parse(SourceText.From("package CustomShadowConsumer\nfunc Main() { }\n"))
+    );
+    using var image = new MemoryStream();
+    var result = compilation.Emit(image);
+    if (result.Success) {
+        Console.WriteLine("SUCCESS");
+        return 0;
+    }
+    foreach (var diagnostic in result.Diagnostics) {
+        Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+    }
+    return 1;
+} finally {
+    customAlc.Unload();
+}
+
+sealed class CustomTargetAlc : AssemblyLoadContext {
+    private readonly string targetName;
+    private readonly byte[] targetBytes;
+    public int LoadCalls;
+
+    public CustomTargetAlc(string targetName, byte[] targetBytes) : base("custom-shadow-alc", isCollectible: true) {
+        this.targetName = targetName;
+        this.targetBytes = targetBytes;
+    }
+
+    protected override Assembly? Load(AssemblyName assemblyName) {
+        if (string.Equals(assemblyName.Name, targetName, StringComparison.OrdinalIgnoreCase)) {
+            LoadCalls++;
+            return LoadFromStream(new MemoryStream(targetBytes, writable: false));
+        }
+        return null;
+    }
+}
+`, "CustomShadowChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{cleanTargetPath, badTargetPath, facadePath, targetName}
+        )
+        let lines = output.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        Assert.Equal(1, exitCode)
+        let diagnosticLine = Assert.Single(
+            lines,
+            (line string) -> line.StartsWith("DIAG:GS0630:", StringComparison.Ordinal)
+        )
+        Assert.StartsWith("DIAG:GS0630:0:", diagnosticLine, StringComparison.Ordinal)
+        Assert.Contains("noncanonical", diagnosticLine, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CustomLoadContextUnloadedValidTargetResolvesViaCustomLoadOverride() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "CustomOnlyTarget_" + tag
+        let facadeName = "CustomOnlyFacade_" + tag
+        let targetPath = fixture.CompileCSharp(`
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("1.0.0.0")]
+public static class CustomOnlyApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName)
+        let facadePath = fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(CustomOnlyApi))]
+`, facadeName, targetPath)
+        let targetBytes = File.ReadAllBytes(targetPath)
+        let facadeBytes = File.ReadAllBytes(facadePath)
+        let customAlc = CustomOnDemandTargetLoadContext(targetName, targetBytes)
+        try {
+            let loadedFacade = customAlc.LoadFromStream(MemoryStream(facadeBytes, writable: false))
+            let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(loadedFacade).ToImmutableArray()
+            using let resolver = ReferenceResolver.WithRuntimeReferences(nil, snapshot)
+            Assert.Equal(0, customAlc.LoadCalls)
+            let targetId = GSharp
+                .Core
+                .CodeAnalysis
+                .Symbols
+                .AssemblyIdentity(targetName, Version(1, 0, 0, 0), string.Empty, ImmutableArray[uint8].Empty)
+            Assert.True(
+                resolver.TryResolveForwarderTarget(loadedFacade, targetId, out var resolved, out var missingImage)
+            )
+            Assert.False(missingImage)
+            Assert.NotNull(resolved.LoadedAssembly)
+            Assert.Same(customAlc, AssemblyLoadContext.GetLoadContext(resolved.LoadedAssembly!!))
+            Assert.True(customAlc.LoadCalls > 0)
+            let compilation = GSharp
+                .Core
+                .CodeAnalysis
+                .Compilation
+                .Compilation(
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package CustomOnlyConsumer\nfunc Main() { }\n"))
+            )
+            using let image = MemoryStream()
+            let result = compilation.Emit(image)
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+        } finally {
+            customAlc.Unload()
+        }
+    }
+
+    @Fact
     func CyclicCanonicalOwnerForwarderFailsClosedBeforeReflection() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let ownerVersion = FixedArrayAbi.ExpectedOwnerVersion
@@ -3839,6 +4042,25 @@ func Main() { Needs(Api.Make().Item.Left.Item) }
         Assert.NotEqual(0, code)
         Assert.Contains("GS0154", diagnostics, StringComparison.Ordinal)
         Assert.Contains("inherited-null-rejected.gs(5,21,5,46)", diagnostics, StringComparison.Ordinal)
+    }
+
+    private class CustomOnDemandTargetLoadContext : AssemblyLoadContext {
+        private let targetName string
+        private let targetBytes[]uint8
+        internal var LoadCalls int32 = 0
+
+        internal init(targetName string, targetBytes[]uint8) : base(true) {
+            this.targetName = targetName
+            this.targetBytes = targetBytes
+        }
+
+        protected override func Load(assemblyName AssemblyName) Assembly? {
+            if string.Equals(assemblyName.Name, targetName, StringComparison.OrdinalIgnoreCase) {
+                LoadCalls++
+                return LoadFromStream(MemoryStream(targetBytes, writable: false))
+            }
+            return nil
+        }
     }
 
     private class NoRawMetadataFacadeAssembly : Assembly {
