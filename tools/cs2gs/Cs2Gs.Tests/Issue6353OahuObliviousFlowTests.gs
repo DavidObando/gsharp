@@ -2490,6 +2490,142 @@ namespace Corpus.Issue6353RepeatedAnonymousCreations
         AssertBinds(repeatedAnonRendered)
     }
 
+    @Fact
+    func ReviewRound9Regressions_EfEntityInsideNullableEnableInObliviousProject_AndPartialMergeDiagnostics() {
+        // 1. In a project defaulting to `NullableContextOptions.Disable`, an EF entity property
+        // declared inside `#nullable enable` is `NotAnnotated`, yet the declaration emitter still
+        // emits `Name string?`. An enabled downstream consumer reading `book.Name.Length` must
+        // see that promoted contract and emit `book.Name!!` (and bind cleanly against the entity).
+        let efDataSource = `using System.Collections.Generic;
+using System.Linq;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract System.Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace EfEnabledEntity6353
+{
+    using Microsoft.EntityFrameworkCore;
+
+#nullable enable
+    public class Book
+    {
+        public string Name { get; set; } = "";
+    }
+#nullable disable
+
+    public class BooksDbContext : DbContext
+    {
+        public DbSet<Book> Books { get; set; }
+    }
+}
+`
+        let efConsumerSource = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+using EfEnabledEntity6353;
+
+namespace EfEnabledConsumer6353
+{
+    public static class Reader
+    {
+        public static int ReadLen(Book book) => book.Name.Length;
+        public static List<string> ReadNames(BooksDbContext db) => db.Books.Select(b => b.Name).ToList();
+    }
+}
+`
+        let efDataProj = LoadProject(efDataSource, "EfEnabledEntity6353", NullableContextOptions.Disable, nil)
+        let efDataDoc = Assert.Single(efDataProj.Documents)
+        let efDataCtx = TranslationContext(efDataProj.Compilation, efDataDoc.SemanticModel, efDataDoc.FilePath)
+        let efDataGs = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(efDataDoc, efDataCtx))
+        Assert.Contains("prop Name string?", efDataGs, StringComparison.Ordinal)
+
+        let efDataRef = EmitPeReference(efDataProj)
+        let efConsumerProj = LoadProject(
+            efConsumerSource,
+            "EfEnabledConsumer6353",
+            NullableContextOptions.Enable,
+            []MetadataReference{efDataRef}
+        )
+        let efConsumerDoc = Assert.Single(efConsumerProj.Documents)
+        let efConsumerCtx = TranslationContext(
+            efConsumerProj.Compilation,
+            efConsumerDoc.SemanticModel,
+            efConsumerDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{efDataProj.Compilation, efConsumerProj.Compilation}
+        )
+        let efConsumerGs = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(efConsumerDoc, efConsumerCtx)
+        )
+        Assert.Contains("book.Name!!.Length", efConsumerGs, StringComparison.Ordinal)
+        Assert.Contains("func ReadNames(db BooksDbContext) List[string?]", efConsumerGs, StringComparison.Ordinal)
+
+        // 2. Two-file partial class with `preservePartialParts: false`: a frozen callback conflict
+        // in `Part2` must report `Unsupported` on `Part1` (which emits `Part2`'s merged members)
+        // and must NOT report on the skipped secondary `Part2` unit.
+        const part1 = `using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353PartialMergeDiags
+{
+    public partial class Host
+    {
+        public void Run(Func<Task<string>> cb) { _ = cb; }
+    }
+}
+`
+        const part2 = `using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353PartialMergeDiags
+{
+    public partial class Host
+    {
+#nullable enable
+        public static Task<string> FixedNonNull() => Task.FromResult("ok");
+#nullable disable
+
+        public void Drive()
+        {
+            Run(FixedNonNull);
+            Run(async () => { await Task.Yield(); return null; });
+        }
+    }
+}
+`
+        let partialProject = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("Host.Part1.cs", part1), ("Host.Part2.cs", part2)},
+            CSharpProjectLoader.RuntimeReferences(),
+            "Test6353PartialMergeDiags"
+        )
+        Assert.True(partialProject.BoundWithoutErrors)
+        let part1Doc = partialProject.Documents[0]
+        let part2Doc = partialProject.Documents[1]
+        let translator = CSharpToGSharpTranslator(preservePartialParts: false)
+        let part1Ctx = TranslationContext(partialProject.Compilation, part1Doc.SemanticModel, part1Doc.FilePath)
+        let _ = translator.TranslateDocument(part1Doc, part1Ctx)
+        let part2Ctx = TranslationContext(partialProject.Compilation, part2Doc.SemanticModel, part2Doc.FilePath)
+        let _ = translator.TranslateDocument(part2Doc, part2Ctx)
+
+        Assert.Contains(
+            part1Ctx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.DoesNotContain(
+            part2Ctx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()

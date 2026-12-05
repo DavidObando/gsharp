@@ -226,14 +226,14 @@ partial class CSharpToGSharpTranslator {
             if ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(source) {
                 return true
             }
+            if owner!!.Options.NullableContextOptions == NullableContextOptions.Disable &&
+                source is IPropertySymbol sourceProperty &&
+                ObliviousNullabilityAnalyzer.CollectEfEntityTypes(owner!!).Contains(
+                sourceProperty.ContainingType.OriginalDefinition
+            ) {
+                return true
+            }
             if declared?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None {
-                if owner!!.Options.NullableContextOptions == NullableContextOptions.Disable &&
-                    source is IPropertySymbol sourceProperty &&
-                    ObliviousNullabilityAnalyzer.CollectEfEntityTypes(owner!!).Contains(
-                    sourceProperty.ContainingType.OriginalDefinition
-                ) {
-                    return true
-                }
                 if source is IPropertySymbol{ContainingType: {IsRecord: true}} &&
                     NormalizePositionalRecordProperty(source) is IParameterSymbol recordParameter &&
                     PartialPartnerAllowsObliviousPromotion(source) &&

@@ -307,27 +307,41 @@ partial class CSharpToGSharpTranslator {
         ) {
             let flow = this.ObliviousContainerFlowState()
             for entry in flow.UnsupportedDiagnostics {
-                if entry.Tree != tree {
-                    continue
-                }
-                if packageFilter != nil {
-                    let span = entry.Location.SourceSpan
-                    var belongsToUnit = false
-                    for member in unitDeclarations {
-                        if !(member is GlobalStatementSyntax) && member.Span.Contains(span) {
-                            belongsToUnit = true
-                            break
-                        }
-                    }
-                    if !belongsToUnit && hasNativeTopLevelStatements {
-                        for globalStmt in globalStatements {
-                            if globalStmt.Span.Contains(span) {
+                let span = entry.Location.SourceSpan
+                if entry.Tree == tree {
+                    if packageFilter != nil {
+                        var belongsToUnit = false
+                        for member in unitDeclarations {
+                            if !(member is GlobalStatementSyntax) && member.Span.Contains(span) {
                                 belongsToUnit = true
                                 break
                             }
                         }
+                        if !belongsToUnit && hasNativeTopLevelStatements {
+                            for globalStmt in globalStatements {
+                                if globalStmt.Span.Contains(span) {
+                                    belongsToUnit = true
+                                    break
+                                }
+                            }
+                        }
+                        if !belongsToUnit {
+                            continue
+                        }
                     }
-                    if !belongsToUnit {
+                    if this.skippedAggregateParts.TryGetValue(tree, out var skippedSpans) && skippedSpans.Any(
+                        (s Microsoft.CodeAnalysis.Text.TextSpan) -> s.Contains(span)
+                    ) &&
+                        !(
+                        this.translatedAggregateParts.TryGetValue(tree, out var translatedSpans) && translatedSpans.Any(
+                            (s Microsoft.CodeAnalysis.Text.TextSpan) -> s.Contains(span)
+                        )
+                    ) {
+                        continue
+                    }
+                } else {
+                    if !this.translatedAggregateParts.TryGetValue(entry.Tree, out var foreignSpans) ||
+                        !foreignSpans.Any((s Microsoft.CodeAnalysis.Text.TextSpan) -> s.Contains(span)) {
                         continue
                     }
                 }
@@ -497,15 +511,15 @@ partial class CSharpToGSharpTranslator {
             if ObliviousNullabilityAnalyzer.HasAllowNullWriteContract(unreduced) {
                 return true
             }
+            if compilation is CSharpCompilation csharp &&
+                csharp.Options.NullableContextOptions == NullableContextOptions.Disable &&
+                unreduced is IPropertySymbol property &&
+                ObliviousNullabilityAnalyzer.CollectEfEntityTypes(compilation).Contains(
+                property.ContainingType.OriginalDefinition
+            ) {
+                return true
+            }
             if declared.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None {
-                if compilation is CSharpCompilation csharp &&
-                    csharp.Options.NullableContextOptions == NullableContextOptions.Disable &&
-                    unreduced is IPropertySymbol property &&
-                    ObliviousNullabilityAnalyzer.CollectEfEntityTypes(compilation).Contains(
-                    property.ContainingType.OriginalDefinition
-                ) {
-                    return true
-                }
                 let deps = this.GetDependencyCompilations(compilation)
                 let scopeCompilations IReadOnlyList[CSharpCompilation]? = if deps.Count > 0 {
                     let all = List[CSharpCompilation](deps.Count + 1)
