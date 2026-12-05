@@ -1876,15 +1876,23 @@ public static class SecondMarkedConsumer { }
         Assert.Contains("MarkedTypeSpecCycle", output, StringComparison.Ordinal)
     }
 
-    @Fact
-    func MarkedAssemblyNestedTaggedObjectNullableAttributeFailsClosedBeforeReflection() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func MarkedAssemblyNestedTaggedObjectNullableAttributeFailsClosedBeforeReflection(useTypeSpecParent bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
+        let suffix = if useTypeSpecParent {
+            "TypeSpec"
+        } else {
+            "MethodDef"
+        }
         let markedPath = EmitSyntheticNestedObjectNullableAttributeAssembly(
-            Path.Combine(fixture.Directory, "MarkedNestedNullableAttr.dll"),
-            "MarkedNestedNullableAttr"
+            Path.Combine(fixture.Directory, "MarkedNestedNullableAttr_" + suffix + ".dll"),
+            "MarkedNestedNullableAttr_" + suffix,
+            useTypeSpecParent
         )
-        let sourcePath = Path.Combine(fixture.Directory, "nested-nullable-attr-consumer.gs")
-        let outputPath = Path.Combine(fixture.Directory, "nested-nullable-attr-consumer.dll")
+        let sourcePath = Path.Combine(fixture.Directory, "nested-nullable-attr-" + suffix + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, "nested-nullable-attr-" + suffix + ".dll")
         File.WriteAllText(sourcePath, "package NestedNullableAttrConsumer\nfunc Main() { }\n")
         let (exitCode, output) = RunIsolatedCompilerChild(
             fixture.Directory,
@@ -1892,10 +1900,14 @@ public static class SecondMarkedConsumer { }
         )
         Assert.Equal(1, exitCode)
         Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
-        Assert.Contains("MarkedNestedNullableAttr", output, StringComparison.Ordinal)
+        Assert.Contains("MarkedNestedNullableAttr_" + suffix, output, StringComparison.Ordinal)
     }
 
-    private func EmitSyntheticNestedObjectNullableAttributeAssembly(outputPath string, assemblyName string) string {
+    private func EmitSyntheticNestedObjectNullableAttributeAssembly(
+        outputPath string,
+        assemblyName string,
+        useTypeSpecParent bool
+    ) string {
         let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
         metadata.AddModule(
             0,
@@ -1978,7 +1990,7 @@ public static class SecondMarkedConsumer { }
             -1,
             MetadataTokens.ParameterHandle(1)
         )
-        metadata.AddTypeDefinition(
+        let nullableTypeDef = metadata.AddTypeDefinition(
             TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
             metadata.GetOrAddString("System.Runtime.CompilerServices"),
             metadata.GetOrAddString("NullableAttribute"),
@@ -1999,6 +2011,19 @@ public static class SecondMarkedConsumer { }
             fieldHandle,
             MetadataTokens.MethodDefinitionHandle(2)
         )
+        let attrCtorHandle EntityHandle = if useTypeSpecParent {
+            let tsBlob = BlobBuilder()
+            tsBlob.WriteByte(0x12)
+            tsBlob.WriteCompressedInteger(MetadataTokens.GetRowNumber(nullableTypeDef) << 2)
+            let tsHandle = metadata.AddTypeSpecification(metadata.GetOrAddBlob(tsBlob))
+            metadata.AddMemberReference(
+                tsHandle,
+                metadata.GetOrAddString(".ctor"),
+                metadata.GetOrAddBlob(nullableCtorSig)
+            )
+        } else {
+            nullableCtorHandle
+        }
         let nestedBlob = BlobBuilder()
         nestedBlob.WriteUInt16(1)
         for var i = 0; i < 50000; i++ {
@@ -2009,7 +2034,7 @@ public static class SecondMarkedConsumer { }
         nestedBlob.WriteByte(0x08)
         nestedBlob.WriteInt32(0)
         nestedBlob.WriteUInt16(0)
-        metadata.AddCustomAttribute(fieldHandle, nullableCtorHandle, metadata.GetOrAddBlob(nestedBlob))
+        metadata.AddCustomAttribute(fieldHandle, attrCtorHandle, metadata.GetOrAddBlob(nestedBlob))
         let peBuilder = ManagedPEBuilder(
             PEHeaderBuilder.CreateLibraryHeader(),
             MetadataRootBuilder(metadata),
@@ -2193,6 +2218,155 @@ using System.Runtime.CompilerServices;
         } else {
             Assert.True(exitCode == 0, output)
         }
+    }
+
+    @Theory
+    @InlineData(5, true)
+    @InlineData(30, false)
+    func MarkedFacadeForwardedGenericInterfaceDiamondEnforcesRelationshipBudget(levels int32, expectSuccess bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let targetName = "GenDiamondTarget_" + levels.ToString()
+        let targetPath = EmitSyntheticGenericInterfaceDiamondAssembly(
+            Path.Combine(fixture.Directory, targetName + ".dll"),
+            targetName,
+            levels
+        )
+        let facadePath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "GenDiamondFacade_" + levels.ToString() + ".dll"),
+            "GenDiamondFacade_" + levels.ToString(),
+            targetName,
+            "",
+            "IDiamond0`1",
+            marked: true
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "gen-diamond-" + levels.ToString() + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, "gen-diamond-" + levels.ToString() + ".dll")
+        File.WriteAllText(sourcePath, "package GenDiamondConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + facadePath, "/reference:" + targetPath, sourcePath}
+        )
+        if expectSuccess {
+            Assert.True(exitCode == 0, output)
+        } else {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        }
+    }
+
+    private func EmitSyntheticGenericInterfaceDiamondAssembly(
+        outputPath string,
+        assemblyName string,
+        levels int32
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let wrapA = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("WrapA`1"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddGenericParameter(wrapA, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+        let wrapB = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("WrapB`1"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddGenericParameter(wrapB, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+        let ifaces = [levels + 1]TypeDefinitionHandle
+        for var i = 0; i <= levels; i++ {
+            let td = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                default(StringHandle),
+                metadata.GetOrAddString("IDiamond" + i.ToString() + "`1"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddGenericParameter(td, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            ifaces[i] = td
+        }
+        let wrapACoded = MetadataTokens.GetRowNumber(wrapA) << 2
+        let wrapBCoded = MetadataTokens.GetRowNumber(wrapB) << 2
+        for var i = 0; i < levels; i++ {
+            let nextCoded = MetadataTokens.GetRowNumber(ifaces[i + 1]) << 2
+            let sigA = BlobBuilder()
+            sigA.WriteByte(0x15)
+            sigA.WriteByte(0x12)
+            sigA.WriteCompressedInteger(nextCoded)
+            sigA.WriteCompressedInteger(1)
+            sigA.WriteByte(0x15)
+            sigA.WriteByte(0x12)
+            sigA.WriteCompressedInteger(wrapACoded)
+            sigA.WriteCompressedInteger(1)
+            sigA.WriteByte(0x13)
+            sigA.WriteCompressedInteger(0)
+            let tsA = metadata.AddTypeSpecification(metadata.GetOrAddBlob(sigA))
+            metadata.AddInterfaceImplementation(ifaces[i], tsA)
+            let sigB = BlobBuilder()
+            sigB.WriteByte(0x15)
+            sigB.WriteByte(0x12)
+            sigB.WriteCompressedInteger(nextCoded)
+            sigB.WriteCompressedInteger(1)
+            sigB.WriteByte(0x15)
+            sigB.WriteByte(0x12)
+            sigB.WriteCompressedInteger(wrapBCoded)
+            sigB.WriteCompressedInteger(1)
+            sigB.WriteByte(0x13)
+            sigB.WriteCompressedInteger(0)
+            let tsB = metadata.AddTypeSpecification(metadata.GetOrAddBlob(sigB))
+            metadata.AddInterfaceImplementation(ifaces[i], tsB)
+        }
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        File.WriteAllBytes(outputPath, peBlob.ToArray())
+        return outputPath
     }
 
     private func EmitSyntheticModuleScopedForwarderCycleHostAssembly(

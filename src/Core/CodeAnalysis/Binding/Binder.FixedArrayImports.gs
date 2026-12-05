@@ -247,20 +247,64 @@ partial class Binder {
             }
             if ctorHandle.Kind == HandleKind.MemberReference {
                 let mr = reader.GetMemberReference(cast[MemberReferenceHandle](ctorHandle))
-                if mr.Parent.Kind == HandleKind.TypeReference {
-                    let tr = reader.GetTypeReference(cast[TypeReferenceHandle](mr.Parent))
+                if TryReadAttributeTypeName(mr.Parent, out attrNs, out attrName) {
+                    sigHandle = mr.Signature
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func TryReadAttributeTypeName(handle EntityHandle, out attrNs string, out attrName string) bool {
+            attrNs = ""
+            attrName = ""
+            var current = handle
+            for var step = 0; step < MaxFixedArraySignatureDepth; step++ {
+                if current.IsNil {
+                    return false
+                }
+                if current.Kind == HandleKind.TypeReference {
+                    let tr = reader.GetTypeReference(cast[TypeReferenceHandle](current))
                     attrNs = reader.GetString(tr.Namespace)
                     attrName = reader.GetString(tr.Name)
-                    sigHandle = mr.Signature
                     return true
                 }
-                if mr.Parent.Kind == HandleKind.TypeDefinition {
-                    let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](mr.Parent))
+                if current.Kind == HandleKind.TypeDefinition {
+                    let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](current))
                     attrNs = reader.GetString(td.Namespace)
                     attrName = reader.GetString(td.Name)
-                    sigHandle = mr.Signature
                     return true
                 }
+                if current.Kind == HandleKind.TypeSpecification {
+                    var blob = reader.GetBlobReader(
+                        reader.GetTypeSpecification(cast[TypeSpecificationHandle](current)).Signature
+                    )
+                    if blob.RemainingBytes <= 0 {
+                        return false
+                    }
+                    var code = blob.ReadByte()
+                    while (code == 0x1F || code == 0x20) && blob.RemainingBytes > 0 {
+                        let _ = blob.ReadTypeHandle()
+                        if blob.RemainingBytes <= 0 {
+                            return false
+                        }
+                        code = blob.ReadByte()
+                    }
+                    if code == 0x15 {
+                        if blob.RemainingBytes <= 0 {
+                            return false
+                        }
+                        let _ = blob.ReadByte()
+                        current = blob.ReadTypeHandle()
+                        continue
+                    }
+                    if code == 0x11 || code == 0x12 {
+                        current = blob.ReadTypeHandle()
+                        continue
+                    }
+                    return false
+                }
+                return false
             }
             return false
         }
@@ -812,9 +856,10 @@ partial class Binder {
         ) {
             let validatedStates = Dictionary[
                 (AssemblyKey string, FullName string),
-                (Height int32, ValidatedVectors List[[]int32])
+                (Height int32, GenericRelCount int32, ValidatedVectors List[[]int32])
             ]()
             let visiting = HashSet[(AssemblyKey string, FullName string)]()
+            var remainingClosureSteps = 500000
             for assemblyKey in assemblyOrder {
                 if !parsedTargets.TryGetValue(assemblyKey, out var meta) {
                     continue
@@ -825,13 +870,14 @@ partial class Binder {
                     } else {
                         0
                     }
-                    var remainingSteps = 65536
+                    var remainingRootSteps = 65536
                     let _ = VisitInheritanceNode(
                         assemblyKey,
                         fullName,
                         0,
                         MakeUnitParamSizes(arity),
-                        ref remainingSteps,
+                        ref remainingRootSteps,
+                        ref remainingClosureSteps,
                         parsedTargets,
                         resolvedClosureTargets,
                         validatedStates,
@@ -846,7 +892,8 @@ partial class Binder {
             fullName string,
             depth int32,
             paramSizes[]int32,
-            ref remainingSteps int32,
+            ref remainingRootSteps int32,
+            ref remainingClosureSteps int32,
             parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
             resolvedClosureTargets Dictionary[
                 (OriginKey string, Target AssemblyIdentity),
@@ -854,12 +901,13 @@ partial class Binder {
             ],
             validatedStates Dictionary[
                 (AssemblyKey string, FullName string),
-                (Height int32, ValidatedVectors List[[]int32])
+                (Height int32, GenericRelCount int32, ValidatedVectors List[[]int32])
             ],
             visiting HashSet[(AssemblyKey string, FullName string)]
-        ) int32 {
-            remainingSteps--
-            if remainingSteps <= 0 {
+        )(Height int32, GenericRelCount int32) {
+            remainingRootSteps--
+            remainingClosureSteps--
+            if remainingRootSteps <= 0 || remainingClosureSteps <= 0 {
                 throw BadImageFormatException("fixed-array inheritance hierarchy exceeds the metadata complexity limit")
             }
             let node = (assemblyKey, fullName)
@@ -870,7 +918,7 @@ partial class Binder {
                     )
                 }
                 if IsDominatedByAny(paramSizes, cachedState.ValidatedVectors) {
-                    return cachedState.Height
+                    return (cachedState.Height, cachedState.GenericRelCount)
                 }
             }
             if depth >= MaxFixedArrayNestingDepth {
@@ -880,6 +928,7 @@ partial class Binder {
                 throw BadImageFormatException("cyclic fixed-array type inheritance: " + fullName)
             }
             var maxChildHeight = 0
+            var genericRelCount int64 = 0
             try {
                 if parsedTargets.TryGetValue(assemblyKey, out var meta) && meta.InheritanceEdges.TryGetValue(
                     fullName,
@@ -904,19 +953,37 @@ partial class Binder {
                             Array.Empty[int32]()
                         }
                         if nextKey != nil {
-                            let childHeight = VisitInheritanceNode(
+                            let child = VisitInheritanceNode(
                                 nextKey,
                                 targetFullName,
                                 depth + 1,
                                 nextSizes,
-                                ref remainingSteps,
+                                ref remainingRootSteps,
+                                ref remainingClosureSteps,
                                 parsedTargets,
                                 resolvedClosureTargets,
                                 validatedStates,
                                 visiting
                             )
-                            if childHeight > maxChildHeight {
-                                maxChildHeight = childHeight
+                            if child.Height > maxChildHeight {
+                                maxChildHeight = child.Height
+                            }
+                            if genericArgs != nil {
+                                genericRelCount += 1 + int64(child.GenericRelCount)
+                            } else if int64(child.GenericRelCount) > genericRelCount {
+                                genericRelCount = int64(child.GenericRelCount)
+                            }
+                            if genericRelCount > MaxFixedArraySignatureNodes {
+                                throw BadImageFormatException(
+                                    "fixed-array constructed relationship hierarchy exceeds the metadata complexity limit"
+                                )
+                            }
+                        } else if genericArgs != nil {
+                            genericRelCount += 1
+                            if genericRelCount > MaxFixedArraySignatureNodes {
+                                throw BadImageFormatException(
+                                    "fixed-array constructed relationship hierarchy exceeds the metadata complexity limit"
+                                )
                             }
                         }
                     }
@@ -928,20 +995,26 @@ partial class Binder {
             if depth + height > MaxFixedArrayNestingDepth {
                 throw BadImageFormatException("fixed-array inheritance hierarchy exceeds the metadata complexity limit")
             }
+            let relCount = int32(genericRelCount)
             if validatedStates.TryGetValue(node, out var existingState) {
                 let mergedHeight = if height > existingState.Height {
                     height
                 } else {
                     existingState.Height
                 }
+                let mergedRels = if relCount > existingState.GenericRelCount {
+                    relCount
+                } else {
+                    existingState.GenericRelCount
+                }
                 RecordValidatedParamSizes(existingState.ValidatedVectors, paramSizes)
-                validatedStates[node] = (mergedHeight, existingState.ValidatedVectors)
+                validatedStates[node] = (mergedHeight, mergedRels, existingState.ValidatedVectors)
             } else {
                 let frontier = List[[]int32]()
                 frontier.Add(paramSizes)
-                validatedStates[node] = (height, frontier)
+                validatedStates[node] = (height, relCount, frontier)
             }
-            return height
+            return (height, relCount)
         }
 
         private func ResolveInheritanceTargetAssembly(
@@ -1630,6 +1703,11 @@ partial class Binder {
                 )
                 if !seen.Add((type, flags)) {
                     continue
+                }
+                if seen.Count > MaxFixedArraySignatureNodes {
+                    throw InvalidDataException(
+                        "fixed-array relationship hierarchy exceeds the metadata complexity limit"
+                    )
                 }
                 if !abi.IsCanonicalDefinition(type) {
                     abi.ValidateSignature(signature)
