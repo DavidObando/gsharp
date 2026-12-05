@@ -451,12 +451,18 @@ func Main() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let assembly = fixture.Compile(`package Utf8CallerSafePropagation
 import System
+import System.Diagnostics
 import System.Runtime.CompilerServices
 
 ref struct Wrapper {
     var Data readonly span[byte]
     var Tag int32
     prop Label int32 { get; set; }
+
+    @Conditional("ABSENT")
+    func ElidedMutate() {
+        this.Data = default(readonly span[byte])
+    }
 }
 
 struct Holder {
@@ -556,6 +562,21 @@ func ViaWrapper() ref readonly byte {
     return ref wrapped.Data[0]
 }
 
+func ViaElidedConditionalCall() ref readonly byte {
+    let wrapped = Wrapper{Data: u8"AB".Slice(1, 1), Tag: 1, Label: 2}
+    wrapped.ElidedMutate()
+    return ref wrapped.Data[0]
+}
+
+func ViaPropertyPatternEmptyAndFields() ref readonly byte {
+    let wrapped = Wrapper{Data: u8"AB".Slice(1, 1), Tag: 1, Label: 2}
+    let ok = wrapped is {} && wrapped is { Tag: 1, Label: 2 }
+    if !ok {
+        return ref u8"Z"[0]
+    }
+    return ref wrapped.Data[0]
+}
+
 ref struct GuardedHolder {
     var Data readonly span[byte]
     func Replace(other readonly span[byte]) {
@@ -633,6 +654,8 @@ func Main() {
     Console.WriteLine(int32(holder.ViaProp))
     Console.WriteLine(int32(ViaLocalFunc()))
     Console.WriteLine(int32(ViaWrapper()))
+    Console.WriteLine(int32(ViaElidedConditionalCall()))
+    Console.WriteLine(int32(ViaPropertyPatternEmptyAndFields()))
     Console.WriteLine(int32(ViaConditionalIn(true)))
     Console.WriteLine(int32(ViaConditionalIn(false)))
     Console.WriteLine(int32(ViaDefensivelyCopiedAlias()))
@@ -664,7 +687,7 @@ func Main() {
 }`, "Utf8CallerSafePropagation", true)
         IlVerifier.Verify(assembly)
         Assert.Equal(
-            "65\n66\n67\n67\n90\n66\n65\n67\n65\n69\n65\n67\n67\n65\n66\n66\n66\n66\n66\n66\n65\n65\n65\n68\n66\n1\nTrue\nTrue\nTrue\n0\nTrue\nTrue\n",
+            "65\n66\n67\n67\n90\n66\n65\n67\n65\n69\n65\n67\n67\n65\n66\n66\n66\n66\n66\n66\n66\n66\n65\n65\n65\n68\n66\n1\nTrue\nTrue\nTrue\n0\nTrue\nTrue\n",
             fixture.Run(assembly)
         )
     }
@@ -988,6 +1011,34 @@ func Bad() ref readonly byte {
 func Bad() ref readonly byte {
     var holder = CustomSetterHolder{Data: u8"A"}
     holder.Reset = 0
+    return ref holder.Data[0]
+}`, "GS0254", 14)
+    @InlineData(`import System.Diagnostics
+@file:DefineSymbol("PRESENT")
+ref struct ConditionalMutator {
+    var Data readonly span[byte]
+    @Conditional("PRESENT")
+    func Touch() {
+        this.Data = default(readonly span[byte])
+    }
+}
+func Bad() ref readonly byte {
+    let holder = ConditionalMutator{Data: u8"A"}
+    holder.Touch()
+    return ref holder.Data[0]
+}`, "GS0254", 14)
+    @InlineData(`ref struct MutatingPatternHolder {
+    var Data readonly span[byte]
+    prop Clobber byte {
+        get {
+            this.Data = default(readonly span[byte])
+            return 0
+        }
+    }
+}
+func Bad() ref readonly byte {
+    let holder = MutatingPatternHolder{Data: u8"A"}
+    let _ = holder is { Clobber: 0 }
     return ref holder.Data[0]
 }`, "GS0254", 14)
     @InlineData(`func Bad() ref byte {

@@ -2450,6 +2450,13 @@ internal partial class StatementBinder {
             ReferenceEqualityComparer.Instance
         )
 
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundCallOperationExpression{IsElidedConditionalCall: true} {
+                return
+            }
+            base.VisitExpression(node)
+        }
+
         protected override func VisitForRangeStatement(node BoundForRangeStatement) {
             CheckReceiverMutation(node.Collection, RefCapabilities.IsReadOnlyType(node.Collection.Type))
             base.VisitForRangeStatement(node)
@@ -2626,16 +2633,16 @@ internal partial class StatementBinder {
         }
 
         protected override func VisitIsExpression(node BoundIsExpression) {
-            if PatternReadsMemberOrElement(node.Pattern) {
-                CheckReceiverMutation(node.Expression, RefCapabilities.IsReadOnlyType(node.Expression.Type))
+            if PatternMayMutateSubject(node.Pattern, node.Expression.Type) {
+                CheckReceiverMutation(node.Expression, isReadOnlyMember: false)
             }
             base.VisitIsExpression(node)
         }
 
         protected override func VisitPatternSwitchStatement(node BoundPatternSwitchStatement) {
             for arm in node.Arms {
-                if PatternReadsMemberOrElement(arm.Pattern) {
-                    CheckReceiverMutation(node.Discriminant, RefCapabilities.IsReadOnlyType(node.Discriminant.Type))
+                if PatternMayMutateSubject(arm.Pattern, node.Discriminant.Type) {
+                    CheckReceiverMutation(node.Discriminant, isReadOnlyMember: false)
                     break
                 }
             }
@@ -2644,8 +2651,8 @@ internal partial class StatementBinder {
 
         protected override func VisitSwitchExpression(node BoundSwitchExpression) {
             for arm in node.Arms {
-                if PatternReadsMemberOrElement(arm.Pattern) {
-                    CheckReceiverMutation(node.Discriminant, RefCapabilities.IsReadOnlyType(node.Discriminant.Type))
+                if PatternMayMutateSubject(arm.Pattern, node.Discriminant.Type) {
+                    CheckReceiverMutation(node.Discriminant, isReadOnlyMember: false)
                     break
                 }
             }
@@ -2683,12 +2690,57 @@ internal partial class StatementBinder {
             }
         }
 
-        private func PatternReadsMemberOrElement(pattern BoundPattern?) bool -> switch pattern {
-            case BoundPropertyPattern, BoundListPattern: true
-            case binary is BoundBinaryPattern: PatternReadsMemberOrElement(binary.Left) ||
-                PatternReadsMemberOrElement(binary.Right)
-            case negated is BoundNotPattern: PatternReadsMemberOrElement(negated.Pattern)
-            default: false
+        private func PatternMayMutateSubject(pattern BoundPattern?, subjectType TypeSymbol?) bool {
+            if pattern == nil {
+                return false
+            }
+            switch pattern {
+                case pp is BoundPropertyPattern {
+                    if pp.Fields.IsDefaultOrEmpty {
+                        return false
+                    }
+                    for field in pp.Fields {
+                        if field.Property is {} prop {
+                            if StatementBinder.SourcePropertyRunsUserCode(
+                                prop,
+                                subjectType,
+                                throughInterface: false,
+                                isWrite: false
+                            ) {
+                                return true
+                            }
+                        } else if field.ClrMember is PropertyInfo clrProp {
+                            let isReadOnlyGetter = clrProp.GetGetMethod(nonPublic: true) is {} getter &&
+                                RefCapabilities.IsReadOnlyMethod(getter)
+                            if !isReadOnlyGetter {
+                                return true
+                            }
+                        } else if field.Field == nil && field.ClrMember is not FieldInfo {
+                            return true
+                        }
+                        if TypeSymbol.IsByRefLike(field.Type) && PatternMayMutateSubject(field.Pattern, field.Type) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case tp is BoundTypePattern {
+                    return tp.PropertyPattern != nil && PatternMayMutateSubject(tp.PropertyPattern, tp.TargetType)
+                }
+                case BoundListPattern {
+                    return !RefCapabilities.IsReadOnlyType(subjectType)
+                }
+                case binary is BoundBinaryPattern {
+                    return PatternMayMutateSubject(binary.Left, subjectType) ||
+                        PatternMayMutateSubject(binary.Right, subjectType)
+                }
+                case negated is BoundNotPattern {
+                    return PatternMayMutateSubject(negated.Pattern, subjectType)
+                }
+                default {
+                    return false
+                }
+            }
         }
 
         private func RecordWrite(local LocalVariableSymbol, expression BoundExpression) {
