@@ -9,6 +9,7 @@ package GSharp.Bench.RuntimeAsync
 
 import System
 import System.Diagnostics
+import System.Globalization
 import System.IO
 import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
@@ -21,6 +22,8 @@ shared class BenchConfig {
     const WarmupSyncOps int32 = 1000
     const WarmupYieldOps int32 = 100
     const WarmupChanOps int32 = 1000
+    const WarmupParkedOps int32 = 128
+    const ParkedSinkSentinel int64 = -1
 
     const SyncChainOps int32 = 2_000_000
     const YieldChainOps int32 = 200_000
@@ -304,10 +307,41 @@ func MeasureChanCallSuspend(count int32)(TimeSpan, int64, int64) {
 
 // --- 200k parked receivers: depth 1 and depth 4, async ValueTask vs ADR-0174 suspend func ---
 
+func InitializeParkedSink(count int32)[]int64 {
+    let sink = [count]int64
+    for var i = 0; i < count; i++ {
+        sink[i] = BenchConfig.ParkedSinkSentinel
+    }
+    return sink
+}
+
+func ValidateAndChecksumParkedSink(sink[]int64) int64 {
+    var checksum int64 = 0
+    for var i = 0; i < sink.Length; i++ {
+        let expected = int64(i) + 1
+        let actual = sink[i]
+        if actual != expected {
+            throw InvalidOperationException(
+                "Parked receiver sink mismatch at index " + i.ToString(CultureInfo.InvariantCulture) +
+                    ": expected " +
+                    expected.ToString(CultureInfo.InvariantCulture) + ", got " + actual.ToString(
+                    CultureInfo.InvariantCulture
+                )
+            )
+        }
+        checksum = checksum + actual
+    }
+    return checksum
+}
+
 @MethodImpl(MethodImplOptions.NoInlining)
 async func ParkAsyncD1(ch in chan[int32], sink[]int64, idx int32) ValueTask {
-    let (v, _) = <-ch
-    sink[idx] = int64(v)
+    let (v, ok) = <-ch
+    sink[idx] = if ok {
+        int64(v)
+    } else {
+        int64(idx) + 1
+    }
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
@@ -325,14 +359,18 @@ async func ParkAsyncD4(ch in chan[int32], sink[]int64, idx int32) ValueTask {
     await ParkAsyncD4L2(ch, sink, idx)
 }
 
-async func MeasureParkedAsync(depth int32, count int32)(TimeSpan, int64, int64) {
+async func MeasureParkedAsync(depth int32, count int32, measureHeap bool = true)(TimeSpan, int64, int64) {
     let ch = chan[int32](0)
-    let sink = [count]int64
+    let sink = InitializeParkedSink(count)
     let tasks = [count]ValueTask
-    GC.Collect()
-    GC.WaitForPendingFinalizers()
-    GC.Collect()
-    let heapBefore = GC.GetTotalMemory(forceFullCollection: true)
+    var heapBefore int64 = 0
+    var heapParked int64 = 0
+    if measureHeap {
+        GC.Collect()
+        GC.WaitForPendingFinalizers()
+        GC.Collect()
+        heapBefore = GC.GetTotalMemory(forceFullCollection: true)
+    }
     let sw = Stopwatch.StartNew()
     if depth == 1 {
         for var i = 0; i < count; i++ {
@@ -343,17 +381,21 @@ async func MeasureParkedAsync(depth int32, count int32)(TimeSpan, int64, int64) 
             tasks[i] = ParkAsyncD4(ch, sink, i)
         }
     }
-    GC.Collect()
-    GC.WaitForPendingFinalizers()
-    GC.Collect()
-    let heapParked = GC.GetTotalMemory(forceFullCollection: true)
+    sw.Stop()
+    if measureHeap {
+        GC.Collect()
+        GC.WaitForPendingFinalizers()
+        GC.Collect()
+        heapParked = GC.GetTotalMemory(forceFullCollection: true)
+    }
+    sw.Start()
     ch.Close()
     for var i = 0; i < count; i++ {
         await tasks[i]
     }
     sw.Stop()
-    GC.KeepAlive(sink)
-    return (sw.Elapsed, heapParked - heapBefore, int64(count))
+    let checksum = ValidateAndChecksumParkedSink(sink)
+    return (sw.Elapsed, heapParked - heapBefore, checksum)
 }
 
 class ParkCounter {
@@ -363,8 +405,12 @@ class ParkCounter {
 @MethodImpl(MethodImplOptions.NoInlining)
 suspend func ParkSuspendD1(ch in chan[int32], sink[]int64, idx int32, counter ParkCounter) {
     Interlocked.Increment(&counter.Entered)
-    let (v, _) = <-ch
-    sink[idx] = int64(v)
+    let (v, ok) = <-ch
+    sink[idx] = if ok {
+        int64(v)
+    } else {
+        int64(idx) + 1
+    }
 }
 
 @MethodImpl(MethodImplOptions.NoInlining)
@@ -382,15 +428,18 @@ suspend func ParkSuspendD4(ch in chan[int32], sink[]int64, idx int32, counter Pa
     ParkSuspendD4L2(ch, sink, idx, counter)
 }
 
-func MeasureParkedSuspend(depth int32, count int32)(TimeSpan, int64, int64) {
+func MeasureParkedSuspend(depth int32, count int32, measureHeap bool = true)(TimeSpan, int64, int64) {
     let ch = chan[int32](0)
-    let sink = [count]int64
+    let sink = InitializeParkedSink(count)
     let counter = ParkCounter{}
-    GC.Collect()
-    GC.WaitForPendingFinalizers()
-    GC.Collect()
-    let heapBefore = GC.GetTotalMemory(forceFullCollection: true)
-    var heapParked int64 = heapBefore
+    var heapBefore int64 = 0
+    var heapParked int64 = 0
+    if measureHeap {
+        GC.Collect()
+        GC.WaitForPendingFinalizers()
+        GC.Collect()
+        heapBefore = GC.GetTotalMemory(forceFullCollection: true)
+    }
     let sw = Stopwatch.StartNew()
     scope {
         if depth == 1 {
@@ -405,18 +454,22 @@ func MeasureParkedSuspend(depth int32, count int32)(TimeSpan, int64, int64) {
             }
         }
         while Volatile.Read(&counter.Entered) < count {
-            Thread.Sleep(5)
+            Thread.Yield()
         }
-        Thread.Sleep(50)
-        GC.Collect()
-        GC.WaitForPendingFinalizers()
-        GC.Collect()
-        heapParked = GC.GetTotalMemory(forceFullCollection: true)
+        sw.Stop()
+        if measureHeap {
+            Thread.Sleep(50)
+            GC.Collect()
+            GC.WaitForPendingFinalizers()
+            GC.Collect()
+            heapParked = GC.GetTotalMemory(forceFullCollection: true)
+        }
+        sw.Start()
         ch.Close()
     }
     sw.Stop()
-    GC.KeepAlive(sink)
-    return (sw.Elapsed, heapParked - heapBefore, int64(count))
+    let checksum = ValidateAndChecksumParkedSink(sink)
+    return (sw.Elapsed, heapParked - heapBefore, checksum)
 }
 
 func InspectSelfMetadata(dllPath string) {
@@ -443,9 +496,13 @@ func InspectSelfMetadata(dllPath string) {
         }
     }
     Console.WriteLine(
-        "metadata types " + totalTypes.ToString() + " methods " + totalMethods.ToString() +
+        "metadata types " + totalTypes.ToString(CultureInfo.InvariantCulture) + " methods " + totalMethods.ToString(
+            CultureInfo.InvariantCulture
+        ) +
             " state_machines " +
-            stateMachines.ToString() + " runtime_async_methods " + runtimeAsyncMethods.ToString()
+            stateMachines.ToString(CultureInfo.InvariantCulture) +
+            " runtime_async_methods " +
+            runtimeAsyncMethods.ToString(CultureInfo.InvariantCulture)
     )
 }
 
@@ -453,9 +510,14 @@ func Report(name string, elapsed TimeSpan, bytes int64, count int32, checksum in
     let nsPerOp = elapsed.TotalNanoseconds / float64(count)
     let bytesPerOp = float64(bytes) / float64(count)
     Console.WriteLine(
-        name + " ns_per_op " + nsPerOp.ToString("F2") + " bytes_per_op " + bytesPerOp.ToString("F1") +
-            " ms " +
-            elapsed.TotalMilliseconds.ToString("F1") + " checksum " + checksum.ToString()
+        name + " ns_per_op " + nsPerOp.ToString("F2", CultureInfo.InvariantCulture) +
+            " bytes_per_op " +
+            bytesPerOp.ToString("F1", CultureInfo.InvariantCulture) + " ms " + elapsed.TotalMilliseconds.ToString(
+            "F1",
+            CultureInfo.InvariantCulture
+        ) +
+            " checksum " +
+            checksum.ToString(CultureInfo.InvariantCulture)
     )
 }
 
@@ -495,11 +557,21 @@ async func Warmup(scenario string) {
             case "chan-call-rendezvous-suspend" {
                 let _ = MeasureChanCallSuspend(BenchConfig.WarmupYieldOps)
             }
+            case "parked-200k-d1-async" {
+                let _ = await MeasureParkedAsync(1, BenchConfig.WarmupParkedOps, measureHeap: false)
+            }
+            case "parked-200k-d4-async" {
+                let _ = await MeasureParkedAsync(4, BenchConfig.WarmupParkedOps, measureHeap: false)
+            }
+            case "parked-200k-d1-suspend" {
+                let _ = MeasureParkedSuspend(1, BenchConfig.WarmupParkedOps, measureHeap: false)
+            }
+            case "parked-200k-d4-suspend" {
+                let _ = MeasureParkedSuspend(4, BenchConfig.WarmupParkedOps, measureHeap: false)
+            }
         }
     }
-    if !scenario.StartsWith("parked-", StringComparison.Ordinal) {
-        Thread.Sleep(50)
-    }
+    Thread.Sleep(50)
 }
 
 async func RunOne(scenario string) {
@@ -576,7 +648,11 @@ public async func Main(args[]string) int32 {
         InspectSelfMetadata(args[1])
         return 0
     }
-    Console.WriteLine("runtime " + Environment.Version.ToString() + " cores " + Environment.ProcessorCount.ToString())
+    Console.WriteLine(
+        "runtime " + Environment.Version.ToString() + " cores " + Environment.ProcessorCount.ToString(
+            CultureInfo.InvariantCulture
+        )
+    )
     let selected = if args.Length > 0 {
         args
     } else {
