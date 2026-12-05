@@ -687,9 +687,8 @@ class ReferenceResolver : IDisposable {
             out hostReused Assembly?
         ) bool {
             for directory in directories {
-                let candidate = Path.Combine(directory, simpleName + ".dll")
-                if File.Exists(candidate) {
-                    let fullPath = Path.GetFullPath(candidate)
+                let fullPath = Path.GetFullPath(Path.Combine(directory, simpleName + ".dll"))
+                if HasCapturedProbeBytes(fullPath) || File.Exists(fullPath) {
                     probedPath = fullPath
                     hostReused = ReferenceResolver.TryReuseHostLoadedAssembly(fullPath)
                     return true
@@ -698,6 +697,12 @@ class ReferenceResolver : IDisposable {
             probedPath = nil
             hostReused = nil
             return false
+        }
+
+        private func HasCapturedProbeBytes(fullPath string) bool {
+            lock probeGate {
+                return capturedProbeImages.ContainsKey(fullPath)
+            }
         }
 
         internal func GetOrCaptureProbeBytes(path string)[]uint8 {
@@ -765,8 +770,8 @@ class ReferenceResolver : IDisposable {
             if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var actual) {
                 return false
             }
-            if !actual.IsRawMetadata && actual.Bytes.AsSpan().SequenceEqual(expectedPeBytes) {
-                return true
+            if !actual.IsRawMetadata {
+                return actual.Bytes.AsSpan().SequenceEqual(expectedPeBytes)
             }
             let expectedMetadata = AssemblyMetadataImage(
                 expectedPeBytes,

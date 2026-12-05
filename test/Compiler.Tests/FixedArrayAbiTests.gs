@@ -1933,6 +1933,148 @@ using System.Runtime.CompilerServices;
         Assert.True(storedImage.AsSpan().SequenceEqual(v2Bytes))
     }
 
+    @Fact
+    func ImplicitDependencyLoadUsesCapturedBytesAfterProbeFileDeleted() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "DeletedProbeTarget_" + tag
+        let facadeName = "DeletedProbeFacade_" + tag
+        let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "deleted-probe")).FullName
+        let defaultDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "deleted-default")).FullName
+        let probeTargetPath = Path.Combine(probeDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class DeletedProbeApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName), probeTargetPath)
+        let defaultTargetPath = Path.Combine(defaultDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class DeletedProbeApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+    public static class InjectedBadNested {
+        public static Branch<int,Empty<int>,Leaf<int>> Bad;
+    }
+}
+`, targetName), defaultTargetPath)
+        let facadePath = Path.Combine(probeDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(DeletedProbeApi))]
+`, facadeName, probeTargetPath), facadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Symbols;
+
+using var resolver = ReferenceResolver.WithRuntimeReferences(new[] { args[0] }, ReferenceResolver.CaptureHostAssemblies());
+var facade = resolver.Assemblies.Single(a => a.GetName().Name == args[3]);
+var coreAsm = typeof(ReferenceResolver).Assembly;
+var identityType = coreAsm.GetType("GSharp.Core.CodeAnalysis.Symbols.AssemblyIdentity", throwOnError: true)!;
+var targetId = Activator.CreateInstance(
+    identityType,
+    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+    null,
+    new object[] { args[4], new Version(0, 0, 0, 0), string.Empty, ImmutableArray<byte>.Empty },
+    null
+)!;
+var tryResolve = typeof(ReferenceResolver).GetMethod(
+    "TryResolveForwarderTarget",
+    BindingFlags.Instance | BindingFlags.NonPublic
+)!;
+var invokeArgs = new object?[] { facade, targetId, null, false };
+if (!(bool)tryResolve.Invoke(resolver, invokeArgs)! || invokeArgs[2] == null) {
+    Console.Error.WriteLine("preflight failed");
+    return 2;
+}
+// Delete the original probed DLL after preflight and load a different copy into Default ALC.
+File.Delete(args[1]);
+var defaultLoaded = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[2]);
+if (defaultLoaded == null) {
+    Console.Error.WriteLine("default load failed");
+    return 3;
+}
+// Implicit CoreCLR dependency binding must still load the preflight-captured probe bytes
+// instead of returning null and falling back to AssemblyLoadContext.Default.
+var resolved = facade.GetType("DeletedProbeApi", throwOnError: true)!;
+var hasInjected = resolved.GetNestedType("InjectedBadNested") != null;
+Console.WriteLine("HAS_INJECTED:" + hasInjected);
+return hasInjected ? 4 : 0;
+`, "DeletedProbeChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{facadePath, probeTargetPath, defaultTargetPath, facadeName, targetName}
+        )
+        Assert.True(exitCode == 0, output)
+        Assert.Contains("HAS_INJECTED:False", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ProbedForwarderLoadRejectsIlOnlyMutationWithSameMvidAndMetadata() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "IlMutTarget_" + tag
+        let facadeName = "IlMutFacade_" + tag
+        let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ilmut-probe")).FullName
+        let otherDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ilmut-other")).FullName
+        let probeTargetPath = Path.Combine(probeDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class IlMutApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+    public static int Tag() => 0x11223344;
+}
+`, targetName), probeTargetPath)
+        let v1Bytes = File.ReadAllBytes(probeTargetPath)
+        let v2Bytes = cast[[]uint8](v1Bytes.Clone())
+        // Mutate ONLY the 4-byte ldc.i4 immediate in IL (identical metadata tables and MVID).
+        let oldImm = []uint8{0x44, 0x33, 0x22, 0x11}
+        let newImm = []uint8{0x88, 0x77, 0x66, 0x55}
+        let immOffset = v2Bytes.AsSpan().IndexOf(oldImm.AsSpan())
+        Assert.True(immOffset >= 0)
+        newImm.AsSpan().CopyTo(v2Bytes.AsSpan(immOffset, 4))
+        Assert.False(v1Bytes.AsSpan().SequenceEqual(v2Bytes))
+        Assert.Equal(ReadPeModuleVersionId(v1Bytes), ReadPeModuleVersionId(v2Bytes))
+        let otherTargetPath = Path.Combine(otherDir, targetName + ".dll")
+        File.WriteAllBytes(otherTargetPath, v2Bytes)
+        let facadePath = Path.Combine(probeDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(IlMutApi))]
+`, facadeName, probeTargetPath), facadePath)
+        using let resolver = ReferenceResolver.WithRuntimeReferences(
+            []string{facadePath},
+            ReferenceResolver.CaptureHostAssemblies()
+        )
+        let facade = resolver.Assemblies.Single((item Assembly) -> item.GetName().Name == facadeName)
+        let targetId = GSharp
+            .Core
+            .CodeAnalysis
+            .Symbols
+            .AssemblyIdentity(targetName, Version(0, 0, 0, 0), string.Empty, ImmutableArray[uint8].Empty)
+        Assert.True(resolver.TryResolveForwarderTarget(facade, targetId, out var resolved, out var missingImage))
+        Assert.False(missingImage)
+        Assert.NotNull(resolved)
+        let alc = AssemblyLoadContext.GetLoadContext(facade)!!
+        let loadReference = alc.GetType().GetMethod("LoadReference", BindingFlags.Instance | BindingFlags.Public)!!
+        let otherLoaded = cast[Assembly](loadReference.Invoke(alc, []object{otherTargetPath})!!)
+        Assert.Equal(0x55667788, cast[int32](otherLoaded.GetType("IlMutApi")!!.GetMethod("Tag")!!.Invoke(nil, nil)!!))
+        let ex = Assert.Throws[InvalidDataException](() -> resolved.ResolveType("IlMutApi"))
+        Assert.Contains("changed after preflight", ex.Message, StringComparison.Ordinal)
+        Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(otherLoaded, out var storedImage))
+        Assert.True(storedImage.AsSpan().SequenceEqual(v2Bytes))
+    }
+
     private func ReadPeModuleVersionId(peBytes[]uint8) Guid {
         using let pe = PEReader(MemoryStream(peBytes, writable: false))
         let reader = pe.GetMetadataReader()
