@@ -1,0 +1,1063 @@
+// <copyright file="CSharpToGSharpTranslator.LocalArrayRepairs.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Translator
+
+import Cs2Gs.CodeModel.Ast
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import Microsoft.CodeAnalysis.CSharp.Syntax
+import Microsoft.CodeAnalysis.Operations
+import System
+import System.Collections.Generic
+import System.Linq
+
+partial class CSharpToGSharpTranslator {
+    private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
+        // Issues #6351 and #6352: strictly local array repairs that avoid
+        // interprocedural rewriting and heap-effect heuristics.
+
+        /// Rule (a): returns true when an implicitly typed `var` local is
+        /// initialized and assigned only from fresh 1D reference-element array
+        /// creations (or null), never escapes as ref/out/in or into a non-null
+        /// `T[]` invariant sink, and flows into at least one `T?[]` sink.
+        private func IsFreshLocalArrayPromotedToNullableElement(local ILocalSymbol?) bool {
+            if local == nil {
+                return false
+            }
+            if this.state.FreshLocalArrayPromotedToNullableElement.TryGetValue(local, out var cached) {
+                return cached
+            }
+            let result = this.ComputeFreshLocalArrayPromotedToNullableElement(local)
+            this.state.FreshLocalArrayPromotedToNullableElement[local] = result
+            return result
+        }
+
+        private func ComputeFreshLocalArrayPromotedToNullableElement(local ILocalSymbol) bool {
+            if local.RefKind != RefKind.None ||
+                !IsImplicitlyTypedLocal(local) ||
+                local.Type is not IArrayTypeSymbol arrayType ||
+                arrayType.Rank != 1 ||
+                !arrayType.ElementType.IsReferenceType ||
+                arrayType.ElementType.TypeKind == TypeKind.Error ||
+                arrayType.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(arrayType.ElementType) ||
+                this.StoresObliviousContainerElements(local) ||
+                this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.ContainsKey(local) {
+                return false
+            }
+            let declarator = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as VariableDeclaratorSyntax
+            if declarator == nil || declarator.SyntaxTree != this.context.SemanticModel.SyntaxTree {
+                return false
+            }
+            let body = FindEnclosingLocalArrayScope(declarator)
+            if body == nil {
+                return false
+            }
+            let elementType = arrayType.ElementType
+            var hasFreshCreation = false
+            if declarator.Initializer?.Value is {} initExpr {
+                if !this.IsFreshArrayOrNullExpression(initExpr, elementType, ref hasFreshCreation) {
+                    return false
+                }
+            } else {
+                return false
+            }
+            var sawNullableArraySink = false
+            for identifier in body.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                if identifier.Identifier.ValueText != local.Name || !SymbolEqualityComparer.Default.Equals(
+                    this.context.GetSymbolInfo(identifier).Symbol,
+                    local
+                ) {
+                    continue
+                }
+                if this.IsWithinExpressionTreeLambda(identifier) {
+                    return false
+                }
+                if !this.AnalyzeFreshArrayLocalUse(
+                    identifier,
+                    local,
+                    elementType,
+                    ref hasFreshCreation,
+                    ref sawNullableArraySink
+                ) {
+                    return false
+                }
+            }
+            return hasFreshCreation && sawNullableArraySink
+        }
+
+        private func IsFreshArrayOrNullExpression(
+            expression ExpressionSyntax,
+            elementType ITypeSymbol,
+            ref hasFreshCreation bool
+        ) bool {
+            let expr = UnwrapParenthesesAndSuppressions(expression)
+            if expr == nil {
+                return false
+            }
+            if IsNullOrDefaultLiteral(expr) {
+                return true
+            }
+            if expr is ArrayCreationExpressionSyntax arrayCreation {
+                if this.context.GetTypeInfo(arrayCreation).Type is IArrayTypeSymbol created &&
+                    created.Rank == 1 &&
+                    SymbolEqualityComparer.Default.Equals(created.ElementType, elementType) {
+                    hasFreshCreation = true
+                    return true
+                }
+                return false
+            }
+            if expr is ImplicitArrayCreationExpressionSyntax implicitCreation {
+                if this.context.GetTypeInfo(implicitCreation).Type is IArrayTypeSymbol created &&
+                    created.Rank == 1 &&
+                    SymbolEqualityComparer.Default.Equals(created.ElementType, elementType) {
+                    hasFreshCreation = true
+                    return true
+                }
+                return false
+            }
+            if expr is CollectionExpressionSyntax collection {
+                let targetType = this.context.GetTypeInfo(collection).ConvertedType ??
+                    this.context.GetTypeInfo(collection).Type
+                if targetType is IArrayTypeSymbol created && created.Rank == 1 && SymbolEqualityComparer.Default.Equals(
+                    created.ElementType,
+                    elementType
+                ) {
+                    hasFreshCreation = true
+                    return true
+                }
+                return false
+            }
+            if expr is ConditionalExpressionSyntax conditional {
+                return this.IsFreshArrayOrNullExpression(conditional.WhenTrue, elementType, ref hasFreshCreation) &&
+                    this.IsFreshArrayOrNullExpression(conditional.WhenFalse, elementType, ref hasFreshCreation)
+            }
+            if expr is SwitchExpressionSyntax switchExpr {
+                for arm in switchExpr.Arms {
+                    if !this.IsFreshArrayOrNullExpression(arm.Expression, elementType, ref hasFreshCreation) {
+                        return false
+                    }
+                }
+                return switchExpr.Arms.Count > 0
+            }
+            return false
+        }
+
+        private func AnalyzeFreshArrayLocalUse(
+            identifier IdentifierNameSyntax,
+            local ILocalSymbol,
+            elementType ITypeSymbol,
+            ref hasFreshCreation bool,
+            ref sawNullableArraySink bool
+        ) bool {
+            if IsInsideNameOf(identifier) {
+                return true
+            }
+            // Reassignment: `local = <fresh array or null>;`
+            if identifier.Parent is AssignmentExpressionSyntax directAssign && directAssign.Left == identifier {
+                if !directAssign.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                    directAssign.Parent is not ExpressionStatementSyntax {
+                    return false
+                }
+                return this.IsFreshArrayOrNullExpression(directAssign.Right, elementType, ref hasFreshCreation)
+            }
+            // Simple element write statement: `local[i] = value;`
+            if identifier.Parent is ElementAccessExpressionSyntax elementAccess &&
+                elementAccess.Expression == identifier {
+                if this.IsRangeElementAccess(elementAccess) {
+                    return false
+                }
+                return elementAccess.Parent is AssignmentExpressionSyntax elemAssign && elemAssign.IsKind(
+                    SyntaxKind.SimpleAssignmentExpression
+                ) &&
+                    elemAssign.Left == elementAccess &&
+                    elemAssign.Parent is ExpressionStatementSyntax
+            }
+            // Safe array length read: `local.Length` / `local.LongLength`.
+            if identifier.Parent is MemberAccessExpressionSyntax memberAccess && memberAccess.Expression == identifier {
+                return this.context.GetSymbolInfo(memberAccess).Symbol is IPropertySymbol prop &&
+                    prop.ContainingType?.SpecialType == SpecialType.System_Array &&
+                    (prop.Name == "Length" || prop.Name == "LongLength")
+            }
+            if identifier.Parent is ConditionalAccessExpressionSyntax condAccess &&
+                condAccess.Expression == identifier &&
+                condAccess.WhenNotNull is MemberBindingExpressionSyntax binding {
+                return this.context.GetSymbolInfo(binding).Symbol is IPropertySymbol prop &&
+                    prop.ContainingType?.SpecialType == SpecialType.System_Array &&
+                    (prop.Name == "Length" || prop.Name == "LongLength")
+            }
+            // Unwrap parentheses and `!` suppressions around the read.
+            var whole ExpressionSyntax = identifier
+            while true {
+                if whole.Parent is ParenthesizedExpressionSyntax paren {
+                    whole = paren
+                } else if whole.Parent is PostfixUnaryExpressionSyntax suppress && suppress.IsKind(
+                    SyntaxKind.SuppressNullableWarningExpression
+                ) {
+                    whole = suppress
+                } else {
+                    break
+                }
+            }
+            if IsSimpleNullComparisonOrPattern(whole) {
+                return true
+            }
+            // Reject any ref/out/in escape.
+            if whole.Parent is RefExpressionSyntax {
+                return false
+            }
+            if whole.Parent is ArgumentSyntax argument {
+                if !argument.RefKindKeyword.IsKind(SyntaxKind.None) {
+                    return false
+                }
+                let param = this.GetArgumentParameter(argument)
+                if param == nil || param.RefKind != RefKind.None {
+                    return false
+                }
+                if param.IsParams && this.TryGetExpandedParamsElementTarget(
+                    argument,
+                    param,
+                    out var paramsElementType,
+                    out _
+                ) {
+                    if ContainsTypeParameter(param.OriginalDefinition.Type) {
+                        return false
+                    }
+                    return CheckFreshArraySinkType(paramsElementType, elementType, ref sawNullableArraySink)
+                }
+                // Reject calls where a generic type parameter is inferred from this array,
+                // because changing `T[]` to `T?[]` would alter the inferred type argument.
+                if ContainsTypeParameter(param.OriginalDefinition.Type) {
+                    return false
+                }
+                return CheckFreshArraySinkType(param.Type, elementType, ref sawNullableArraySink)
+            }
+            if whole.Parent is AssignmentExpressionSyntax assign && assign.IsKind(
+                SyntaxKind.SimpleAssignmentExpression
+            ) &&
+                assign.Right == whole {
+                let targetSymbol = this.context.GetSymbolInfo(assign.Left).Symbol
+                let targetType = this.GetAssignmentTargetType(assign.Left, targetSymbol) ??
+                    this.context.GetTypeInfo(assign.Left).Type
+                return CheckFreshArraySinkType(targetType, elementType, ref sawNullableArraySink)
+            }
+            if whole.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax targetDecl} {
+                let targetLocal = this.context.GetDeclaredSymbol(targetDecl) as ILocalSymbol
+                if targetLocal == nil || IsImplicitlyTypedLocal(targetLocal) {
+                    return false
+                }
+                return CheckFreshArraySinkType(targetLocal.Type, elementType, ref sawNullableArraySink)
+            }
+            if whole.Parent is ReturnStatementSyntax || whole.Parent is ArrowExpressionClauseSyntax {
+                let enclosing = this.context.SemanticModel.GetEnclosingSymbol(whole.SpanStart) as IMethodSymbol
+                if enclosing == nil || enclosing.MethodKind == MethodKind.AnonymousFunction {
+                    return false
+                }
+                let returnType ITypeSymbol? = if enclosing.IsAsync && IsGenericTaskLike(enclosing.ReturnType) {
+                    (enclosing.ReturnType as INamedTypeSymbol)!!.TypeArguments[0]
+                } else {
+                    enclosing.ReturnType
+                }
+                return CheckFreshArraySinkType(returnType, elementType, ref sawNullableArraySink)
+            }
+            return false
+        }
+
+        private func CheckFreshArraySinkType(
+            sinkType ITypeSymbol?,
+            elementType ITypeSymbol,
+            ref sawNullableArraySink bool
+        ) bool {
+            if sinkType == nil || sinkType.TypeKind == TypeKind.Error {
+                return false
+            }
+            if sinkType is IArrayTypeSymbol sinkArray {
+                if sinkArray.Rank == 1 && SymbolEqualityComparer.Default.Equals(sinkArray.ElementType, elementType) &&
+                    sinkArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    sawNullableArraySink = true
+                    return true
+                }
+                return false
+            }
+            if sinkType.SpecialType == SpecialType.System_Object ||
+                sinkType.SpecialType == SpecialType.System_Array ||
+                sinkType.SpecialType == SpecialType.System_Collections_IEnumerable {
+                return true
+            }
+            if sinkType is INamedTypeSymbol named &&
+                named.TypeKind == TypeKind.Interface &&
+                named.TypeArguments.Length == 1 &&
+                named.OriginalDefinition.TypeParameters[0].Variance == VarianceKind.Out &&
+                SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], elementType) &&
+                named.TypeArguments[0].NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return true
+            }
+            return false
+        }
+
+        /// Rule (c): returns true when an explicitly typed `T?[]` local is only
+        /// assigned in plain discarded statements (or initialized), optionally
+        /// null-checked, and iterated in `foreach`, with at least one non-null
+        /// `T[]` array RHS. Such a local is typed `IEnumerable[T?]` with zero copy.
+        private func IsEnumerateOnlyNullableElementArrayLocal(local ILocalSymbol?) bool {
+            if local == nil {
+                return false
+            }
+            if this.state.EnumerateOnlyNullableElementArrayLocal.TryGetValue(local, out var cached) {
+                return cached
+            }
+            let result = this.ComputeEnumerateOnlyNullableElementArrayLocal(local)
+            this.state.EnumerateOnlyNullableElementArrayLocal[local] = result
+            return result
+        }
+
+        private func GetEnumerateOnlyNullableElementArrayTargetType(local ILocalSymbol?) ITypeSymbol? {
+            if local == nil || !this.IsEnumerateOnlyNullableElementArrayLocal(local) ||
+                local.Type is not IArrayTypeSymbol enumerateArray ||
+                this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") is not{} ienumerableDef {
+                return nil
+            }
+            let nullableElement = enumerateArray.ElementType.WithNullableAnnotation(
+                Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            )
+            return ienumerableDef.Construct(nullableElement).WithNullableAnnotation(enumerateArray.NullableAnnotation)
+        }
+
+        private func ComputeEnumerateOnlyNullableElementArrayLocal(local ILocalSymbol) bool {
+            if local.RefKind != RefKind.None ||
+                IsImplicitlyTypedLocal(local) ||
+                local.Type is not IArrayTypeSymbol arrayType ||
+                arrayType.Rank != 1 ||
+                !arrayType.ElementType.IsReferenceType ||
+                arrayType.ElementType.TypeKind == TypeKind.Error ||
+                arrayType.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.StoresObliviousContainerElements(local) ||
+                this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.ContainsKey(local) ||
+                this.context.Compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") == nil {
+                return false
+            }
+            let declarator = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as VariableDeclaratorSyntax
+            if declarator == nil || declarator.SyntaxTree != this.context.SemanticModel.SyntaxTree {
+                return false
+            }
+            let body = FindEnclosingLocalArrayScope(declarator)
+            if body == nil {
+                return false
+            }
+            var sawNonNullElementArrayRhs = false
+            var sawForEach = false
+            if declarator.Initializer?.Value is {} initExpr {
+                if !this.RecordEnumerateOnlyArrayRhs(initExpr, arrayType.ElementType, ref sawNonNullElementArrayRhs) {
+                    return false
+                }
+            }
+            for identifier in body.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                if identifier.Identifier.ValueText != local.Name || !SymbolEqualityComparer.Default.Equals(
+                    this.context.GetSymbolInfo(identifier).Symbol,
+                    local
+                ) {
+                    continue
+                }
+                if this.IsWithinExpressionTreeLambda(identifier) {
+                    return false
+                }
+                // Plain discarded assignment statement only: `local = rhs;`
+                if identifier.Parent is AssignmentExpressionSyntax assign && assign.Left == identifier {
+                    if !assign.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                        assign.Parent is not ExpressionStatementSyntax {
+                        return false
+                    }
+                    if !this.RecordEnumerateOnlyArrayRhs(
+                        assign.Right,
+                        arrayType.ElementType,
+                        ref sawNonNullElementArrayRhs
+                    ) {
+                        return false
+                    }
+                    continue
+                }
+                var whole ExpressionSyntax = identifier
+                while true {
+                    if whole.Parent is ParenthesizedExpressionSyntax paren {
+                        whole = paren
+                    } else if whole.Parent is PostfixUnaryExpressionSyntax suppress && suppress.IsKind(
+                        SyntaxKind.SuppressNullableWarningExpression
+                    ) {
+                        whole = suppress
+                    } else {
+                        break
+                    }
+                }
+                if whole.Parent is ForEachStatementSyntax forEach &&
+                    forEach.Expression == whole &&
+                    forEach.Type is not RefTypeSyntax {
+                    sawForEach = true
+                    continue
+                }
+                if IsSimpleNullComparisonOrPattern(whole) {
+                    continue
+                }
+                return false
+            }
+            return sawNonNullElementArrayRhs && sawForEach
+        }
+
+        private func RecordEnumerateOnlyArrayRhs(
+            rhs ExpressionSyntax,
+            targetElementType ITypeSymbol,
+            ref sawNonNullElementArrayRhs bool
+        ) bool {
+            let unwrapped = UnwrapParenthesesAndSuppressions(rhs)
+            if unwrapped == nil {
+                return false
+            }
+            if IsNullOrDefaultLiteral(unwrapped) {
+                return true
+            }
+            let rhsType = this.context.GetTypeInfo(rhs).Type
+            if rhsType is not IArrayTypeSymbol rhsArray || rhsArray.Rank != 1 || !rhsArray.ElementType.IsReferenceType {
+                return false
+            }
+            let sameElement = SymbolEqualityComparer.Default.Equals(rhsArray.ElementType, targetElementType)
+            if !sameElement &&
+                !this.context.Compilation.ClassifyConversion(rhsArray.ElementType, targetElementType).IsImplicit {
+                return false
+            }
+            if rhsArray.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                !(
+                unwrapped is ArrayCreationExpressionSyntax or
+                    ImplicitArrayCreationExpressionSyntax or
+                    CollectionExpressionSyntax
+            ) {
+                sawNonNullElementArrayRhs = true
+            }
+            return true
+        }
+
+        /// Rule (b): strictly for `System.String.Join` and `System.String.Concat`
+        /// overloads taking `string?[]`, copies a non-null `string[]` argument via
+        /// `Enumerable.ToArray[string?]` only when every later argument is provably
+        /// pure. Reports Unsupported when a later argument may mutate or observe the
+        /// array or when inside an expression tree.
+        private func TryBridgeStringArrayNullabilityArgument(
+            argument ArgumentSyntax,
+            targetType ITypeSymbol?,
+            targetParameter IParameterSymbol?,
+            out bridged GExpression?
+        ) bool {
+            bridged = nil
+            if targetParameter == nil ||
+                targetType is not IArrayTypeSymbol targetArray ||
+                targetArray.Rank != 1 ||
+                targetArray.ElementType.SpecialType != SpecialType.System_String ||
+                targetArray.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return false
+            }
+            if targetParameter.ContainingSymbol is not IMethodSymbol method ||
+                method.ContainingType?.SpecialType != SpecialType.System_String ||
+                !(method.Name == "Join" || method.Name == "Concat") {
+                return false
+            }
+            // Leave 2-arg `string.Join(sep, arr)` and 1-arg `string.Concat(arr)` bare
+            // when an `IEnumerable` overload already binds in G# without copying,
+            // unless named arguments pin the `string?[]` overload.
+            if method.Parameters.Length != 4 && argument.NameColon == nil {
+                return false
+            }
+            if argument.Parent?.Parent is not InvocationExpressionSyntax invocation {
+                return false
+            }
+            let unwrapped = UnwrapParenthesesAndSuppressions(argument.Expression)
+            if unwrapped == nil ||
+                IsNullOrDefaultLiteral(unwrapped) ||
+                unwrapped is ArrayCreationExpressionSyntax or
+                ImplicitArrayCreationExpressionSyntax or
+                CollectionExpressionSyntax {
+                return false
+            }
+            let sourceType = this.context.GetTypeInfo(argument.Expression).Type
+            if sourceType is not IArrayTypeSymbol sourceArray ||
+                sourceArray.Rank != 1 ||
+                sourceArray.ElementType.SpecialType != SpecialType.System_String ||
+                sourceArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return false
+            }
+            if this.ArrayExpressionHasNullableElement(argument.Expression) ||
+                this.ObliviousValuePositions(argument.Expression)?.Nullable.Contains("0") == true ||
+                (
+                this.GetManagedReferenceArrayProjectedExpressionType(argument.Expression) as IArrayTypeSymbol
+            )?.ElementNullableAnnotation == Microsoft
+                .CodeAnalysis
+                .NullableAnnotation
+                .Annotated {
+                return false
+            }
+            if this.IsWithinExpressionTreeLambda(argument) {
+                this.context.ReportUnsupported(
+                    argument,
+                    "passing string[] to a string.Join/string.Concat string?[] overload inside an expression tree has no exact G# translation."
+                )
+                return false
+            }
+            let syntaxArgs = invocation.ArgumentList.Arguments
+            let argIndex = syntaxArgs.IndexOf(argument)
+            if argIndex < 0 {
+                return false
+            }
+            for var k = argIndex + 1; k < syntaxArgs.Count; k++ {
+                if !this.IsPureStringJoinLaterArgument(syntaxArgs[k].Expression) {
+                    this.context.ReportUnsupported(
+                        argument,
+                        "passing string[] to a string.Join/string.Concat string?[] overload with a non-pure later argument cannot be safely copied in G#."
+                    )
+                    return false
+                }
+            }
+            let enumerableType = this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+            if enumerableType == nil {
+                this.context.ReportUnsupported(
+                    argument,
+                    "System.Linq.Enumerable is unavailable to copy string[] for string.Join/string.Concat."
+                )
+                return false
+            }
+            let translated = this.TranslateExpression(unwrapped)
+            if translated == nil {
+                return false
+            }
+            let enumerableReceiver = this.StaticQualifierReceiver(enumerableType, argument.GetLocation())
+            let nullableStringRef = MakeNullable(NamedTypeReference("string"))!!
+            let isStaticallyNonNull = this.GSharpExpressionIsStaticallyNonNull(unwrapped, translated)
+            if isStaticallyNonNull {
+                bridged = InvocationExpression(
+                    MemberAccessExpression(enumerableReceiver, "ToArray"),
+                    []GExpression{translated},
+                    []GTypeReference{nullableStringRef}
+                )
+                return true
+            }
+            // Preserve nil without double evaluation so string.Join still throws
+            // ArgumentNullException("value") (or a later arr.Length throws NRE).
+            let defaultArrayRef = ArrayTypeReference(nullableStringRef, 1){
+                IsNullable = targetArray.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            }
+            let canReuseIdentifier = translated is IdentifierExpression &&
+                unwrapped is IdentifierNameSyntax &&
+                this.context.GetSymbolInfo(unwrapped).Symbol is (ILocalSymbol or IParameterSymbol)
+            if canReuseIdentifier {
+                let copyCall = InvocationExpression(
+                    MemberAccessExpression(enumerableReceiver, "ToArray"),
+                    []GExpression{translated},
+                    []GTypeReference{nullableStringRef}
+                )
+                bridged = IfExpression(
+                    BinaryExpression(translated, "==", LiteralExpression.Null()),
+                    DefaultValueExpression(defaultArrayRef),
+                    copyCall
+                )
+                return true
+            }
+            let tempName = this.AllocateScopedSynthesizedLocalName("array", argument.Expression)
+            let tempIdent = IdentifierExpression(tempName)
+            let copyTempCall = InvocationExpression(
+                MemberAccessExpression(enumerableReceiver, "ToArray"),
+                []GExpression{tempIdent},
+                []GTypeReference{nullableStringRef}
+            )
+            let guarded = IfExpression(
+                BinaryExpression(tempIdent, "==", LiteralExpression.Null()),
+                DefaultValueExpression(defaultArrayRef),
+                copyTempCall
+            )
+            // Keep the capture local to this argument so earlier arguments and
+            // enclosing short-circuit conditions preserve C# evaluation order.
+            bridged = BlockExpression(
+                []GStatement{LocalDeclarationStatement(BindingKind.Let, tempName, initializer: translated)},
+                guarded
+            )
+            return true
+        }
+
+        private func IsPureStringJoinLaterArgument(expression ExpressionSyntax) bool {
+            var expr = expression
+            while expr is ParenthesizedExpressionSyntax paren {
+                expr = paren.Expression
+            }
+            if this.context.SemanticModel.GetConstantValue(expr).HasValue {
+                return true
+            }
+            if expr is IdentifierNameSyntax {
+                let symbol = this.context.GetSymbolInfo(expr).Symbol
+                let symbolType ITypeSymbol? = switch symbol {
+                    case local is ILocalSymbol: local.Type
+                    case param is IParameterSymbol: param.Type
+                    default: default(ITypeSymbol?)
+                }
+                return symbolType != nil && IsAllowedPurePrimitiveType(symbolType)
+            }
+            if expr is MemberAccessExpressionSyntax memberAccess {
+                if this.context.GetSymbolInfo(memberAccess).Symbol is IPropertySymbol prop &&
+                    prop.ContainingType?.SpecialType == SpecialType.System_Array &&
+                    prop.Name == "Length" {
+                    let target = UnwrapParenthesesAndSuppressions(memberAccess.Expression)
+                    return target is IdentifierNameSyntax &&
+                        this.context.GetSymbolInfo(target).Symbol is (ILocalSymbol or IParameterSymbol)
+                }
+                return false
+            }
+            if expr is PrefixUnaryExpressionSyntax unary {
+                if !(
+                    unary.IsKind(SyntaxKind.UnaryPlusExpression) || unary.IsKind(SyntaxKind.UnaryMinusExpression) ||
+                        unary.IsKind(SyntaxKind.BitwiseNotExpression)
+                ) {
+                    return false
+                }
+                let opSymbol = this.context.GetSymbolInfo(unary).Symbol as IMethodSymbol
+                let resultType = this.context.GetTypeInfo(unary).Type
+                return opSymbol?.MethodKind == MethodKind.BuiltinOperator &&
+                    resultType != nil &&
+                    IsBuiltInIntegralType(resultType) &&
+                    this.IsPureStringJoinLaterArgument(unary.Operand)
+            }
+            if expr is BinaryExpressionSyntax binary {
+                if !(
+                    binary.IsKind(SyntaxKind.AddExpression) || binary.IsKind(SyntaxKind.SubtractExpression) ||
+                        binary.IsKind(SyntaxKind.MultiplyExpression) || binary.IsKind(SyntaxKind.DivideExpression) ||
+                        binary.IsKind(SyntaxKind.ModuloExpression) || binary.IsKind(SyntaxKind.LeftShiftExpression) ||
+                        binary.IsKind(SyntaxKind.RightShiftExpression) || binary.IsKind(
+                        SyntaxKind.UnsignedRightShiftExpression
+                    ) ||
+                        binary.IsKind(SyntaxKind.BitwiseAndExpression) || binary.IsKind(
+                        SyntaxKind.BitwiseOrExpression
+                    ) ||
+                        binary.IsKind(SyntaxKind.ExclusiveOrExpression)
+                ) {
+                    return false
+                }
+                let opSymbol = this.context.GetSymbolInfo(binary).Symbol as IMethodSymbol
+                let resultType = this.context.GetTypeInfo(binary).Type
+                let leftType = this.context.GetTypeInfo(binary.Left).Type
+                let rightType = this.context.GetTypeInfo(binary.Right).Type
+                return opSymbol?.MethodKind == MethodKind.BuiltinOperator &&
+                    resultType != nil &&
+                    leftType != nil &&
+                    rightType != nil &&
+                    IsBuiltInIntegralType(resultType) &&
+                    IsBuiltInIntegralType(leftType) &&
+                    IsBuiltInIntegralType(rightType) &&
+                    this.IsPureStringJoinLaterArgument(binary.Left) && this.IsPureStringJoinLaterArgument(binary.Right)
+            }
+            if expr is CastExpressionSyntax castExpr {
+                let targetType = this.context.GetTypeInfo(castExpr).Type
+                let conversion = this.context.SemanticModel.GetConversion(castExpr.Expression)
+                return targetType != nil &&
+                    IsBuiltInIntegralType(targetType) &&
+                    conversion.IsNumeric &&
+                    !conversion.IsUserDefined &&
+                    this.IsPureStringJoinLaterArgument(castExpr.Expression)
+            }
+            return false
+        }
+
+        /// Rule (d) part 1: returns true when promoting `tp` at `promotedPos` from a
+        /// return sink would invalidate any argument (including an extension method's
+        /// `this` receiver) because `tp` occurs in an invariant or contravariant
+        /// position of that parameter.
+        private func ReturnSinkPromotionInvalidatesAnyArgument(
+            operation IInvocationOperation,
+            tp ITypeParameterSymbol,
+            promotedPos string,
+            boundTypeArg ITypeSymbol
+        ) bool {
+            for argument in operation.Arguments {
+                if argument.Parameter == nil || argument.ArgumentKind == ArgumentKind.DefaultValue {
+                    continue
+                }
+                let param = argument.Parameter!!
+                let openParamType = param.OriginalDefinition.Type
+                if !MentionsUnabsorbedTypeParameter(openParamType, tp, promotedPos) {
+                    continue
+                }
+                if param.RefKind != RefKind.None {
+                    return true
+                }
+                if argument.ArgumentKind == ArgumentKind.ParamArray {
+                    if openParamType is IArrayTypeSymbol paramArray &&
+                        argument.Value is IArrayCreationOperation{Initializer: {} paramInit} {
+                        for elem in paramInit.ElementValues {
+                            let elemSyntax = ArgumentValueSyntax(elem)
+                            if elemSyntax != nil && this.ArgumentAdaptsToReturnSinkPromotion(
+                                elemSyntax,
+                                paramArray.ElementType,
+                                tp,
+                                promotedPos
+                            ) {
+                                continue
+                            }
+                            if !TypeParameterPromotionIsStrictlyCovariantInType(
+                                paramArray.ElementType,
+                                tp,
+                                promotedPos,
+                                boundTypeArg
+                            ) {
+                                return true
+                            }
+                        }
+                    }
+                    continue
+                }
+                let argSyntax = ArgumentValueSyntax(argument.Value)
+                if argSyntax != nil && this.ArgumentAdaptsToReturnSinkPromotion(
+                    argSyntax,
+                    openParamType,
+                    tp,
+                    promotedPos
+                ) {
+                    continue
+                }
+                if !TypeParameterPromotionIsStrictlyCovariantInType(openParamType, tp, promotedPos, boundTypeArg) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ArgumentAdaptsToReturnSinkPromotion(
+            argSyntax ExpressionSyntax,
+            openParamType ITypeSymbol,
+            tp ITypeParameterSymbol,
+            promotedPos string
+        ) bool {
+            let unwrapped = UnwrapParenthesesAndSuppressions(argSyntax)
+            if unwrapped == nil {
+                return false
+            }
+            // Only an untyped `null` literal adapts to any promoted nullable parameter;
+            // explicit `default(T)` and bare `default` emit Roslyn's original type.
+            if unwrapped is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.NullLiteralExpression) {
+                return true
+            }
+            // A direct fresh 1D array/collection creation adapts its element type to `T?`
+            // via `CallSlotPositions` (`Keep<string[]>(new string[] { "a" })`).
+            if unwrapped is ArrayCreationExpressionSyntax or
+                ImplicitArrayCreationExpressionSyntax or
+                CollectionExpressionSyntax {
+                if openParamType is ITypeParameterSymbol openTp && SymbolEqualityComparer.Default.Equals(openTp, tp) &&
+                    promotedPos == "0" {
+                    return true
+                }
+                if openParamType is IArrayTypeSymbol openArray &&
+                    openArray.ElementType is ITypeParameterSymbol elemTp &&
+                    SymbolEqualityComparer.Default.Equals(elemTp, tp) && promotedPos.Length == 0 {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /// Rule (d) part 2: rewrites `source.ToArray()` on `ImmutableArray<T>`
+        /// (non-null reference `T`) flowing to a `T?[]` sink into zero-copy
+        /// `ImmutableArray[T?].CastUp[T](source).ToArray()`.
+        private func TryTranslateImmutableArrayToNullableArray(
+            invocation InvocationExpressionSyntax,
+            out result GExpression?
+        ) bool {
+            result = nil
+            if this.IsWithinExpressionTreeLambda(invocation) ||
+                invocation.Expression is MemberBindingExpressionSyntax ||
+                this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation operation {
+                return false
+            }
+            let method = operation.TargetMethod
+            if method.Name != "ToArray" ||
+                operation.Arguments.Length != 1 ||
+                method.ContainingType?.ToDisplayString() != "System.Linq.ImmutableArrayExtensions" {
+                return false
+            }
+            let immutableArrayDef = this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Collections.Immutable.ImmutableArray`1")
+            if immutableArrayDef == nil {
+                return false
+            }
+            let sourceArg = operation.Arguments[0]
+            if sourceArg.Value.Type is not INamedTypeSymbol sourceImmutableArray ||
+                !SymbolEqualityComparer.Default.Equals(sourceImmutableArray.OriginalDefinition, immutableArrayDef) ||
+                sourceImmutableArray.TypeArguments.Length != 1 {
+                return false
+            }
+            let sourceElement = sourceImmutableArray.TypeArguments[0]
+            if !sourceElement.IsReferenceType ||
+                sourceElement.TypeKind == TypeKind.Error ||
+                sourceElement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(sourceElement) ||
+                (sourceElement is ITypeParameterSymbol tp && !tp.HasReferenceTypeConstraint) {
+                return false
+            }
+            let sourceSyntax = ArgumentValueSyntax(sourceArg.Value)
+            if sourceSyntax == nil ||
+                DependsOnEnclosingConditionalReceiver(sourceSyntax) ||
+                this.ObliviousValuePositions(sourceSyntax)?.Nullable.Contains("0") == true {
+                return false
+            }
+            if !this.ImmutableArrayToArrayRequiresNullableElement(invocation, method, sourceElement) {
+                return false
+            }
+            let translatedSource = this.TranslateExpression(sourceSyntax)
+            if translatedSource == nil {
+                return false
+            }
+            let nullableImmutableArray = immutableArrayDef.Construct(
+                sourceElement.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+            )
+            let castUpReceiver = this.StaticQualifierReceiver(nullableImmutableArray, invocation.GetLocation())
+            let sourceElementRef = this.typeMapper.Map(sourceElement, this.context, invocation.GetLocation())
+            if sourceElementRef == nil {
+                return false
+            }
+            let castUpCall = InvocationExpression(
+                MemberAccessExpression(castUpReceiver, "CastUp"),
+                []GExpression{translatedSource},
+                []GTypeReference{sourceElementRef}
+            )
+            result = InvocationExpression(MemberAccessExpression(castUpCall, "ToArray"), Array.Empty[GExpression]())
+            return true
+        }
+
+        private func ImmutableArrayToArrayRequiresNullableElement(
+            invocation InvocationExpressionSyntax,
+            method IMethodSymbol,
+            sourceElement ITypeSymbol
+        ) bool {
+            if this.SinkNullablePositions(invocation, method.ReturnType).Contains("0") {
+                return true
+            }
+            var current ExpressionSyntax = invocation
+            while current.Parent is ParenthesizedExpressionSyntax paren {
+                current = paren
+            }
+            if current.Parent is ConditionalExpressionSyntax conditional &&
+                (conditional.WhenTrue == current || conditional.WhenFalse == current) &&
+                this.context.GetTypeInfo(conditional).Type is IArrayTypeSymbol condArray &&
+                condArray.Rank == 1 &&
+                SymbolEqualityComparer.Default.Equals(condArray.ElementType, sourceElement) &&
+                condArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return true
+            }
+            if current.Parent is SwitchExpressionArmSyntax arm &&
+                arm.Expression == current &&
+                arm.Parent is SwitchExpressionSyntax switchExpr &&
+                this.context.GetTypeInfo(switchExpr).Type is IArrayTypeSymbol switchArray &&
+                switchArray.Rank == 1 &&
+                SymbolEqualityComparer.Default.Equals(switchArray.ElementType, sourceElement) &&
+                switchArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return true
+            }
+            return false
+        }
+
+        shared {
+            private func FindEnclosingLocalArrayScope(declarator VariableDeclaratorSyntax) SyntaxNode? {
+                var current SyntaxNode? = declarator.Parent
+                while current != nil {
+                    if current is BaseMethodDeclarationSyntax ||
+                        current is AccessorDeclarationSyntax ||
+                        current is LocalFunctionStatementSyntax ||
+                        current is AnonymousFunctionExpressionSyntax ||
+                        current is CompilationUnitSyntax {
+                        return current
+                    }
+                    current = current.Parent
+                }
+                return nil
+            }
+
+            private func IsInsideNameOf(node SyntaxNode) bool {
+                var current SyntaxNode? = node.Parent
+                while current != nil {
+                    if current is InvocationExpressionSyntax{
+                        Expression: IdentifierNameSyntax{Identifier: {ValueText: "nameof"}}
+                    } {
+                        return true
+                    }
+                    if current is StatementSyntax || current is MemberDeclarationSyntax {
+                        break
+                    }
+                    current = current.Parent
+                }
+                return false
+            }
+
+            private func IsSimpleNullComparisonOrPattern(whole ExpressionSyntax) bool {
+                if whole.Parent is BinaryExpressionSyntax binary &&
+                    (binary.IsKind(SyntaxKind.EqualsExpression) || binary.IsKind(SyntaxKind.NotEqualsExpression)) {
+                    let other = if binary.Left == whole {
+                        binary.Right
+                    } else {
+                        binary.Left
+                    }
+                    return IsNullOrDefaultLiteral(Unparenthesize(other))
+                }
+                if whole.Parent is IsPatternExpressionSyntax isPattern && isPattern.Expression == whole {
+                    return switch isPattern.Pattern {
+                        case constant is ConstantPatternSyntax: IsNullOrDefaultLiteral(
+                            Unparenthesize(constant.Expression)
+                        )
+                        case unary is UnaryPatternSyntax when unary.IsKind(SyntaxKind.NotPattern) &&
+                            unary.Pattern is ConstantPatternSyntax inner: IsNullOrDefaultLiteral(
+                            Unparenthesize(inner.Expression)
+                        )
+                        default: false
+                    }
+                }
+                return false
+            }
+
+            private func IsAllowedPurePrimitiveType(type ITypeSymbol) bool -> switch type.SpecialType {
+                case SpecialType.System_SByte,
+                SpecialType.System_Byte,
+                SpecialType.System_Int16,
+                SpecialType.System_UInt16,
+                SpecialType.System_Int32,
+                SpecialType.System_UInt32,
+                SpecialType.System_Int64,
+                SpecialType.System_UInt64,
+                SpecialType.System_IntPtr,
+                SpecialType.System_UIntPtr,
+                SpecialType.System_Char,
+                SpecialType.System_Boolean,
+                SpecialType.System_String: true
+                default: false
+            }
+
+            private func IsBuiltInIntegralType(type ITypeSymbol) bool -> switch type.SpecialType {
+                case SpecialType.System_SByte,
+                SpecialType.System_Byte,
+                SpecialType.System_Int16,
+                SpecialType.System_UInt16,
+                SpecialType.System_Int32,
+                SpecialType.System_UInt32,
+                SpecialType.System_Int64,
+                SpecialType.System_UInt64,
+                SpecialType.System_IntPtr,
+                SpecialType.System_UIntPtr,
+                SpecialType.System_Char: true
+                default: false
+            }
+
+            private func MentionsUnabsorbedTypeParameter(
+                openType ITypeSymbol,
+                tp ITypeParameterSymbol,
+                promotedPos string
+            ) bool {
+                if openType is ITypeParameterSymbol openTp {
+                    if !SymbolEqualityComparer.Default.Equals(openTp, tp) {
+                        return false
+                    }
+                    return !(
+                        promotedPos.Length == 0 &&
+                            openTp.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                            CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(openTp)
+                    )
+                }
+                if openType is IArrayTypeSymbol openArray {
+                    if promotedPos.Length == 0 &&
+                        openArray.ElementType is ITypeParameterSymbol elemTp &&
+                        SymbolEqualityComparer.Default.Equals(elemTp, tp) &&
+                        (
+                        openArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                            elemTp.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                    ) &&
+                        CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(elemTp) {
+                        return false
+                    }
+                    return MentionsUnabsorbedTypeParameter(openArray.ElementType, tp, promotedPos)
+                }
+                if openType is INamedTypeSymbol openNamed {
+                    for arg in FlatTypeArguments(openNamed) {
+                        if MentionsUnabsorbedTypeParameter(arg, tp, promotedPos) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                if openType is IPointerTypeSymbol openPointer {
+                    return MentionsUnabsorbedTypeParameter(openPointer.PointedAtType, tp, promotedPos)
+                }
+                return false
+            }
+
+            private func TypeParameterPromotionIsStrictlyCovariantInType(
+                openType ITypeSymbol,
+                tp ITypeParameterSymbol,
+                promotedPos string,
+                boundTypeArg ITypeSymbol
+            ) bool {
+                if openType is ITypeParameterSymbol openTp {
+                    if !SymbolEqualityComparer.Default.Equals(openTp, tp) {
+                        return true
+                    }
+                    return if promotedPos.Length == 0 {
+                        true
+                    } else {
+                        PositionIsStrictlyCovariantToRoot(boundTypeArg, promotedPos)
+                    }
+                }
+                if openType is IArrayTypeSymbol openArray {
+                    return !MentionsUnabsorbedTypeParameter(openArray, tp, promotedPos)
+                }
+                if openType is INamedTypeSymbol openNamed {
+                    if !MentionsUnabsorbedTypeParameter(openNamed, tp, promotedPos) {
+                        return true
+                    }
+                    if openNamed.IsTupleType {
+                        for element in openNamed.TupleElements {
+                            if !MentionsUnabsorbedTypeParameter(element.Type, tp, promotedPos) {
+                                continue
+                            }
+                            if !TypeParameterPromotionIsStrictlyCovariantInType(
+                                element.Type,
+                                tp,
+                                promotedPos,
+                                boundTypeArg
+                            ) {
+                                return false
+                            }
+                        }
+                        return true
+                    }
+                    if openNamed.TypeKind == TypeKind.Interface || openNamed.TypeKind == TypeKind.Delegate {
+                        let formalParams = FlatTypeArguments(openNamed.OriginalDefinition)
+                        let formalArgs = FlatTypeArguments(openNamed)
+                        let count = Math.Min(formalParams.Count, formalArgs.Count)
+                        for var i = 0; i < count; i++ {
+                            if !MentionsUnabsorbedTypeParameter(formalArgs[i], tp, promotedPos) {
+                                continue
+                            }
+                            if formalParams[i] is not ITypeParameterSymbol{Variance: VarianceKind.Out} {
+                                return false
+                            }
+                            if !TypeParameterPromotionIsStrictlyCovariantInType(
+                                formalArgs[i],
+                                tp,
+                                promotedPos,
+                                boundTypeArg
+                            ) {
+                                return false
+                            }
+                        }
+                        return true
+                    }
+                    return false
+                }
+                return !MentionsUnabsorbedTypeParameter(openType, tp, promotedPos)
+            }
+        }
+    }
+}
