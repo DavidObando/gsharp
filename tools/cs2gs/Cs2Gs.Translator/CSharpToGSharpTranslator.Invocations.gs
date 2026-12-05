@@ -182,6 +182,9 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return analyzerSwitchWalk
             }
+            if this.TryTranslateImmutableArrayToNullableArray(invocation, out var castUpToArray) {
+                return castUpToArray
+            }
             if this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol recursiveLocal &&
                 recursiveLocal.MethodKind == MethodKind.LocalFunction &&
                 this
@@ -2184,6 +2187,17 @@ partial class CSharpToGSharpTranslator {
                 targetType,
                 out _
             ) != nil
+            if !IsNameOfArgument(argument) &&
+                !isXunitNullAssertion &&
+                !expandedParamsArgument &&
+                this.TryBridgeStringArrayNullabilityArgument(
+                argument,
+                targetType,
+                targetParameter,
+                out var bridgedStringArray
+            ) {
+                return bridgedStringArray
+            }
             if !IsNameOfArgument(argument) &&
                 !isXunitNullAssertion &&
                 targetRequiresNonNull &&
