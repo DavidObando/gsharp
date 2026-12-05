@@ -35,6 +35,9 @@ func Main() {
     let entries = List[KeyValuePair[string, object?]]()
     entries.Add(KeyValuePair[string, object?]("d", nil))
     let entryView = cast[IReadOnlyCollection[KeyValuePair[string, object?]]](entries)
+    let keyed = List[KeyValuePair[int32?, List[string]]]()
+    keyed.Add(KeyValuePair[int32?, List[string]](nil, List[string]{"e"}))
+    let keyedView = cast[IEnumerable[KeyValuePair[int32?, List[string]]]](keyed)
     var total = 0
     for row in back {
         total += row.Item1 + row.Item2.Count
@@ -46,13 +49,16 @@ func Main() {
         total += row.Item1 + row.Item2.Count
     }
     total += entryView.Count
+    for entry in keyedView {
+        total += entry.Value.Count
+    }
     Console.WriteLine("${total}|${same.Count()}")
 }
 `
         let references = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
         let dll = fixture.Compile(source, "SoundCasts6395", executable: true, references)
         IlVerifier.Verify(dll, runtimeReferences)
-        Assert.Equal(Encoding.UTF8.GetBytes("11|1" + Environment.NewLine), fixture.RunBytes(dll))
+        Assert.Equal(Encoding.UTF8.GetBytes("12|1" + Environment.NewLine), fixture.RunBytes(dll))
     }
 
     @Theory
@@ -95,6 +101,11 @@ func Main() {
         "struct-reference-element-narrowing",
         "func Bad(entries List[KeyValuePair[string, object?]]) IEnumerable[KeyValuePair[string, object]] -> cast[IEnumerable[KeyValuePair[string, object]]](entries)",
         "entries"
+    )
+    @InlineData(
+        "struct-value-nullable-key",
+        "func Bad(pairs List[KeyValuePair[int32?, List[string]]]) IEnumerable[KeyValuePair[int32?, List[string?]]] -> cast[IEnumerable[KeyValuePair[int32?, List[string?]]]](pairs)",
+        "pairs"
     )
     func UnsoundValueKindArgumentCasts_AreRejected(name string, body string, expectedSnippet string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
