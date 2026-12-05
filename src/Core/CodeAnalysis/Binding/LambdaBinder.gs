@@ -608,6 +608,15 @@ internal class LambdaBinder {
             )
             hasInvalidGoto = FinalizeNestedFrameLabels()
             Diagnostics.PopPremiseIf(labelsPushed)
+            if synthetic.ReturnRefKind != RefKind.None {
+                let loweredForEscape = BodyFacts.LowerLambdaBody(cast[BoundBlockStatement](body))
+                StatementBinder.ValidateRefReturnEscapes(
+                    body,
+                    loweredForEscape.PreEmitAnalysisBody ?? loweredForEscape,
+                    synthetic,
+                    Diagnostics
+                )
+            }
         } finally {
             bodyDiagnostics.PopCallFrame(bodyFramePushed)
             binderCtx.NarrowedVariables.Clear()

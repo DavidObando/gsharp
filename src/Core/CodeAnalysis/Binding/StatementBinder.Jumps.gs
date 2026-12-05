@@ -2375,7 +2375,8 @@ internal partial class StatementBinder {
         }
         // Issue #490: convert a `return ref <lvalue>` into a BoundAddressOfExpression so the
         // emitter knows to take the address (ldloca / ldarga / ldflda / ldelema) and the
-        // method signature returns T&. Validate lvalue-ness and ref-safe-to-escape scope.
+        // method signature returns T&. Validate lvalue-ness here; ValidateRefReturnEscapes
+        // checks ref-safe-to-escape scope after the full body finishes binding.
         if isRefReturn && expression != nil && expression.Type != TypeSymbol.Error {
             if !IsLvalueForRefReturn(expression) ||
                 (function?.ReturnRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyStorage(expression)) {
@@ -2387,42 +2388,6 @@ internal partial class StatementBinder {
                     )
                         .Location
                 )
-            } else if HasFunctionLocalRefScope(expression) {
-                // ADR-0184 (the CS8170 analogue): when the reference is rooted at
-                // the enclosing struct member's own receiver, generic GS0254
-                // does not name the actionable receiver contract — the storage
-                // belongs to the CALLER, and the member has not opted out of
-                // the implicit `scoped` on `this`. Name the remedy instead.
-                let location = Invariant.Required(
-                    syntax.Expression,
-                    "a ref return expression is present",
-                    expression: "syntax.Expression"
-                )
-                    .Location
-                // GS0589 stays first: the two conditions are provably disjoint
-                // (IsRootedAtReceiver requires a `this` root, and a struct
-                // `this` is never a read-only reference), but the existing
-                // ordering is what the current tests pin.
-                if IsRootedAtCapturedReceiver(expression, function) {
-                    // Issue #4580: a function literal's `this` is the enclosing
-                    // struct member's receiver CAPTURED BY VALUE into the
-                    // closure, so a reference into it aliases the closure's
-                    // private copy, never the caller's storage — even when the
-                    // enclosing member is `@UnscopedRef` (HasFunctionLocalRefScope
-                    // makes that call). Marking anything `@UnscopedRef` cannot
-                    // make that copy the caller's storage, so GS0589's remedy
-                    // would mislead; report the generic escaping-storage error.
-                    Diagnostics.ReportRefReturnEscapesLocalScope(location)
-                } else if IsRootedAtReceiver(expression) {
-                    Diagnostics.ReportUnscopedRefRequiredForInstanceState(location)
-                } else if IsDefensivelyCopiedReceiverForwarding(expression) {
-                    // ADR-0184 amendment: the defensive copy is invisible in
-                    // the user's source, so generic GS0254 would not identify
-                    // the hidden copy. GS0591 names the copy and remedy.
-                    Diagnostics.ReportRefReturnThroughDefensivelyCopiedReceiver(location)
-                } else {
-                    Diagnostics.ReportRefReturnEscapesLocalScope(location)
-                }
             }
             expression = if expression is BoundBlockExpression block {
                 cast[BoundExpression](
@@ -2451,199 +2416,400 @@ internal partial class StatementBinder {
         return BoundReturnStatement(syntax, expression, isRefReturn)
     }
 
-    /// Issue #490: returns true when [`expr`](paramref)'s ref-safe-to-escape scope is
-    /// function-local — i.e. the underlying storage dies at function exit and cannot be
-    /// returned as a managed pointer. ADR-0058 conservative single-pass propagation:
-    /// returning a local variable, a `scoped` parameter, a field of a local, or any
-    /// expression rooted in those is rejected. Returning a parameter (non-`scoped`) or
-    /// a field/element of one is permitted (the caller's slot outlives the callee).
-    private func HasFunctionLocalRefScope(expr BoundExpression) bool {
-        switch expr {
-            case v is BoundVariableExpression {
-                // Plain locals die with the frame; non-scoped parameters / globals survive.
-                // NOTE: this also covers a by-value byref-like (ref struct, e.g. Span<T>)
-                // parameter's OWN storage — its fields are a function-local copy exactly
-                // like any other by-value struct. Only the REFERENT such a value
-                // encapsulates (Span<T>'s backing pointer) gets caller scope; see
-                // HasFunctionLocalReferentScope below (issue #4265) for that narrower case.
-                if v.Variable is ParameterSymbol p {
-                    // ADR-0184 / issue #376: an `@UnscopedRef` struct member's
-                    // receiver is the one RefKind.None parameter whose storage
-                    // is NOT a function-local by-value slot — the CLR passes a
-                    // struct's `this` as `ref S`, so its ref-safe-context is the
-                    // caller's once the member opts out of the implicit `scoped`.
-                    //
-                    // Issue #4580: that holds only for the CURRENT function's own
-                    // receiver. Inside a function literal, the enclosing struct
-                    // member's `this` is CAPTURED BY VALUE into the closure, so
-                    // its storage is the closure's private copy, never the
-                    // caller's, whatever the member's opt-out says. Deciding it
-                    // here (rather than at each return shape) makes every walk
-                    // that reaches the receiver agree: a direct `this.n`, a
-                    // forwarding call `this.Slot()` / `Forward(ref this.n)`, and
-                    // a ref local initialised from one.
-                    return p.GetEffectiveRefScope() == ParameterRefScope.FunctionLocal ||
-                        (
-                        p.RefKind == RefKind.None &&
-                            !(p.IsUnscopedRefReceiver && object.ReferenceEquals(p, function?.ThisParameter))
-                    )
-                }
-                if v.Variable is GlobalVariableSymbol {
-                    return false
-                }
-                // Any other LocalVariableSymbol (let/var inside the function body) is local-scope.
-                return v.Variable is LocalVariableSymbol local && (local.RefKind == RefKind.None || local.IsScoped)
+    private func HasFunctionLocalRefScope(expr BoundExpression) bool -> HasFunctionLocalRefScope(
+        expr,
+        function,
+        callerSafeLocals: nil,
+        poisonedLocals: nil,
+        definiteReads: nil,
+        visited: nil
+    )
+
+    private func HasFunctionLocalReferentScope(expr BoundExpression) bool -> HasFunctionLocalReferentScope(
+        expr,
+        function,
+        callerSafeLocals: nil,
+        poisonedLocals: nil,
+        definiteReads: nil,
+        visited: nil
+    )
+
+    private sealed class RefReturnEscapeCollector : BoundTreeWalker {
+        internal let RefReturns List[(Target BoundExpression, Location TextLocation)] = List[
+            (Target BoundExpression, Location TextLocation)
+        ]()
+        internal let EligibleLocals List[LocalVariableSymbol] = List[LocalVariableSymbol]()
+        internal let LocalWrites Dictionary[LocalVariableSymbol, List[BoundExpression]] = Dictionary[
+            LocalVariableSymbol,
+            List[BoundExpression]
+        ](ReferenceEqualityComparer.Instance)
+        internal let PoisonedLocals HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol](
+            ReferenceEqualityComparer.Instance
+        )
+        private let declaredLocals HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol](
+            ReferenceEqualityComparer.Instance
+        )
+
+        override func VisitExpression(node BoundExpression?) {
+            if node is BoundCallOperationExpression{IsElidedConditionalCall: true} {
+                return
             }
-            case tuple is BoundTupleElementAccessExpression {
-                return HasFunctionLocalRefScope(tuple.Receiver)
-            }
-            case fa is BoundFieldAccessExpression {
-                // Reference type fields live in a heap object — safe regardless of receiver scope.
-                if fa.Receiver is {Type: StructSymbol s} && s.IsClass {
-                    return false
+            base.VisitExpression(node)
+        }
+
+        protected override func VisitForRangeStatement(node BoundForRangeStatement) {
+            CheckReceiverMutation(node.Collection, RefCapabilities.IsReadOnlyType(node.Collection.Type))
+            base.VisitForRangeStatement(node)
+        }
+
+        protected override func VisitAwaitForRangeStatement(node BoundAwaitForRangeStatement) {
+            CheckReceiverMutation(node.Stream, RefCapabilities.IsReadOnlyType(node.Stream.Type))
+            base.VisitAwaitForRangeStatement(node)
+        }
+
+        protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
+            if node.Variable is LocalVariableSymbol local &&
+                local is not ParameterSymbol &&
+                local.RefKind == RefKind.None &&
+                TypeSymbol.IsByRefLike(local.Type) {
+                if declaredLocals.Add(local) {
+                    EligibleLocals.Add(local)
                 }
-                // Static field: lives on the type, safe.
-                if fa.Receiver == nil {
-                    return false
-                }
-                // Value-type field: inherits the receiver's storage scope.
-                return HasFunctionLocalRefScope(fa.Receiver)
-            }
-            case idx is BoundIndexExpression {
-                // Array / slice elements live on the heap (System.Array / underlying buffer);
-                // the element's storage outlives the function frame regardless of the local
-                // alias used to reach it.
-                return false
-            }
-            case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
-                return field.Receiver != nil && !Binder.IsReferenceTypeForConstraint(field.Receiver.Type) &&
-                    HasFunctionLocalRefScope(field.Receiver)
-            }
-            case clrIndex is BoundClrIndexExpression {
-                if NativeSliceTypes.TryGetElement(clrIndex.Target.Type, out _, out _) {
-                    return false
-                }
-                // ADR-0184 amendment (hook A): an [UnscopedRef] CLR indexer
-                // reached through a READ-ONLY reference is copied before the
-                // call exactly like a native member would be, so its result
-                // aliases the copy. The Span-shaped branch below is unaffected
-                // — IsDefensivelyCopiedReceiverForwarding excludes it.
-                if IsDefensivelyCopiedReceiverForwarding(clrIndex) {
-                    return true
-                }
-                return if TypeSymbol.IsByRefLike(clrIndex.Target.Type) && !RefCapabilities.IsUnscopedRefIndexerGetter(
-                    clrIndex.Indexer
-                ) {
-                    HasFunctionLocalReferentScope(clrIndex.Target)
+                if local.IsScoped || node.Initializer == nil {
+                    PoisonedLocals.Add(local)
                 } else {
-                    !Binder.IsReferenceTypeForConstraint(clrIndex.Target.Type) &&
-                        HasFunctionLocalRefScope(clrIndex.Target)
+                    RecordWrite(local, node.Initializer)
                 }
             }
-            case call is BoundImportedInstanceCallExpression when ManagedReferenceOrigins.IsHandleBorrow(call) {
-                return ManagedReferenceOrigins.IsScopedHandle(call.Receiver)
+            base.VisitVariableDeclaration(node)
+        }
+
+        protected override func VisitAssignmentExpression(node BoundAssignmentExpression) {
+            if node.Variable is ParameterSymbol param && TypeSymbol.IsByRefLike(param.Type) {
+                PoisonedLocals.Add(param)
+            } else if node.Variable is LocalVariableSymbol local &&
+                local.RefKind == RefKind.None &&
+                TypeSymbol.IsByRefLike(local.Type) {
+                RecordWrite(local, node.Expression)
+            } else if node.Variable is LocalVariableSymbol alias &&
+                alias.RefKind != RefKind.None &&
+                alias.ManagedReferenceOrigin is {} origin {
+                PoisonValueTypeRoot(origin)
             }
-            case deref is BoundDereferenceExpression {
-                // A pointer parameter's referent is not its by-value parameter slot.
-                // Local pointers conservatively retain function-local scope.
-                return if deref.Operand is BoundVariableExpression{Variable: ParameterSymbol pointerParameter} {
-                    pointerParameter.IsScoped
+            base.VisitAssignmentExpression(node)
+        }
+
+        protected override func VisitAddressOfExpression(node BoundAddressOfExpression) {
+            if !node.IsReadOnly {
+                PoisonValueTypeRoot(node.Operand)
+            }
+            base.VisitAddressOfExpression(node)
+        }
+
+        protected override func VisitConditionalAddressExpression(node BoundConditionalAddressExpression) {
+            if !node.IsReadOnly {
+                PoisonValueTypeRoot(node.WhenTrueOperand)
+                PoisonValueTypeRoot(node.WhenFalseOperand)
+            }
+            base.VisitConditionalAddressExpression(node)
+        }
+
+        protected override func VisitManagedReferenceExpression(node BoundManagedReferenceExpression) {
+            if !node.IsReadOnly {
+                PoisonValueTypeRoot(node.Location)
+            }
+            base.VisitManagedReferenceExpression(node)
+        }
+
+        protected override func VisitFieldAssignmentExpression(node BoundFieldAssignmentExpression) {
+            if node.Receiver is {} receiverVar {
+                PoisonVariable(receiverVar)
+            }
+            if node.ReceiverExpression is {} receiverExpr {
+                PoisonValueTypeRoot(receiverExpr)
+            }
+            base.VisitFieldAssignmentExpression(node)
+        }
+
+        protected override func VisitPropertyAssignmentExpression(node BoundPropertyAssignmentExpression) {
+            if node.Receiver is {} receiver {
+                PoisonValueTypeRoot(receiver)
+            }
+            base.VisitPropertyAssignmentExpression(node)
+        }
+
+        protected override func VisitClrPropertyAssignmentExpression(node BoundClrPropertyAssignmentExpression) {
+            if node.Receiver is {} receiver {
+                PoisonValueTypeRoot(receiver)
+            }
+            base.VisitClrPropertyAssignmentExpression(node)
+        }
+
+        protected override func VisitIndexAssignmentExpression(node BoundIndexAssignmentExpression) {
+            if node.Target is {} targetVar {
+                PoisonVariable(targetVar)
+            }
+            if node.TargetExpression is {} targetExpr {
+                PoisonValueTypeRoot(targetExpr)
+            }
+            base.VisitIndexAssignmentExpression(node)
+        }
+
+        protected override func VisitClrIndexAssignmentExpression(node BoundClrIndexAssignmentExpression) {
+            let isReadOnlySetter = node.Indexer.GetSetMethod(nonPublic: true) is {} setter &&
+                RefCapabilities.IsReadOnlyMethod(setter)
+            if !isReadOnlySetter {
+                if node.Target is {} targetVar {
+                    PoisonVariable(targetVar)
+                }
+                if node.TargetExpression is {} targetExpr {
+                    PoisonValueTypeRoot(targetExpr)
+                }
+            }
+            base.VisitClrIndexAssignmentExpression(node)
+        }
+
+        protected override func VisitIndirectAssignmentExpression(node BoundIndirectAssignmentExpression) {
+            PoisonValueTypeRoot(node.Pointer)
+            base.VisitIndirectAssignmentExpression(node)
+        }
+
+        protected override func VisitFixedStatement(node BoundFixedStatement) {
+            PoisonValueTypeRoot(node.PinnedSource)
+            base.VisitFixedStatement(node)
+        }
+
+        protected override func VisitUserInstanceCallExpression(node BoundUserInstanceCallExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            base.VisitUserInstanceCallExpression(node)
+        }
+
+        protected override func VisitImportedInstanceCallExpression(node BoundImportedInstanceCallExpression) {
+            // Never gate mutation detection on RefSafetyRulesAttribute(11): legacy-module
+            // methods can mutate a value-type receiver even without updated escape metadata.
+            CheckReceiverMutation(node.Receiver, RefCapabilities.IsReadOnlyMethod(node.Method))
+            base.VisitImportedInstanceCallExpression(node)
+        }
+
+        protected override func VisitPropertyAccessExpression(node BoundPropertyAccessExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: node.Property.IsAutoProperty)
+            base.VisitPropertyAccessExpression(node)
+        }
+
+        protected override func VisitClrPropertyAccessExpression(node BoundClrPropertyAccessExpression) {
+            if node.Member is PropertyInfo property {
+                let isReadOnlyGetter = property.GetGetMethod(nonPublic: true) is {} getter &&
+                    RefCapabilities.IsReadOnlyMethod(getter)
+                CheckReceiverMutation(node.Receiver, isReadOnlyGetter)
+            }
+            base.VisitClrPropertyAccessExpression(node)
+        }
+
+        protected override func VisitClrIndexExpression(node BoundClrIndexExpression) {
+            let isReadOnlyGetter = node.Indexer.GetGetMethod(nonPublic: true) is {} getter &&
+                RefCapabilities.IsReadOnlyMethod(getter)
+            CheckReceiverMutation(node.Target, isReadOnlyGetter)
+            base.VisitClrIndexExpression(node)
+        }
+
+        protected override func VisitBaseClassCallExpression(node BoundBaseClassCallExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            base.VisitBaseClassCallExpression(node)
+        }
+
+        protected override func VisitBaseInterfaceCallExpression(node BoundBaseInterfaceCallExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            base.VisitBaseInterfaceCallExpression(node)
+        }
+
+        protected override func VisitEventSubscriptionExpression(node BoundEventSubscriptionExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            base.VisitEventSubscriptionExpression(node)
+        }
+
+        protected override func VisitClrEventSubscriptionExpression(node BoundClrEventSubscriptionExpression) {
+            CheckReceiverMutation(node.Receiver, isReadOnlyMember: false)
+            base.VisitClrEventSubscriptionExpression(node)
+        }
+
+        protected override func VisitIsExpression(node BoundIsExpression) {
+            if PatternMayMutateSubject(node.Pattern, node.Expression.Type) {
+                CheckReceiverMutation(node.Expression, isReadOnlyMember: false)
+            }
+            base.VisitIsExpression(node)
+        }
+
+        protected override func VisitPatternSwitchStatement(node BoundPatternSwitchStatement) {
+            for arm in node.Arms {
+                if PatternMayMutateSubject(arm.Pattern, node.Discriminant.Type) {
+                    CheckReceiverMutation(node.Discriminant, isReadOnlyMember: false)
+                    break
+                }
+            }
+            base.VisitPatternSwitchStatement(node)
+        }
+
+        protected override func VisitSwitchExpression(node BoundSwitchExpression) {
+            for arm in node.Arms {
+                if PatternMayMutateSubject(arm.Pattern, node.Discriminant.Type) {
+                    CheckReceiverMutation(node.Discriminant, isReadOnlyMember: false)
+                    break
+                }
+            }
+            base.VisitSwitchExpression(node)
+        }
+
+        protected override func VisitReturnStatement(node BoundReturnStatement) {
+            if node.IsRef && node.Expression is {} expr {
+                let location = if node.Syntax is ReturnStatementSyntax retSyntax && retSyntax.Expression != nil {
+                    retSyntax.Expression.Location
                 } else {
-                    HasFunctionLocalRefScope(deref.Operand)
+                    node.Syntax?.Location ?? default(TextLocation)
+                }
+                if expr is BoundAddressOfExpression addr {
+                    RefReturns.Add((addr.Operand, location))
+                    VisitExpression(addr.Operand)
+                    return
+                }
+                if expr is BoundBlockExpression block && block.Expression is BoundAddressOfExpression blockAddr {
+                    RefReturns.Add((BoundBlockExpression(block.Syntax, block.Statements, blockAddr.Operand), location))
+                    for s in block.Statements {
+                        VisitStatement(s)
+                    }
+                    VisitExpression(blockAddr.Operand)
+                    return
                 }
             }
-            case block is BoundBlockExpression {
-                return HasFunctionLocalRefScope(block.Expression)
-            }
-            case condAddr is BoundConditionalAddressExpression {
-                return HasFunctionLocalRefScope(condAddr.WhenTrueOperand) ||
-                    HasFunctionLocalRefScope(condAddr.WhenFalseOperand)
-            }
-            case conditional is BoundConditionalExpression {
-                return HasFunctionLocalRefScope(conditional.WhenTrue) || HasFunctionLocalRefScope(conditional.WhenFalse)
-            }
-            default {
-                if RefCapabilities.TryGetRefReturnEscapeSources(
-                    expr,
-                    out var callReceiver,
-                    out var byRefArguments,
-                    out var byValueByRefLikeArguments
-                ) {
-                    // ADR-0184 amendment (hook B): checked BEFORE the receiver's
-                    // own storage scope, because a defensively copied receiver
-                    // is function-local even when the storage it was copied
-                    // FROM is the caller's — and, per C#'s narrowest-of rule,
-                    // even when the reference ultimately comes from one of the
-                    // ref arguments below rather than from the receiver.
-                    if IsDefensivelyCopiedReceiverForwarding(expr) {
-                        return true
-                    }
-                    // ADR-0187 / issue #4350: a non-@UnscopedRef member of a
-                    // concrete struct receives `this` as `scoped ref`, so its
-                    // receiver's storage cannot be the returned reference's
-                    // source (C#'s rule). A byref-like receiver's VALUE can
-                    // still carry the referent out, exactly like a by-value
-                    // byref-like argument.
-                    if callReceiver != nil && !Binder.IsReferenceTypeForConstraint(callReceiver.Type) {
-                        if RefCapabilities.ReceiverContributesRefScope(expr, callReceiver) {
-                            if HasFunctionLocalRefScope(callReceiver) {
-                                return true
-                            }
-                        } else if TypeSymbol.IsByRefLike(callReceiver.Type) &&
-                            HasFunctionLocalReferentScope(callReceiver) {
-                            return true
-                        }
-                    }
-                    for argument in byRefArguments {
-                        if HasFunctionLocalRefScope(argument) {
-                            return true
-                        }
-                    }
-                    // Issue #4265: a by-value byref-like argument is checked against
-                    // its REFERENT's scope, not its own storage's scope — see
-                    // HasFunctionLocalReferentScope. Using HasFunctionLocalRefScope
-                    // here instead (like the ref/in/out arguments above) would be
-                    // WRONG in the other direction: it would reject every such
-                    // forwarding chain outright, since a plain by-value parameter is
-                    // always function-local by that check's own (correct, for a
-                    // field access) rule.
-                    for argument in byValueByRefLikeArguments {
-                        if HasFunctionLocalReferentScope(argument) {
-                            return true
-                        }
-                    }
-                    return false
-                }
-                return true
+            base.VisitReturnStatement(node)
+        }
+
+        private func CheckReceiverMutation(receiver BoundExpression?, isReadOnlyMember bool) {
+            if receiver != nil && RefCapabilities.ReceiverMayBeMutatedByMemberAccess(receiver, isReadOnlyMember) &&
+                RefCapabilities.CanHoldRetargetableReferent(receiver.Type) {
+                PoisonValueTypeRoot(receiver)
             }
         }
-    }
 
-    /// Issue #4265: the ref-safe-to-escape scope of the REFERENT a by-value
-    /// byref-like (ref struct, e.g. `Span[T]`) value encapsulates — as
-    /// opposed to (cref:HasFunctionLocalRefScope), which answers for
-    /// the value's OWN storage (its fields; see that method's
-    /// `BoundFieldAccessExpression` case, which this does not change).
-    /// A UTF-8 literal's referent is immutable static RVA storage, not its local span descriptor.
-    /// Mirrors the `BoundDereferenceExpression` pointer-parameter case
-    /// in (cref:HasFunctionLocalRefScope) exactly: a non-scoped
-    /// by-value parameter's encapsulated reference is caller-supplied (the
-    /// caller already guaranteed its lifetime by constructing/passing the
-    /// value), so only a directly-named non-scoped parameter is
-    /// caller-scoped here; any other shape (a local, a nested call result,
-    /// ...) conservatively falls back to the function-local-by-default walk,
-    /// since this compiler does not yet track how a ref-struct LOCAL's own
-    /// encapsulated reference was constructed (e.g. `stackalloc` vs.
-    /// wrapping a heap array) with C#'s full precision.
-    private func HasFunctionLocalReferentScope(expr BoundExpression) bool {
-        // This is the by-ref-like value's encapsulated referent scope, not
-        // the parameter reference's effective ref scope.
-        return if expr is BoundUtf8StringExpression {
-            false
-        } else if expr is BoundVariableExpression{Variable: ParameterSymbol p} {
-            p.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal
-        } else {
-            HasFunctionLocalRefScope(expr)
+        private func PatternMayMutateSubject(pattern BoundPattern?, subjectType TypeSymbol?) bool {
+            if pattern == nil {
+                return false
+            }
+            switch pattern {
+                case pp is BoundPropertyPattern {
+                    if pp.Fields.IsDefaultOrEmpty {
+                        return false
+                    }
+                    for field in pp.Fields {
+                        if field.Property is {} prop {
+                            if StatementBinder.SourcePropertyRunsUserCode(
+                                prop,
+                                subjectType,
+                                throughInterface: false,
+                                isWrite: false
+                            ) {
+                                return true
+                            }
+                        } else if field.ClrMember is PropertyInfo clrProp {
+                            let isReadOnlyGetter = clrProp.GetGetMethod(nonPublic: true) is {} getter &&
+                                RefCapabilities.IsReadOnlyMethod(getter)
+                            if !isReadOnlyGetter {
+                                return true
+                            }
+                        } else if field.Field == nil && field.ClrMember is not FieldInfo {
+                            return true
+                        }
+                        if TypeSymbol.IsByRefLike(field.Type) && PatternMayMutateSubject(field.Pattern, field.Type) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case tp is BoundTypePattern {
+                    return tp.PropertyPattern != nil && PatternMayMutateSubject(tp.PropertyPattern, tp.TargetType)
+                }
+                case BoundListPattern {
+                    return !RefCapabilities.IsReadOnlyType(subjectType)
+                }
+                case binary is BoundBinaryPattern {
+                    return PatternMayMutateSubject(binary.Left, subjectType) ||
+                        PatternMayMutateSubject(binary.Right, subjectType)
+                }
+                case negated is BoundNotPattern {
+                    return PatternMayMutateSubject(negated.Pattern, subjectType)
+                }
+                default {
+                    return false
+                }
+            }
+        }
+
+        private func RecordWrite(local LocalVariableSymbol, expression BoundExpression) {
+            if !LocalWrites.TryGetValue(local, out var writes) {
+                writes = List[BoundExpression]()
+                LocalWrites[local] = writes
+            }
+            writes.Add(expression)
+        }
+
+        private func PoisonVariable(variable VariableSymbol) {
+            if variable is LocalVariableSymbol local {
+                if local.RefKind != RefKind.None && local.ManagedReferenceOrigin is {} origin {
+                    PoisonValueTypeRoot(origin)
+                } else if TypeSymbol.IsByRefLike(local.Type) {
+                    PoisonedLocals.Add(local)
+                }
+            }
+        }
+
+        private func PoisonValueTypeRoot(expression BoundExpression, visited HashSet[LocalVariableSymbol]? = nil) {
+            switch expression {
+                case v is BoundVariableExpression {
+                    if v.Variable is LocalVariableSymbol local {
+                        if local.RefKind != RefKind.None && local.ManagedReferenceOrigin is {} origin {
+                            let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
+                            if seen.Add(local) {
+                                try {
+                                    PoisonValueTypeRoot(origin, seen)
+                                } finally {
+                                    seen.Remove(local)
+                                }
+                            }
+                        } else if TypeSymbol.IsByRefLike(local.Type) {
+                            PoisonedLocals.Add(local)
+                        }
+                    }
+                }
+                case fa is BoundFieldAccessExpression when fa.Receiver != nil && !Binder.IsReferenceTypeForConstraint(
+                    fa.Receiver.Type
+                ) {
+                    PoisonValueTypeRoot(fa.Receiver, visited)
+                }
+                case clrField is BoundClrPropertyAccessExpression when clrField.Member is FieldInfo &&
+                    clrField.Receiver != nil &&
+                    !Binder.IsReferenceTypeForConstraint(clrField.Receiver.Type) {
+                    PoisonValueTypeRoot(clrField.Receiver, visited)
+                }
+                case tuple is BoundTupleElementAccessExpression {
+                    PoisonValueTypeRoot(tuple.Receiver, visited)
+                }
+                case block is BoundBlockExpression {
+                    PoisonValueTypeRoot(block.Expression, visited)
+                }
+                case addr is BoundAddressOfExpression {
+                    PoisonValueTypeRoot(addr.Operand, visited)
+                }
+                case deref is BoundDereferenceExpression {
+                    PoisonValueTypeRoot(deref.Operand, visited)
+                }
+                case condAddr is BoundConditionalAddressExpression {
+                    PoisonValueTypeRoot(condAddr.WhenTrueOperand, visited)
+                    PoisonValueTypeRoot(condAddr.WhenFalseOperand, visited)
+                }
+                case conditional is BoundConditionalExpression {
+                    PoisonValueTypeRoot(conditional.WhenTrue, visited)
+                    PoisonValueTypeRoot(conditional.WhenFalse, visited)
+                }
+            }
         }
     }
 
@@ -2965,29 +3131,733 @@ internal partial class StatementBinder {
                     return IsDefensivelyCopiedReceiverForwarding(conditional.WhenTrueOperand) ||
                         IsDefensivelyCopiedReceiverForwarding(conditional.WhenFalseOperand)
                 }
-                case clrIndex is BoundClrIndexExpression when !TypeSymbol.IsByRefLike(clrIndex.Target.Type) ||
-                    RefCapabilities.IsUnscopedRefIndexerGetter(clrIndex.Indexer) {
-                    return !Binder.IsReferenceTypeForConstraint(clrIndex.Target.Type) &&
-                        RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
-                        clrIndex.Target,
-                        clrIndex.Indexer.GetMethod is {} getter && RefCapabilities.IsReadOnlyMethod(getter)
-                    )
-                }
                 default {
-                    // isReadOnlyMember is omitted (defaults false): G# has no
-                    // `readonly func`, so a NATIVE ref-returning member is never
-                    // exempt from the copy. A future `readonly` member feature MUST
-                    // thread it through here.
                     // ADR-0187: a copy matters only when the member may return a
                     // reference into its receiver at all (@UnscopedRef, or a
                     // receiver shape that cannot prove it does not).
-                    return RefCapabilities.TryGetRefReturnEscapeSources(expr, out var receiver, out _, out _) &&
+                    return RefCapabilities.TryGetRefReturnEscapeSources(
+                        expr,
+                        out var receiver,
+                        out var isReadOnlyMember,
+                        out _,
+                        out _,
+                        out _
+                    ) &&
                         receiver != nil &&
                         !Binder.IsReferenceTypeForConstraint(receiver.Type) &&
                         RefCapabilities.ReceiverContributesRefScope(expr, receiver) &&
-                        RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(receiver)
+                        RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(receiver, isReadOnlyMember)
                 }
             }
+        }
+
+        /// Validates every `return ref` escape boundary over a complete bound body using
+        /// whole-body referent-origin proof and CFG definite-initialization facts
+        /// (ADR-0211 §6 / #5242). Runs after lowering so `DefiniteAssignmentAnalyzer`
+        /// proves all-path initialization for both ordinary locals and ref-alias locals.
+        internal func ValidateRefReturnEscapes(
+            body BoundNode?,
+            lowered BoundBlockStatement?,
+            function FunctionSymbol?,
+            diagnostics DiagnosticBag
+        ) {
+            if body == nil || function == nil || function.ReturnRefKind == RefKind.None {
+                return
+            }
+            let collector = RefReturnEscapeCollector()
+            collector.Visit(body)
+            if collector.RefReturns.Count == 0 {
+                return
+            }
+            let definiteReads = DefiniteAssignmentAnalyzer.CollectDefinitelyAssignedReads(lowered, function)
+            let callerSafeLocals = ComputeCallerSafeReferentLocals(collector, function, definiteReads)
+            for entry in collector.RefReturns {
+                let target = entry.Target
+                if target.Type == TypeSymbol.Error ||
+                    !IsLvalueForRefReturn(target) ||
+                    (function.ReturnRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyStorage(target)) {
+                    continue
+                }
+                if HasFunctionLocalRefScope(
+                    target,
+                    function,
+                    callerSafeLocals,
+                    collector.PoisonedLocals,
+                    definiteReads,
+                    visited: nil
+                ) {
+                    if IsRootedAtCapturedReceiver(target, function) {
+                        diagnostics.ReportRefReturnEscapesLocalScope(entry.Location)
+                    } else if IsRootedAtReceiver(target) {
+                        diagnostics.ReportUnscopedRefRequiredForInstanceState(entry.Location)
+                    } else if IsDefensivelyCopiedReceiverForwarding(target) {
+                        diagnostics.ReportRefReturnThroughDefensivelyCopiedReceiver(entry.Location)
+                    } else {
+                        diagnostics.ReportRefReturnEscapesLocalScope(entry.Location)
+                    }
+                }
+            }
+        }
+
+        /// Computes the greatest fixed point of ordinary by-ref-like locals whose
+        /// encapsulated referent is proven caller-safe on every initialization and write.
+        private func ComputeCallerSafeReferentLocals(
+            collector RefReturnEscapeCollector,
+            function FunctionSymbol,
+            definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState
+        ) HashSet[LocalVariableSymbol] {
+            let callerSafe = HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
+            for local in collector.EligibleLocals {
+                if !collector.PoisonedLocals.Contains(local) && collector.LocalWrites.TryGetValue(
+                    local,
+                    out var writes
+                ) &&
+                    writes.Count > 0 {
+                    callerSafe.Add(local)
+                }
+            }
+            if callerSafe.Count == 0 {
+                return callerSafe
+            }
+            var changed = true
+            while changed {
+                changed = false
+                for local in collector.EligibleLocals {
+                    if !callerSafe.Contains(local) {
+                        continue
+                    }
+                    let writes = collector.LocalWrites[local]
+                    for write in writes {
+                        if HasFunctionLocalReferentScope(
+                            write,
+                            function,
+                            callerSafe,
+                            collector.PoisonedLocals,
+                            definiteReads,
+                            visited: nil
+                        ) {
+                            callerSafe.Remove(local)
+                            changed = true
+                            break
+                        }
+                    }
+                }
+            }
+            return callerSafe
+        }
+
+        /// Issue #490: returns true when [`expr`](paramref)'s ref-safe-to-escape scope is
+        /// function-local — i.e. the underlying storage dies at function exit and cannot be
+        /// returned as a managed pointer.
+        private func HasFunctionLocalRefScope(
+            expr BoundExpression,
+            function FunctionSymbol?,
+            callerSafeLocals HashSet[LocalVariableSymbol]?,
+            poisonedLocals HashSet[LocalVariableSymbol]?,
+            definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
+            visited HashSet[LocalVariableSymbol]?
+        ) bool {
+            switch expr {
+                case v is BoundVariableExpression {
+                    if v.Variable is ParameterSymbol p {
+                        return p.GetEffectiveRefScope() == ParameterRefScope.FunctionLocal ||
+                            (
+                            p.RefKind == RefKind.None &&
+                                !(p.IsUnscopedRefReceiver && object.ReferenceEquals(p, function?.ThisParameter))
+                        )
+                    }
+                    if v.Variable is GlobalVariableSymbol {
+                        return false
+                    }
+                    if v.Variable is LocalVariableSymbol local {
+                        if local.RefKind == RefKind.None {
+                            return true
+                        }
+                        if IsExplicitlyScopedLocal(local) {
+                            return true
+                        }
+                        if definiteReads != nil && !definiteReads.IsDefinitelyAssigned(v) {
+                            return true
+                        }
+                        if local.ManagedReferenceOrigin is {} origin {
+                            let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
+                            if !seen.Add(local) {
+                                return true
+                            }
+                            try {
+                                return HasFunctionLocalRefScope(
+                                    origin,
+                                    function,
+                                    callerSafeLocals,
+                                    poisonedLocals,
+                                    definiteReads,
+                                    seen
+                                )
+                            } finally {
+                                seen.Remove(local)
+                            }
+                        }
+                        return local.IsScoped
+                    }
+                    return false
+                }
+                case tuple is BoundTupleElementAccessExpression {
+                    return HasFunctionLocalRefScope(
+                        tuple.Receiver,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                case fa is BoundFieldAccessExpression {
+                    if fa.Receiver is {Type: StructSymbol s} && s.IsClass {
+                        return false
+                    }
+                    if fa.Receiver == nil {
+                        return false
+                    }
+                    return HasFunctionLocalRefScope(
+                        fa.Receiver,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                case idx is BoundIndexExpression {
+                    return false
+                }
+                case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
+                    return field.Receiver != nil && !Binder.IsReferenceTypeForConstraint(field.Receiver.Type) &&
+                        HasFunctionLocalRefScope(
+                        field.Receiver,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                case clrIndex is BoundClrIndexExpression when NativeSliceTypes.TryGetElement(
+                    clrIndex.Target.Type,
+                    out _,
+                    out _
+                ) {
+                    return false
+                }
+                case call is BoundImportedInstanceCallExpression when ManagedReferenceOrigins.IsHandleBorrow(call) {
+                    return ManagedReferenceOrigins.IsScopedHandle(call.Receiver)
+                }
+                case deref is BoundDereferenceExpression {
+                    return if deref.Operand is BoundVariableExpression{Variable: ParameterSymbol pointerParameter} {
+                        pointerParameter.IsScoped
+                    } else {
+                        HasFunctionLocalRefScope(
+                            deref.Operand,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
+                    }
+                }
+                case block is BoundBlockExpression {
+                    return HasFunctionLocalRefScope(
+                        block.Expression,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                case condAddr is BoundConditionalAddressExpression {
+                    return HasFunctionLocalRefScope(
+                        condAddr.WhenTrueOperand,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    ) ||
+                        HasFunctionLocalRefScope(
+                        condAddr.WhenFalseOperand,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                case conditional is BoundConditionalExpression {
+                    return HasFunctionLocalRefScope(
+                        conditional.WhenTrue,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    ) ||
+                        HasFunctionLocalRefScope(
+                        conditional.WhenFalse,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                default {
+                    if RefCapabilities.TryGetRefReturnEscapeSources(
+                        expr,
+                        out var callReceiver,
+                        out _,
+                        out var byRefArguments,
+                        out var byValueByRefLikeArguments,
+                        out var hasUnsafePointerArgument
+                    ) {
+                        if hasUnsafePointerArgument || IsDefensivelyCopiedReceiverForwarding(expr) {
+                            return true
+                        }
+                        if callReceiver != nil && !Binder.IsReferenceTypeForConstraint(callReceiver.Type) {
+                            let receiverContributesRefScope = RefCapabilities.ReceiverContributesRefScope(
+                                expr,
+                                callReceiver
+                            )
+                            if receiverContributesRefScope &&
+                                HasFunctionLocalRefScope(
+                                callReceiver,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
+                                return true
+                            }
+                            if TypeSymbol.IsByRefLike(callReceiver.Type) &&
+                                (
+                                !receiverContributesRefScope || RefCapabilities.CanHoldRetargetableReferent(
+                                    callReceiver.Type
+                                )
+                            ) &&
+                                !RefCapabilities.IsDescriptorForwardingRefReturn(
+                                requireRefReturn: true,
+                                expr.Type,
+                                callReceiver.Type
+                            ) &&
+                                HasFunctionLocalReferentScope(
+                                callReceiver,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
+                                return true
+                            }
+                        }
+                        for argument in byRefArguments {
+                            if HasFunctionLocalRefScope(
+                                argument,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
+                                return true
+                            }
+                        }
+                        for argument in byValueByRefLikeArguments {
+                            if HasFunctionLocalReferentScope(
+                                argument,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
+                                return true
+                            }
+                        }
+                        return false
+                    }
+                    return true
+                }
+            }
+        }
+
+        /// Canonical proof for the encapsulated referent scope of a by-value byref-like
+        /// expression (ADR-0211 §6 / #4265 / #5242). Fails closed (`true`) unless every
+        /// contributing origin is proven caller-safe (static RVA literal, unmutated
+        /// caller-scoped parameter, definitely-initialized proven local alias, or derived
+        /// call/conversion/member/join over proven inputs).
+        private func HasFunctionLocalReferentScope(
+            expr BoundExpression,
+            function FunctionSymbol?,
+            callerSafeLocals HashSet[LocalVariableSymbol]?,
+            poisonedLocals HashSet[LocalVariableSymbol]?,
+            definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
+            visited HashSet[LocalVariableSymbol]?
+        ) bool {
+            switch expr {
+                case BoundUtf8StringExpression {
+                    return false
+                }
+                case v is BoundVariableExpression {
+                    if v.Variable is ParameterSymbol p {
+                        return p.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal ||
+                            (poisonedLocals != nil && poisonedLocals.Contains(p))
+                    }
+                    if v.Variable is GlobalVariableSymbol {
+                        return false
+                    }
+                    if v.Variable is LocalVariableSymbol local {
+                        if definiteReads != nil && !definiteReads.IsDefinitelyAssigned(v) {
+                            return true
+                        }
+                        if local.RefKind != RefKind.None {
+                            if IsExplicitlyScopedLocal(local) {
+                                return true
+                            }
+                            if local.ManagedReferenceOrigin is {} origin {
+                                let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
+                                if !seen.Add(local) {
+                                    return true
+                                }
+                                try {
+                                    return HasFunctionLocalReferentScope(
+                                        origin,
+                                        function,
+                                        callerSafeLocals,
+                                        poisonedLocals,
+                                        definiteReads,
+                                        seen
+                                    )
+                                } finally {
+                                    seen.Remove(local)
+                                }
+                            }
+                            return true
+                        }
+                        return callerSafeLocals == nil || !callerSafeLocals.Contains(local)
+                    }
+                    return true
+                }
+                case conv is BoundConversionExpression {
+                    return !TypeSymbol.IsByRefLike(conv.Expression.Type) ||
+                        HasFunctionLocalReferentScope(
+                        conv.Expression,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                case block is BoundBlockExpression {
+                    return HasFunctionLocalReferentScope(
+                        block.Expression,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                case condAddr is BoundConditionalAddressExpression {
+                    return HasFunctionLocalReferentScope(
+                        condAddr.WhenTrueOperand,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    ) ||
+                        HasFunctionLocalReferentScope(
+                        condAddr.WhenFalseOperand,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                case conditional is BoundConditionalExpression {
+                    return HasFunctionLocalReferentScope(
+                        conditional.WhenTrue,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    ) ||
+                        HasFunctionLocalReferentScope(
+                        conditional.WhenFalse,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                case selection is BoundSwitchExpression {
+                    if selection.Arms.IsDefaultOrEmpty {
+                        return true
+                    }
+                    for arm in selection.Arms {
+                        if HasFunctionLocalReferentScope(
+                            arm.Result,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        ) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case fa is BoundFieldAccessExpression {
+                    if fa.Receiver is not{} receiver || Binder.IsReferenceTypeForConstraint(receiver.Type) {
+                        return false
+                    }
+                    return if TypeSymbol.IsByRefLike(receiver.Type) {
+                        HasFunctionLocalReferentScope(
+                            receiver,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
+                    } else {
+                        HasFunctionLocalRefScope(
+                            receiver,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
+                    }
+                }
+                case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
+                    if field.Receiver is not{} receiver || Binder.IsReferenceTypeForConstraint(receiver.Type) {
+                        return false
+                    }
+                    return if TypeSymbol.IsByRefLike(receiver.Type) {
+                        HasFunctionLocalReferentScope(
+                            receiver,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
+                    } else {
+                        HasFunctionLocalRefScope(
+                            receiver,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
+                    }
+                }
+                case deref is BoundDereferenceExpression {
+                    return if deref.Operand is BoundVariableExpression{Variable: ParameterSymbol pointerParameter} {
+                        pointerParameter.IsScoped ||
+                            pointerParameter.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal ||
+                            pointerParameter.Type is PointerTypeSymbol ||
+                            (pointerParameter.Type is ByRefTypeSymbol && !pointerParameter.HasUnscopedRef) ||
+                            (poisonedLocals != nil && poisonedLocals.Contains(pointerParameter))
+                    } else {
+                        HasFunctionLocalReferentScope(
+                            deref.Operand,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
+                    }
+                }
+                case lit is BoundStructLiteralExpression when TypeSymbol.IsByRefLike(lit.Type) {
+                    return HasFunctionLocalStructLiteralReferentScope(
+                        lit,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    )
+                }
+                default {
+                    if RefCapabilities.TryGetByRefLikeValueEscapeSources(
+                        expr,
+                        out var callReceiver,
+                        out var isReadOnlyMember,
+                        out var byRefArguments,
+                        out var byValueByRefLikeArguments,
+                        out var hasUnsafePointerArgument
+                    ) {
+                        if hasUnsafePointerArgument {
+                            return true
+                        }
+                        var hasProvenSource = false
+                        if callReceiver != nil && !Binder.IsReferenceTypeForConstraint(callReceiver.Type) {
+                            if RefCapabilities.ReceiverContributesRefScope(expr, callReceiver) {
+                                if RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
+                                    callReceiver,
+                                    isReadOnlyMember
+                                ) ||
+                                    HasFunctionLocalRefScope(
+                                    callReceiver,
+                                    function,
+                                    callerSafeLocals,
+                                    poisonedLocals,
+                                    definiteReads,
+                                    visited
+                                ) {
+                                    return true
+                                }
+                                hasProvenSource = true
+                            }
+                            if TypeSymbol.IsByRefLike(callReceiver.Type) {
+                                if HasFunctionLocalReferentScope(
+                                    callReceiver,
+                                    function,
+                                    callerSafeLocals,
+                                    poisonedLocals,
+                                    definiteReads,
+                                    visited
+                                ) {
+                                    return true
+                                }
+                                hasProvenSource = true
+                            }
+                        }
+                        for argument in byRefArguments {
+                            if HasFunctionLocalRefScope(
+                                argument,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
+                                return true
+                            }
+                            hasProvenSource = true
+                        }
+                        for argument in byValueByRefLikeArguments {
+                            if HasFunctionLocalReferentScope(
+                                argument,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
+                                return true
+                            }
+                            hasProvenSource = true
+                        }
+                        return !hasProvenSource
+                    }
+                    return true
+                }
+            }
+        }
+
+        private func IsExplicitlyScopedLocal(local LocalVariableSymbol) bool ->
+        local.DeclaringSyntax is VariableDeclarationSyntax{ScopedModifier: not nil} ||
+            local.DeclaringSyntax?.Parent is VariableDeclarationSyntax{ScopedModifier: not nil}
+
+        private func HasFunctionLocalStructLiteralReferentScope(
+            lit BoundStructLiteralExpression,
+            function FunctionSymbol?,
+            callerSafeLocals HashSet[LocalVariableSymbol]?,
+            poisonedLocals HashSet[LocalVariableSymbol]?,
+            definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
+            visited HashSet[LocalVariableSymbol]?
+        ) bool {
+            // Imported struct literals can hide private fields or call unverified constructors/setters;
+            // native literals that invoke constructors, declared field initializers, or type initializers
+            // run unverified user code (#6393).
+            if lit.StructType.ClrType != nil ||
+                lit.CallsDataConstructor ||
+                lit.CallsPrimaryConstructor ||
+                (lit.CopySource == nil && StatementBinder.ConstructionRunsUserCode(lit.StructType)) {
+                return true
+            }
+            var hasProvenSource = false
+            if lit.CopySource is {} copySource {
+                if HasFunctionLocalReferentScope(
+                    copySource,
+                    function,
+                    callerSafeLocals,
+                    poisonedLocals,
+                    definiteReads,
+                    visited
+                ) {
+                    return true
+                }
+                hasProvenSource = true
+            }
+            let initializedMembers = HashSet[string](StringComparer.Ordinal)
+            for init in lit.Initializers {
+                // Any initializer invoking a custom setter/init accessor (including scalar properties)
+                // runs unverified user code that can retarget byref-like fields of `this`.
+                if init.Property is {} prop {
+                    if StatementBinder.SourcePropertyRunsUserCode(prop, receiverType: nil, isWrite: true) {
+                        return true
+                    }
+                } else if init.Field == nil {
+                    return true
+                }
+                if TypeSymbol.IsByRefLike(init.MemberType) {
+                    if HasFunctionLocalReferentScope(
+                        init.Value,
+                        function,
+                        callerSafeLocals,
+                        poisonedLocals,
+                        definiteReads,
+                        visited
+                    ) {
+                        return true
+                    }
+                    initializedMembers.Add(init.MemberName)
+                    if init.Property?.BackingField is {} backingField {
+                        initializedMembers.Add(backingField.Name)
+                    }
+                    hasProvenSource = true
+                }
+            }
+            if lit.CopySource == nil {
+                for field in lit.StructType.Fields {
+                    if !field.IsStatic && TypeSymbol.IsByRefLike(field.Type) && !initializedMembers.Contains(
+                        field.Name
+                    ) {
+                        return true
+                    }
+                }
+                for propSym in lit.StructType.Properties {
+                    if !propSym.IsStatic && propSym.IsAutoProperty && TypeSymbol.IsByRefLike(propSym.Type) &&
+                        !initializedMembers.Contains(propSym.Name) {
+                        return true
+                    }
+                }
+            }
+            return !hasProvenSource
         }
 
         // ADR-0058 / issue #376: determines whether a bound expression has function-local

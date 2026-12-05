@@ -1420,7 +1420,8 @@ internal partial class ExpressionBinder {
             condition,
             whenTrue,
             whenFalse,
-            Invariant.Required(mergedStorageType, "a bound lvalue has a storage type", expression: "mergedStorageType")
+            Invariant.Required(mergedStorageType, "a bound lvalue has a storage type", expression: "mergedStorageType"),
+            isReadOnly: !requiresWritable
         )
     }
 
