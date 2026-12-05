@@ -3424,18 +3424,32 @@ internal partial class StatementBinder {
                             return true
                         }
                         if callReceiver != nil && !Binder.IsReferenceTypeForConstraint(callReceiver.Type) {
-                            if RefCapabilities.ReceiverContributesRefScope(expr, callReceiver) {
-                                if HasFunctionLocalRefScope(
-                                    callReceiver,
-                                    function,
-                                    callerSafeLocals,
-                                    poisonedLocals,
-                                    definiteReads,
-                                    visited
-                                ) {
-                                    return true
-                                }
-                            } else if TypeSymbol.IsByRefLike(callReceiver.Type) &&
+                            let receiverContributesRefScope = RefCapabilities.ReceiverContributesRefScope(
+                                expr,
+                                callReceiver
+                            )
+                            if receiverContributesRefScope &&
+                                HasFunctionLocalRefScope(
+                                callReceiver,
+                                function,
+                                callerSafeLocals,
+                                poisonedLocals,
+                                definiteReads,
+                                visited
+                            ) {
+                                return true
+                            }
+                            if TypeSymbol.IsByRefLike(callReceiver.Type) &&
+                                (
+                                !receiverContributesRefScope || RefCapabilities.CanHoldRetargetableReferent(
+                                    callReceiver.Type
+                                )
+                            ) &&
+                                !RefCapabilities.IsDescriptorForwardingRefReturn(
+                                requireRefReturn: true,
+                                expr.Type,
+                                callReceiver.Type
+                            ) &&
                                 HasFunctionLocalReferentScope(
                                 callReceiver,
                                 function,

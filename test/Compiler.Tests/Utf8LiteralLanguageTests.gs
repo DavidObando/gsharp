@@ -1135,6 +1135,10 @@ func Bad() ref readonly byte {
 func Bad(ref holder UnscopedHolder) ref readonly byte {
     return ref holder.View()[0]
 }`)
+    @InlineData("UnscopedRefRefReturnMethodOnRefHolderImport", `import Utf8ImportContracts
+func Bad(ref holder UnscopedHolder) ref readonly byte {
+    return ref holder.ViewRef()
+}`)
     func ImportedCallsEnforceRefSafetyRulesAndUnscopedRefBoundaries(caseName string, source string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (updated, legacyPath) = CompileImportedUtf8Contracts(fixture)
@@ -1248,6 +1252,9 @@ namespace Utf8ImportContracts {
 
         [UnscopedRef]
         public ReadOnlySpan<byte> View() => Data;
+
+        [UnscopedRef]
+        public ref readonly byte ViewRef() => ref Data[0];
     }
 
     public ref struct MutableImportHolder {

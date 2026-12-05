@@ -572,9 +572,9 @@ internal shared class RefCapabilities {
         !RequiresReadOnlyReceiverDefensiveCopy(receiver, isReadOnlyMember)
 
     /// Returns whether [`type`](paramref) can store a retargetable by-ref-like referent
-    /// (e.g. a `ReadOnlySpan<T>` field or an imported `ref struct` whose private fields are
-    /// opaque). A native `ref struct` whose instance fields and auto-properties hold only
-    /// heap references, arrays, or non-byref-like primitives cannot retarget a stack referent.
+    /// (e.g. a `ReadOnlySpan<T>` field or an opaque `[ReferenceAssembly]` `ref struct`).
+    /// Value types whose concrete instance fields hold only heap references, arrays, or
+    /// non-byref-like primitives cannot retarget a stack referent.
     internal func CanHoldRetargetableReferent(type TypeSymbol?) bool -> CanHoldRetargetableReferent(type, visited: nil)
 
     private func CanHoldRetargetableReferent(type TypeSymbol?, visited HashSet[StructSymbol]?) bool {
@@ -629,7 +629,64 @@ internal shared class RefCapabilities {
                 seen.Remove(s)
             }
         }
-        return TypeSymbol.IsByRefLike(bare)
+        if !TypeSymbol.IsByRefLike(bare) {
+            return false
+        }
+        return bare.ClrType is not{} clrType || CanClrTypeHoldRetargetableReferent(clrType, visited: nil)
+    }
+
+    private func CanClrTypeHoldRetargetableReferent(clrType Type, visited HashSet[Type]?) bool {
+        if clrType.IsByRef || clrType.IsPointer || clrType.IsGenericParameter {
+            return true
+        }
+        if !clrType.IsValueType || clrType.IsPrimitive || clrType.IsEnum {
+            return false
+        }
+        if ClrTypeUtilities.IsTypeBuilderInstantiation(clrType) || ClrTypeUtilities.IsUnfinishedEmitType(clrType) ||
+            IsReferenceAssembly(clrType.Assembly) {
+            return true
+        }
+        let seen = visited ?? HashSet[Type]()
+        if !seen.Add(clrType) {
+            return false
+        }
+        try {
+            for field in clrType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) {
+                let fieldType = field.FieldType
+                if fieldType.IsByRef ||
+                    fieldType.IsPointer ||
+                    fieldType.IsGenericParameter ||
+                    ClrTypeUtilities.IsByRefLike(fieldType) ||
+                    (
+                    fieldType.IsValueType &&
+                        !fieldType.IsPrimitive &&
+                        !fieldType.IsEnum &&
+                        CanClrTypeHoldRetargetableReferent(fieldType, seen)
+                ) {
+                    return true
+                }
+            }
+            return false
+        } catch {
+            return true
+        } finally {
+            seen.Remove(clrType)
+        }
+    }
+
+    private func IsReferenceAssembly(assembly Assembly?) bool {
+        if assembly == nil {
+            return true
+        }
+        try {
+            return assembly.GetCustomAttributesData().Any(
+                (attribute CustomAttributeData) -> attribute
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.ReferenceAssemblyAttribute"
+            )
+        } catch {
+            return true
+        }
     }
 
     /// Returns whether [`type`](paramref) is an imported `readonly struct`.
@@ -1142,7 +1199,7 @@ internal shared class RefCapabilities {
         byValueByRefLikeArguments = byValueBuilder.ToImmutable()
     }
 
-    private func IsDescriptorForwardingRefReturn(
+    internal func IsDescriptorForwardingRefReturn(
         requireRefReturn bool,
         returnType TypeSymbol?,
         argType TypeSymbol
