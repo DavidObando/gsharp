@@ -95,6 +95,14 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(GTypeReference?)
             }
+            if exactTargetInvoke != nil && exactReturnType != nil {
+                exactReturnType = this.PromoteObliviousLambdaReturn(
+                    exactReturnType,
+                    exactTargetInvoke.ReturnType,
+                    lambda,
+                    isAsync
+                )
+            }
             if exactTargetInvoke != nil &&
                 exactReturnType != nil &&
                 this.ExactLambdaReturnNeedsImportedObliviousNullablePromotion(lambda, exactTargetInvoke, isAsync) {
@@ -353,9 +361,8 @@ partial class CSharpToGSharpTranslator {
                         // `IEnumerable<TPreviousProperty>`. G# erases reference `!!` in
                         // expression trees, so the runtime navigation tree stays unchanged.
                         expressionBody = EnsureNonNullAssertion(expressionBody)
-                    } else if !this.LambdaResultFlowsToNullableSink(lambda) && !this.LambdaResultFeedsUnobservedTaskRun(
-                        bodyExpression
-                    ) &&
+                    } else if !this.LambdaResultFlowsToNullableSink(lambda) && !this.LambdaSinkReturnPositions(lambda)
+                        .Contains("") && !this.LambdaResultFeedsUnobservedTaskRun(bodyExpression) &&
                         this.SlotTypeIsDeclared(invoke, bodyExpression) {
                         expressionBody = this.ForgiveNullableReferenceValue(
                             bodyExpression,

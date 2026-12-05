@@ -25359,7 +25359,11 @@ partial class CSharpToGSharpTranslator {
                 this.IsGSharpFlowNarrowedLocal(use) || !this.IsObliviousCompilation() ||
                 this.IsWithinExpressionTreeLambda(use) || this.LambdaResultFeedsNullableObservedInvocation(use) ||
                 this.FindResultLambda(use) is not{} lambda || this.LambdaResultFlowsToNullableSink(lambda) ||
-                this.TryGetEmittedNonNullLambdaReturnSlotType(lambda, use?.GetLocation(), out _) ||
+                this.LambdaSinkReturnPositions(lambda).Contains("") || this.TryGetEmittedNonNullLambdaReturnSlotType(
+                lambda,
+                use?.GetLocation(),
+                out _
+            ) ||
                 this.LambdaResultFeedsUnobservedTaskRun(use) ||
                 !(this.GetLambdaTargetDelegateType(lambda) is {DelegateInvokeMethod: {} invoke}) ||
                 GetEffectiveReturnType(
