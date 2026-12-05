@@ -2646,6 +2646,165 @@ if (implicitLoad) {
         Assert.Contains("changed after preflight", output, StringComparison.Ordinal)
     }
 
+    @Fact
+    func MarkedAssemblySharedGenericDiamondWithPrimitiveAndTypeRefObjectCompilesCleanly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let diamondPath = EmitSyntheticObjectEncodingDiamondAssembly(
+            Path.Combine(fixture.Directory, "ObjectEncodingDiamond.dll"),
+            "ObjectEncodingDiamond",
+            14
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "object-encoding-diamond.gs")
+        let outputPath = Path.Combine(fixture.Directory, "object-encoding-diamond.dll")
+        File.WriteAllText(sourcePath, "package ObjectEncodingDiamondConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + diamondPath, sourcePath}
+        )
+        Assert.True(exitCode == 0, output)
+    }
+
+    private func EmitSyntheticObjectEncodingDiamondAssembly(
+        outputPath string,
+        assemblyName string,
+        levels int32
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let attrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let ctorRef = metadata.AddMemberReference(
+            attrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig)
+        )
+        let attrBlob = BlobBuilder()
+        attrBlob.WriteUInt16(1)
+        attrBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        attrBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        attrBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(attrBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let pairDef = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("ObjPair`2"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddGenericParameter(pairDef, GenericParameterAttributes.None, metadata.GetOrAddString("A"), 0)
+        metadata.AddGenericParameter(pairDef, GenericParameterAttributes.None, metadata.GetOrAddString("B"), 1)
+        let pairCoded = CodedIndex.TypeDefOrRefOrSpec(pairDef)
+        let objRefCoded = CodedIndex.TypeDefOrRefOrSpec(objectRef)
+        let ifaceDefs = [levels + 1]TypeDefinitionHandle
+        for var i = 0; i <= levels; i++ {
+            let td = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                default(StringHandle),
+                metadata.GetOrAddString("IObjEnc" + i.ToString() + "`1"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddGenericParameter(td, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            ifaceDefs[i] = td
+        }
+        for var i = 0; i < levels; i++ {
+            let nextCoded = CodedIndex.TypeDefOrRefOrSpec(ifaceDefs[i + 1])
+            // Branch A: IObjEnc{i+1}<ObjPair<T, ELEMENT_TYPE_OBJECT(0x1C)>>
+            let sigA = BlobBuilder()
+            sigA.WriteByte(0x15)
+            sigA.WriteByte(0x12)
+            sigA.WriteCompressedInteger(nextCoded)
+            sigA.WriteCompressedInteger(1)
+            sigA.WriteByte(0x15)
+            sigA.WriteByte(0x12)
+            sigA.WriteCompressedInteger(pairCoded)
+            sigA.WriteCompressedInteger(2)
+            sigA.WriteByte(0x13)
+            sigA.WriteCompressedInteger(0)
+            sigA.WriteByte(0x1C)
+            let specA = metadata.AddTypeSpecification(metadata.GetOrAddBlob(sigA))
+            metadata.AddInterfaceImplementation(ifaceDefs[i], specA)
+            // Branch B: IObjEnc{i+1}<ObjPair<T, ELEMENT_TYPE_CLASS(0x12) TypeRef([System.Runtime]System.Object)>>
+            let sigB = BlobBuilder()
+            sigB.WriteByte(0x15)
+            sigB.WriteByte(0x12)
+            sigB.WriteCompressedInteger(nextCoded)
+            sigB.WriteCompressedInteger(1)
+            sigB.WriteByte(0x15)
+            sigB.WriteByte(0x12)
+            sigB.WriteCompressedInteger(pairCoded)
+            sigB.WriteCompressedInteger(2)
+            sigB.WriteByte(0x13)
+            sigB.WriteCompressedInteger(0)
+            sigB.WriteByte(0x12)
+            sigB.WriteCompressedInteger(objRefCoded)
+            let specB = metadata.AddTypeSpecification(metadata.GetOrAddBlob(sigB))
+            metadata.AddInterfaceImplementation(ifaceDefs[i], specB)
+        }
+        let peBuilder = System
+            .Reflection
+            .PortableExecutable
+            .ManagedPEBuilder(
+            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+        return outputPath
+    }
+
     private func EmitSyntheticAliasDiamondAssembly(
         outputPath string,
         assemblyName string,

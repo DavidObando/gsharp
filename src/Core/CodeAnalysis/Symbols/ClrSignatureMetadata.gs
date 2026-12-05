@@ -4,6 +4,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import System
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.IO
 import System.Linq
 import System.Reflection
@@ -11,6 +12,7 @@ import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
 import System.Runtime.CompilerServices
+import System.Runtime.Loader
 import System.Threading
 
 /// Reads annotations attached to CLR relationship rows, which reflection omits.
@@ -50,10 +52,36 @@ internal shared class ClrSignatureMetadata {
         return read
     }
 
+    private func TryOpenSignatureMetadata(
+        assembly Assembly,
+        @NotNullWhen(true) out metadata ReferenceResolver.AssemblyMetadataImage?
+    ) bool {
+        if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out metadata) {
+            return true
+        }
+        // External MetadataLoadContext callers (outside ReferenceResolver) have no
+        // AssemblyImages entry and are not runtime assemblies, so TryGetRawMetadata
+        // is unavailable; fall back to OpenAssemblyImage strictly for genuine MLC
+        // assemblies so runtime assemblies and synthetic custom subclasses never touch disk.
+        if AssemblyLoadContext.GetLoadContext(assembly) == nil && !assembly.IsDynamic && assembly.GetType()
+            .Assembly == typeof(MetadataLoadContext)
+            .Assembly {
+            using let image = ReferenceResolver.OpenAssemblyImage(assembly)
+            if image != nil {
+                using let copy = MemoryStream()
+                image.CopyTo(copy)
+                metadata = ReferenceResolver.AssemblyMetadataImage(copy.ToArray(), isRawMetadata: false)
+                return true
+            }
+        }
+        metadata = nil
+        return false
+    }
+
     private func ReadInterfaces(declaration Type) ImmutableArray[
         (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
     ] {
-        if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(declaration.Assembly, out var metadata) {
+        if !TryOpenSignatureMetadata(declaration.Assembly, out var metadata) {
             throw InvalidDataException("interface annotations require an available metadata image")
         }
         return metadata.Read(
@@ -85,7 +113,7 @@ internal shared class ClrSignatureMetadata {
     internal func Constraints(parameter Type) ImmutableArray[
         (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
     ] {
-        if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(parameter.Assembly, out var metadata) {
+        if !TryOpenSignatureMetadata(parameter.Assembly, out var metadata) {
             throw InvalidDataException("constraint annotations require an available metadata image")
         }
         return metadata.Read(

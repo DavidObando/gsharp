@@ -157,7 +157,14 @@ partial class Binder {
                     parsedTargets,
                     resolvedClosureTargets
                 )
-                if resolvedKey != nil {
+                let primitiveTag = if template.Children == nil {
+                    TryCanonicalizeCorePrimitiveTag(target.TargetFullName, target.TargetAssembly?.Name, resolvedKey)
+                } else {
+                    nil
+                }
+                if primitiveTag != nil {
+                    primitiveTag
+                } else if resolvedKey != nil {
                     "T:" + resolvedKey + "::" + target.TargetFullName
                 } else {
                     template.Tag
@@ -181,6 +188,114 @@ partial class Binder {
                 }
             }
             return Intern(resolvedTag, childIds, int32(size))
+        }
+
+        private func IsCoreLibraryAssemblyName(name string?) bool ->
+        name != nil &&
+            (
+            string.Equals(name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                name,
+                "System.Runtime",
+                StringComparison.OrdinalIgnoreCase
+            ) ||
+                string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                name,
+                "netstandard",
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+
+        private func IsCoreLibraryKey(resolvedKey string) bool {
+            let firstColon = resolvedKey.IndexOf(':')
+            if firstColon < 0 {
+                return false
+            }
+            let secondColon = resolvedKey.IndexOf(':', firstColon + 1)
+            if secondColon < 0 || secondColon + 1 >= resolvedKey.Length {
+                return false
+            }
+            let tail = resolvedKey.Substring(secondColon + 1)
+            let comma = tail.IndexOf(',')
+            let simpleName = if comma >= 0 {
+                tail.Substring(0, comma)
+            } else {
+                tail
+            }
+            return IsCoreLibraryAssemblyName(simpleName)
+        }
+
+        private func TryCanonicalizeCorePrimitiveTag(
+            fullName string,
+            targetAssemblyName string?,
+            resolvedKey string?
+        ) string? {
+            let isCore = if resolvedKey != nil {
+                IsCoreLibraryKey(resolvedKey)
+            } else {
+                IsCoreLibraryAssemblyName(targetAssemblyName)
+            }
+            if !isCore {
+                return nil
+            }
+            switch fullName {
+                case "System.Void" {
+                    return "P:1"
+                }
+                case "System.Boolean" {
+                    return "P:2"
+                }
+                case "System.Char" {
+                    return "P:3"
+                }
+                case "System.SByte" {
+                    return "P:4"
+                }
+                case "System.Byte" {
+                    return "P:5"
+                }
+                case "System.Int16" {
+                    return "P:6"
+                }
+                case "System.UInt16" {
+                    return "P:7"
+                }
+                case "System.Int32" {
+                    return "P:8"
+                }
+                case "System.UInt32" {
+                    return "P:9"
+                }
+                case "System.Int64" {
+                    return "P:10"
+                }
+                case "System.UInt64" {
+                    return "P:11"
+                }
+                case "System.Single" {
+                    return "P:12"
+                }
+                case "System.Double" {
+                    return "P:13"
+                }
+                case "System.String" {
+                    return "P:14"
+                }
+                case "System.TypedReference" {
+                    return "P:22"
+                }
+                case "System.IntPtr" {
+                    return "P:24"
+                }
+                case "System.UIntPtr" {
+                    return "P:25"
+                }
+                case "System.Object" {
+                    return "P:28"
+                }
+                default {
+                    return nil
+                }
+            }
         }
     }
 
