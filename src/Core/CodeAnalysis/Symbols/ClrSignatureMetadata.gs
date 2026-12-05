@@ -53,64 +53,66 @@ internal shared class ClrSignatureMetadata {
     private func ReadInterfaces(declaration Type) ImmutableArray[
         (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
     ] {
-        using let image = ReferenceResolver.OpenAssemblyImage(declaration.Assembly)
-        if image == nil {
+        if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(declaration.Assembly, out var metadata) {
             throw InvalidDataException("interface annotations require an available metadata image")
         }
-        using let pe = PEReader(image)
-        let reader = pe.GetMetadataReader()
-        let definition = reader.GetTypeDefinition(
-            MetadataTokens.TypeDefinitionHandle(declaration.MetadataToken & 0xffffff)
-        )
-        let matcher = SignatureMatcher(declaration, nil)
-        let candidates = declaration.GetInterfaces()
-        let result = ImmutableArray.CreateBuilder[
-            (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
-        ]()
-        for handle in definition.GetInterfaceImplementations() {
-            let row = reader.GetInterfaceImplementation(handle)
-            let attrs = row.GetCustomAttributes()
-            result.Add(
-                (
-                    Match(reader, row.Interface, matcher, candidates),
-                    ReadFlags(reader, attrs, declaration),
-                    ReadTupleElementNames(reader, attrs)
+        return metadata.Read(
+            (reader MetadataReader) -> {
+                let definition = reader.GetTypeDefinition(
+                    MetadataTokens.TypeDefinitionHandle(declaration.MetadataToken & 0xffffff)
                 )
-            )
-        }
-        return result.ToImmutable()
+                let matcher = SignatureMatcher(declaration, nil)
+                let candidates = declaration.GetInterfaces()
+                let result = ImmutableArray.CreateBuilder[
+                    (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
+                ]()
+                for handle in definition.GetInterfaceImplementations() {
+                    let row = reader.GetInterfaceImplementation(handle)
+                    let attrs = row.GetCustomAttributes()
+                    result.Add(
+                        (
+                            Match(reader, row.Interface, matcher, candidates),
+                            ReadFlags(reader, attrs, declaration),
+                            ReadTupleElementNames(reader, attrs)
+                        )
+                    )
+                }
+                return result.ToImmutable()
+            }
+        )
     }
 
     internal func Constraints(parameter Type) ImmutableArray[
         (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
     ] {
-        using let image = ReferenceResolver.OpenAssemblyImage(parameter.Assembly)
-        if image == nil {
+        if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(parameter.Assembly, out var metadata) {
             throw InvalidDataException("constraint annotations require an available metadata image")
         }
-        using let pe = PEReader(image)
-        let reader = pe.GetMetadataReader()
-        let definition = reader.GetGenericParameter(
-            MetadataTokens.GenericParameterHandle(parameter.MetadataToken & 0xffffff)
-        )
-        let enclosing MemberInfo = parameter.DeclaringMethod ?? cast[MemberInfo](parameter.DeclaringType!!)
-        let matcher = SignatureMatcher(parameter.DeclaringType!!, parameter.DeclaringMethod)
-        let candidates = parameter.GetGenericParameterConstraints()
-        let result = ImmutableArray.CreateBuilder[
-            (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
-        ]()
-        for handle in definition.GetConstraints() {
-            let row = reader.GetGenericParameterConstraint(handle)
-            let attrs = row.GetCustomAttributes()
-            result.Add(
-                (
-                    Match(reader, row.Type, matcher, candidates),
-                    ReadFlags(reader, attrs, enclosing),
-                    ReadTupleElementNames(reader, attrs)
+        return metadata.Read(
+            (reader MetadataReader) -> {
+                let definition = reader.GetGenericParameter(
+                    MetadataTokens.GenericParameterHandle(parameter.MetadataToken & 0xffffff)
                 )
-            )
-        }
-        return result.ToImmutable()
+                let enclosing MemberInfo = parameter.DeclaringMethod ?? cast[MemberInfo](parameter.DeclaringType!!)
+                let matcher = SignatureMatcher(parameter.DeclaringType!!, parameter.DeclaringMethod)
+                let candidates = parameter.GetGenericParameterConstraints()
+                let result = ImmutableArray.CreateBuilder[
+                    (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
+                ]()
+                for handle in definition.GetConstraints() {
+                    let row = reader.GetGenericParameterConstraint(handle)
+                    let attrs = row.GetCustomAttributes()
+                    result.Add(
+                        (
+                            Match(reader, row.Type, matcher, candidates),
+                            ReadFlags(reader, attrs, enclosing),
+                            ReadTupleElementNames(reader, attrs)
+                        )
+                    )
+                }
+                return result.ToImmutable()
+            }
+        )
     }
 
     internal func TryGetInterfaceSlotOverrideIsAbstract(
@@ -245,18 +247,15 @@ internal shared class ClrSignatureMetadata {
         var flags = default(ImmutableArray[uint8])
         for handle in attributes {
             let attribute = reader.GetCustomAttribute(handle)
-            let parent = switch attribute.Constructor.Kind {
-                case HandleKind.MemberReference: reader.GetMemberReference(
-                    cast[MemberReferenceHandle](attribute.Constructor)
-                )
-                    .Parent
-                case HandleKind.MethodDefinition:
-                cast[EntityHandle](
-                    reader.GetMethodDefinition(cast[MethodDefinitionHandle](attribute.Constructor)).GetDeclaringType()
-                )
-                default: default(EntityHandle)
-            }
-            if parent.IsNil || TypeName(reader, parent) != "System.Runtime.CompilerServices.NullableAttribute" {
+            if !FixedArrayAbi.TryReadCustomAttributeTypeName(
+                reader,
+                attribute.Constructor,
+                out var attrNs,
+                out var attrName,
+                out _
+            ) ||
+                attrNs != "System.Runtime.CompilerServices" ||
+                attrName != "NullableAttribute" {
                 continue
             }
             if !flags.IsDefault {
@@ -300,19 +299,15 @@ internal shared class ClrSignatureMetadata {
     ) ImmutableArray[string?] {
         for handle in attributes {
             let attribute = reader.GetCustomAttribute(handle)
-            let parent = switch attribute.Constructor.Kind {
-                case HandleKind.MemberReference: reader.GetMemberReference(
-                    cast[MemberReferenceHandle](attribute.Constructor)
-                )
-                    .Parent
-                case HandleKind.MethodDefinition:
-                cast[EntityHandle](
-                    reader.GetMethodDefinition(cast[MethodDefinitionHandle](attribute.Constructor)).GetDeclaringType()
-                )
-                default: default(EntityHandle)
-            }
-            if parent.IsNil ||
-                TypeName(reader, parent) != "System.Runtime.CompilerServices.TupleElementNamesAttribute" {
+            if !FixedArrayAbi.TryReadCustomAttributeTypeName(
+                reader,
+                attribute.Constructor,
+                out var attrNs,
+                out var attrName,
+                out _
+            ) ||
+                attrNs != "System.Runtime.CompilerServices" ||
+                attrName != "TupleElementNamesAttribute" {
                 continue
             }
             try {

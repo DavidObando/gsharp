@@ -55,6 +55,55 @@ internal shared class NullableFlagsBuilder {
         return builder.ToImmutable()
     }
 
+    internal func BuildBounded(type TypeSymbol, maxNodes int32) ImmutableArray[uint8] {
+        var remaining = maxNodes
+        CheckBoundedTypeTree(type, 0, ref remaining)
+        let builder = ImmutableArray.CreateBuilder[uint8]()
+        Append(type, builder, isRoot: true)
+        if builder.Count > maxNodes {
+            throw System.IO.InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+        }
+        return builder.ToImmutable()
+    }
+
+    private func CheckBoundedTypeTree(type TypeSymbol, depth int32, ref remaining int32) {
+        if depth >= 256 || remaining <= 0 {
+            throw System.IO.InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+        }
+        remaining--
+        var hasWrapped = false
+        for wrapped in TypeSymbol.GetWrappedTypes(type) {
+            hasWrapped = true
+            CheckBoundedTypeTree(wrapped, depth + 1, ref remaining)
+        }
+        if !hasWrapped && type.ClrType is {} clrType {
+            CheckBoundedClrType(clrType, depth, ref remaining)
+        }
+    }
+
+    private func CheckBoundedClrType(type Type, depth int32, ref remaining int32) {
+        if depth >= 256 || remaining <= 0 {
+            throw System.IO.InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+        }
+        remaining--
+        if type.HasElementType && type.GetElementType() is {} elem {
+            CheckBoundedClrType(elem, depth + 1, ref remaining)
+            return
+        }
+        if type.IsFunctionPointer {
+            CheckBoundedClrType(type.GetFunctionPointerReturnType(), depth + 1, ref remaining)
+            for param in type.GetFunctionPointerParameterTypes() {
+                CheckBoundedClrType(param, depth + 1, ref remaining)
+            }
+            return
+        }
+        if type.IsGenericType {
+            for arg in type.GetGenericArguments() {
+                CheckBoundedClrType(arg, depth + 1, ref remaining)
+            }
+        }
+    }
+
     /// Merges receiver-projected generic nullability with declaration-site
     /// nullable metadata node by node. A substituted type-parameter subtree is
     /// kept intact; the declaration's byte annotates only that subtree's root.
