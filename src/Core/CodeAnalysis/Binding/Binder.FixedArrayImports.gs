@@ -76,11 +76,28 @@ partial class Binder {
     private class GenericArgTemplate {
         internal let VarIndex int32
         internal let Tag string
+        internal let TypeTarget(
+            OriginKey string,
+            TargetAssembly AssemblyIdentity?,
+            TargetFullName string,
+            TargetTopLevelName string
+        )?
         internal let Children List[GenericArgTemplate]?
 
-        internal init(varIndex int32, tag string, children List[GenericArgTemplate]?) {
+        internal init(
+            varIndex int32,
+            tag string,
+            children List[GenericArgTemplate]?,
+            typeTarget(
+                OriginKey string,
+                TargetAssembly AssemblyIdentity?,
+                TargetFullName string,
+                TargetTopLevelName string
+            )? = nil
+        ) {
             VarIndex = varIndex
             Tag = tag
+            TypeTarget = typeTarget
             Children = children
         }
     }
@@ -115,7 +132,15 @@ partial class Binder {
 
         internal func GetSize(id int32) int32 -> sizes[id]
 
-        internal func Instantiate(template GenericArgTemplate, env[]int32) int32 {
+        internal func Instantiate(
+            template GenericArgTemplate,
+            env[]int32,
+            parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
+            resolvedClosureTargets Dictionary[
+                (OriginKey string, Target AssemblyIdentity),
+                ReferenceResolver.ResolvedForwarderTarget?
+            ]
+        ) int32 {
             if template.VarIndex >= 0 {
                 return if template.VarIndex < env.Length {
                     env[template.VarIndex]
@@ -123,13 +148,30 @@ partial class Binder {
                     Intern("RV:" + template.VarIndex.ToString(), Array.Empty[int32](), 1)
                 }
             }
+            let resolvedTag = if template.TypeTarget is {} target {
+                let resolvedKey = ResolveInheritanceTargetAssembly(
+                    target.OriginKey,
+                    target.TargetAssembly,
+                    target.TargetTopLevelName,
+                    target.TargetFullName,
+                    parsedTargets,
+                    resolvedClosureTargets
+                )
+                if resolvedKey != nil {
+                    "T:" + resolvedKey + "::" + target.TargetFullName
+                } else {
+                    template.Tag
+                }
+            } else {
+                template.Tag
+            }
             if template.Children is not{} children || children.Count == 0 {
-                return Intern(template.Tag, Array.Empty[int32](), 1)
+                return Intern(resolvedTag, Array.Empty[int32](), 1)
             }
             let childIds = [children.Count]int32
             var size int64 = 1
             for var i = 0; i < children.Count; i++ {
-                let childId = Instantiate(children[i], env)
+                let childId = Instantiate(children[i], env, parsedTargets, resolvedClosureTargets)
                 childIds[i] = childId
                 size += int64(sizes[childId])
                 if size > MaxFixedArraySignatureNodes {
@@ -138,7 +180,7 @@ partial class Binder {
                     )
                 }
             }
-            return Intern(template.Tag, childIds, int32(size))
+            return Intern(resolvedTag, childIds, int32(size))
         }
     }
 
@@ -825,7 +867,12 @@ partial class Binder {
                             let nextEnv = if genericArgs != nil {
                                 let arr = [genericArgs.Count]int32
                                 for var j = 0; j < genericArgs.Count; j++ {
-                                    let argId = interner.Instantiate(genericArgs[j], curEnv)
+                                    let argId = interner.Instantiate(
+                                        genericArgs[j],
+                                        curEnv,
+                                        parsedTargets,
+                                        resolvedClosureTargets
+                                    )
                                     arr[j] = argId
                                     totalSize += int64(interner.GetSize(argId))
                                     if totalSize > MaxFixedArraySignatureNodes {
@@ -975,9 +1022,15 @@ partial class Binder {
             throw InvalidDataException("fixed-array type-forwarder chain exceeds the metadata complexity limit")
         }
 
-        private func ReadTypeHandleTag(reader MetadataReader, originKey string, handle EntityHandle) string {
+        private func TryReadTypeHandleTarget(reader MetadataReader, originKey string, handle EntityHandle)(
+            OriginKey string,
+            TargetAssembly AssemblyIdentity?,
+            TargetFullName string,
+            TargetTopLevelName string
+        )? {
             if handle.Kind == HandleKind.TypeDefinition {
-                return "D:" + originKey + ":" + SpellTypeDefinition(reader, cast[TypeDefinitionHandle](handle))
+                let fullName = SpellTypeDefinition(reader, cast[TypeDefinitionHandle](handle))
+                return (originKey, nil, fullName, fullName)
             }
             if handle.Kind == HandleKind.TypeReference {
                 let parts = List[string]()
@@ -1003,10 +1056,24 @@ partial class Binder {
                     fullName = fullName + "+" + parts[i]
                 }
                 if resScope.Kind == HandleKind.AssemblyReference {
-                    let asmRef = reader.GetAssemblyReference(cast[AssemblyReferenceHandle](resScope))
-                    return "R:" + reader.GetString(asmRef.Name).ToUpperInvariant() + ":" + fullName
+                    let asmId = AssemblyIdentity.FromReference(
+                        reader.GetAssemblyReference(cast[AssemblyReferenceHandle](resScope))
+                    )
+                    return (originKey, asmId, fullName, topName)
                 }
-                return "D:" + originKey + ":" + fullName
+                if resScope.Kind == HandleKind.ModuleDefinition || resScope.IsNil {
+                    return (originKey, nil, fullName, topName)
+                }
+            }
+            return nil
+        }
+
+        private func ReadTypeHandleTag(reader MetadataReader, originKey string, handle EntityHandle) string {
+            if TryReadTypeHandleTarget(reader, originKey, handle) is {} target {
+                if target.TargetAssembly is {} asm {
+                    return "R:" + asm.Name.ToUpperInvariant() + ":" + target.TargetFullName
+                }
+                return "D:" + originKey + ":" + target.TargetFullName
             }
             return "H:" + originKey + ":" + MetadataTokens.GetToken(handle).ToString()
         }
@@ -1044,7 +1111,12 @@ partial class Binder {
                     )
                     return ReadGenericArgTemplate(reader, originKey, ref tsBlob, depth + 1)
                 }
-                return GenericArgTemplate(-1, ReadTypeHandleTag(reader, originKey, h), nil)
+                return GenericArgTemplate(
+                    -1,
+                    ReadTypeHandleTag(reader, originKey, h),
+                    nil,
+                    TryReadTypeHandleTarget(reader, originKey, h)
+                )
             }
             if code == 0x14 {
                 let elem = ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1)
@@ -1065,12 +1137,13 @@ partial class Binder {
                 let _ = blob.ReadByte()
                 let genHandle = blob.ReadTypeHandle()
                 let genTag = ReadTypeHandleTag(reader, originKey, genHandle)
+                let genTarget = TryReadTypeHandleTarget(reader, originKey, genHandle)
                 let argCount = blob.ReadCompressedInteger()
                 let children = List[GenericArgTemplate](argCount)
                 for var i = 0; i < argCount; i++ {
                     children.Add(ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1))
                 }
-                return GenericArgTemplate(-1, "G:" + genTag, children)
+                return GenericArgTemplate(-1, "G:" + genTag, children, genTarget)
             }
             if code == 0x1B {
                 let header = blob.ReadSignatureHeader()
@@ -1329,11 +1402,24 @@ partial class Binder {
         }
 
         private func ValidateTypeReferenceNestingDepth(reader MetadataReader) {
+            let visiting = HashSet[TypeReferenceHandle]()
             for handle in reader.TypeReferences {
-                if MetadataTypeNameReader.IsEnclosingChainTooDeep(reader, handle) {
-                    throw InvalidDataException(
-                        "fixed-array type reference hierarchy exceeds the metadata complexity limit"
-                    )
+                var enclosing = reader.GetTypeReference(handle).ResolutionScope
+                if enclosing.Kind != HandleKind.TypeReference {
+                    continue
+                }
+                visiting.Clear()
+                visiting.Add(handle)
+                var depth = 0
+                while enclosing.Kind == HandleKind.TypeReference {
+                    depth++
+                    let next = cast[TypeReferenceHandle](enclosing)
+                    if depth >= MaxFixedArrayNestingDepth || !visiting.Add(next) {
+                        throw InvalidDataException(
+                            "fixed-array type reference hierarchy exceeds the metadata complexity limit"
+                        )
+                    }
+                    enclosing = reader.GetTypeReference(next).ResolutionScope
                 }
             }
         }

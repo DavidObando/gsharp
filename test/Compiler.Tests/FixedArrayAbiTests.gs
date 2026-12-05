@@ -2282,6 +2282,251 @@ using System.Runtime.CompilerServices;
         Assert.True(exitCode == 0, output)
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func MarkedAssemblySharedGenericDiamondWithTypeDefAndTypeRefAliasesCompilesCleanly(crossAssemblyForwarder bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let suffix = if crossAssemblyForwarder {
+            "CrossFwd"
+        } else {
+            "SelfRef"
+        }
+        let args = List[string]()
+        let sourcePath = Path.Combine(fixture.Directory, "alias-diamond-" + suffix + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, "alias-diamond-" + suffix + ".dll")
+        File.WriteAllText(sourcePath, "package AliasDiamondConsumer\nfunc Main() { }\n")
+        args.Add("/out:" + outputPath)
+        if crossAssemblyForwarder {
+            let defPath = fixture.CompileCSharp("public class SharedAliasWrap<T> { }", "AliasWrapDef")
+            let fwdPath = fixture.CompileCSharp(`
+using System.Runtime.CompilerServices;
+[assembly: TypeForwardedTo(typeof(SharedAliasWrap<>))]
+`, "AliasWrapFwd", defPath)
+            let diamondPath = EmitSyntheticAliasDiamondAssembly(
+                Path.Combine(fixture.Directory, "AliasDiamondCross.dll"),
+                "AliasDiamondCross",
+                14,
+                "AliasWrapDef",
+                "AliasWrapFwd",
+                "SharedAliasWrap`1"
+            )
+            args.Add("/reference:" + diamondPath)
+            args.Add("/reference:" + defPath)
+            args.Add("/reference:" + fwdPath)
+        } else {
+            let diamondPath = EmitSyntheticAliasDiamondAssembly(
+                Path.Combine(fixture.Directory, "AliasDiamondSelf.dll"),
+                "AliasDiamondSelf",
+                14,
+                nil,
+                nil,
+                "SelfAliasWrap`1"
+            )
+            args.Add("/reference:" + diamondPath)
+        }
+        args.Add(sourcePath)
+        let (exitCode, output) = RunIsolatedCompilerChild(fixture.Directory, args.ToArray())
+        Assert.True(exitCode == 0, output)
+    }
+
+    @Fact
+    func MarkedAssemblyFieldReferencing65DeepExternalNestedTypeCompilesCleanly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let sb = System.Text.StringBuilder()
+        for var i = 0; i <= 65; i++ {
+            sb.Append("public class ExtN").Append(i).Append(" { ")
+        }
+        for var i = 0; i <= 65; i++ {
+            sb.Append("} ")
+        }
+        let extPath = fixture.CompileCSharp(sb.ToString(), "ExternalNested65")
+        let refPath = fixture.CompileCSharp(`
+using System.Reflection;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public static class ExtNested65ConsumerApi {
+    public static ` + string.Join(".", Enumerable.Range(0, 66).Select((i int32) -> "ExtN" + i.ToString())) + `? Value;
+}
+`, "MarkedRefExternalNested65", extPath)
+        let sourcePath = Path.Combine(fixture.Directory, "ext-nested-65-consumer.gs")
+        let outputPath = Path.Combine(fixture.Directory, "ext-nested-65-consumer.dll")
+        File.WriteAllText(sourcePath, "package ExtNested65Consumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + refPath, "/reference:" + extPath, sourcePath}
+        )
+        Assert.True(exitCode == 0, output)
+    }
+
+    private func EmitSyntheticAliasDiamondAssembly(
+        outputPath string,
+        assemblyName string,
+        levels int32,
+        defAssemblyName string?,
+        fwdAssemblyName string?,
+        wrapTypeName string
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let attrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let ctorRef = metadata.AddMemberReference(
+            attrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig)
+        )
+        let attrBlob = BlobBuilder()
+        attrBlob.WriteUInt16(1)
+        attrBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        attrBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        attrBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(attrBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        var wrapCodedA = 0
+        var wrapCodedB = 0
+        if defAssemblyName != nil && fwdAssemblyName != nil {
+            let defAsmRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString(defAssemblyName),
+                Version(0, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let fwdAsmRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString(fwdAssemblyName),
+                Version(0, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let refA = metadata.AddTypeReference(
+                defAsmRef,
+                default(StringHandle),
+                metadata.GetOrAddString(wrapTypeName)
+            )
+            let refB = metadata.AddTypeReference(
+                fwdAsmRef,
+                default(StringHandle),
+                metadata.GetOrAddString(wrapTypeName)
+            )
+            wrapCodedA = (MetadataTokens.GetRowNumber(refA) << 2) | 1
+            wrapCodedB = (MetadataTokens.GetRowNumber(refB) << 2) | 1
+        } else {
+            let wrapDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                default(StringHandle),
+                metadata.GetOrAddString(wrapTypeName),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddGenericParameter(wrapDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            let selfAsmRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                default(AssemblyFlags),
+                default(BlobHandle)
+            )
+            let selfTypeRef = metadata.AddTypeReference(
+                selfAsmRef,
+                default(StringHandle),
+                metadata.GetOrAddString(wrapTypeName)
+            )
+            wrapCodedA = MetadataTokens.GetRowNumber(wrapDef) << 2
+            wrapCodedB = (MetadataTokens.GetRowNumber(selfTypeRef) << 2) | 1
+        }
+        let ifaces = [levels + 1]TypeDefinitionHandle
+        for var i = 0; i <= levels; i++ {
+            let td = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                default(StringHandle),
+                metadata.GetOrAddString("IAliasDiamond" + i.ToString() + "`1"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddGenericParameter(td, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            ifaces[i] = td
+        }
+        for var i = 0; i < levels; i++ {
+            let nextCoded = MetadataTokens.GetRowNumber(ifaces[i + 1]) << 2
+            for wrapCoded in[]int32{wrapCodedA, wrapCodedB} {
+                let sig = BlobBuilder()
+                sig.WriteByte(0x15)
+                sig.WriteByte(0x12)
+                sig.WriteCompressedInteger(nextCoded)
+                sig.WriteCompressedInteger(1)
+                sig.WriteByte(0x15)
+                sig.WriteByte(0x12)
+                sig.WriteCompressedInteger(wrapCoded)
+                sig.WriteCompressedInteger(1)
+                sig.WriteByte(0x13)
+                sig.WriteCompressedInteger(0)
+                let ts = metadata.AddTypeSpecification(metadata.GetOrAddBlob(sig))
+                metadata.AddInterfaceImplementation(ifaces[i], ts)
+            }
+        }
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        File.WriteAllBytes(outputPath, peBlob.ToArray())
+        return outputPath
+    }
+
     @Fact
     func InMemoryMarkedFacadeWithTypeSpecAssemblyMetadataParentRejectsMalformedTarget() {
         using let fixture = NativeSliceLanguageTests.Fixture()
