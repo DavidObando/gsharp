@@ -1768,6 +1768,204 @@ namespace Corpus.Issue6353HierarchyReturnSink
         AssertBinds(hierarchySinkRendered)
     }
 
+    @Fact
+    func ReviewRound5Regressions_NestedLambdas_TupleHierarchyProjection_DelegateCtor_ImplicitDelegateConv_ObliviousLocalFlow_AndMethodGroupTopLevel() {
+        // 1. Nested lambdas (`Take(() => () => value)` and block-bodied outer lambda):
+        // inner lambda must resolve enclosing lambda's promoted return contract and return null without NRE.
+        let nestedLambdaRendered = Render(`using System;
+
+namespace Corpus.Issue6353NestedLambdaExec
+{
+    public static class Host
+    {
+        public static string Take(Func<Func<string>> cb)
+        {
+            var inner = cb();
+            var r = inner();
+            return r == null ? "nested-null-ok" : r;
+        }
+
+        public static string Run()
+        {
+            string value = null;
+            var a = Take(() => () => value);
+            var b = Take(() => { return () => value; });
+            return a + ":" + b;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Take(cb () -> () -> string?)", nestedLambdaRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("value!!", nestedLambdaRendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            nestedLambdaRendered,
+            "Console.WriteLine(Corpus.Issue6353NestedLambdaExec.Host.Run())",
+            "nested-null-ok:nested-null-ok"
+        )
+
+        // 2. Tuple-wrapped hierarchy projection: `() => (GetDict(), 0)` into
+        // `Func<(IEnumerable<KeyValuePair<string, string>>, int)>` must remap 0.1 -> 0.0.1.
+        let tupleProjRendered = Render(`using System;
+using System.Collections.Generic;
+
+namespace Corpus.Issue6353TupleHierarchyProjection
+{
+    public class Host
+    {
+#nullable enable
+        private static Dictionary<string, string?> GetDict() => new Dictionary<string, string?>();
+#nullable disable
+
+        public void Take(Func<(IEnumerable<KeyValuePair<string, string>>, int)> provider) { _ = provider(); }
+
+        public void Drive()
+        {
+            Take(() => (GetDict(), 0));
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            "func Take(provider () -> (IEnumerable[KeyValuePair[string, string?]], int32))",
+            tupleProjRendered,
+            StringComparison.Ordinal
+        )
+        AssertBinds(tupleProjRendered)
+
+        // 3. Explicit delegate creation `new Factory<string>(FixedNonNull)` combined with
+        // a null-returning async lambda must unwrap the creation and report Unsupported.
+        let delegateCtorDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353ExplicitDelegateCtor
+{
+    public delegate Task<T> Factory<T>();
+
+    public class Host
+    {
+#nullable enable
+        private static Task<string> FixedNonNull() => Task.FromResult("ok");
+#nullable disable
+
+        public void Run(Factory<string> cb) { _ = cb(); }
+
+        public void Drive()
+        {
+            Run(new Factory<string>(FixedNonNull));
+            Run(async () => { await Task.Yield(); return null; });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            delegateCtorDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
+        )
+
+        // 4. Enabled implicit conversion `Box -> Func<Task<string>>` combined with a null-returning
+        // async lambda must classify the conversion operator's fixed return contract and report Unsupported.
+        let implicitDelegateConvDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353ImplicitDelegateConv
+{
+#nullable enable
+    public sealed class Box
+    {
+        public static implicit operator Func<Task<string>>(Box box) => () => Task.FromResult("ok");
+    }
+#nullable disable
+
+    public class Host
+    {
+        public void Run(Func<Task<string>> cb) { _ = cb(); }
+
+        public void Drive(Box box)
+        {
+            Run(box);
+            Run(async () => { await Task.Yield(); return null; });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            implicitDelegateConvDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
+        )
+
+        // 5. Flow-aware oblivious local propagation + runtime execution:
+        // `Func<string> source = () => null; Take(() => { string value = source(); return value; })`
+        // must retain `value`'s nullable top level, promote `Take`, and return null without NRE.
+        let localFlowExecRendered = Render(`using System;
+
+namespace Corpus.Issue6353FlowLocalExec
+{
+    public static class Host
+    {
+        public static string Take(Func<string> cb)
+        {
+            var r = cb();
+            return r == null ? "local-flow-null-ok" : r;
+        }
+
+        public static string Run()
+        {
+            Func<string> source = () => null;
+            return Take(() =>
+            {
+                string value = source();
+                return value;
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Take(cb () -> string?)", localFlowExecRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("value!!", localFlowExecRendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            localFlowExecRendered,
+            "Console.WriteLine(Corpus.Issue6353FlowLocalExec.Host.Run())",
+            "local-flow-null-ok"
+        )
+
+        // 6. Method group `() => Get` from oblivious `string Get() => null` returns a non-null
+        // delegate with nullable return (`Func<string?>`), NOT a nullable delegate (`Func<string?>?`),
+        // so returning it into enabled `Func<Func<string?>>` must report 0 Unsupported and bind cleanly.
+        let methodGroupTopLevelRendered = Render(`using System;
+
+namespace Corpus.Issue6353MethodGroupTopLevel
+{
+    public static class Host
+    {
+        private static string Get() => null;
+
+#nullable enable
+        public static void Accept(Func<Func<string?>> factory) { _ = factory()(); }
+#nullable disable
+
+        public static void Drive()
+        {
+            Accept(() => Get);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            "func Accept(factory () -> () -> string?)",
+            methodGroupTopLevelRendered,
+            StringComparison.Ordinal
+        )
+        AssertBinds(methodGroupTopLevelRendered)
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()

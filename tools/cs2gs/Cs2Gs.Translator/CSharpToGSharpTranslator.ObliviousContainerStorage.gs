@@ -317,6 +317,16 @@ partial class CSharpToGSharpTranslator {
         // The nested positions of the storage that become nullable, consulting
         // finalized upstream dependency flows when the symbol is declared in a
         // referenced sibling project.
+        private func ObliviousFlowLocalHasNullableTopLevel(local ILocalSymbol?) bool {
+            if local == nil || !local.Type.IsReferenceType {
+                return false
+            }
+            let flow = this.ObliviousContainerFlowState()
+            return flow.Inferred.TryGetValue(local.OriginalDefinition, out var inferred) && inferred.Nullable.Contains(
+                ""
+            )
+        }
+
         private func ObliviousContainerPositions(symbol ISymbol?) HashSet[string]? -> this.EffectiveDeclaredPositions(
             this.ObliviousContainerFlowState(),
             symbol,
@@ -2480,33 +2490,97 @@ partial class CSharpToGSharpTranslator {
                 }
                 whole = next
             }
-            let sink ISymbol? = switch whole.Parent {
-                case argument is ArgumentSyntax: ArgumentDestination(argument, activeModel).Parameter
-                case assignment is AssignmentExpressionSyntax when(
-                    assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
-                        SyntaxKind.AddAssignmentExpression
-                    ) ||
-                        assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
-                ) &&
-                    assignment.Right == whole: activeModel.GetSymbolInfo(assignment.Left).Symbol
-                case EqualsValueClauseSyntax{
-                    Parent: VariableDeclaratorSyntax declarator
-                }: activeModel.GetDeclaredSymbol(declarator)
-                case EqualsValueClauseSyntax{Parent: PropertyDeclarationSyntax property}: activeModel.GetDeclaredSymbol(
-                    property
-                )
-                case returnStatement is ReturnStatementSyntax: ReturnDestination(
-                    activeModel.GetEnclosingSymbol(returnStatement.SpanStart)
-                )
-                case arrow is ArrowExpressionClauseSyntax: ReturnDestination(
-                    activeModel.GetEnclosingSymbol(arrow.Expression.SpanStart)
-                )
-                default: default(ISymbol?)
+            // Climb explicit delegate-creation wrappers (`new Factory<string>(() => ...)`).
+            if whole.Parent is ArgumentSyntax{
+                Parent: ArgumentListSyntax{Parent: BaseObjectCreationExpressionSyntax delegateCtor}
+            } &&
+                delegateCtor.ArgumentList?.Arguments.Count == 1 &&
+                activeModel.GetOperation(delegateCtor) is IDelegateCreationOperation {
+                whole = delegateCtor
+                while true {
+                    if this.UserDefinedConversionOperator(whole, activeModel) != nil {
+                        break
+                    }
+                    let next ExpressionSyntax? = switch whole.Parent {
+                        case parenthesized is ParenthesizedExpressionSyntax: parenthesized
+                        case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                            SyntaxKind.SuppressNullableWarningExpression
+                        ): suppress
+                        case castExpr is CastExpressionSyntax when this.IsTransparentDelegateCast(
+                            castExpr,
+                            activeModel
+                        ): castExpr
+                        case conditional is ConditionalExpressionSyntax when conditional.Condition != whole: conditional
+                        case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression):
+                        coalesce
+                        case arm is SwitchExpressionArmSyntax when arm.Expression == whole: arm.Parent as SwitchExpressionSyntax
+                        default: default(ExpressionSyntax?)
+                    }
+                    if next == nil {
+                        break
+                    }
+                    whole = next
+                }
             }
-            if sink == nil {
-                return (result, nil)
+            var sinkType INamedTypeSymbol? = nil
+            let combined = HashSet[string](System.StringComparer.Ordinal)
+            // Recursively resolve nested lambdas returned from an expression-bodied or
+            // block-bodied enclosing lambda (`Take(() => () => value)`).
+            var enclosingLambda AnonymousFunctionExpressionSyntax? = nil
+            if whole.Parent is AnonymousFunctionExpressionSyntax exprEnclosing &&
+                exprEnclosing.ExpressionBody == whole {
+                enclosingLambda = exprEnclosing
+            } else if whole.Parent is ReturnStatementSyntax enclosingReturn {
+                var walk SyntaxNode? = enclosingReturn.Parent
+                while walk != nil && !(walk is AnonymousFunctionExpressionSyntax) {
+                    if walk is LocalFunctionStatementSyntax || walk is BaseMethodDeclarationSyntax {
+                        walk = nil
+                        break
+                    }
+                    walk = walk.Parent
+                }
+                enclosingLambda = walk as AnonymousFunctionExpressionSyntax
             }
-            let sinkType = StorageType(UnreducedDefinition(sink)) as INamedTypeSymbol
+            if enclosingLambda != nil {
+                let (outerPositions, outerLogicalReturn) = this.LambdaSinkReturnContract(
+                    enclosingLambda,
+                    activeModel,
+                    activeFlow
+                )
+                sinkType = outerLogicalReturn as INamedTypeSymbol
+                combined.UnionWith(outerPositions)
+            } else {
+                let sink ISymbol? = switch whole.Parent {
+                    case argument is ArgumentSyntax: ArgumentDestination(argument, activeModel).Parameter
+                    case assignment is AssignmentExpressionSyntax when(
+                        assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
+                            SyntaxKind.AddAssignmentExpression
+                        ) ||
+                            assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
+                    ) &&
+                        assignment.Right == whole: activeModel.GetSymbolInfo(assignment.Left).Symbol
+                    case EqualsValueClauseSyntax{
+                        Parent: VariableDeclaratorSyntax declarator
+                    }: activeModel.GetDeclaredSymbol(declarator)
+                    case EqualsValueClauseSyntax{
+                        Parent: PropertyDeclarationSyntax property
+                    }: activeModel.GetDeclaredSymbol(property)
+                    case returnStatement is ReturnStatementSyntax: ReturnDestination(
+                        activeModel.GetEnclosingSymbol(returnStatement.SpanStart)
+                    )
+                    case arrow is ArrowExpressionClauseSyntax: ReturnDestination(
+                        activeModel.GetEnclosingSymbol(arrow.Expression.SpanStart)
+                    )
+                    default: default(ISymbol?)
+                }
+                if sink == nil {
+                    return (result, nil)
+                }
+                sinkType = StorageType(UnreducedDefinition(sink)) as INamedTypeSymbol
+                if this.EffectiveDeclaredPositions(activeFlow, sink, activeModel.Compilation) is {} declared {
+                    combined.UnionWith(declared)
+                }
+            }
             if sinkType == nil ||
                 sinkType.TypeKind != TypeKind.Delegate ||
                 sinkType.DelegateInvokeMethod is not{} invoke ||
@@ -2519,10 +2593,6 @@ partial class CSharpToGSharpTranslator {
                 (invoke.ReturnType as INamedTypeSymbol)!!.TypeArguments[0]
             } else {
                 invoke.ReturnType
-            }
-            let combined = HashSet[string](System.StringComparer.Ordinal)
-            if this.EffectiveDeclaredPositions(activeFlow, sink, activeModel.Compilation) is {} declared {
-                combined.UnionWith(declared)
             }
             CollectAnnotatedPositions(sinkType, "", combined)
             if combined.Count == 0 {
@@ -2882,6 +2952,11 @@ partial class CSharpToGSharpTranslator {
                 this.IsTransparentDelegateCast(castExpression, model) {
                 return this.ObliviousPositionsOf(castExpression.Expression, model, flow)
             }
+            if value is BaseObjectCreationExpressionSyntax delegateCtor &&
+                delegateCtor.ArgumentList is {Arguments: {Count: 1}} delegateCtorArgs &&
+                model.GetOperation(delegateCtor) is IDelegateCreationOperation {
+                return this.ObliviousPositionsOf(delegateCtorArgs.Arguments[0].Expression, model, flow)
+            }
             if !(
                 value is IdentifierNameSyntax ||
                     value is DeclarationExpressionSyntax ||
@@ -3023,11 +3098,61 @@ partial class CSharpToGSharpTranslator {
             positions ObliviousPositionSet,
             compilation Compilation
         ) ObliviousPositionSet {
-            if sourceType == nil || targetReturnType == nil || SameContainerShape(sourceType, targetReturnType) {
+            if sourceType == nil || targetReturnType == nil || positions.IsEmpty {
                 return positions
             }
-            let flowSiblings = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
             let projected = ObliviousPositionSet()
+            if targetReturnType.IsReferenceType {
+                if positions.Nullable.Contains("") {
+                    projected.Nullable.Add("")
+                }
+                if positions.Platform.Contains("") {
+                    projected.Platform.Add("")
+                }
+            }
+            if SameContainerShape(sourceType, targetReturnType) {
+                let srcArgs = PositionArguments(sourceType)
+                let dstArgs = PositionArguments(targetReturnType)
+                if srcArgs != nil && dstArgs != nil {
+                    for var i = 0; i < srcArgs.Count && i < dstArgs.Count; i++ {
+                        let head = IndexPosition(i)
+                        let childPos = Subtree(positions, head)
+                        if !childPos.IsEmpty {
+                            let projectedChild = this.ProjectReturnPositionsToTarget(
+                                srcArgs[i],
+                                dstArgs[i],
+                                childPos,
+                                compilation
+                            )
+                            projected.UnionWith(Prefixed(projectedChild, head))
+                        }
+                    }
+                }
+                return projected
+            }
+            let flowSiblings = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            if targetReturnType is INamedTypeSymbol named && FlatTypeArguments(named).Count > 0 &&
+                ViewPositions(
+                sourceType,
+                named.OriginalDefinition,
+                positions,
+                compilation as CSharpCompilation,
+                flowSiblings
+            ) is {} view {
+                let dstArgs = FlatTypeArguments(named)
+                for var i = 0; i < view.Count && i < dstArgs.Count; i++ {
+                    if !view[i].Positions.IsEmpty {
+                        let projectedArg = this.ProjectReturnPositionsToTarget(
+                            view[i].Argument,
+                            dstArgs[i],
+                            view[i].Positions,
+                            compilation
+                        )
+                        projected.UnionWith(Prefixed(projectedArg, IndexPosition(i)))
+                    }
+                }
+                return projected
+            }
             if MapToStorageType(
                 sourceType,
                 targetReturnType,
@@ -3036,14 +3161,6 @@ partial class CSharpToGSharpTranslator {
                 flowSiblings
             ) is {} mapped {
                 projected.UnionWith(mapped)
-            }
-            if targetReturnType.IsReferenceType {
-                if positions.Nullable.Contains("") {
-                    projected.Nullable.Add("")
-                }
-                if positions.Platform.Contains("") {
-                    projected.Platform.Add("")
-                }
             }
             return projected
         }
@@ -3195,6 +3312,17 @@ partial class CSharpToGSharpTranslator {
         private func ExpressionMayBeNullAtTopLevel(expression ExpressionSyntax?, model SemanticModel) bool {
             let unwrapped = Unparenthesize(expression)
             if unwrapped == nil {
+                return false
+            }
+            if unwrapped is AnonymousFunctionExpressionSyntax {
+                return false
+            }
+            if !(unwrapped is InvocationExpressionSyntax || unwrapped is BaseObjectCreationExpressionSyntax) &&
+                (
+                model.GetSymbolInfo(unwrapped).Symbol is IMethodSymbol || model.GetOperation(
+                    unwrapped
+                ) is IMethodReferenceOperation
+            ) {
                 return false
             }
             if unwrapped is PostfixUnaryExpressionSyntax suppress && suppress.IsKind(
@@ -3852,7 +3980,13 @@ partial class CSharpToGSharpTranslator {
             for edge in edges {
                 let keep = if edge.Kind == 0 {
                     edge.Destination != nil &&
-                        IsObliviousContainerStorageCandidate(UnreducedDefinition(edge.Destination!!), compilation)
+                        (
+                        IsObliviousContainerStorageCandidate(UnreducedDefinition(edge.Destination!!), compilation) ||
+                            (
+                            edge.Destination is ILocalSymbol localDest &&
+                                ObliviousLocalPreservesFlowTopLevel(localDest, edge.Value, edge.Model)
+                        )
+                    )
                 } else if edge.Kind == 3 {
                     true
                 } else {
@@ -4088,6 +4222,15 @@ partial class CSharpToGSharpTranslator {
                                     changed |= AddDeclaredPositions(flow, original, destinationType, mapped)
                                 }
                             }
+                            if destination is ILocalSymbol localTarget &&
+                                prefix == "" &&
+                                positions != nil &&
+                                positions.Nullable.Contains("") &&
+                                ObliviousLocalPreservesFlowTopLevel(localTarget, value, model) {
+                                let topOnly = ObliviousPositionSet()
+                                topOnly.Nullable.Add("")
+                                changed |= AddInferredPositions(flow, original, Filtered(destinationType, topOnly))
+                            }
                             // A container is invariant in its element: storage whose value
                             // is stored as a whole in the same container shape states the
                             // same positions, so no conversion widens it (#4321).
@@ -4195,10 +4338,16 @@ partial class CSharpToGSharpTranslator {
                             } else if kind == 4 ||
                                 (
                                 kind == 1 &&
+                                    (
                                     destinationType?.NullableAnnotation == Microsoft
-                                    .CodeAnalysis
-                                    .NullableAnnotation
-                                    .Annotated
+                                        .CodeAnalysis
+                                        .NullableAnnotation
+                                        .Annotated ||
+                                        (
+                                        destination is ILocalSymbol inferredLocal &&
+                                            ObliviousLocalPreservesFlowTopLevel(inferredLocal, value, model)
+                                    )
+                                )
                             ) {
                                 source
                             } else {
@@ -4472,6 +4621,12 @@ partial class CSharpToGSharpTranslator {
                     current = castExpr.Expression
                     continue
                 }
+                if current is BaseObjectCreationExpressionSyntax delegateCtor &&
+                    delegateCtor.ArgumentList is {Arguments: {Count: 1}} delegateCtorArgs &&
+                    model.GetOperation(delegateCtor) is IDelegateCreationOperation {
+                    current = delegateCtorArgs.Arguments[0].Expression
+                    continue
+                }
                 break
             }
             if current == nil {
@@ -4624,6 +4779,10 @@ partial class CSharpToGSharpTranslator {
                     if leaf is AnonymousFunctionExpressionSyntax {
                         continue
                     }
+                    if this.UserDefinedConversionOperator(leaf, model) is {} convOp {
+                        InspectSymbol(convOp)
+                        continue
+                    }
                     if ArgumentStorageSymbol(leaf, model) is {} srcSym &&
                         !(srcSym is IMethodSymbol && !(leaf is InvocationExpressionSyntax)) {
                         InspectSymbol(srcSym)
@@ -4774,8 +4933,17 @@ partial class CSharpToGSharpTranslator {
                         if leaf is AnonymousFunctionExpressionSyntax {
                             continue
                         }
-                        let srcRaw ISymbol? = ArgumentStorageSymbol(leaf, model)
-                        if srcRaw == nil || (srcRaw is IMethodSymbol && !(leaf is InvocationExpressionSyntax)) {
+                        let srcRaw ISymbol? = if this.UserDefinedConversionOperator(leaf, model) is {} convOp {
+                            convOp
+                        } else {
+                            let directSrc = ArgumentStorageSymbol(leaf, model)
+                            if directSrc is IMethodSymbol && !(leaf is InvocationExpressionSyntax) {
+                                default(ISymbol?)
+                            } else {
+                                directSrc
+                            }
+                        }
+                        if srcRaw == nil {
                             continue
                         }
                         let srcSym = UnreducedDefinition(srcRaw)
@@ -4885,17 +5053,21 @@ partial class CSharpToGSharpTranslator {
                     ) {
                         continue
                     }
-                    let srcSym ISymbol? = ArgumentStorageSymbol(leaf, model)
-                    let isMethodGroup = !(
-                        leaf is InvocationExpressionSyntax || leaf is BaseObjectCreationExpressionSyntax
-                    ) &&
+                    let convOp IMethodSymbol? = this.UserDefinedConversionOperator(leaf, model)
+                    let srcSym ISymbol? = if convOp != nil {
+                        convOp
+                    } else {
+                        ArgumentStorageSymbol(leaf, model)
+                    }
+                    let isMethodGroup = convOp == nil &&
+                        !(leaf is InvocationExpressionSyntax || leaf is BaseObjectCreationExpressionSyntax) &&
                         (srcSym is IMethodSymbol || model.GetOperation(leaf) is IMethodReferenceOperation)
                     let unreducedSrc ISymbol? = if srcSym != nil {
                         UnreducedDefinition(srcSym)
                     } else {
                         nil
                     }
-                    let srcPositions = this.ObliviousPositionsOf(leaf, model, flow)
+                    let srcPositions = this.ConvertedObliviousPositionsOf(leaf, model, flow)
                     for pos in destPositions {
                         if IsFrozenDelegatePosition(frozen, lookupKey, pos) {
                             continue
@@ -4960,6 +5132,9 @@ partial class CSharpToGSharpTranslator {
                 let destEffective = HashSet[string](System.StringComparer.Ordinal)
                 if this.EffectiveDeclaredPositions(flow, destSym, compilation) is {} declared {
                     destEffective.UnionWith(declared)
+                }
+                if flow.Inferred.TryGetValue(destSym, out var inferredDest) {
+                    destEffective.UnionWith(inferredDest.Nullable)
                 }
                 CollectAnnotatedPositions(destType, "", destEffective)
                 var uncoveredPos string? = nil
@@ -7312,6 +7487,26 @@ partial class CSharpToGSharpTranslator {
                 "0"
             } else {
                 ""
+            }
+
+            // Whether an oblivious reference local preserves a flow-nullable top level
+            // unasserted (`let value string? = source()`) in both declaration emission
+            // and `ObliviousContainerFlow` propagation.
+            private func ObliviousLocalPreservesFlowTopLevel(
+                local ILocalSymbol,
+                initializer ExpressionSyntax,
+                model SemanticModel
+            ) bool {
+                if !local.Type.IsReferenceType || model.GetNullableContext(initializer.SpanStart).HasFlag(
+                    NullableContext.AnnotationsEnabled
+                ) {
+                    return false
+                }
+                let unwrapped = Unparenthesize(initializer)
+                return !(
+                    unwrapped is (IdentifierNameSyntax or MemberAccessExpressionSyntax) &&
+                        ArgumentStorageSymbol(unwrapped, model) is (IFieldSymbol or IPropertySymbol or IParameterSymbol)
+                )
             }
 
             // The translator emits a local type clause for an initializer only when the

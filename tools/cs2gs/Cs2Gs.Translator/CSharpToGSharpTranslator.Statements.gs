@@ -324,7 +324,7 @@ partial class CSharpToGSharpTranslator {
                         // null-checked or null-assigned in its scope is really nullable.
                         if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol localSymbol {
                             type = this.PromoteIfUsedAsNullable(type, localSymbol)
-                            if localAcceptsNil ||
+                            if localAcceptsNil || this.ObliviousFlowLocalHasNullableTopLevel(localSymbol) ||
                                 (
                                 declarator.Initializer?.Value is {} localInitializer &&
                                     IsNullOrSuppressedNull(localInitializer) &&
@@ -620,7 +620,13 @@ partial class CSharpToGSharpTranslator {
             .GetNullableContext(initializer.SpanStart)
             .HasFlag(NullableContext.AnnotationsEnabled) &&
             (
-            this.ReadsObliviousContainerStorageElement(initializer) ||
+            (
+                ObliviousLocalPreservesFlowTopLevel(local, initializer, this.context.SemanticModel) &&
+                    (
+                    this.ReadsObliviousContainerStorageElement(initializer) ||
+                        this.ObliviousFlowLocalHasNullableTopLevel(local)
+                )
+            ) ||
                 (
                 (
                     this
