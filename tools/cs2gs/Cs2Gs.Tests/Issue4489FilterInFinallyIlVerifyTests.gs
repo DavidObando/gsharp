@@ -266,6 +266,85 @@ open class Issue4489FilterInFinallyIlVerifyTests {
         }
     }
 
+    @Fact
+    func Issue6345_CombinedFilterInFinallyAndUnmanagedConstraint_VerifiesInBothDiscoveryOrders() {
+        if !IlVerifyRunner.IsEnabled || !IlVerifyRunner().EnsureToolAvailable() {
+            return
+        }
+        let directory = NewDirectory()
+        try {
+            // Order 1: filter-in-finally triggers StackUnderflow first, hiding the unmanaged call in the filter body.
+            let filterFirstPath = Path.Combine(directory, "FilterFirstUnmanaged.dll")
+            File.WriteAllBytes(filterFirstPath, CompileCSharp(`namespace Demo6345FilterFirst
+{
+    public static class Probe
+    {
+        private static int UnmanagedHelper<T>(T value) where T : unmanaged => 7;
+
+        public static int Run(string s)
+        {
+            int res = 0;
+            try
+            {
+                res = 1;
+            }
+            finally
+            {
+                try
+                {
+                    System.GC.KeepAlive(s);
+                }
+                catch (System.Exception ex) when (ex is System.IO.IOException && UnmanagedHelper<int>(1) == 7)
+                {
+                    res = 2;
+                }
+            }
+            return res;
+        }
+    }
+}`))
+            let filterFirstResult = IlVerifyRunner().Verify(filterFirstPath)
+            Assert.True(filterFirstResult.Succeeded, filterFirstResult.Output)
+            Assert.Empty(filterFirstResult.Errors)
+
+            // Order 2: unmanaged call triggers BadTypeSpec first, hiding the filter-in-finally later in the method.
+            let unmanagedFirstPath = Path.Combine(directory, "UnmanagedFirstFilter.dll")
+            File.WriteAllBytes(unmanagedFirstPath, CompileCSharp(`namespace Demo6345UnmanagedFirst
+{
+    public static class Probe
+    {
+        private static int UnmanagedHelper<T>(T value) where T : unmanaged => 7;
+
+        public static int Run(string s)
+        {
+            int res = UnmanagedHelper<int>(1);
+            try
+            {
+                res += 1;
+            }
+            finally
+            {
+                try
+                {
+                    System.GC.KeepAlive(s);
+                }
+                catch (System.Exception ex) when (ex is System.IO.IOException)
+                {
+                    res += 2;
+                }
+            }
+            return res;
+        }
+    }
+}`))
+            let unmanagedFirstResult = IlVerifyRunner().Verify(unmanagedFirstPath)
+            Assert.True(unmanagedFirstResult.Succeeded, unmanagedFirstResult.Output)
+            Assert.Empty(unmanagedFirstResult.Errors)
+        } finally {
+            Directory.Delete(directory, recursive: true)
+        }
+    }
+
     shared {
         // The exact nightly line from #4489.
         private const NightlyLine string = "[IL]: Error [StackUnderflow]: [GSharp.Core.Tests.dll : GSharp.Core.Tests.CodeAnalysis.Binding." +
@@ -339,6 +418,10 @@ open class Issue4489FilterInFinallyIlVerifyTests {
         }
     }
 }`.Replace("EXTRA_MEMBERS", extraMembers, StringComparison.Ordinal)
+            return CompileCSharp(source)
+        }
+
+        private func CompileCSharp(source string)[]uint8 {
             let runtimeDir string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
             let compilation = CSharpCompilation.Create(
                 "Issue4489Fixture" + Guid.NewGuid().ToString("N"),
