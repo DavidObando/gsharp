@@ -608,15 +608,6 @@ internal class LambdaBinder {
             )
             hasInvalidGoto = FinalizeNestedFrameLabels()
             Diagnostics.PopPremiseIf(labelsPushed)
-            if synthetic.ReturnRefKind != RefKind.None {
-                let loweredForEscape = BodyFacts.LowerLambdaBody(cast[BoundBlockStatement](body))
-                StatementBinder.ValidateRefReturnEscapes(
-                    body,
-                    loweredForEscape.PreEmitAnalysisBody ?? loweredForEscape,
-                    synthetic,
-                    Diagnostics
-                )
-            }
         } finally {
             bodyDiagnostics.PopCallFrame(bodyFramePushed)
             binderCtx.NarrowedVariables.Clear()
@@ -648,6 +639,15 @@ internal class LambdaBinder {
         // not-every-path-returns diagnostic for it.
         if synthetic.ReturnRefKind == RefKind.None {
             body = SynthesizeFunctionLiteralTrailingReturn(cast[BoundBlockStatement](body), syntax, synthetic.Type)
+        }
+        if synthetic.ReturnRefKind != RefKind.None || StatementBinder.MayNeedByRefLikeEscapeAnalysis(body, synthetic) {
+            let loweredForEscape = BodyFacts.LowerLambdaBody(cast[BoundBlockStatement](body))
+            StatementBinder.ValidateRefReturnEscapes(
+                body,
+                loweredForEscape.PreEmitAnalysisBody ?? loweredForEscape,
+                synthetic,
+                Diagnostics
+            )
         }
         if !hasInvalidGoto {
             CheckAllPathsReturn(cast[BoundBlockStatement](body), synthetic.Type, syntax.Body.Location)
@@ -1879,6 +1879,14 @@ internal class LambdaBinder {
             setCurrentFunction(outerFunction)
         }
         let bodyBlock = BoundBlockStatement(syntax.Body, bodyStatements.ToImmutable())
+        if StatementBinder.MayNeedByRefLikeEscapeAnalysis(bodyBlock, synthetic) {
+            let loweredForEscape = BodyFacts.LowerLambdaBody(bodyBlock)
+            StatementBinder.ValidateByRefLikeEscapes(
+                loweredForEscape.PreEmitAnalysisBody ?? loweredForEscape,
+                synthetic,
+                Diagnostics
+            )
+        }
         if !hasInvalidGoto {
             CheckAllPathsReturn(bodyBlock, returnType, syntax.Body.Location)
         }
