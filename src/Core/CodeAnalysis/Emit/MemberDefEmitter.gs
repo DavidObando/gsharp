@@ -1302,18 +1302,19 @@ internal class MemberDefEmitter {
             // EventDef type and the accessor-body castclass token agree with the CAS loop.
             return this.GetEventTypeSpecHandle(type)
         }
-        // Issue #2066: a user-declared named delegate (`type X = delegate
-        // func(...) ...`) has no runtime CLR Type — its TypeDef only exists
-        // in the assembly being emitted — so the `type.ClrType != null`
-        // branch below can't reach it and this previously fell through to
-        // the "encode as System.Delegate" fallback. That token mismatched
-        // the CAS-loop locals (typed as the named delegate itself), failing
-        // IL verification on the generated add_/remove_ accessor bodies.
-        // Route it through the same TypeSpec machinery the FunctionTypeSymbol
-        // branch above uses (valid for both non-generic and constructed
-        // generic named delegates).
-        if type is DelegateTypeSymbol {
-            return this.GetEventTypeSpecHandle(type)
+        // Issue #2066 / #6345: a user-declared named delegate has no runtime CLR
+        // Type because its TypeDef lives in the assembly being emitted.
+        // Non-generic delegates must use their TypeDef directly; ECMA-335 II.23.2.14
+        // forbids wrapping a bare TypeDef in a TypeSpec. Generic delegates use a
+        // GenericInst TypeSpec.
+        if type is DelegateTypeSymbol delegateSym {
+            let delegateDef = delegateSym.Definition ?? delegateSym
+            if !delegateDef.TypeParameters.IsDefaultOrEmpty {
+                return this.GetEventTypeSpecHandle(delegateSym)
+            }
+            if this.cache.DelegateTypeDefs.TryGetValue(delegateDef, out var delegateDefHandle) {
+                return delegateDefHandle
+            }
         }
         if type is ImportedTypeSymbol && type.OpenDefinition != nil && type.TypeArguments.IsDefaultOrEmpty == false {
             return this.GetEventTypeSpecHandle(type)

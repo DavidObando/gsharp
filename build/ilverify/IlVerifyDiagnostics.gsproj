@@ -13,5 +13,6 @@
     <Compile Include="..\..\test\Compiler.Tests\IlVerifyStaticInterfaceRule.gs" />
     <Compile Include="..\..\test\Compiler.Tests\IlVerifyFalsePositives.gs" />
     <Compile Include="..\..\test\Shared\IlVerifyFilterInFinallyRule.gs" />
+    <Compile Include="..\..\test\Shared\IlVerifyUnmanagedConstraintRule.gs" />
   </ItemGroup>
 </Project>

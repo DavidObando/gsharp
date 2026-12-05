@@ -234,10 +234,7 @@ For value-type awaiters inside loops, clear the awaiter slot with `ldloca awaite
 
 #### ILVerify (`test/Compiler.Tests/IlVerifier.gs`, `build/run-ilverify.sh`, `.config/dotnet-tools.json`)
 
-Because `dotnet-ilverify 10.0.8` rejects valid `MethodImplAttributes.Async` `ret` instructions with `ReturnMissing` and `StackUnexpected`:
-
-1. Upgrade `.config/dotnet-tools.json` to a `.NET 11` `dotnet-ilverify` build as soon as a release supporting ECMA-335 `MethodImplAttributes.Async` is published on NuGet.
-2. Until that tool release is available, runtime-async tests pass a dedicated `IlVerifier.KnownIssues.RuntimeAsync` (`"ReturnMissing"`, `"StackUnexpected"`) using `IlVerifier.Verify`'s method-scoped `ignoredErrorScope` parameter — keeping every non-async method and every other verifier rule strictly enforced — and pair every test with live execution on `.NET 11` CoreCLR.
+`.config/dotnet-tools.json` pins `dotnet-ilverify 11.0.0` (#6345), which validates `ret` inside `MethodImplAttributes.Async` (`0x2000`) methods against the unwrapped runtime-async return type. The temporary `IlVerifier.KnownIssues.RuntimeAsync` suppression scope used under `10.0.8` has been removed, and runtime-async tests now run strict unsuppressed IL verification paired with live execution on `.NET 11` CoreCLR.
 
 #### Determinism, N-1 self-hosting, and AOT/R2R
 

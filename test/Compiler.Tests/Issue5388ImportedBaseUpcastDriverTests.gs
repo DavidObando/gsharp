@@ -2002,9 +2002,12 @@ namespace MultiControl {
     }
 
     private func Verify(image string, contract string?) {
-        let verified = VerifyResult(image, contract)
-        Assert.True(verified.Code == 0, Encoding.UTF8.GetString(verified.Bytes) + verified.Error)
-        Assert.Empty(verified.Error)
+        let extra = if contract != nil {
+            []string{contract}
+        } else {
+            Array.Empty[string]()
+        }
+        IlVerifier.Verify(image, additionalReferences: extra)
     }
 
     private func VerifyResult(image string, contract string?)(Code int32, Bytes[]uint8, Error string) {

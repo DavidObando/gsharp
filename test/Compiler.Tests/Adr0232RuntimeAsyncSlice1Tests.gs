@@ -125,12 +125,7 @@ public async func Main() int32 {
         Assert.Equal(TokenOf(appPath, "<Program>", "<Main>$$"), EntryPointToken(appPath))
         Assert.Contains("AsyncHelpers::HandleAsyncEntryPoint", MemberRefNames(appPath))
 
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "InstanceTaskAsync|InstanceValueTaskAsync|SharedVoidTaskAsync|SharedVoidValueTaskAsync|FreeComputeAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
 
         // 10 + (4+1)*2 = 20; (2+5)*3 = 21; 77; 1 + 20 + 3 + 40 = 64
         let stdout = work.Run(appPath, expectedExitCode: 0)
@@ -241,12 +236,7 @@ public async func Main() int32 {
         let refs = MemberRefNames(appPath)
         Assert.Contains("AsyncHelpers::AwaitAwaiter", refs)
         Assert.Contains("AsyncHelpers::UnsafeAwaitAwaiter", refs)
-        IlVerifier.Verify(
-            appPath,
-            []string{fixture.AssemblyPath},
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "RunCustomAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, []string{fixture.AssemblyPath})
 
         // (1+2+3) * (1 + 10 + 100 + 1000) = 6 * 1111 = 6666
         let stdout = work.Run(appPath, expectedExitCode: 0)
@@ -324,12 +314,7 @@ public async func Main() int32 {
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "RunExplicitAsync", expected: true)
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
         Assert.Empty(StateMachineTypeNames(appPath))
-        IlVerifier.Verify(
-            appPath,
-            []string{fixture.AssemblyPath},
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "RunExplicitAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, []string{fixture.AssemblyPath})
         Assert.Equal("42" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
@@ -385,12 +370,7 @@ public async func Main() int32 {
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
         Assert.Empty(StateMachineTypeNames(appPath))
         Assert.False(HasCustomAttribute(appPath, "System.Runtime.CompilerServices.AsyncStateMachineAttribute"))
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "StructArgBlockExpressionAsync|TopLevelBlockExpressionAsync|PendingAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
         Assert.Equal("22,18" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
@@ -419,12 +399,7 @@ public async func Main() int32 {
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
         Assert.Empty(StateMachineTypeNames(appPath))
         Assert.False(HasCustomAttribute(appPath, "System.Runtime.CompilerServices.AsyncStateMachineAttribute"))
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "AddressOfLocalAcrossAwaitAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
         Assert.Equal("42" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
@@ -489,12 +464,7 @@ public async func Main() int32 {
         Assert.Empty(StateMachineTypeNames(appPath))
         let refs = MemberRefNames(appPath)
         Assert.Contains("AsyncHelpers::AwaitAwaiter", refs)
-        IlVerifier.Verify(
-            appPath,
-            []string{namesakeLibPath},
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "RunNamesakeAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, []string{namesakeLibPath})
         Assert.Equal("42" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
@@ -613,11 +583,8 @@ public async func Main() int32 {
         IlVerifier.Verify(
             appPath,
             []string{csharpLibPath},
-            ignoredErrorCodes: IlVerifier
-                .KnownIssues
-                .RuntimeAsync
-                .Concat(IlVerifier.KnownIssues.StaticVirtualInterface),
-            ignoredErrorScope: "BaseProvider`1\\.GetAsync|BaseProvider`1\\.GetValueAsync|BaseProvider`1\\.MakeAsync|BaseProvider`1\\.MakeValueAsync|MiddleProvider`1\\.GetAsync|MiddleProvider`1\\.GetValueAsync|CallStaticAsync|CallStaticValueAsync|\\.Main$"
+            ignoredErrorCodes: IlVerifier.KnownIssues.StaticVirtualInterface,
+            ignoredErrorScope: "CallStaticAsync|CallStaticValueAsync"
         )
         Assert.Equal("19,19,23,29" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
@@ -651,12 +618,7 @@ func Main() int32 {
 
         let stdout = work.Run(appPath, expectedExitCode: 0)
         Assert.Equal("boom-runtime-async" + Environment.NewLine, stdout)
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "FailAfterYieldAsync"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
     }
 
     @Fact
@@ -699,12 +661,7 @@ public async func Main() int32 {
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "EchoAsync", expected: true)
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
         Assert.Empty(StateMachineTypeNames(appPath))
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "ReadAsync|EchoAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
         Assert.Equal("hello:42" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
 
@@ -776,12 +733,7 @@ class Program {
         Assert.Empty(StateMachineTypeNames(clsExePath))
         Assert.Contains("AsyncHelpers::HandleAsyncEntryPoint", MemberRefNames(clsExePath))
         Assert.Equal("cls-rt-main" + Environment.NewLine, work.Run(clsExePath, expectedExitCode: 5))
-        IlVerifier.Verify(
-            clsExePath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "\\.Main$"
-        )
+        IlVerifier.Verify(clsExePath, Array.Empty[string]())
 
         // 3. Synthesized top-level await: private <Main>$Async with Async flag + public sync <Main>$ PE entry point.
         let tlsSource = `package Probe.RtTls
@@ -801,12 +753,7 @@ Console.WriteLine("tls-$v")`
         Assert.Empty(StateMachineTypeNames(tlsPath))
         Assert.Contains("AsyncHelpers::HandleAsyncEntryPoint", MemberRefNames(tlsPath))
         Assert.Equal("tls-99" + Environment.NewLine, work.Run(tlsPath, expectedExitCode: 0))
-        IlVerifier.Verify(
-            tlsPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "<Main>\\$$Async"
-        )
+        IlVerifier.Verify(tlsPath, Array.Empty[string]())
     }
 
     @Fact
