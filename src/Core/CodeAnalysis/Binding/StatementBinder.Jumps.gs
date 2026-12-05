@@ -2865,6 +2865,24 @@ internal partial class StatementBinder {
     }
 
     private sealed class ByRefLikeEscapeAnalyzer {
+        private sealed class CapturedAddress {
+            internal let Targets HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol](
+                ReferenceEqualityComparer.Instance
+            )
+            internal var HasCallerTarget bool
+            internal var HasScopedTarget bool
+            internal var IsPartialTarget bool
+
+            internal prop SingleWholeLocal LocalVariableSymbol? -> if !HasCallerTarget &&
+                !HasScopedTarget &&
+                !IsPartialTarget &&
+                Targets.Count == 1 {
+                Targets.First()
+            } else {
+                default(LocalVariableSymbol?)
+            }
+        }
+
         private sealed class FlowState {
             internal let ScopedLocals HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol](
                 ReferenceEqualityComparer.Instance
@@ -2876,10 +2894,14 @@ internal partial class StatementBinder {
             internal let CallerScopedPointers HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol](
                 ReferenceEqualityComparer.Instance
             )
+            internal let PartialPointers HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol](
+                ReferenceEqualityComparer.Instance
+            )
 
             internal prop IsEmpty bool -> ScopedLocals.Count == 0 &&
                 PointerTargets.Count == 0 &&
-                CallerScopedPointers.Count == 0
+                CallerScopedPointers.Count == 0 &&
+                PartialPointers.Count == 0
         }
 
         private let function FunctionSymbol?
@@ -2928,6 +2950,9 @@ internal partial class StatementBinder {
             for ptr in source.CallerScopedPointers {
                 clone.CallerScopedPointers.Add(ptr)
             }
+            for ptr in source.PartialPointers {
+                clone.PartialPointers.Add(ptr)
+            }
             for entry in source.PointerTargets {
                 if entry.Value.Count > 0 {
                     clone.PointerTargets[entry.Key] = HashSet[LocalVariableSymbol](
@@ -2943,12 +2968,14 @@ internal partial class StatementBinder {
             target.ScopedLocals.Clear()
             target.PointerTargets.Clear()
             target.CallerScopedPointers.Clear()
+            target.PartialPointers.Clear()
         }
 
         private func StateEquals(left FlowState, right FlowState) bool {
             if !left.ScopedLocals.SetEquals(right.ScopedLocals) || !left.CallerScopedPointers.SetEquals(
                 right.CallerScopedPointers
             ) ||
+                !left.PartialPointers.SetEquals(right.PartialPointers) ||
                 left.PointerTargets.Count != right.PointerTargets.Count {
                 return false
             }
@@ -2976,6 +3003,11 @@ internal partial class StatementBinder {
             }
             for ptr in source.CallerScopedPointers {
                 if target.CallerScopedPointers.Add(ptr) {
+                    changed = true
+                }
+            }
+            for ptr in source.PartialPointers {
+                if target.PartialPointers.Add(ptr) {
                     changed = true
                 }
             }
@@ -3009,50 +3041,144 @@ internal partial class StatementBinder {
             UnionInto(target, source)
         }
 
-        private func ApplyPointerAssignment(
-            state FlowState,
-            pointer LocalVariableSymbol,
-            targets HashSet[LocalVariableSymbol],
-            hasCallerTarget bool,
-            hasScopedTarget bool
-        ) {
-            if targets.Count > 0 {
+        private func ApplyPointerAssignment(state FlowState, pointer LocalVariableSymbol, captured CapturedAddress) {
+            if captured.Targets.Count > 0 {
                 state.PointerTargets[pointer] = HashSet[LocalVariableSymbol](
-                    targets,
+                    captured.Targets,
                     ReferenceEqualityComparer.Instance
                 )
             } else {
                 state.PointerTargets.Remove(pointer)
             }
-            if hasCallerTarget {
+            if captured.HasCallerTarget {
                 state.CallerScopedPointers.Add(pointer)
             } else {
                 state.CallerScopedPointers.Remove(pointer)
             }
-            if hasScopedTarget || IsExplicitlyScopedLocal(pointer) {
+            if captured.IsPartialTarget {
+                state.PartialPointers.Add(pointer)
+            } else {
+                state.PartialPointers.Remove(pointer)
+            }
+            if captured.HasScopedTarget || IsExplicitlyScopedLocal(pointer) {
                 state.ScopedLocals.Add(pointer)
             } else {
                 state.ScopedLocals.Remove(pointer)
             }
             if tryTaintedAccumulator is {} acc {
-                if targets.Count > 0 {
+                if captured.Targets.Count > 0 {
                     if !acc.PointerTargets.TryGetValue(pointer, out var accTargets) {
                         acc.PointerTargets[pointer] = HashSet[LocalVariableSymbol](
-                            targets,
+                            captured.Targets,
                             ReferenceEqualityComparer.Instance
                         )
                     } else {
-                        for targetLocal in targets {
+                        for targetLocal in captured.Targets {
                             accTargets.Add(targetLocal)
                         }
                     }
                 }
-                if hasCallerTarget {
+                if captured.HasCallerTarget {
                     acc.CallerScopedPointers.Add(pointer)
                 }
-                if hasScopedTarget || IsExplicitlyScopedLocal(pointer) {
+                if captured.IsPartialTarget {
+                    acc.PartialPointers.Add(pointer)
+                }
+                if captured.HasScopedTarget || IsExplicitlyScopedLocal(pointer) {
                     acc.ScopedLocals.Add(pointer)
                 }
+            }
+        }
+
+        private func ContainsPointerIndirection(expression BoundExpression) bool -> switch expression {
+            case BoundDereferenceExpression: true
+            case BoundVariableExpression{Variable: {Type: ByRefTypeSymbol}}: true
+            case BoundFieldAccessExpression{Receiver: {} recv}: ContainsPointerIndirection(recv)
+            case BoundClrPropertyAccessExpression{Member: FieldInfo, Receiver: {} recv}: ContainsPointerIndirection(
+                recv
+            )
+            case tuple is BoundTupleElementAccessExpression: ContainsPointerIndirection(tuple.Receiver)
+            case addr is BoundAddressOfExpression: ContainsPointerIndirection(addr.Operand)
+            case condAddr is BoundConditionalAddressExpression: ContainsPointerIndirection(condAddr.WhenTrueOperand) ||
+                ContainsPointerIndirection(condAddr.WhenFalseOperand)
+            case block is BoundBlockExpression: ContainsPointerIndirection(block.Expression)
+            case spill is BoundSpillSequenceExpression: ContainsPointerIndirection(spill.Value)
+            default: false
+        }
+
+        private func TryCapturePointerTarget(
+            operand BoundExpression,
+            state FlowState,
+            visited HashSet[LocalVariableSymbol]?
+        ) CapturedAddress? {
+            if !ContainsPointerIndirection(operand) {
+                return nil
+            }
+            let captured = CapturedAddress()
+            if operand.Type is ByRefTypeSymbol {
+                ExtractPointerTargetInfo(operand, fallbackScoped: false, state, captured, visited)
+            } else {
+                ExtractAddressTarget(operand, fallbackScoped: false, state, captured, visited)
+            }
+            return captured
+        }
+
+        private func ReadCapturedAddressEscapeScope(
+            captured CapturedAddress,
+            state FlowState,
+            visited HashSet[LocalVariableSymbol]?
+        ) bool {
+            if captured.HasScopedTarget {
+                return true
+            }
+            for target in captured.Targets {
+                if HasFunctionLocalVariableEscapeScope(target, state, visited) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ApplyCapturedAddressStore(
+            captured CapturedAddress,
+            sourceIsFunctionLocal bool,
+            isWholeOverwrite bool,
+            valueType TypeSymbol,
+            location TextLocation,
+            state FlowState,
+            emitDiagnostics bool,
+            visited HashSet[LocalVariableSymbol]? = nil
+        ) {
+            if sourceIsFunctionLocal {
+                for target in captured.Targets {
+                    ApplyVariableStore(
+                        target,
+                        sourceIsFunctionLocal: true,
+                        isWholeOverwrite: false,
+                        valueType,
+                        location,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
+                }
+                if (captured.HasCallerTarget || (captured.Targets.Count == 0 && !captured.HasScopedTarget)) &&
+                    emitDiagnostics {
+                    ReportStoreEscape(location, valueType)
+                }
+                return
+            }
+            if isWholeOverwrite && captured.SingleWholeLocal is {} wholeTarget {
+                ApplyVariableStore(
+                    wholeTarget,
+                    sourceIsFunctionLocal: false,
+                    isWholeOverwrite: true,
+                    valueType,
+                    location,
+                    state,
+                    emitDiagnostics,
+                    visited
+                )
             }
         }
 
@@ -3060,121 +3186,67 @@ internal partial class StatementBinder {
             expression BoundExpression,
             fallbackScoped bool,
             state FlowState,
-            targets HashSet[LocalVariableSymbol],
-            ref hasCallerTarget bool,
-            ref hasScopedTarget bool,
+            captured CapturedAddress,
             visited HashSet[LocalVariableSymbol]? = nil
         ) {
             switch expression {
                 case addr is BoundAddressOfExpression {
-                    ExtractAddressTarget(
-                        addr.Operand,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    ExtractAddressTarget(addr.Operand, fallbackScoped, state, captured, visited)
                 }
                 case varExpr is BoundVariableExpression when varExpr.Variable is LocalVariableSymbol srcLocal &&
                     srcLocal is not ParameterSymbol &&
                     srcLocal.Type is ByRefTypeSymbol {
                     let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
                     if !seen.Add(srcLocal) {
-                        hasScopedTarget = true
+                        captured.HasScopedTarget = true
                         return
                     }
                     try {
                         if state.PointerTargets.TryGetValue(srcLocal, out var srcTargets) {
                             for targetLocal in srcTargets {
-                                targets.Add(targetLocal)
+                                captured.Targets.Add(targetLocal)
                             }
                         }
                         if state.CallerScopedPointers.Contains(srcLocal) {
-                            hasCallerTarget = true
+                            captured.HasCallerTarget = true
+                        }
+                        if state.PartialPointers.Contains(srcLocal) {
+                            captured.IsPartialTarget = true
                         }
                         if state.ScopedLocals.Contains(srcLocal) || IsExplicitlyScopedLocal(srcLocal) {
-                            hasScopedTarget = true
+                            captured.HasScopedTarget = true
                         }
                         if !state.PointerTargets.ContainsKey(srcLocal) && !state.CallerScopedPointers.Contains(
                             srcLocal
                         ) &&
                             !state.ScopedLocals.Contains(srcLocal) && !IsExplicitlyScopedLocal(srcLocal) {
-                            hasCallerTarget = true
+                            captured.HasCallerTarget = true
                         }
                     } finally {
                         seen.Remove(srcLocal)
                     }
                 }
                 case cond is BoundConditionalExpression {
-                    ExtractPointerTargetInfo(
-                        cond.WhenTrue,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
-                    ExtractPointerTargetInfo(
-                        cond.WhenFalse,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    captured.IsPartialTarget = true
+                    ExtractPointerTargetInfo(cond.WhenTrue, fallbackScoped, state, captured, visited)
+                    ExtractPointerTargetInfo(cond.WhenFalse, fallbackScoped, state, captured, visited)
                 }
                 case block is BoundBlockExpression {
-                    ExtractPointerTargetInfo(
-                        block.Expression,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    ExtractPointerTargetInfo(block.Expression, fallbackScoped, state, captured, visited)
                 }
                 case spill is BoundSpillSequenceExpression {
-                    ExtractPointerTargetInfo(
-                        spill.Value,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    ExtractPointerTargetInfo(spill.Value, fallbackScoped, state, captured, visited)
                 }
                 case conv is BoundConversionExpression {
-                    ExtractPointerTargetInfo(
-                        conv.Expression,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    ExtractPointerTargetInfo(conv.Expression, fallbackScoped, state, captured, visited)
                 }
                 case assign is BoundAssignmentExpression {
-                    ExtractPointerTargetInfo(
-                        assign.Expression,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    ExtractPointerTargetInfo(assign.Expression, fallbackScoped, state, captured, visited)
                 }
                 default {
-                    hasCallerTarget = true
+                    captured.HasCallerTarget = true
                     if fallbackScoped {
-                        hasScopedTarget = true
+                        captured.HasScopedTarget = true
                     }
                 }
             }
@@ -3184,9 +3256,7 @@ internal partial class StatementBinder {
             operand BoundExpression,
             fallbackScoped bool,
             state FlowState,
-            targets HashSet[LocalVariableSymbol],
-            ref hasCallerTarget bool,
-            ref hasScopedTarget bool,
+            captured CapturedAddress,
             visited HashSet[LocalVariableSymbol]?
         ) {
             switch operand {
@@ -3195,130 +3265,73 @@ internal partial class StatementBinder {
                         case parameter is ParameterSymbol {
                             if parameter.IsReceiverParameter {
                                 if IsExplicitlyScopedReceiver(parameter) {
-                                    hasScopedTarget = true
+                                    captured.HasScopedTarget = true
                                 } else {
-                                    hasCallerTarget = true
+                                    captured.HasCallerTarget = true
                                 }
                             } else {
                                 if parameter.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal {
-                                    hasScopedTarget = true
+                                    captured.HasScopedTarget = true
                                 }
                                 let destinationIsScoped = parameter.RefKind == RefKind.None && parameter.IsScoped
                                 if !destinationIsScoped {
-                                    hasCallerTarget = true
+                                    captured.HasCallerTarget = true
                                 }
                             }
                         }
                         case local is LocalVariableSymbol {
                             if IsExplicitlyScopedLocal(local) {
-                                hasScopedTarget = true
+                                captured.HasScopedTarget = true
                             } else {
-                                targets.Add(local)
+                                if local.RefKind != RefKind.None {
+                                    captured.IsPartialTarget = true
+                                }
+                                captured.Targets.Add(local)
                             }
                         }
                         default {
-                            hasCallerTarget = true
+                            captured.HasCallerTarget = true
                         }
                     }
                 }
                 case fa is BoundFieldAccessExpression {
+                    captured.IsPartialTarget = true
                     if fa.Receiver is {} recv && !Binder.IsReferenceTypeForConstraint(recv.Type) {
-                        ExtractAddressTarget(
-                            recv,
-                            fallbackScoped,
-                            state,
-                            targets,
-                            ref hasCallerTarget,
-                            ref hasScopedTarget,
-                            visited
-                        )
+                        ExtractAddressTarget(recv, fallbackScoped, state, captured, visited)
                     } else {
-                        hasCallerTarget = true
+                        captured.HasCallerTarget = true
                     }
                 }
                 case clrField is BoundClrPropertyAccessExpression when clrField.Member is FieldInfo {
+                    captured.IsPartialTarget = true
                     if clrField.Receiver is {} recv && !Binder.IsReferenceTypeForConstraint(recv.Type) {
-                        ExtractAddressTarget(
-                            recv,
-                            fallbackScoped,
-                            state,
-                            targets,
-                            ref hasCallerTarget,
-                            ref hasScopedTarget,
-                            visited
-                        )
+                        ExtractAddressTarget(recv, fallbackScoped, state, captured, visited)
                     } else {
-                        hasCallerTarget = true
+                        captured.HasCallerTarget = true
                     }
                 }
                 case tuple is BoundTupleElementAccessExpression {
-                    ExtractAddressTarget(
-                        tuple.Receiver,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    captured.IsPartialTarget = true
+                    ExtractAddressTarget(tuple.Receiver, fallbackScoped, state, captured, visited)
                 }
                 case deref is BoundDereferenceExpression {
-                    ExtractPointerTargetInfo(
-                        deref.Operand,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    ExtractPointerTargetInfo(deref.Operand, fallbackScoped, state, captured, visited)
                 }
                 case condAddr is BoundConditionalAddressExpression {
-                    ExtractAddressTarget(
-                        condAddr.WhenTrueOperand,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
-                    ExtractAddressTarget(
-                        condAddr.WhenFalseOperand,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    captured.IsPartialTarget = true
+                    ExtractAddressTarget(condAddr.WhenTrueOperand, fallbackScoped, state, captured, visited)
+                    ExtractAddressTarget(condAddr.WhenFalseOperand, fallbackScoped, state, captured, visited)
                 }
                 case block is BoundBlockExpression {
-                    ExtractAddressTarget(
-                        block.Expression,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    ExtractAddressTarget(block.Expression, fallbackScoped, state, captured, visited)
                 }
                 case spill is BoundSpillSequenceExpression {
-                    ExtractAddressTarget(
-                        spill.Value,
-                        fallbackScoped,
-                        state,
-                        targets,
-                        ref hasCallerTarget,
-                        ref hasScopedTarget,
-                        visited
-                    )
+                    ExtractAddressTarget(spill.Value, fallbackScoped, state, captured, visited)
                 }
                 default {
-                    hasCallerTarget = true
+                    captured.HasCallerTarget = true
                     if fallbackScoped {
-                        hasScopedTarget = true
+                        captured.HasScopedTarget = true
                     }
                 }
             }
@@ -3968,20 +3981,11 @@ internal partial class StatementBinder {
                             }
                         } else if TypeSymbol.IsByRefLike(UnwrapByRefType(local.Type)) {
                             if local.Type is ByRefTypeSymbol {
-                                let ptrTargets = HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
-                                var hasCallerTarget = false
-                                var hasScopedTarget = false
+                                let captured = CapturedAddress()
                                 if decl.Initializer is {} initExpr {
-                                    ExtractPointerTargetInfo(
-                                        initExpr,
-                                        initScoped,
-                                        state,
-                                        ptrTargets,
-                                        ref hasCallerTarget,
-                                        ref hasScopedTarget
-                                    )
+                                    ExtractPointerTargetInfo(initExpr, initScoped, state, captured)
                                 }
-                                ApplyPointerAssignment(state, local, ptrTargets, hasCallerTarget, hasScopedTarget)
+                                ApplyPointerAssignment(state, local, captured)
                             } else if initScoped || IsExplicitlyScopedLocal(local) {
                                 MarkLocalScoped(state, local)
                             } else {
@@ -5223,19 +5227,9 @@ internal partial class StatementBinder {
                             ptrLocal is not ParameterSymbol &&
                             ptrLocal.RefKind == RefKind.None &&
                             ptrLocal.Type is ByRefTypeSymbol {
-                            let ptrTargets = HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
-                            var hasCallerTarget = false
-                            var hasScopedTarget = false
-                            ExtractPointerTargetInfo(
-                                assign.Expression,
-                                valScoped,
-                                state,
-                                ptrTargets,
-                                ref hasCallerTarget,
-                                ref hasScopedTarget,
-                                visited
-                            )
-                            ApplyPointerAssignment(state, ptrLocal, ptrTargets, hasCallerTarget, hasScopedTarget)
+                            let captured = CapturedAddress()
+                            ExtractPointerTargetInfo(assign.Expression, valScoped, state, captured, visited)
+                            ApplyPointerAssignment(state, ptrLocal, captured)
                         } else {
                             let loc = assign.Expression.Syntax?.Location ??
                                 assign.Syntax?.Location ??
@@ -5254,8 +5248,10 @@ internal partial class StatementBinder {
                     return valScoped
                 }
                 case fieldAssign is BoundFieldAssignmentExpression {
+                    var capturedRecv CapturedAddress? = nil
                     if fieldAssign.ReceiverExpression is {} recvExpr {
                         let _ = EvaluateExpression(recvExpr, state, emitDiagnostics, visited)
+                        capturedRecv = TryCapturePointerTarget(recvExpr, state, visited)
                     }
                     let valScoped = EvaluateExpression(fieldAssign.Value, state, emitDiagnostics, visited)
                     if valScoped &&
@@ -5265,7 +5261,18 @@ internal partial class StatementBinder {
                         let loc = fieldAssign.Value.Syntax?.Location ??
                             fieldAssign.Syntax?.Location ??
                             default(TextLocation)
-                        if fieldAssign.ReceiverExpression is {} recvExpr {
+                        if capturedRecv != nil {
+                            ApplyCapturedAddressStore(
+                                capturedRecv,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                fieldAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics,
+                                visited
+                            )
+                        } else if fieldAssign.ReceiverExpression is {} recvExpr {
                             ApplyExpressionStore(
                                 recvExpr,
                                 sourceIsFunctionLocal: true,
@@ -5293,8 +5300,10 @@ internal partial class StatementBinder {
                 }
                 case propAssign is BoundPropertyAssignmentExpression {
                     if propAssign.Property.IsAutoProperty {
+                        var capturedRecv CapturedAddress? = nil
                         if propAssign.Receiver is {} recv {
                             let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                            capturedRecv = TryCapturePointerTarget(recv, state, visited)
                         }
                         let valScoped = EvaluateExpression(propAssign.Value, state, emitDiagnostics, visited)
                         if valScoped &&
@@ -5306,7 +5315,18 @@ internal partial class StatementBinder {
                             let loc = propAssign.Value.Syntax?.Location ??
                                 propAssign.Syntax?.Location ??
                                 default(TextLocation)
-                            if propAssign.Receiver is {} recv {
+                            if capturedRecv != nil {
+                                ApplyCapturedAddressStore(
+                                    capturedRecv,
+                                    sourceIsFunctionLocal: true,
+                                    isWholeOverwrite: false,
+                                    propAssign.Value.Type,
+                                    loc,
+                                    state,
+                                    emitDiagnostics,
+                                    visited
+                                )
+                            } else if propAssign.Receiver is {} recv {
                                 ApplyExpressionStore(
                                     recv,
                                     sourceIsFunctionLocal: true,
@@ -5569,30 +5589,26 @@ internal partial class StatementBinder {
                 }
                 case indirectAssign is BoundIndirectAssignmentExpression {
                     let _ = EvaluateExpression(indirectAssign.Pointer, state, emitDiagnostics, visited)
-                    let preTargets = HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
-                    var preHasCallerTarget = false
-                    var preHasScopedTarget = false
+                    let preCaptured = CapturedAddress()
                     if indirectAssign.Pointer is not BoundAddressOfExpression {
                         ExtractPointerTargetInfo(
                             indirectAssign.Pointer,
                             fallbackScoped: false,
                             state,
-                            preTargets,
-                            ref preHasCallerTarget,
-                            ref preHasScopedTarget,
+                            preCaptured,
                             visited
                         )
                     }
                     let valScoped = EvaluateExpression(indirectAssign.Value, state, emitDiagnostics, visited)
-                    if valScoped && TypeSymbol.IsByRefLike(indirectAssign.Value.Type) {
+                    if TypeSymbol.IsByRefLike(indirectAssign.Value.Type) {
                         let loc = indirectAssign.Value.Syntax?.Location ??
                             indirectAssign.Syntax?.Location ??
                             default(TextLocation)
                         if indirectAssign.Pointer is BoundAddressOfExpression addr {
                             ApplyExpressionStore(
                                 addr.Operand,
-                                sourceIsFunctionLocal: true,
-                                isWholeOverwrite: false,
+                                sourceIsFunctionLocal: valScoped,
+                                isWholeOverwrite: true,
                                 indirectAssign.Value.Type,
                                 loc,
                                 state,
@@ -5600,22 +5616,16 @@ internal partial class StatementBinder {
                                 visited
                             )
                         } else {
-                            for target in preTargets {
-                                ApplyVariableStore(
-                                    target,
-                                    sourceIsFunctionLocal: true,
-                                    isWholeOverwrite: false,
-                                    indirectAssign.Value.Type,
-                                    loc,
-                                    state,
-                                    emitDiagnostics,
-                                    visited
-                                )
-                            }
-                            if (preHasCallerTarget || (preTargets.Count == 0 && !preHasScopedTarget)) &&
-                                emitDiagnostics {
-                                ReportStoreEscape(loc, indirectAssign.Value.Type)
-                            }
+                            ApplyCapturedAddressStore(
+                                preCaptured,
+                                sourceIsFunctionLocal: valScoped,
+                                isWholeOverwrite: true,
+                                indirectAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics,
+                                visited
+                            )
                         }
                     }
                     return valScoped
@@ -5987,8 +5997,10 @@ internal partial class StatementBinder {
             lastArgumentScoped = false
             var receiverValueScoped = false
             var receiverRefScoped = false
+            var capturedReceiver CapturedAddress? = nil
             if receiver != nil {
                 receiverValueScoped = EvaluateExpression(receiver, state, emitDiagnostics, visited)
+                capturedReceiver = TryCapturePointerTarget(receiver, state, visited)
                 if !Binder.IsReferenceTypeForConstraint(receiver.Type) && RefCapabilities.ReceiverContributesRefScope(
                     callExpression,
                     receiver
@@ -6022,7 +6034,8 @@ internal partial class StatementBinder {
                     IsByRef bool,
                     PointeeType TypeSymbol,
                     IsByRefLike bool,
-                    PreValScoped bool
+                    PreValScoped bool,
+                    CapturedTarget CapturedAddress?
                 )
             ](argCount)
             for var i = 0; i < argCount; i++ {
@@ -6043,20 +6056,37 @@ internal partial class StatementBinder {
                 }
                 let argPointeeType = UnwrapByRefType(argOperand.Type)
                 let argValScoped = EvaluateExpression(argOperand, state, emitDiagnostics, visited)
+                let capturedTarget = if isByRef {
+                    TryCapturePointerTarget(argOperand, state, visited)
+                } else {
+                    default(CapturedAddress?)
+                }
                 if i == argCount - 1 {
                     lastArgumentScoped = argValScoped
                 }
                 let isByRefLikeArg = TypeSymbol.IsByRefLike(argPointeeType) ||
                     (parameter != nil && TypeSymbol.IsByRefLike(parameter.Type))
                 evaluatedArgs.Add(
-                    (i, arg, argOperand, parameter, isByRef, argPointeeType, isByRefLikeArg, argValScoped)
+                    (
+                        i,
+                        arg,
+                        argOperand,
+                        parameter,
+                        isByRef,
+                        argPointeeType,
+                        isByRefLikeArg,
+                        argValScoped,
+                        capturedTarget
+                    )
                 )
             }
             // Re-read address-backed receiver and by-ref arguments against post-argument state
             // without replaying side effects; by-value copies keep their pre-argument snapshot.
             if receiver != nil && TypeSymbol.IsByRefLike(receiver.Type) &&
                 !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(receiver, isReadOnlyMember) {
-                if IsPureAddressableStorage(receiver) {
+                if capturedReceiver != nil {
+                    receiverValueScoped = ReadCapturedAddressEscapeScope(capturedReceiver, state, visited)
+                } else if IsPureAddressableStorage(receiver) {
                     receiverValueScoped = ReadAddressBackedEscapeScope(receiver, state, visited)
                 } else {
                     receiverValueScoped = receiverValueScoped ||
@@ -6076,11 +6106,21 @@ internal partial class StatementBinder {
                 }
             }
             var returnFromArgsScoped = false
-            let outputArgs = List[(ArgIndex int32, Operand BoundExpression, IsOut bool, PointeeType TypeSymbol)]()
+            let outputArgs = List[
+                (
+                    ArgIndex int32,
+                    Operand BoundExpression,
+                    IsOut bool,
+                    PointeeType TypeSymbol,
+                    CapturedTarget CapturedAddress?
+                )
+            ]()
             for entry in evaluatedArgs {
                 let param = entry.Parameter
                 let argValScoped = if entry.IsByRef && param?.RefKind != RefKind.Out {
-                    if IsPureAddressableStorage(entry.Operand) {
+                    if entry.CapturedTarget is {} capturedArg {
+                        ReadCapturedAddressEscapeScope(capturedArg, state, visited)
+                    } else if IsPureAddressableStorage(entry.Operand) {
                         ReadAddressBackedEscapeScope(entry.Operand, state, visited)
                     } else {
                         entry.PreValScoped || ReadPostArgumentRefTargetEscapeScope(entry.Operand, state, visited)
@@ -6124,7 +6164,15 @@ internal partial class StatementBinder {
                         RefKind.Ref
                     }
                     if (refKind is RefKind.Ref or RefKind.Out) && entry.IsByRefLike {
-                        outputArgs.Add((entry.ArgIndex, entry.Operand, refKind == RefKind.Out, entry.PointeeType))
+                        outputArgs.Add(
+                            (
+                                entry.ArgIndex,
+                                entry.Operand,
+                                refKind == RefKind.Out,
+                                entry.PointeeType,
+                                entry.CapturedTarget
+                            )
+                        )
                     }
                 }
             }
@@ -6153,15 +6201,28 @@ internal partial class StatementBinder {
                     } else {
                         callExpression.Syntax?.Location ?? default(TextLocation)
                     }
-                    ApplyExpressionStore(
-                        receiver,
-                        sourceIsFunctionLocal: true,
-                        isWholeOverwrite: false,
-                        otherType ?? receiver.Type,
-                        loc,
-                        state,
-                        emitDiagnostics
-                    )
+                    if capturedReceiver != nil {
+                        ApplyCapturedAddressStore(
+                            capturedReceiver,
+                            sourceIsFunctionLocal: true,
+                            isWholeOverwrite: false,
+                            otherType ?? receiver.Type,
+                            loc,
+                            state,
+                            emitDiagnostics,
+                            visited
+                        )
+                    } else {
+                        ApplyExpressionStore(
+                            receiver,
+                            sourceIsFunctionLocal: true,
+                            isWholeOverwrite: false,
+                            otherType ?? receiver.Type,
+                            loc,
+                            state,
+                            emitDiagnostics
+                        )
+                    }
                 }
             }
             for output in outputArgs {
@@ -6182,25 +6243,51 @@ internal partial class StatementBinder {
                     } else {
                         output.Operand.Syntax?.Location ?? callExpression.Syntax?.Location ?? default(TextLocation)
                     }
-                    ApplyExpressionStore(
-                        output.Operand,
-                        sourceIsFunctionLocal: true,
-                        isWholeOverwrite: output.IsOut,
-                        otherType ?? output.PointeeType,
-                        loc,
-                        state,
-                        emitDiagnostics
-                    )
+                    if output.CapturedTarget is {} capturedOut {
+                        ApplyCapturedAddressStore(
+                            capturedOut,
+                            sourceIsFunctionLocal: true,
+                            isWholeOverwrite: output.IsOut,
+                            otherType ?? output.PointeeType,
+                            loc,
+                            state,
+                            emitDiagnostics,
+                            visited
+                        )
+                    } else {
+                        ApplyExpressionStore(
+                            output.Operand,
+                            sourceIsFunctionLocal: true,
+                            isWholeOverwrite: output.IsOut,
+                            otherType ?? output.PointeeType,
+                            loc,
+                            state,
+                            emitDiagnostics
+                        )
+                    }
                 } else if output.IsOut {
-                    ApplyExpressionStore(
-                        output.Operand,
-                        sourceIsFunctionLocal: false,
-                        isWholeOverwrite: true,
-                        output.PointeeType,
-                        output.Operand.Syntax?.Location ?? default(TextLocation),
-                        state,
-                        emitDiagnostics
-                    )
+                    if output.CapturedTarget is {} capturedOut {
+                        ApplyCapturedAddressStore(
+                            capturedOut,
+                            sourceIsFunctionLocal: false,
+                            isWholeOverwrite: true,
+                            output.PointeeType,
+                            output.Operand.Syntax?.Location ?? default(TextLocation),
+                            state,
+                            emitDiagnostics,
+                            visited
+                        )
+                    } else {
+                        ApplyExpressionStore(
+                            output.Operand,
+                            sourceIsFunctionLocal: false,
+                            isWholeOverwrite: true,
+                            output.PointeeType,
+                            output.Operand.Syntax?.Location ?? default(TextLocation),
+                            state,
+                            emitDiagnostics
+                        )
+                    }
                 }
             }
             if !TypeSymbol.IsByRefLike(resultPointeeType) {
@@ -6209,7 +6296,9 @@ internal partial class StatementBinder {
             var postCallByRefArgScoped = false
             for entry in evaluatedArgs {
                 if entry.IsByRef && entry.IsByRefLike && (entry.Parameter?.RefKind != RefKind.Out || isRefReturning) {
-                    let postScoped = if IsPureAddressableStorage(entry.Operand) {
+                    let postScoped = if entry.CapturedTarget is {} capturedArg {
+                        ReadCapturedAddressEscapeScope(capturedArg, state, visited)
+                    } else if IsPureAddressableStorage(entry.Operand) {
                         ReadAddressBackedEscapeScope(entry.Operand, state, visited)
                     } else {
                         ReadPostArgumentRefTargetEscapeScope(entry.Operand, state, visited)

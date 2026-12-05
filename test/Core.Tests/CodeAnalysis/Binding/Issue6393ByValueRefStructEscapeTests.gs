@@ -1045,6 +1045,62 @@ func Bad(safe readonly span[byte]) Holder {
     var h = Holder{ Data: safe }
     return Capture(ref h)
 }`)
+    @InlineData("call-ref-deref-arg-captures-pointer-target-before-later-arg-retargets", `package P
+func Store(ref dst readonly span[byte], src readonly span[byte]) {
+    dst = src
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var a = safe
+    var b = safe
+    var p = &a
+    Store(ref (*p), {
+        p = &b
+        other
+    })
+    return a
+}`)
+    @InlineData("field-assign-deref-receiver-captures-pointer-target-before-rhs-retargets", `package P
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var a = Holder{ Data: safe }
+    var b = Holder{ Data: safe }
+    var p = &a
+    (*p).Data = {
+        p = &b
+        other
+    }
+    return a.Data
+}`)
+    @InlineData("call-deref-receiver-captures-pointer-target-before-arg-retargets", `package P
+ref struct Holder {
+    var Data readonly span[byte]
+    func SetData(next readonly span[byte]) {
+        this.Data = next
+    }
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var a = Holder{ Data: safe }
+    var b = Holder{ Data: safe }
+    var p = &a
+    (*p).SetData({
+        p = &b
+        other
+    })
+    return a.Data
+}`)
+    @InlineData("indirect-assignment-through-field-pointer-does-not-clear-whole-holder-taint", `package P
+ref struct Pair {
+    var First readonly span[byte]
+    var Second readonly span[byte]
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var h = Pair{ First: other, Second: other }
+    let p = &h.First
+    *p = safe
+    return h.Second
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -1469,6 +1525,13 @@ func Good(safe readonly span[byte], scoped other readonly span[byte]) readonly s
         other
     }
     return *p
+}`)
+    @InlineData("indirect-assignment-definite-whole-local-safe-overwrite-clears-taint", `package P
+func Good(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = other
+    let p = &s
+    *p = safe
+    return s
 }`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
         let diagnostics = Bind(source)
