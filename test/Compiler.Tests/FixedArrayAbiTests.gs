@@ -2087,8 +2087,10 @@ return hasInjected ? 4 : 0;
         Assert.Contains("HAS_INJECTED:False", output, StringComparison.Ordinal)
     }
 
-    @Fact
-    func ProbedForwarderLoadRejectsIlOnlyMutationWithSameMvidAndMetadata() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ProbedForwarderLoadRejectsIlOnlyMutationWithSameMvidAndMetadata(unregisteredStreamPreload bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let tag = Guid.NewGuid().ToString("N")
         let targetName = "IlMutTarget_" + tag
@@ -2136,13 +2138,21 @@ using System.Runtime.CompilerServices;
         Assert.False(missingImage)
         Assert.NotNull(resolved)
         let alc = AssemblyLoadContext.GetLoadContext(facade)!!
-        let loadReference = alc.GetType().GetMethod("LoadReference", BindingFlags.Instance | BindingFlags.Public)!!
-        let otherLoaded = cast[Assembly](loadReference.Invoke(alc, []object{otherTargetPath})!!)
+        let otherLoaded = if unregisteredStreamPreload {
+            alc.LoadFromStream(MemoryStream(v2Bytes, writable: false))
+        } else {
+            let loadReference = alc.GetType().GetMethod("LoadReference", BindingFlags.Instance | BindingFlags.Public)!!
+            cast[Assembly](loadReference.Invoke(alc, []object{otherTargetPath})!!)
+        }
         Assert.Equal(0x55667788, cast[int32](otherLoaded.GetType("IlMutApi")!!.GetMethod("Tag")!!.Invoke(nil, nil)!!))
         let ex = Assert.Throws[InvalidDataException](() -> resolved.ResolveType("IlMutApi"))
         Assert.Contains("changed after preflight", ex.Message, StringComparison.Ordinal)
-        Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(otherLoaded, out var storedImage))
-        Assert.True(storedImage.AsSpan().SequenceEqual(v2Bytes))
+        if unregisteredStreamPreload {
+            Assert.False(ReferenceResolver.TryGetLoadedAssemblyImage(otherLoaded, out _))
+        } else {
+            Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(otherLoaded, out var storedImage))
+            Assert.True(storedImage.AsSpan().SequenceEqual(v2Bytes))
+        }
     }
 
     private func ReadPeModuleVersionId(peBytes[]uint8) Guid {

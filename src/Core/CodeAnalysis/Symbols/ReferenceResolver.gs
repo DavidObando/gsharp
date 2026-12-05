@@ -640,6 +640,7 @@ class ReferenceResolver : IDisposable {
             StringComparer.OrdinalIgnoreCase
         )
         private let probeGate object = SystemObject()
+        private let loadGate object = SystemObject()
 
         init() : base(true) { }
 
@@ -708,7 +709,7 @@ class ReferenceResolver : IDisposable {
                     fullPath,
                     StringComparison.OrdinalIgnoreCase
                 ) {
-                    if !MatchesExpectedPeImage(loaded, expectedPeBytes) {
+                    if !HasExactRegisteredImage(loaded, expectedPeBytes) {
                         throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
                     }
                     return loaded
@@ -738,6 +739,11 @@ class ReferenceResolver : IDisposable {
             return nil
         }
 
+        private func HasExactRegisteredImage(assembly Assembly, expectedPeBytes[]uint8) bool ->
+        ReferenceResolver.AssemblyImages.TryGetValue(assembly, out var existing) && existing.AsSpan().SequenceEqual(
+            expectedPeBytes
+        )
+
         private func MatchesExpectedPeImage(assembly Assembly, expectedPeBytes[]uint8) bool {
             if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var actual) {
                 return false
@@ -766,17 +772,23 @@ class ReferenceResolver : IDisposable {
         }
 
         private func LoadFromCapturedBytes(fullPath string, bytes[]uint8) Assembly {
-            let assembly = LoadFromStream(MemoryStream(bytes, writable: false))
-            if !MatchesExpectedPeImage(assembly, bytes) {
-                throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
+            lock loadGate {
+                let alreadyLoaded = HashSet[Assembly](Assemblies, ReferenceEqualityComparer.Instance)
+                let assembly = LoadFromStream(MemoryStream(bytes, writable: false))
+                if alreadyLoaded.Contains(assembly) {
+                    if !HasExactRegisteredImage(assembly, bytes) {
+                        throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
+                    }
+                    return assembly
+                }
+                ReferenceResolver.RegisterAssemblyOriginalPath(assembly, fullPath)
+                ReferenceResolver.AssemblyImages.AddOrUpdate(assembly, bytes)
+                ReferenceResolver.RuntimeEffectFingerprints.GetValue(
+                    assembly,
+                    (key Assembly) -> Lazy[string](() -> Convert.ToHexString(SHA256.HashData(bytes)))
+                )
+                return assembly
             }
-            ReferenceResolver.RegisterAssemblyOriginalPath(assembly, fullPath)
-            ReferenceResolver.AssemblyImages.AddOrUpdate(assembly, bytes)
-            ReferenceResolver.RuntimeEffectFingerprints.GetValue(
-                assembly,
-                (key Assembly) -> Lazy[string](() -> Convert.ToHexString(SHA256.HashData(bytes)))
-            )
-            return assembly
         }
     }
 
