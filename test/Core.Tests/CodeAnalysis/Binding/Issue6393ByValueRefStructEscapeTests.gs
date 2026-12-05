@@ -7,8 +7,10 @@ package GSharp.Core.Tests.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Core.Tests.Fixtures
 import System
 import System.Collections.Immutable
 import System.Linq
@@ -389,6 +391,120 @@ ref struct Holder {
 func Wrap(scoped s readonly span[byte]) Holder {
     return Holder(s)
 }`)
+    @InlineData("try-finally-continue-loop-carried-escape", `package P
+func LoopTryContinue(safe readonly span[byte], scoped other readonly span[byte], flag bool) readonly span[byte] {
+    var s = safe
+    var first = true
+    for var i = 0; i < 2; i++ {
+        if !first {
+            return s
+        }
+        first = false
+        try {
+            s = other
+            if flag {
+                continue
+            }
+        } finally {
+        }
+        s = safe
+    }
+    return safe
+}`)
+    @InlineData("switch-statement-guard-mutation-fallthrough", `package P
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte], x int32) readonly span[byte] {
+    var s = safe
+    switch x {
+        case 1 when TaintLocalAndFalse(ref s, other) {
+            return safe
+        }
+        default {
+            return s
+        }
+    }
+}`)
+    @InlineData("switch-statement-non-exhaustive-guard-mutation", `package P
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte], x int32) readonly span[byte] {
+    var s = safe
+    switch x {
+        case 1 when TaintLocalAndFalse(ref s, other) {
+            return safe
+        }
+    }
+    return s
+}`)
+    @InlineData("switch-expression-guard-mutation-fallthrough", `package P
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte], x int32) readonly span[byte] {
+    var s = safe
+    return switch x {
+        case 1 when TaintLocalAndFalse(ref s, other): safe
+        default: s
+    }
+}`)
+    @InlineData("ref-holder-forwarded-with-scoped-arg", `package P
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func Touch(ref h Holder, safe readonly span[byte]) {
+    h.Data = safe
+}
+func Bad(ref h Holder, scoped other readonly span[byte]) {
+    Touch(ref h, other)
+}`)
+    @InlineData("partial-overwrite-through-ref-alias-to-field", `package P
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) Holder {
+    var h = Holder{ Data: other }
+    var ref r = h.Data
+    r = safe
+    return h
+}`)
+    @InlineData("overwrite-through-ref-alias-to-explicitly-scoped-local", `package P
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var scoped s = other
+    var ref r = s
+    r = safe
+    return s
+}`)
+    @InlineData("try-catch-exceptional-path-still-tainted", `package P
+func MayThrow() { }
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    try {
+        s = other
+        MayThrow()
+        s = safe
+    } catch {
+        return s
+    }
+    return safe
+}`)
+    @InlineData("try-finally-escape-inside-finally-still-tainted", `package P
+func MayThrow() { }
+func Bad(ref dst readonly span[byte], safe readonly span[byte], scoped other readonly span[byte]) {
+    var s = safe
+    try {
+        s = other
+        MayThrow()
+        s = safe
+    } finally {
+        dst = s
+    }
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -517,6 +633,53 @@ ref struct MeasureHolder {
 func Wrap(scoped s readonly span[byte]) MeasureHolder {
     return MeasureHolder(s)
 }`)
+    @InlineData("try-finally-continue-cleared-in-finally", `package P
+func LoopTryContinueCleared(safe readonly span[byte], scoped other readonly span[byte], flag bool) readonly span[byte] {
+    var s = safe
+    var first = true
+    for var i = 0; i < 2; i++ {
+        if !first {
+            return s
+        }
+        first = false
+        try {
+            s = other
+            if flag {
+                continue
+            }
+        } finally {
+            s = safe
+        }
+    }
+    return safe
+}`)
+    @InlineData("ref-holder-forwarded-with-caller-safe-arg", `package P
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func Touch(ref h Holder, safe readonly span[byte]) {
+    h.Data = safe
+}
+func Forward(ref h Holder, safe readonly span[byte]) {
+    Touch(ref h, safe)
+}`)
+    @InlineData("whole-overwrite-through-ref-alias-to-local", `package P
+func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = other
+    var ref r = s
+    r = safe
+    return s
+}`)
+    @InlineData("try-finally-normal-overwrite-not-tainted", `package P
+func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    try {
+        s = other
+        s = safe
+    } finally {
+    }
+    return s
+}`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -528,10 +691,80 @@ func Wrap(scoped s readonly span[byte]) MeasureHolder {
         )
     }
 
+    @Fact
+    func ImportedClrIndexerSetter_ChecksIndexArgumentsAndRespectsScoped() {
+        using let fixture = CSharpFixture(`using System;
+namespace Issue6393IndexerContracts;
+public ref struct ClrHolder
+{
+    public ReadOnlySpan<byte> Data;
+    public int this[ReadOnlySpan<byte> key]
+    {
+        get => Data.Length;
+        set => Data = key;
+    }
+    public int this[scoped ReadOnlySpan<byte> key, int tag]
+    {
+        get => Data.Length + tag;
+        set { _ = key.Length + tag + value; }
+    }
+}`)
+        let badRefDiagnostics = BindWithReferences(`package P
+import Issue6393IndexerContracts
+func Bad(ref h ClrHolder, scoped other readonly span[byte]) {
+    h[other] = 0
+}`, fixture.AssemblyPath)
+        Assert.True(
+            badRefDiagnostics.Length > 0 && badRefDiagnostics.All((d Diagnostic) -> d.Id == "GS0219"),
+            "Expected only GS0219 for ref ClrHolder[other] = 0, got: " + string.Join(
+                ", ",
+                badRefDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+        let badLocalDiagnostics = BindWithReferences(`package P
+import Issue6393IndexerContracts
+func BadLocal(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var h = ClrHolder{ Data: safe }
+    h[other] = 0
+    return h.Data
+}`, fixture.AssemblyPath)
+        Assert.True(
+            badLocalDiagnostics.Length > 0 && badLocalDiagnostics.All((d Diagnostic) -> d.Id == "GS0219"),
+            "Expected only GS0219 for local ClrHolder[other] = 0 return, got: " + string.Join(
+                ", ",
+                badLocalDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+        let goodScopedDiagnostics = BindWithReferences(`package P
+import Issue6393IndexerContracts
+func Good(ref h ClrHolder, scoped other readonly span[byte]) {
+    h[other, 1] = 0
+}`, fixture.AssemblyPath)
+        Assert.True(
+            goodScopedDiagnostics.IsEmpty,
+            "Expected no diagnostics for scoped index parameter, got: " + string.Join(
+                ", ",
+                goodScopedDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+    }
+
     shared {
         private func Bind(source string) ImmutableArray[Diagnostic] {
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(tree)
+            let program = Binder.BindProgram(compilation.GlobalScope, compilation.References)
+            return tree
+                .Diagnostics
+                .Concat(compilation.GlobalScope.Diagnostics)
+                .Concat(program.Diagnostics)
+                .ToImmutableArray()
+        }
+
+        private func BindWithReferences(source string, referencePath string) ImmutableArray[Diagnostic] {
+            let tree = SyntaxTree.Parse(SourceText.From(source))
+            using let resolver = ReferenceResolver.WithReferences([]string{referencePath})
+            let compilation = Compilation(resolver, tree)
             let program = Binder.BindProgram(compilation.GlobalScope, compilation.References)
             return tree
                 .Diagnostics
