@@ -1268,6 +1268,23 @@ func Bad(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) ReadOnlySpan[
         0
     })
 }`)
+    @InlineData("ref-returning-call-mixed-tracked-safe-and-untracked-scoped-return-escapes", `package P
+import System
+func Pick(ref left ReadOnlySpan[byte], ref right ReadOnlySpan[byte], flag bool) ref ReadOnlySpan[byte] {
+    if flag {
+        return ref left
+    }
+    return ref right
+}
+func GetScoped(val ReadOnlySpan[byte]) ref ReadOnlySpan[byte] {
+    let _ = val
+    throw Exception()
+}
+func Bad(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte], flag bool) ReadOnlySpan[byte] {
+    var a = safe
+    let ref readonly r = Pick(ref a, ref GetScoped(other), flag)
+    return r
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
