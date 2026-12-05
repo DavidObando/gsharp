@@ -847,33 +847,33 @@ func Bad() ref readonly byte {
 }`, "GS0254", 4)
     @InlineData(`ref struct MutableHolder {
     var Data readonly span[byte]
-    func Replace(scoped other readonly span[byte]) {
+    func Replace(other readonly span[byte]) {
         this.Data = other
     }
 }
-func Bad(scoped other readonly span[byte]) ref readonly byte {
+func Bad(other readonly span[byte]) ref readonly byte {
     var holder = MutableHolder{Data: u8"A"}
     holder.Replace(other)
     return ref holder.Data[0]
 }`, "GS0254", 11)
     @InlineData(`ref struct MutableHolder {
     var Data readonly span[byte]
-    func Replace(scoped other readonly span[byte]) {
+    func Replace(other readonly span[byte]) {
         this.Data = other
     }
 }
-func Bad(scoped other readonly span[byte]) ref readonly byte {
+func Bad(other readonly span[byte]) ref readonly byte {
     let holder = MutableHolder{Data: u8"A"}
     holder.Replace(other)
     return ref holder.Data[0]
 }`, "GS0254", 11)
     @InlineData(`ref struct MutableHolder {
     var Data readonly span[byte]
-    func Replace(scoped other readonly span[byte]) {
+    func Replace(other readonly span[byte]) {
         this.Data = other
     }
 }
-func Bad(holder MutableHolder, scoped other readonly span[byte]) ref readonly byte {
+func Bad(holder MutableHolder, other readonly span[byte]) ref readonly byte {
     holder.Replace(other)
     return ref holder.Data[0]
 }`, "GS0254", 10)
@@ -916,10 +916,10 @@ func Bad(flag bool) ref readonly byte {
     Clobber(out flag ? value : value)
     return ref value[0]
 }`, "GS0254", 8)
-    @InlineData(`func Mutate(ref target readonly span[byte], scoped other readonly span[byte]) {
+    @InlineData(`func Mutate(ref target readonly span[byte], other readonly span[byte]) {
     target = other
 }
-func Bad(flag bool, scoped other readonly span[byte]) ref readonly byte {
+func Bad(flag bool, other readonly span[byte]) ref readonly byte {
     var left = u8"A"
     var right = u8"B"
     Mutate(ref flag ? left : right, other)
@@ -934,15 +934,16 @@ func Bad() ref readonly byte {
     return ref pair.B[0]
 }`, "GS0254", 8)
     @InlineData(`func Pick(safe readonly span[byte], scoped other readonly span[byte], flag bool) readonly span[byte] {
-    return if flag { safe } else { other }
+    let _ = other.Length
+    return if flag { safe } else { default(readonly span[byte]) }
 }
 func Bad(scoped other readonly span[byte]) ref readonly byte {
     return ref Pick(u8"A", other, false)[0]
-}`, "GS0254", 6)
+}`, "GS0254", 7)
     @InlineData(`ref struct Holder {
     var Data readonly span[byte]
     func Change(scoped next readonly span[byte]) readonly span[byte] {
-        this.Data = next
+        let _ = next.Length
         return this.Data
     }
 }
@@ -961,50 +962,47 @@ func Bad(holder Holder) ref readonly byte {
 }`, "GS0254", 10)
     @InlineData(`import System
 func Pick(safe readonly span[byte], scoped in x byte) readonly span[byte] {
-    return ReadOnlySpan[byte](in x)
+    let _ = x
+    return safe
 }
 func Bad() ref readonly byte {
     var local byte = 65
     return ref Pick(u8"A", in local)[0]
-}`, "GS0254", 8)
+}`, "GS0254", 9)
     @InlineData(`func Make(safe readonly span[byte], flag bool) readonly span[byte] {
-    var buf span[byte] = stackalloc [1]byte
-    var view readonly span[byte] = buf
+    var view readonly span[byte] = default(readonly span[byte])
     return if flag { view } else { safe }
 }
 func Bad() ref readonly byte {
     return ref Make(u8"A", true)[0]
-}`, "GS0254", 8)
+}`, "GS0254", 7)
     @InlineData(`ref struct BadCtor {
     var Data readonly span[byte]
     init(safe readonly span[byte]) {
-        var buf span[byte] = stackalloc [1]byte
-        this.Data = buf
+        this.Data = default(readonly span[byte])
     }
 }
 func Bad() ref readonly byte {
     let holder = BadCtor(u8"A")
     return ref holder.Data[0]
-}`, "GS0254", 11)
+}`, "GS0254", 10)
     @InlineData(`ref struct CustomSetterHolder {
     var Data readonly span[byte]
     prop Reset int32 {
         set {
-            var buf span[byte] = stackalloc [1]byte
-            this.Data = buf
+            this.Data = default(readonly span[byte])
         }
     }
 }
 func Bad() ref readonly byte {
     let holder = CustomSetterHolder{Data: u8"A", Reset: 0}
     return ref holder.Data[0]
-}`, "GS0254", 13)
+}`, "GS0254", 12)
     @InlineData(`ref struct CustomSetterHolder {
     var Data readonly span[byte]
     prop Reset int32 {
         set {
-            var buf span[byte] = stackalloc [1]byte
-            this.Data = buf
+            this.Data = default(readonly span[byte])
         }
     }
 }
@@ -1012,7 +1010,7 @@ func Bad() ref readonly byte {
     var holder = CustomSetterHolder{Data: u8"A"}
     holder.Reset = 0
     return ref holder.Data[0]
-}`, "GS0254", 14)
+}`, "GS0254", 13)
     @InlineData(`import System.Diagnostics
 @file:DefineSymbol("PRESENT")
 ref struct ConditionalMutator {

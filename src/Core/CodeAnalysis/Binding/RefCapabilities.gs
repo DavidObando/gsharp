@@ -440,15 +440,48 @@ internal shared class RefCapabilities {
             case call is BoundUserInstanceCallExpression {
                 return receiver.Type is not(StructSymbol and {IsClass: false}) || call.Method.HasUnscopedRef
             }
+            case chain is BoundConstructorChainingExpression {
+                return receiver.Type is not(StructSymbol and {IsClass: false}) ||
+                    chain.SelectedConstructor.Function.HasUnscopedRef
+            }
             case property is BoundPropertyAccessExpression {
                 let getter = property.Property.GetterSymbol
                 return getter == nil || receiver.Type is not(StructSymbol and {IsClass: false}) || getter.HasUnscopedRef
+            }
+            case propertyAssign is BoundPropertyAssignmentExpression {
+                let accessor = propertyAssign.Property.SetterSymbol ?? propertyAssign.Property.GetterSymbol
+                return accessor == nil ||
+                    receiver.Type is not(StructSymbol and {IsClass: false}) ||
+                    accessor.HasUnscopedRef
+            }
+            case evSub is BoundEventSubscriptionExpression {
+                let accessor = if evSub.IsAdd {
+                    evSub.Event.AddMethodSymbol
+                } else {
+                    evSub.Event.RemoveMethodSymbol
+                }
+                return accessor == nil ||
+                    receiver.Type is not(StructSymbol and {IsClass: false}) ||
+                    accessor.HasUnscopedRef
             }
             case call is BoundImportedInstanceCallExpression when call.ConstrainedReceiverTypeParameter == nil &&
                 call.ConstrainedInterfaceType == nil &&
                 IsConcreteValueType(receiver.Type) &&
                 UsesUpdatedEscapeRules(call.Method) {
                 return HasUnscopedRef(call.Method)
+            }
+            case clrEvSub is BoundClrEventSubscriptionExpression when clrEvSub.ConstrainedReceiverTypeParameter == nil &&
+                clrEvSub.ConstrainedInterfaceType == nil &&
+                IsConcreteValueType(receiver.Type) {
+                let accessor = if clrEvSub.IsAdd {
+                    clrEvSub.Event.GetAddMethod(nonPublic: true)
+                } else {
+                    clrEvSub.Event.GetRemoveMethod(nonPublic: true)
+                }
+                if accessor != nil && UsesUpdatedEscapeRules(accessor) {
+                    return HasUnscopedRef(accessor)
+                }
+                return true
             }
             case access is BoundClrPropertyAccessExpression when access.Member is PropertyInfo property &&
                 access.ConstrainedReceiverTypeParameter == nil &&
@@ -457,14 +490,106 @@ internal shared class RefCapabilities {
                 property.GetGetMethod(nonPublic: true) is {} getter && UsesUpdatedEscapeRules(getter) {
                 return HasUnscopedRef(getter)
             }
+            case assign is BoundClrPropertyAssignmentExpression when assign.Member is PropertyInfo property &&
+                assign.ConstrainedReceiverTypeParameter == nil &&
+                assign.ConstrainedInterfaceType == nil &&
+                IsConcreteValueType(receiver.Type) {
+                if property.GetSetMethod(nonPublic: true) is {} setter && UsesUpdatedEscapeRules(setter) {
+                    return HasUnscopedRef(setter)
+                }
+                if property.GetSetMethod(nonPublic: true) == nil && property.GetGetMethod(
+                    nonPublic: true
+                ) is {} getter &&
+                    UsesUpdatedEscapeRules(getter) {
+                    return HasUnscopedRef(getter)
+                }
+                return true
+            }
             case index is BoundClrIndexExpression when index.ConstrainedReceiverTypeParameter == nil &&
                 index.ConstrainedInterfaceType == nil &&
                 IsConcreteValueType(receiver.Type) &&
                 index.Indexer.GetGetMethod(nonPublic: true) is {} getter && UsesUpdatedEscapeRules(getter) {
                 return IsUnscopedRefIndexerGetter(index.Indexer)
             }
+            case indexAssign is BoundClrIndexAssignmentExpression when indexAssign.ConstrainedReceiverTypeParameter == nil &&
+                indexAssign.ConstrainedInterfaceType == nil &&
+                IsConcreteValueType(receiver.Type) {
+                if indexAssign.Indexer.GetSetMethod(nonPublic: true) is {} setter && UsesUpdatedEscapeRules(setter) {
+                    return HasUnscopedRef(setter) ||
+                        HasUnscopedRefAttribute(indexAssign.Indexer.GetCustomAttributesData())
+                }
+                if indexAssign.Indexer.GetSetMethod(nonPublic: true) == nil && indexAssign.Indexer.GetGetMethod(
+                    nonPublic: true
+                ) is {} getter &&
+                    UsesUpdatedEscapeRules(getter) {
+                    return IsUnscopedRefIndexerGetter(indexAssign.Indexer)
+                }
+                return true
+            }
             default {
                 return true
+            }
+        }
+    }
+
+    /// Whether a member call can store a reference to `this`'s own storage back
+    /// into `this` itself (requires explicit `[UnscopedRef]` / `@UnscopedRef`;
+    /// legacy pre-C# 11 assemblies without `RefSafetyRulesAttribute(11)` may
+    /// still contribute receiver storage to return values via
+    /// (cref:ReceiverContributesRefScope) without tainting the receiver itself).
+    internal func ReceiverMayStoreOwnStorage(expression BoundExpression, receiver BoundExpression) bool {
+        switch expression {
+            case call is BoundUserInstanceCallExpression {
+                return call.Method.HasUnscopedRef
+            }
+            case chain is BoundConstructorChainingExpression {
+                return chain.SelectedConstructor.Function.HasUnscopedRef
+            }
+            case property is BoundPropertyAccessExpression {
+                return property.Property.GetterSymbol is {} getter && getter.HasUnscopedRef
+            }
+            case propertyAssign is BoundPropertyAssignmentExpression {
+                let accessor = propertyAssign.Property.SetterSymbol ?? propertyAssign.Property.GetterSymbol
+                return accessor != nil && accessor.HasUnscopedRef
+            }
+            case evSub is BoundEventSubscriptionExpression {
+                let accessor = if evSub.IsAdd {
+                    evSub.Event.AddMethodSymbol
+                } else {
+                    evSub.Event.RemoveMethodSymbol
+                }
+                return accessor != nil && accessor.HasUnscopedRef
+            }
+            case call is BoundImportedInstanceCallExpression {
+                return HasUnscopedRef(call.Method)
+            }
+            case clrEvSub is BoundClrEventSubscriptionExpression {
+                let accessor = if clrEvSub.IsAdd {
+                    clrEvSub.Event.GetAddMethod(nonPublic: true)
+                } else {
+                    clrEvSub.Event.GetRemoveMethod(nonPublic: true)
+                }
+                return accessor != nil && HasUnscopedRef(accessor)
+            }
+            case access is BoundClrPropertyAccessExpression when access.Member is PropertyInfo property {
+                return property.GetGetMethod(nonPublic: true) is {} getter && HasUnscopedRef(getter)
+            }
+            case assign is BoundClrPropertyAssignmentExpression when assign.Member is PropertyInfo property {
+                let accessor = property.GetSetMethod(nonPublic: true) ?? property.GetGetMethod(nonPublic: true)
+                return accessor != nil && HasUnscopedRef(accessor)
+            }
+            case index is BoundClrIndexExpression {
+                return IsUnscopedRefIndexerGetter(index.Indexer)
+            }
+            case indexAssign is BoundClrIndexAssignmentExpression {
+                if indexAssign.Indexer.GetSetMethod(nonPublic: true) is {} setter {
+                    return HasUnscopedRef(setter) ||
+                        HasUnscopedRefAttribute(indexAssign.Indexer.GetCustomAttributesData())
+                }
+                return IsUnscopedRefIndexerGetter(indexAssign.Indexer)
+            }
+            default {
+                return false
             }
         }
     }
@@ -1225,7 +1350,7 @@ internal shared class RefCapabilities {
         return NativeProtocolMetadata.TypesMatch(bareReturn, bareArg) && !MayContainByRefLikeRefField(bareArg)
     }
 
-    private func MayContainByRefLikeRefField(type TypeSymbol) bool {
+    internal func MayContainByRefLikeRefField(type TypeSymbol) bool {
         if type is StructSymbol {
             // G# forbids byref fields in native structs (GS9006).
             return false
@@ -1246,7 +1371,7 @@ internal shared class RefCapabilities {
         }
     }
 
-    private func ImportParameters(parameters[]ParameterInfo) ImmutableArray[ParameterSymbol] -> parameters.Select(
+    internal func ImportParameters(parameters[]ParameterInfo) ImmutableArray[ParameterSymbol] -> parameters.Select(
         (parameter ParameterInfo) -> CreateParameterSymbol(
             parameter,
             ClrNullability.GetParameterTypeSymbol(parameter).StripToBareShape(),
