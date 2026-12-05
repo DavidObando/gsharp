@@ -9172,7 +9172,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                     tupleContractEdges: tupleContractEdges
                 )
             }
-            CollectGenericReceiverTupleArgumentFlow(call, argument, model, tupleTainted, tupleEdges, tupleScalarEdges)
+            CollectGenericReceiverTupleArgumentFlow(
+                call,
+                argument,
+                model,
+                tupleTainted,
+                tupleEdges,
+                tupleScalarEdges,
+                tupleContractEdges
+            )
         }
         let ConnectSharedLeaf = func (
             dst(Symbol ISymbol, Type ITypeSymbol, Path string, IsOutput bool),
@@ -9289,7 +9297,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         tupleTainted HashSet[TupleElementKey],
         tupleEdges List[(Target TupleElementKey, Source TupleElementKey)],
-        tupleScalarEdges List[(Target TupleElementKey, Source ISymbol)]
+        tupleScalarEdges List[(Target TupleElementKey, Source ISymbol)],
+        tupleContractEdges List[(Target TupleElementKey, Source TupleElementKey)]
     ) {
         let receiver ExpressionSyntax? = switch call {
             case InvocationExpressionSyntax{Expression: MemberAccessExpressionSyntax member}: member.Expression
@@ -9302,13 +9311,24 @@ internal shared class ObliviousNullabilityAnalyzer {
                 argument.Parameter is not IParameterSymbol creationParameter ||
                 creationParameter.RefKind == RefKind.Out ||
                 creationParameter.RefKind == RefKind.Ref ||
-                !TryGetGenericReceiverTuplePath(
+                argument.Value?.Syntax is not ExpressionSyntax creationValue {
+                return
+            }
+            if !TryGetGenericReceiverTuplePath(
                 createdType,
                 creationParameter,
                 out var creationTupleType,
                 out var creationTuplePath
-            ) ||
-                argument.Value?.Syntax is not ExpressionSyntax creationValue {
+            ) {
+                CollectCreatedTypeInterfaceTupleContractEdges(
+                    creation,
+                    sink,
+                    createdType,
+                    creationParameter,
+                    creationValue,
+                    model,
+                    tupleContractEdges
+                )
                 return
             }
             let createdTainted = HashSet[TupleElementKey](TupleElementKeyComparer.Instance)
@@ -9869,14 +9889,6 @@ internal shared class ObliviousNullabilityAnalyzer {
         if !TryResolveTupleContainerSource(value, model, out var source, out var sourceType, out var sourcePrefix) {
             return
         }
-        let sharedArrayContract = tupleContractEdges != nil &&
-            targetType is IArrayTypeSymbol &&
-            sourceType is IArrayTypeSymbol
-        let activeEdges = if sharedArrayContract {
-            tupleContractEdges!!
-        } else {
-            tupleEdges
-        }
         let sourceSlots = NestedTupleSlots(sourceType, sourcePrefix)
         for slot in targetSlots {
             let relativePath = if prefix.Length == 0 {
@@ -9900,9 +9912,19 @@ internal shared class ObliviousNullabilityAnalyzer {
             if i < 0 || slot.Tuple.TupleElements.Length != sourceSlots[i].Tuple.TupleElements.Length {
                 continue
             }
+            let sharedContainerContract = tupleContractEdges != nil &&
+                (
+                (targetType is IArrayTypeSymbol && sourceType is IArrayTypeSymbol) ||
+                    (
+                    targetType is INamedTypeSymbol &&
+                        sourceType is INamedTypeSymbol &&
+                        SlotCrossesSharedContainer(targetType, prefix, slot.Path) &&
+                        SlotCrossesSharedContainer(sourceType, sourcePrefix, sourceSlots[i].Path)
+                )
+            )
             let crossSubstitutable = IsCrossMemberSubstitutablePosition(target, slot.Path, source) ||
                 IsCrossMemberSubstitutablePosition(source, sourceSlots[i].Path, target)
-            let activeEdges = if sharedArrayContract && !crossSubstitutable {
+            let activeEdges = if sharedContainerContract && !crossSubstitutable {
                 tupleContractEdges!!
             } else {
                 tupleEdges
@@ -9918,9 +9940,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 activeEdges,
                 tupleContractEdges,
                 isCallBoundary,
-                isContractBoundary: sharedArrayContract && !crossSubstitutable
+                isContractBoundary: sharedContainerContract && !crossSubstitutable
             )
-            if sharedArrayContract && !crossSubstitutable {
+            if sharedContainerContract && !crossSubstitutable {
                 AddTupleReverseContractEdges(
                     source,
                     sourceSlots[i].Tuple,
@@ -9929,6 +9951,142 @@ internal shared class ObliviousNullabilityAnalyzer {
                     slot.Tuple,
                     slot.Path,
                     tupleContractEdges!!
+                )
+            }
+        }
+    }
+
+    // Issue #6409: when a constructed generic container (`new Dictionary<(A, B), V>(comparer)`)
+    // accepts a source-declared object implementing a generic interface parameterized by one of
+    // the constructed type's tuple type arguments (`IEqualityComparer<TKey>`), link the container's
+    // tuple leaves bidirectionally with the implemented interface and its implementing members.
+    private func CollectCreatedTypeInterfaceTupleContractEdges(
+        creation BaseObjectCreationExpressionSyntax,
+        sink ISymbol?,
+        createdType INamedTypeSymbol,
+        creationParameter IParameterSymbol,
+        creationValue ExpressionSyntax,
+        model SemanticModel,
+        tupleContractEdges List[(Target TupleElementKey, Source TupleElementKey)]
+    ) {
+        if creationParameter
+            .OriginalDefinition
+            .Type is not INamedTypeSymbol{TypeKind: TypeKind.Interface, IsGenericType: true} paramIface ||
+            model.GetTypeInfo(creationValue).Type is not INamedTypeSymbol argType ||
+            !IsSourceAssembly(model.Compilation, argType.ContainingAssembly) {
+            return
+        }
+        var implementedIface INamedTypeSymbol? = nil
+        for candidate in argType.AllInterfaces {
+            if SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, paramIface.OriginalDefinition) {
+                implementedIface = candidate
+                break
+            }
+        }
+        if implementedIface == nil {
+            return
+        }
+        let resolvedIface = implementedIface
+        let createdDefArgs = EffectiveTypeArguments(createdType.OriginalDefinition)
+        let createdArgs = EffectiveTypeArguments(createdType)
+        let ifaceArgs = EffectiveTypeArguments(resolvedIface)
+        let ifaceDefParams = resolvedIface.OriginalDefinition.TypeParameters
+        let AddMatchedTupleEdges = func (
+            createdTuple INamedTypeSymbol,
+            createdPrefix string,
+            ifaceTuple INamedTypeSymbol,
+            ifacePrefix string,
+            ifaceTypeParam ITypeParameterSymbol,
+            relativePrefix string
+        ) {
+            let stack = Stack[
+                (Created INamedTypeSymbol, CreatedPath string, Iface INamedTypeSymbol, IfacePath string, RelPath string)
+            ]()
+            stack.Push((createdTuple, createdPrefix, ifaceTuple, ifacePrefix, relativePrefix))
+            while stack.Count > 0 {
+                let (cTuple, cPath, iTuple, iPath, relPath) = stack.Pop()
+                let count = Math.Min(cTuple.TupleElements.Length, iTuple.TupleElements.Length)
+                for var e = 0; e < count; e++ {
+                    let cElem = cTuple.TupleElements[e].Type
+                    let iElem = iTuple.TupleElements[e].Type
+                    let nextCPath = AppendTuplePath(cPath, e)
+                    let nextIPath = AppendTuplePath(iPath, e)
+                    let nextRelPath = AppendTuplePath(relPath, e)
+                    if cElem is INamedTypeSymbol nestedC &&
+                        nestedC.IsTupleType &&
+                        iElem is INamedTypeSymbol nestedI &&
+                        nestedI.IsTupleType {
+                        stack.Push((nestedC, nextCPath, nestedI, nextIPath, nextRelPath))
+                    } else if cElem.IsReferenceType && iElem.IsReferenceType {
+                        let ifaceKey = TupleElementKey(resolvedIface, nextIPath)
+                        for (mappedTarget, mappedPath) in MapCreationTupleTargets(
+                            sink,
+                            createdType,
+                            nextCPath,
+                            creation
+                        ) {
+                            let targetKey = TupleElementKey(mappedTarget, mappedPath)
+                            tupleContractEdges.Add((targetKey, ifaceKey))
+                            tupleContractEdges.Add((ifaceKey, targetKey))
+                        }
+                        for ifaceMember in resolvedIface.GetMembers() {
+                            if ifaceMember is not IMethodSymbol{MethodKind: MethodKind.Ordinary} ifaceMethod ||
+                                argType.FindImplementationForInterfaceMember(
+                                ifaceMethod
+                            ) is not IMethodSymbol implMethod {
+                                continue
+                            }
+                            let origMethod = ifaceMethod.OriginalDefinition
+                            for var mIdx = 0; mIdx < origMethod.Parameters.Length &&
+                                mIdx < implMethod.Parameters.Length; mIdx++ {
+                                if SymbolEqualityComparer.Default.Equals(
+                                    origMethod.Parameters[mIdx].Type,
+                                    ifaceTypeParam
+                                ) {
+                                    let implKey = TupleElementKey(implMethod.Parameters[mIdx], nextRelPath)
+                                    tupleContractEdges.Add((implKey, ifaceKey))
+                                    tupleContractEdges.Add((ifaceKey, implKey))
+                                }
+                            }
+                            if !origMethod.ReturnsVoid && SymbolEqualityComparer.Default.Equals(
+                                origMethod.ReturnType,
+                                ifaceTypeParam
+                            ) {
+                                let implRetKey = TupleElementKey(implMethod, nextRelPath)
+                                tupleContractEdges.Add((implRetKey, ifaceKey))
+                                tupleContractEdges.Add((ifaceKey, implRetKey))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for var pIdx = 0; pIdx < paramIface.TypeArguments.Length &&
+            pIdx < ifaceArgs.Count &&
+            pIdx < ifaceDefParams.Length; pIdx++ {
+            if paramIface.TypeArguments[pIdx] is not ITypeParameterSymbol tp {
+                continue
+            }
+            var createdIdx = -1
+            for var cIdx = 0; cIdx < createdDefArgs.Count && cIdx < createdArgs.Count; cIdx++ {
+                if SymbolEqualityComparer.Default.Equals(createdDefArgs[cIdx], tp) {
+                    createdIdx = cIdx
+                    break
+                }
+            }
+            if createdIdx < 0 {
+                continue
+            }
+            if createdArgs[createdIdx] is INamedTypeSymbol{IsTupleType: true} createdTuple &&
+                ifaceArgs[pIdx] is INamedTypeSymbol{IsTupleType: true} ifaceTuple &&
+                createdTuple.TupleElements.Length == ifaceTuple.TupleElements.Length {
+                AddMatchedTupleEdges(
+                    createdTuple,
+                    createdIdx.ToString(CultureInfo.InvariantCulture),
+                    ifaceTuple,
+                    pIdx.ToString(CultureInfo.InvariantCulture),
+                    ifaceDefParams[pIdx],
+                    string.Empty
                 )
             }
         }

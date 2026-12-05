@@ -3974,7 +3974,9 @@ partial class CSharpToGSharpTranslator {
             }
             if !this.IsPureForwardingPromotedTarget(targetSymbol) &&
                 !(
-                isTupleElement && targetType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                isTupleElement &&
+                    targetType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !this.IsUnguardedForwardOfTaintedValueAsRuntimeLambdaResult(value)
             ) &&
                 !this.IsActivePatternBinding(value) && !this.LambdaResultFeedsNullableObservedInvocation(value) &&
                 !this.IsNilableOnlyInEmittedGSharp(value) && !this.TryGetEmittedNonNullGenericSlotType(
@@ -11159,7 +11161,12 @@ partial class CSharpToGSharpTranslator {
                     .SemanticModel
                     .GetNullableContext(value!!.SpanStart)
                     .HasFlag(NullableContext.AnnotationsEnabled) &&
-                    this.ReceiverValueIsObliviouslyReadAnnotatedResult(value)
+                    this.ReceiverValueIsObliviouslyReadAnnotatedResult(value) &&
+                    !(
+                    value is InvocationExpressionSyntax invExpr &&
+                        this.context.GetSymbolInfo(invExpr).Symbol is IMethodSymbol invokedMethod &&
+                        ObliviousNullabilityAnalyzer.ReturnContractIsPromoted(this.context.Compilation, invokedMethod)
+                )
             ) {
                 return true
             }
@@ -25365,25 +25372,40 @@ partial class CSharpToGSharpTranslator {
                 out _
             ) ||
                 this.LambdaResultFeedsUnobservedTaskRun(use) ||
-                !(this.GetLambdaTargetDelegateType(lambda) is {DelegateInvokeMethod: {} invoke}) ||
-                GetEffectiveReturnType(
+                !(this.GetLambdaTargetDelegateType(lambda) is {DelegateInvokeMethod: {} invoke}) {
+                return false
+            }
+            let effectiveReturn = GetEffectiveReturnType(
                 invoke.ReturnType,
                 lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
-            ) is not{IsReferenceType: true} returnType ||
+            )
+            let isTupleResultElement = SkipValuePreservingParents(use)?.Parent is ArgumentSyntax{
+                Parent: TupleExpressionSyntax
+            }
+            let resolvedReturn ITypeSymbol? = if isTupleResultElement {
+                this.ResolveRawTupleElementType(use, effectiveReturn)
+            } else {
+                effectiveReturn
+            }
+            if resolvedReturn is not{IsReferenceType: true} returnType ||
                 returnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
                 return false
             }
             let returnDeclaredInThisCompilation = invoke.DeclaringSyntaxReferences.Any(
                 (reference SyntaxReference) -> this.context.Compilation.ContainsSyntaxTree(reference.SyntaxTree)
             )
-            if (returnDeclaredInThisCompilation && this.ShouldPromoteToNullableReference(invoke)) ||
+            if (
+                !isTupleResultElement && returnDeclaredInThisCompilation && this.ShouldPromoteToNullableReference(
+                    invoke
+                )
+            ) ||
                 this.IsImportedObliviousNullableTarget(invoke, returnType, use) {
                 return false
             }
             // ADR-0186 step 6 (PR 0): an oblivious-metadata result is `T!`,
             // which gsc checks at the lambda's non-null return itself, unless
             // the lambda's own type is inferred from it.
-            return this.IsNullablePromotedValue(use) ||
+            return this.IsPromotedRuntimeLambdaResultExpression(use) ||
                 (
                 this.IsImportedObliviousNullableMember(this.context.GetSymbolInfo(use).Symbol) &&
                     !this.PlatformTypedImportNeedsNoBridge(use)

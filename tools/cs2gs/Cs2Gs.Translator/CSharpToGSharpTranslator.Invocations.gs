@@ -185,6 +185,9 @@ partial class CSharpToGSharpTranslator {
             if this.TryTranslateImmutableArrayToNullableArray(invocation, out var castUpToArray) {
                 return castUpToArray
             }
+            if this.TryTranslateObliviousSequenceMaterializer(invocation, out var narrowedSequence) {
+                return narrowedSequence
+            }
             if this.context.GetSymbolInfo(invocation).Symbol is IMethodSymbol recursiveLocal &&
                 recursiveLocal.MethodKind == MethodKind.LocalFunction &&
                 this
@@ -2200,6 +2203,17 @@ partial class CSharpToGSharpTranslator {
             }
             if !IsNameOfArgument(argument) &&
                 !isXunitNullAssertion &&
+                !expandedParamsArgument &&
+                this.TryBridgeObliviousNullableSequenceArgument(
+                argument,
+                targetType,
+                targetParameter,
+                out var bridgedObliviousSequence
+            ) {
+                return bridgedObliviousSequence
+            }
+            if !IsNameOfArgument(argument) &&
+                !isXunitNullAssertion &&
                 targetRequiresNonNull &&
                 !isFlowNarrowedLocal &&
                 !hasUserDefinedConversion &&
@@ -2556,15 +2570,26 @@ partial class CSharpToGSharpTranslator {
                     effectiveInvoke,
                     out var projectedMethodGroup
                 )
+                let needsPromotedSelectorReturnBridge = this.MethodGroupNeedsPromotedSelectorReturnBridge(
+                    argument,
+                    method,
+                    effectiveInvoke
+                )
                 if method == nil ||
                     (
                     !projectedMethodGroup &&
+                        !needsPromotedSelectorReturnBridge &&
                         !MethodGroupNeedsExactTarget(method, effectiveInvoke, isImplicitGroupConversion)
                 ) {
                     return nil
                 }
                 return this.typeMapper.WithMetadataImportCollisionQualification(
-                    () -> this.TranslateExactMethodGroupArgument(expression, method, effectiveInvoke)
+                    () -> this.TranslateExactMethodGroupArgument(
+                        expression,
+                        method,
+                        effectiveInvoke,
+                        assertNonNullResult: needsPromotedSelectorReturnBridge
+                    )
                 )
             }
             return nil
@@ -2891,7 +2916,8 @@ partial class CSharpToGSharpTranslator {
         private func TranslateExactMethodGroupArgument(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
             method IMethodSymbol?,
-            invoke IMethodSymbol?
+            invoke IMethodSymbol?,
+            assertNonNullResult bool = false
         ) GExpression {
             let wrapperParameterNames = HashSet[string](StringComparer.Ordinal)
             let parameters = List[Parameter](invoke!!.Parameters.Length)
@@ -2998,13 +3024,18 @@ partial class CSharpToGSharpTranslator {
             } else {
                 !method!!.ReturnsVoid && SymbolEqualityComparer.Default.Equals(method!!.ReturnType, invoke!!.ReturnType)
             }
+            let callExpr GExpression = if assertNonNullResult {
+                this.ReportStoreBridge(expression, call, NonNullAssertionExpression(call), invoke)!!
+            } else {
+                call
+            }
             if !hasByRefParameter && resultMatches {
-                return LambdaExpression(parameters, expressionBody: call)
+                return LambdaExpression(parameters, expressionBody: callExpr)
             }
             let statements = if returnType == nil {
-                []GStatement{ExpressionStatement(call)}
+                []GStatement{ExpressionStatement(callExpr)}
             } else {
-                []GStatement{ReturnStatement(call)}
+                []GStatement{ReturnStatement(callExpr)}
             }
             return LambdaExpression(
                 parameters,

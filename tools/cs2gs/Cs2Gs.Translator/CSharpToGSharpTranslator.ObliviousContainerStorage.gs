@@ -1227,6 +1227,21 @@ partial class CSharpToGSharpTranslator {
             sinkType ITypeSymbol?,
             sinkPositions HashSet[string]
         ) HashSet[string]? {
+            if valueType is IArrayTypeSymbol{Rank: 1} &&
+                sinkType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} arrayViewSink &&
+                ElementIsPositionZero(arrayViewSink) {
+                let needed = HashSet[string](System.StringComparer.Ordinal)
+                for position in sinkPositions {
+                    if position != "" && !PositionIsStrictlyCovariantToRoot(arrayViewSink, position) {
+                        needed.Add(position)
+                    }
+                }
+                return if needed.Count > 0 {
+                    needed
+                } else {
+                    nil
+                }
+            }
             if valueType is not INamedTypeSymbol{IsGenericType: true} value ||
                 sinkType is not INamedTypeSymbol{IsGenericType: true} sink {
                 return nil
@@ -4340,13 +4355,21 @@ partial class CSharpToGSharpTranslator {
                 if edge.Kind == 0 &&
                     edge.Prefix == "" &&
                     edge.Destination is IParameterSymbol arrayParam &&
-                    arrayParam.Type is IArrayTypeSymbol &&
-                    this.RefStorageArrayIsNullable(arrayParam, "0") {
-                    let key ISymbol? = SignatureKey(flow, UnreducedDefinition(arrayParam), compilation)
-                    if key != nil {
-                        let seeded = ObliviousPositionSet()
-                        seeded.Nullable.Add("0")
-                        AddDeclaredPositions(flow, key, StorageType(key), seeded)
+                    arrayParam.Type is IArrayTypeSymbol {
+                    var seedArrayParam = this.RefStorageArrayIsNullable(arrayParam, "0")
+                    if !seedArrayParam &&
+                        ArgumentStorageSymbol(edge.Value, edge.Model) is ILocalSymbol argLocal &&
+                        argLocal.Type is IArrayTypeSymbol {
+                        using let _ = this.context.UseSemanticModelFor(edge.Value.SyntaxTree)
+                        seedArrayParam = this.ElementWrittenMaybeNil(argLocal, "0", checkRefStorage: false)
+                    }
+                    if seedArrayParam {
+                        let key ISymbol? = SignatureKey(flow, UnreducedDefinition(arrayParam), compilation)
+                        if key != nil {
+                            let seeded = ObliviousPositionSet()
+                            seeded.Nullable.Add("0")
+                            AddDeclaredPositions(flow, key, StorageType(key), seeded)
+                        }
                     }
                 }
                 if edge.Kind == 0 && edge.Prefix == "" && edge.Destination != nil {
@@ -4364,6 +4387,13 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                 }
+            }
+            // Issue #6409: in oblivious compilations, a covariant read-only sequence parameter
+            // (`IEnumerable<T>`, `IReadOnlyCollection<T>`, `IReadOnlyList<T>`) whose elements are
+            // explicitly compared against `null` in a LINQ predicate (`elementNames.Any(n => n != null)`)
+            // accepts nullable elements without breaking non-null callers (`out T` covariance).
+            if this.IsObliviousCompilation() {
+                this.SeedNullCheckedCovariantSequenceParameters(compilation, flow)
             }
             // Seed nested member/parameter signature positions forced by promoted
             // implemented-interface contracts (e.g. `Accept(T[] values)` -> `[]object?`).

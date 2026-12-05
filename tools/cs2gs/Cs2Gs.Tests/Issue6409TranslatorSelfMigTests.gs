@@ -1,0 +1,427 @@
+// Copyright (C) GSharp Authors. All rights reserved.
+
+package Cs2Gs.Tests
+
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Pipeline
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import Microsoft.CodeAnalysis
+import System
+import System.Collections.Generic
+import System.IO
+import System.Linq
+import Xunit
+
+/// Issue #6409: regression tests for Cs2Gs.Translator and Cs2Gs.Pipeline
+/// self-migration compile failures under strict inner nullability (#6265).
+open class Issue6409TranslatorSelfMigTests {
+    @Fact
+    func InvariantContainerTupleContracts_BidirectionalListAndReadOnlyView_PreserveRuntimeAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+
+public static class P
+{
+    static void AddEdge(string target, string source, List<(string Target, string Source)> edges)
+    {
+        if (target == null)
+        {
+            edges.Add((target, source));
+            return;
+        }
+        edges.Add((target, source));
+    }
+
+    static string Summarize(IReadOnlyList<(string Target, string Source)> edges)
+    {
+        var count = 0;
+        foreach (var edge in edges)
+        {
+            if (edge.Target == null)
+            {
+                count++;
+            }
+        }
+        return $"{edges.Count}:{count}";
+    }
+
+    public static void Main()
+    {
+        var edges = new List<(string Target, string Source)>();
+        AddEdge(null, "a", edges);
+        AddEdge("b", "c", edges);
+        Console.Write(Summarize(edges));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "List[(Target string?, Source string)]",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.Contains(
+                    "IReadOnlyList[(Target string?, Source string)]",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ConstructedDictionaryComparerTupleContract_PromotesInterfaceAndMembers_PreserveRuntimeAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+internal sealed class PairComparer : IEqualityComparer<(string Key, object Scope)>
+{
+    public static readonly PairComparer Instance = new PairComparer();
+
+    public bool Equals((string Key, object Scope) x, (string Key, object Scope) y) =>
+        string.Equals(x.Key, y.Key, StringComparison.Ordinal) &&
+        ReferenceEquals(x.Scope, y.Scope);
+
+    public int GetHashCode((string Key, object Scope) obj) =>
+        HashCode.Combine(
+            obj.Key != null ? StringComparer.Ordinal.GetHashCode(obj.Key) : 0,
+            RuntimeHelpers.GetHashCode(obj.Scope));
+}
+
+public static class P
+{
+    private static readonly Dictionary<(string Key, object Scope), bool> Cache =
+        new Dictionary<(string, object), bool>(PairComparer.Instance);
+
+    static bool Lookup(string key, object scope)
+    {
+        if (scope == null)
+        {
+            return false;
+        }
+        var pair = (key, scope);
+        if (Cache.TryGetValue(pair, out bool cached))
+        {
+            return cached;
+        }
+        Cache[pair] = key != null;
+        return Cache[pair];
+    }
+
+    public static void Main()
+    {
+        var s = new object();
+        Console.Write($"{Lookup("x", s)}|{Lookup(null, s)}|{Lookup("x", null)}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "class PairComparer : IEqualityComparer[(Key string?, Scope object?)]",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func NullCheckedCovariantSequenceParameter_PromotesDirectAnyCheckAndSkipsDefensiveFilters() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public sealed class TupleRef
+{
+    public TupleRef(IReadOnlyList<string> elementNames = null)
+    {
+        ElementNames = elementNames != null && elementNames.Any(n => n != null) ? elementNames : null;
+    }
+
+    public IReadOnlyList<string> ElementNames { get; }
+}
+
+public static class P
+{
+    static int CountFiltered(IReadOnlyList<string> items)
+    {
+        var nonNull = new List<string>();
+        nonNull.AddRange(items.Where(c => c != null));
+        return nonNull.Count;
+    }
+
+    static bool HasLongItem(IReadOnlyList<string> items) =>
+        items.Any(c => c != null && c.Length > 2);
+
+    public static void Main()
+    {
+        var names = new[] { "a", null, "xyz" }
+            .Select(s => s == null ? null : s)
+            .ToList();
+        var tr = new TupleRef(names);
+        var plain = new List<string> { "ab", "cde" };
+        Console.Write($"{tr.ElementNames?.Count ?? 0}|{CountFiltered(plain)}|{HasLongItem(plain)}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "elementNames IReadOnlyList[string?]?",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.Contains(
+                    "CountFiltered(items IReadOnlyList[string])",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.Contains(
+                    "HasLongItem(items IReadOnlyList[string])",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func WidenedLocalArrayToSameCompilationArrayParameter_PropagatesAndAlignsSiblings() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+
+internal sealed class Slots
+{
+    public Slots(bool isTuple, string[] names)
+    {
+        IsTuple = isTuple;
+        Names = names;
+    }
+
+    public bool IsTuple { get; }
+    public string[] Names { get; }
+}
+
+public static class P
+{
+    sealed class Item { public string Name; public Item(string name) { Name = name; } }
+
+    static Slots Build(bool tuple, Item[] items)
+    {
+        if (tuple)
+        {
+            var tupleNames = new string[items.Length];
+            for (int i = 0; i < items.Length; i++)
+            {
+                tupleNames[i] = "Item" + (i + 1);
+            }
+            return new Slots(true, tupleNames);
+        }
+
+        var names = new string[items.Length];
+        for (int i = 0; i < items.Length; i++)
+        {
+            Item member = items[i];
+            names[i] = member?.Name;
+        }
+        return new Slots(false, names);
+    }
+
+    public static void Main()
+    {
+        var a = Build(true, new[] { new Item("x"), new Item("y") });
+        var b = Build(false, new[] { new Item("x"), null });
+        Console.Write($"{a.Names[0]},{a.Names[1]}|{b.Names[0]},{b.Names[1] ?? "nil"}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "init(isTuple bool, names []string?)",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ObliviousGenericSelectors_MethodGroupTupleAndAnnotatedBlockLambda_PreserveRuntimeAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+
+public sealed class Node
+{
+    public string Label;
+    public Node(string label) { Label = label; }
+}
+
+public static class P
+{
+    static string MaybeName(string raw)
+    {
+        if (raw == null)
+        {
+            return null;
+        }
+        return raw.ToUpperInvariant();
+    }
+
+    [return: NotNullIfNotNull(nameof(node))]
+    static Node Wrap(Node node, bool flag) => node == null ? null : new Node(flag ? node.Label + "!" : node.Label);
+
+    static Node MaybeMake(string text) => text == null ? null : new Node(text);
+
+    static List<Node> ViaMethodGroup(string[] inputs) =>
+        inputs.Select(MaybeMake).ToList();
+
+    static List<(string Name, int Length)> ViaTupleLambda(string[] inputs) =>
+        inputs.Select(s => (MaybeName(s), s.Length)).ToList();
+
+    static List<Node> ViaBlockConditional(string[] inputs) =>
+        inputs.Select((s, i) =>
+        {
+            Node normalized = MaybeMake(s);
+            return i % 2 == 0 ? Wrap(normalized, true) : normalized;
+        }).ToList();
+
+#nullable enable annotations
+    static List<string>? ViaAnnotatedSectionLambda(string[]? inputs)
+    {
+        var names = inputs?.Select(s => MaybeName(s)).ToList();
+        return names;
+    }
+#nullable disable
+
+    public static void Main()
+    {
+        var xs = new[] { "a", "bb" };
+        var g = ViaMethodGroup(xs);
+        var t = ViaTupleLambda(xs);
+        var b = ViaBlockConditional(xs);
+        var a = ViaAnnotatedSectionLambda(xs);
+        Console.Write($"{g[0].Label},{g[1].Label}|{t[0].Name}:{t[1].Length}|{b[0].Label},{b[1].Label}|{a?[0]},{a?[1]}");
+    }
+}
+`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ObliviousSequenceNarrowing_ParamsArraySlotsToListNullExcludingWhereAndArrayEmptyTupleView_PreserveRuntimeAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static string MaybeText(string s) => s == null ? null : s;
+
+    static List<string> FromParams(params string[] arguments) =>
+        new List<string>(arguments);
+
+    static List<string> FromWidenedSlots(string[] inputs)
+    {
+        var slots = new string[inputs.Length];
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            slots[i] = MaybeText(inputs[i]);
+        }
+        return slots.ToList();
+    }
+
+    static object MaybeObject(object x) => x == null ? null : x;
+
+    static List<object> FromNullExcludingWhere(object[] raw)
+    {
+        var result = new List<object>();
+        result.AddRange(
+            raw.Select(MaybeObject)
+               .Where(item => item is string or int));
+        return result;
+    }
+
+    static HashSet<string> FromNonEmptyWhere(string[] raw)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        set.UnionWith(
+            raw.Select(x => x?.Trim())
+               .Where(id => !string.IsNullOrEmpty(id)));
+        return set;
+    }
+
+    static IReadOnlyList<(string Path, byte[] Original)> Prepare(bool empty)
+    {
+        IReadOnlyList<(string Path, byte[] Original)> items = Array.Empty<(string Path, byte[] Original)>();
+        if (!empty)
+        {
+            items = new List<(string Path, byte[] Original)> { ("p", null) };
+        }
+        return items;
+    }
+
+    public static void Main()
+    {
+        var p = FromParams(MaybeText("x"), MaybeText("y"));
+        var s = FromWidenedSlots(new[] { "m", "n" });
+        var w = FromNullExcludingWhere(new object[] { "k", null, 3, new object() });
+        var h = FromNonEmptyWhere(new[] { " a ", null, "", "b" });
+        var e0 = Prepare(true);
+        var e1 = Prepare(false);
+        Console.Write($"{p.Count}:{p[0]}|{s.Count}:{s[1]}|{w.Count}|{h.Count}|{e0.Count}:{e1.Count}:{(e1[0].Original == null ? "nil" : "set")}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "Enumerable.Select(arguments",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.Contains(
+                    "Enumerable.Select(slots",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.Contains(
+                    ".OfType[object]()",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.Contains(
+                    ".OfType[string]()",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.Contains(
+                    "Array.Empty[(Path string, Original []?uint8)]()",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    shared {
+        private func VerifyStrictIL(assembly string) {
+            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
+            for reference in Directory.EnumerateFiles(
+                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
+                "*.dll"
+            ) {
+                arguments.Add("-r")
+                arguments.Add(reference)
+            }
+            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
+            Assert.False(result.TimedOut, result.Output)
+            Assert.True(result.ExitCode == 0, result.Output)
+        }
+    }
+}

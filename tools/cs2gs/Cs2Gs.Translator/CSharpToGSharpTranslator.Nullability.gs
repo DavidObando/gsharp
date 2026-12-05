@@ -1618,12 +1618,25 @@ partial class CSharpToGSharpTranslator {
                         this.IsNullableInitializer(coalesceAssignment.Right)
                 }
                 case ternary is ConditionalExpressionSyntax {
-                    return this.IsNullableInitializer(ternary.WhenTrue) || this.IsNullableInitializer(ternary.WhenFalse)
+                    return this.IsSyntacticallyNullableConditionalArm(ternary.WhenTrue) ||
+                        this.IsSyntacticallyNullableConditionalArm(ternary.WhenFalse)
                 }
                 default {
                     return false
                 }
             }
+        }
+
+        private func IsSyntacticallyNullableConditionalArm(expression ExpressionSyntax?) bool {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return false
+            }
+            if IsNullOrDefaultLiteral(unwrapped) ||
+                (unwrapped is BinaryExpressionSyntax asExpr && asExpr.IsKind(SyntaxKind.AsExpression)) {
+                return true
+            }
+            return this.IsSyntacticallyNullableResultShape(unwrapped)
         }
 
         // Issue #1072/#2113/#914: the single translator-side promotion decision
