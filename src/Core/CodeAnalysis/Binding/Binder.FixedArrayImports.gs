@@ -114,6 +114,9 @@ partial class Binder {
             this.references = references
         }
 
+        internal func FormatQualifiedTag(prefix string, ownerPart string, typePart string) string ->
+        prefix + ownerPart.Length.ToString() + ":" + ownerPart + ":" + typePart
+
         internal func Intern(tag string, childIds[]int32, nodeSize int32) int32 {
             let key = if childIds.Length == 0 {
                 tag
@@ -173,7 +176,7 @@ partial class Binder {
                 if primitiveTag != nil {
                     primitiveTag
                 } else if resolvedKey != nil {
-                    "T:" + resolvedKey + "::" + target.TargetFullName
+                    FormatQualifiedTag("T:", resolvedKey, target.TargetFullName)
                 } else {
                     template.Tag
                 }
@@ -929,7 +932,11 @@ partial class Binder {
                     }
                     distinctSeen.Clear()
                     queue.Clear()
-                    let rootId = interner.Intern(assemblyKey + "::" + fullName, rootEnv, 1 + arity)
+                    let rootId = interner.Intern(
+                        interner.FormatQualifiedTag("K:", assemblyKey, fullName),
+                        rootEnv,
+                        1 + arity
+                    )
                     distinctSeen.Add(rootId)
                     queue.Enqueue((assemblyKey, fullName, rootEnv))
                     var remainingRootSteps = 65536
@@ -979,7 +986,11 @@ partial class Binder {
                             } else {
                                 Array.Empty[int32]()
                             }
-                            let targetTag = (nextKey ?? ("U:" + (targetAsm?.Name ?? ""))) + "::" + targetFullName
+                            let targetTag = if nextKey != nil {
+                                interner.FormatQualifiedTag("K:", nextKey, targetFullName)
+                            } else {
+                                interner.FormatQualifiedTag("U:", targetAsm?.Name ?? "", targetFullName)
+                            }
                             let targetId = interner.Intern(targetTag, nextEnv, int32(totalSize))
                             if !distinctSeen.Add(targetId) {
                                 continue
@@ -1165,20 +1176,28 @@ partial class Binder {
         private func ReadTypeHandleTag(reader MetadataReader, originKey string, handle EntityHandle) string {
             if TryReadTypeHandleTarget(reader, originKey, handle) is {} target {
                 if target.TargetAssembly is {} asm {
-                    return "R:" + asm.Name.ToUpperInvariant() + ":" + target.TargetFullName
+                    let asmName = asm.Name.ToUpperInvariant()
+                    return "R:" + asmName.Length.ToString() + ":" + asmName + ":" + target.TargetFullName
                 }
-                return "D:" + originKey + ":" + target.TargetFullName
+                return "D:" + originKey.Length.ToString() + ":" + originKey + ":" + target.TargetFullName
             }
-            return "H:" + originKey + ":" + MetadataTokens.GetToken(handle).ToString()
+            return "H:" + originKey.Length.ToString() + ":" + originKey + ":" + MetadataTokens.GetToken(handle)
+                .ToString()
         }
 
         private func ReadGenericArgTemplate(
             reader MetadataReader,
             originKey string,
             ref blob BlobReader,
-            depth int32
+            depth int32,
+            templateCache Dictionary[TypeSpecificationHandle, GenericArgTemplate],
+            ref remainingTemplateNodes int32
         ) GenericArgTemplate {
             if depth >= MaxFixedArraySignatureDepth || blob.RemainingBytes <= 0 {
+                throw BadImageFormatException("fixed-array generic signature exceeds metadata limits")
+            }
+            remainingTemplateNodes--
+            if remainingTemplateNodes < 0 {
                 throw BadImageFormatException("fixed-array generic signature exceeds metadata limits")
             }
             let code = blob.ReadByte()
@@ -1192,7 +1211,14 @@ partial class Binder {
                 return GenericArgTemplate(-1, "MV:" + blob.ReadCompressedInteger().ToString(), nil)
             }
             if code == 0x0F || code == 0x10 || code == 0x1D || code == 0x45 {
-                let child = ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1)
+                let child = ReadGenericArgTemplate(
+                    reader,
+                    originKey,
+                    ref blob,
+                    depth + 1,
+                    templateCache,
+                    ref remainingTemplateNodes
+                )
                 let children = List[GenericArgTemplate](1)
                 children.Add(child)
                 return GenericArgTemplate(-1, "W:" + code.ToString(), children)
@@ -1200,10 +1226,21 @@ partial class Binder {
             if code == 0x11 || code == 0x12 {
                 let h = blob.ReadTypeHandle()
                 if h.Kind == HandleKind.TypeSpecification {
-                    var tsBlob = reader.GetBlobReader(
-                        reader.GetTypeSpecification(cast[TypeSpecificationHandle](h)).Signature
+                    let tsHandle = cast[TypeSpecificationHandle](h)
+                    if templateCache.TryGetValue(tsHandle, out var cachedTemplate) {
+                        return cachedTemplate
+                    }
+                    var tsBlob = reader.GetBlobReader(reader.GetTypeSpecification(tsHandle).Signature)
+                    let decoded = ReadGenericArgTemplate(
+                        reader,
+                        originKey,
+                        ref tsBlob,
+                        depth + 1,
+                        templateCache,
+                        ref remainingTemplateNodes
                     )
-                    return ReadGenericArgTemplate(reader, originKey, ref tsBlob, depth + 1)
+                    templateCache[tsHandle] = decoded
+                    return decoded
                 }
                 return GenericArgTemplate(
                     -1,
@@ -1213,7 +1250,14 @@ partial class Binder {
                 )
             }
             if code == 0x14 {
-                let elem = ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1)
+                let elem = ReadGenericArgTemplate(
+                    reader,
+                    originKey,
+                    ref blob,
+                    depth + 1,
+                    templateCache,
+                    ref remainingTemplateNodes
+                )
                 let rank = blob.ReadCompressedInteger()
                 let numSizes = blob.ReadCompressedInteger()
                 for var i = 0; i < numSizes; i++ {
@@ -1235,7 +1279,16 @@ partial class Binder {
                 let argCount = blob.ReadCompressedInteger()
                 let children = List[GenericArgTemplate](argCount)
                 for var i = 0; i < argCount; i++ {
-                    children.Add(ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1))
+                    children.Add(
+                        ReadGenericArgTemplate(
+                            reader,
+                            originKey,
+                            ref blob,
+                            depth + 1,
+                            templateCache,
+                            ref remainingTemplateNodes
+                        )
+                    )
                 }
                 return GenericArgTemplate(-1, "G:" + genTag, children, genTarget)
             }
@@ -1246,19 +1299,44 @@ partial class Binder {
                 }
                 let paramCount = blob.ReadCompressedInteger()
                 let children = List[GenericArgTemplate](paramCount + 1)
-                children.Add(ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1))
+                children.Add(
+                    ReadGenericArgTemplate(
+                        reader,
+                        originKey,
+                        ref blob,
+                        depth + 1,
+                        templateCache,
+                        ref remainingTemplateNodes
+                    )
+                )
                 for var i = 0; i < paramCount; i++ {
                     let peek = blob.ReadByte()
                     if peek != 0x41 {
                         blob.Offset = blob.Offset - 1
                     }
-                    children.Add(ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1))
+                    children.Add(
+                        ReadGenericArgTemplate(
+                            reader,
+                            originKey,
+                            ref blob,
+                            depth + 1,
+                            templateCache,
+                            ref remainingTemplateNodes
+                        )
+                    )
                 }
                 return GenericArgTemplate(-1, "FN", children)
             }
             if code == 0x1F || code == 0x20 {
                 let _ = blob.ReadTypeHandle()
-                return ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1)
+                return ReadGenericArgTemplate(
+                    reader,
+                    originKey,
+                    ref blob,
+                    depth + 1,
+                    templateCache,
+                    ref remainingTemplateNodes
+                )
             }
             return GenericArgTemplate(-1, "U:" + code.ToString(), nil)
         }
@@ -1285,7 +1363,52 @@ partial class Binder {
             throw BadImageFormatException("fixed-array type hierarchy exceeds the metadata complexity limit")
         }
 
-        private func TryReadInheritanceTarget(reader MetadataReader, originKey string, handle EntityHandle)(
+        private func TryReadInheritanceTarget(
+            reader MetadataReader,
+            originKey string,
+            handle EntityHandle,
+            templateCache Dictionary[TypeSpecificationHandle, GenericArgTemplate],
+            edgeCache Dictionary[
+                TypeSpecificationHandle,
+                (
+                    TargetAssembly AssemblyIdentity?,
+                    TargetFullName string,
+                    TargetTopLevelName string,
+                    GenericArgs List[GenericArgTemplate]?
+                )?
+            ],
+            ref remainingTemplateNodes int32
+        )(
+            TargetAssembly AssemblyIdentity?,
+            TargetFullName string,
+            TargetTopLevelName string,
+            GenericArgs List[GenericArgTemplate]?
+        )? {
+            if handle.Kind == HandleKind.TypeSpecification {
+                let topTsHandle = cast[TypeSpecificationHandle](handle)
+                if edgeCache.TryGetValue(topTsHandle, out var cachedEdge) {
+                    return cachedEdge
+                }
+                let decodedEdge = TryReadInheritanceTargetCore(
+                    reader,
+                    originKey,
+                    handle,
+                    templateCache,
+                    ref remainingTemplateNodes
+                )
+                edgeCache[topTsHandle] = decodedEdge
+                return decodedEdge
+            }
+            return TryReadInheritanceTargetCore(reader, originKey, handle, templateCache, ref remainingTemplateNodes)
+        }
+
+        private func TryReadInheritanceTargetCore(
+            reader MetadataReader,
+            originKey string,
+            handle EntityHandle,
+            templateCache Dictionary[TypeSpecificationHandle, GenericArgTemplate],
+            ref remainingTemplateNodes int32
+        )(
             TargetAssembly AssemblyIdentity?,
             TargetFullName string,
             TargetTopLevelName string,
@@ -1363,7 +1486,16 @@ partial class Binder {
                         if genericArgs == nil && argCount > 0 {
                             let templates = List[GenericArgTemplate](argCount)
                             for var i = 0; i < argCount; i++ {
-                                templates.Add(ReadGenericArgTemplate(reader, originKey, ref blob, 0))
+                                templates.Add(
+                                    ReadGenericArgTemplate(
+                                        reader,
+                                        originKey,
+                                        ref blob,
+                                        0,
+                                        templateCache,
+                                        ref remainingTemplateNodes
+                                    )
+                                )
                             }
                             genericArgs = templates
                         }
@@ -1629,6 +1761,17 @@ partial class Binder {
                     ValidateTypeReferenceNestingDepth(reader)
                     SignatureBlobValidator(reader).ValidateAll()
                     let meta = ParsedForwarderTargetMetadata()
+                    let templateCache = Dictionary[TypeSpecificationHandle, GenericArgTemplate]()
+                    let edgeCache = Dictionary[
+                        TypeSpecificationHandle,
+                        (
+                            TargetAssembly AssemblyIdentity?,
+                            TargetFullName string,
+                            TargetTopLevelName string,
+                            GenericArgs List[GenericArgTemplate]?
+                        )?
+                    ]()
+                    var remainingTemplateNodes = 65536
                     let seenRefs = HashSet[AssemblyIdentity]()
                     for refHandle in reader.AssemblyReferences {
                         let refId = AssemblyIdentity.FromReference(reader.GetAssemblyReference(refHandle))
@@ -1656,7 +1799,14 @@ partial class Binder {
                             )
                         ]? = nil
                         if !definition.BaseType.IsNil {
-                            if TryReadInheritanceTarget(reader, identityKey, definition.BaseType) is {} baseTarget {
+                            if TryReadInheritanceTarget(
+                                reader,
+                                identityKey,
+                                definition.BaseType,
+                                templateCache,
+                                edgeCache,
+                                ref remainingTemplateNodes
+                            ) is {} baseTarget {
                                 edges = List[
                                     (
                                         TargetAssembly AssemblyIdentity?,
@@ -1672,7 +1822,10 @@ partial class Binder {
                             if TryReadInheritanceTarget(
                                 reader,
                                 identityKey,
-                                reader.GetInterfaceImplementation(ifaceHandle).Interface
+                                reader.GetInterfaceImplementation(ifaceHandle).Interface,
+                                templateCache,
+                                edgeCache,
+                                ref remainingTemplateNodes
                             ) is {} ifaceTarget {
                                 if edges == nil {
                                     edges = List[
