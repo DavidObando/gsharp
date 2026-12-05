@@ -1319,6 +1319,8 @@ internal class LambdaBinder {
                                 tupleParameterType
                             )
                         }
+                        // Issue #6396: a GS0159 for this call repeats this error.
+                        Diagnostics.MarkLambdaParameterMismatchSince(parameterMark)
                         // Issue #5569: held as for an ordinary written parameter type.
                         if naturalTypeAvailable {
                             parameterTargetDiagnostics.AddRange(Diagnostics.VisibleSince(parameterMark))
@@ -1484,6 +1486,8 @@ internal class LambdaBinder {
                     } else {
                         Diagnostics.ReportCannotConvert(p.Type!!.Location, targetParameterType, parameterType)
                     }
+                    // Issue #6396: a GS0159 for this call repeats this error.
+                    Diagnostics.MarkLambdaParameterMismatchSince(parameterMark)
                     if naturalTypeAvailable {
                         parameterTargetDiagnostics.AddRange(Diagnostics.VisibleSince(parameterMark))
                         Diagnostics.TruncateTo(parameterMark)
