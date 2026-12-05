@@ -669,16 +669,16 @@ func Main() {
 
     @Fact
     func CallerSafeReferentPropagationThroughSpanHelperAndRefLocalPreservesRuntimeIdentity() {
-        // Separated from the strict-ILVerify witness above because returning a by-value
-        // ReadOnlySpan<byte> helper or a byref local (`ldloc; ret`) triggers known upstream
-        // ILVerify 10.0.8 ReturnPtrToStack false positives (dotnet/runtime#129030, ADR-0181).
+        // Separated from the strict-ILVerify witness above because returning a byref local
+        // (`ldloc; ret`) triggers a known upstream ILVerify 10.0.8 ReturnPtrToStack false
+        // positive (dotnet/runtime#129030, ADR-0181). Native by-value `ref struct`-returning
+        // helpers fail closed with GS0254 until #6393 enforces native by-value return/store
+        // contracts; imported RefSafetyRules(11) helpers are covered in
+        // ImportedCallsAllowVerifiedCallerSafeOrigins.
         using let fixture = NativeSliceLanguageTests.Fixture()
         let assembly = fixture.Compile(`package Utf8CallerSafeRuntimeOnly
 import System
 import System.Runtime.CompilerServices
-
-func Tail(value readonly span[byte]) readonly span[byte] -> value.Slice(1)
-func ViaHelper() ref readonly byte { return ref Tail(u8"AB")[0] }
 
 func ViaRefLocalElement() ref readonly byte {
     let value = u8"AB"
@@ -695,22 +695,19 @@ func ViaDominatedRefLocal(flag bool) ref readonly byte {
 }
 
 func Main() {
-    let ref readonly fromHelper = ViaHelper()
     let ref readonly fromRefLocal = ViaRefLocalElement()
     let ref readonly fromDominatedTrue = ViaDominatedRefLocal(true)
     let ref readonly fromDominatedFalse = ViaDominatedRefLocal(false)
     GC.Collect()
     GC.WaitForPendingFinalizers()
     GC.Collect()
-    Console.WriteLine(int32(fromHelper))
     Console.WriteLine(int32(fromRefLocal))
     Console.WriteLine(int32(fromDominatedTrue))
     Console.WriteLine(int32(fromDominatedFalse))
-    Console.WriteLine(Unsafe.AreSame(u8"AB"[1], fromHelper))
     Console.WriteLine(Unsafe.AreSame(u8"AB"[1], fromRefLocal))
     Console.WriteLine(Unsafe.AreSame(u8"AB"[1], fromDominatedFalse))
 }`, "Utf8CallerSafeRuntimeOnly", true)
-        Assert.Equal("66\n66\n65\n66\nTrue\nTrue\nTrue\n", fixture.Run(assembly))
+        Assert.Equal("66\n65\n66\nTrue\nTrue\n", fixture.Run(assembly))
     }
 
     @Theory
@@ -937,6 +934,33 @@ func Bad(holder Holder, scoped other readonly span[byte]) ref readonly byte {
 func Bad(holder Holder) ref readonly byte {
     return ref holder.Reset()[0]
 }`, "GS0254", 10)
+    @InlineData(`import System
+func Pick(safe readonly span[byte], scoped in x byte) readonly span[byte] {
+    return ReadOnlySpan[byte](in x)
+}
+func Bad() ref readonly byte {
+    var local byte = 65
+    return ref Pick(u8"A", in local)[0]
+}`, "GS0254", 8)
+    @InlineData(`func Make(safe readonly span[byte], flag bool) readonly span[byte] {
+    var buf span[byte] = stackalloc [1]byte
+    var view readonly span[byte] = buf
+    return if flag { view } else { safe }
+}
+func Bad() ref readonly byte {
+    return ref Make(u8"A", true)[0]
+}`, "GS0254", 8)
+    @InlineData(`ref struct BadCtor {
+    var Data readonly span[byte]
+    init(safe readonly span[byte]) {
+        var buf span[byte] = stackalloc [1]byte
+        this.Data = buf
+    }
+}
+func Bad() ref readonly byte {
+    let holder = BadCtor(u8"A")
+    return ref holder.Data[0]
+}`, "GS0254", 11)
     @InlineData(`func Bad() ref byte {
     let value = u8"A"
     return ref value[0]

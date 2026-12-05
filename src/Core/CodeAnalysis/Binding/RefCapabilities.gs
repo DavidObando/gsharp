@@ -181,10 +181,11 @@ internal shared class RefCapabilities {
         out hasUnsafePointerArgument
     )
 
-    /// Decomposes a call, property, indexer, conversion, or constructor that produces a
-    /// by-ref-like value into the inputs that can supply its encapsulated referent.
-    /// Imported members require `RefSafetyRulesAttribute(11)` so `scoped this` and parameter
-    /// contracts are authoritative; legacy imports fail closed.
+    /// Decomposes an imported `RefSafetyRulesAttribute(11)` call, property, indexer,
+    /// conversion, or constructor that produces a by-ref-like value into the inputs that can
+    /// supply its encapsulated referent. Legacy imports and unverified native by-value
+    /// `ref struct`-returning helpers/constructors fail closed until native by-value return
+    /// and store contracts (#6393) are enforced.
     internal func TryGetByRefLikeValueEscapeSources(
         expression BoundExpression,
         out receiver BoundExpression?,
@@ -219,13 +220,16 @@ internal shared class RefCapabilities {
         byValueByRefLikeArguments = ImmutableArray[BoundExpression].Empty
         hasUnsafePointerArgument = false
         switch expression {
-            case BoundCallExpression{IsConditionalElided: false} call when !requireRefReturn ||
+            // Native G# members are decomposed only for `ref`-returning signatures, whose
+            // callee bodies are verified by `StatementBinder.ValidateRefReturnEscapes`.
+            // Native by-value `ref struct`-returning helpers/constructors fail closed until
+            // native by-value return/store escape rules (#6393) are enforced.
+            case BoundCallExpression{IsConditionalElided: false} call when requireRefReturn &&
                 call.Function.ReturnRefKind != RefKind.None {
                 hasUnsafePointerArgument = HasPointerArgument(call.Arguments)
                 SelectEscapeArguments(
                     call.Function.Parameters,
                     call.Arguments,
-                    isImportedMember: false,
                     requireRefReturn,
                     call.Type,
                     out byRefArguments,
@@ -233,14 +237,13 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case uic is BoundUserInstanceCallExpression when !requireRefReturn ||
+            case uic is BoundUserInstanceCallExpression when requireRefReturn &&
                 uic.Method.ReturnRefKind != RefKind.None {
                 receiver = uic.Receiver
                 hasUnsafePointerArgument = HasPointerArgument(uic.Arguments)
                 SelectEscapeArguments(
                     uic.Method.Parameters,
                     uic.Arguments,
-                    isImportedMember: false,
                     requireRefReturn,
                     uic.Type,
                     out byRefArguments,
@@ -248,19 +251,18 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case BoundPropertyAccessExpression{NarrowedType: nil} prop when !requireRefReturn ||
+            case BoundPropertyAccessExpression{NarrowedType: nil} prop when requireRefReturn &&
                 prop.Property.ReturnRefKind != RefKind.None {
                 receiver = prop.Receiver
                 return true
             }
-            case baseInterface is BoundBaseInterfaceCallExpression when !requireRefReturn ||
+            case baseInterface is BoundBaseInterfaceCallExpression when requireRefReturn &&
                 baseInterface.Method.ReturnRefKind != RefKind.None {
                 receiver = baseInterface.Receiver
                 hasUnsafePointerArgument = HasPointerArgument(baseInterface.Arguments)
                 SelectEscapeArguments(
                     baseInterface.Method.Parameters,
                     baseInterface.Arguments,
-                    isImportedMember: false,
                     requireRefReturn,
                     baseInterface.Type,
                     out byRefArguments,
@@ -268,14 +270,13 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case BoundBaseClassCallExpression{Method: {} method} baseClass when !requireRefReturn ||
+            case BoundBaseClassCallExpression{Method: {} method} baseClass when requireRefReturn &&
                 method.ReturnRefKind != RefKind.None {
                 receiver = baseClass.Receiver
                 hasUnsafePointerArgument = HasPointerArgument(baseClass.Arguments)
                 SelectEscapeArguments(
                     method.Parameters,
                     baseClass.Arguments,
-                    isImportedMember: false,
                     requireRefReturn,
                     baseClass.Type,
                     out byRefArguments,
@@ -283,18 +284,17 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case BoundBaseClassCallExpression{Property: {} property} baseClass when !requireRefReturn ||
+            case BoundBaseClassCallExpression{Property: {} property} baseClass when requireRefReturn &&
                 property.ReturnRefKind != RefKind.None {
                 receiver = baseClass.Receiver
                 return true
             }
-            case BoundConstrainedStaticCallExpression{InterfaceMethod: {} method} constrained when !requireRefReturn ||
+            case BoundConstrainedStaticCallExpression{InterfaceMethod: {} method} constrained when requireRefReturn &&
                 method.ReturnRefKind != RefKind.None {
                 hasUnsafePointerArgument = HasPointerArgument(constrained.Arguments)
                 SelectEscapeArguments(
                     method.Parameters,
                     constrained.Arguments,
-                    isImportedMember: false,
                     requireRefReturn,
                     constrained.Type,
                     out byRefArguments,
@@ -310,7 +310,6 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(method.GetParameters()),
                     constrained.Arguments,
-                    isImportedMember: true,
                     requireRefReturn,
                     constrained.Type,
                     out byRefArguments,
@@ -326,7 +325,6 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(imported.Function.Method.GetParameters()),
                     imported.Arguments,
-                    isImportedMember: true,
                     requireRefReturn,
                     imported.Type,
                     out byRefArguments,
@@ -344,7 +342,6 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(imported.Method.GetParameters()),
                     imported.Arguments,
-                    isImportedMember: true,
                     requireRefReturn,
                     imported.Type,
                     out byRefArguments,
@@ -360,7 +357,6 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(imported.Method.GetParameters()),
                     imported.Arguments,
-                    isImportedMember: true,
                     requireRefReturn,
                     imported.Type,
                     out byRefArguments,
@@ -386,23 +382,8 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(getter.GetParameters()),
                     index.Arguments,
-                    isImportedMember: true,
                     requireRefReturn,
                     index.Type,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            case conversion is BoundClrConversionCallExpression when !requireRefReturn &&
-                conversion.Function is {} function {
-                hasUnsafePointerArgument = conversion.Source.Type is PointerTypeSymbol
-                SelectEscapeArguments(
-                    function.Parameters,
-                    ImmutableArray.Create(conversion.Source),
-                    isImportedMember: false,
-                    requireRefReturn,
-                    conversion.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -415,23 +396,8 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(method.GetParameters()),
                     ImmutableArray.Create(conversion.Source),
-                    isImportedMember: true,
                     requireRefReturn,
                     conversion.Type,
-                    out byRefArguments,
-                    out byValueByRefLikeArguments
-                )
-                return true
-            }
-            case ctor is BoundConstructorCallExpression when !requireRefReturn {
-                hasUnsafePointerArgument = HasPointerArgument(ctor.Arguments)
-                let parameters = ctor.SelectedConstructor?.Parameters ?? ctor.StructType.PrimaryConstructorParameters
-                SelectEscapeArguments(
-                    parameters,
-                    ctor.Arguments,
-                    isImportedMember: false,
-                    requireRefReturn,
-                    ctor.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -443,7 +409,6 @@ internal shared class RefCapabilities {
                 SelectEscapeArguments(
                     ImportParameters(clrCtor.Constructor.GetParameters()),
                     clrCtor.Arguments,
-                    isImportedMember: true,
                     requireRefReturn,
                     clrCtor.Type,
                     out byRefArguments,
@@ -1117,7 +1082,6 @@ internal shared class RefCapabilities {
     private func SelectEscapeArguments(
         parameters ImmutableArray[ParameterSymbol],
         arguments ImmutableArray[BoundExpression],
-        isImportedMember bool,
         requireRefReturn bool,
         returnType TypeSymbol?,
         out byRefArguments ImmutableArray[BoundExpression],
@@ -1169,16 +1133,9 @@ internal shared class RefCapabilities {
             if isByRef && parameter.GetEffectiveRefScope() != ParameterRefScope.FunctionLocal {
                 refBuilder.Add(argOperand)
             }
-            if isByRefLike {
-                // Imported C# 11+ members enforce `scoped` / implicit `ref` value-scope contracts in
-                // the callee; native G# by-value/store `scoped` enforcement (#6393) is not yet complete,
-                // so native byref-like arguments are conservatively retained as value-escape sources.
-                let valueScopeProvenNonEscaping = isImportedMember &&
-                    parameter.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal
-                if !valueScopeProvenNonEscaping &&
-                    (!isByRef || !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, argOperand.Type)) {
-                    byValueBuilder.Add(argOperand)
-                }
+            if isByRefLike && parameter.GetEffectiveValueScope() != ParameterValueScope.FunctionLocal &&
+                (!isByRef || !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, argOperand.Type)) {
+                byValueBuilder.Add(argOperand)
             }
         }
         byRefArguments = refBuilder.ToImmutable()
