@@ -2353,8 +2353,8 @@ class ReferenceResolver : IDisposable {
                 metadata = AssemblyMetadataImage(cachedRaw, isRawMetadata: true)
                 return true
             }
-            if TryCopyRawMetadataBytes(assembly, out var rawBytes) {
-                let stored = RawMetadataImages.GetValue(assembly, (_ Assembly) -> rawBytes)
+            if TryCopyRawMetadataBytes(assembly, out var rawBytes) && rawBytes is {} captured {
+                let stored = RawMetadataImages.GetValue(assembly, (_ Assembly) -> captured)
                 metadata = AssemblyMetadataImage(stored, isRawMetadata: true)
                 return true
             }
