@@ -2455,6 +2455,11 @@ internal partial class StatementBinder {
             base.VisitForRangeStatement(node)
         }
 
+        protected override func VisitAwaitForRangeStatement(node BoundAwaitForRangeStatement) {
+            CheckReceiverMutation(node.Stream, RefCapabilities.IsReadOnlyType(node.Stream.Type))
+            base.VisitAwaitForRangeStatement(node)
+        }
+
         protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
             if node.Variable is LocalVariableSymbol local &&
                 local is not ParameterSymbol &&
@@ -2544,7 +2549,8 @@ internal partial class StatementBinder {
         }
 
         protected override func VisitClrIndexAssignmentExpression(node BoundClrIndexAssignmentExpression) {
-            let isReadOnlySetter = node.Indexer.SetMethod is {} setter && RefCapabilities.IsReadOnlyMethod(setter)
+            let isReadOnlySetter = node.Indexer.GetSetMethod(nonPublic: true) is {} setter &&
+                RefCapabilities.IsReadOnlyMethod(setter)
             if !isReadOnlySetter {
                 if node.Target is {} targetVar {
                     PoisonVariable(targetVar)
@@ -3602,7 +3608,11 @@ internal partial class StatementBinder {
                 }
                 case deref is BoundDereferenceExpression {
                     return if deref.Operand is BoundVariableExpression{Variable: ParameterSymbol pointerParameter} {
-                        pointerParameter.IsScoped
+                        pointerParameter.IsScoped ||
+                            pointerParameter.GetEffectiveValueScope() == ParameterValueScope.FunctionLocal ||
+                            pointerParameter.Type is PointerTypeSymbol ||
+                            (pointerParameter.Type is ByRefTypeSymbol && !pointerParameter.HasUnscopedRef) ||
+                            (poisonedLocals != nil && poisonedLocals.Contains(pointerParameter))
                     } else {
                         HasFunctionLocalReferentScope(
                             deref.Operand,
@@ -3713,6 +3723,15 @@ internal partial class StatementBinder {
             definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
             visited HashSet[LocalVariableSymbol]?
         ) bool {
+            // Imported struct literals can hide private fields or call unverified constructors/setters;
+            // native literals that invoke constructors, declared field initializers, or type initializers
+            // run unverified user code (#6393).
+            if lit.StructType.ClrType != nil ||
+                lit.CallsDataConstructor ||
+                lit.CallsPrimaryConstructor ||
+                (lit.CopySource == nil && StatementBinder.ConstructionRunsUserCode(lit.StructType)) {
+                return true
+            }
             var hasProvenSource = false
             if lit.CopySource is {} copySource {
                 if HasFunctionLocalReferentScope(
@@ -3729,6 +3748,15 @@ internal partial class StatementBinder {
             }
             let initializedMembers = HashSet[string](StringComparer.Ordinal)
             for init in lit.Initializers {
+                // Any initializer invoking a custom setter/init accessor (including scalar properties)
+                // runs unverified user code that can retarget byref-like fields of `this`.
+                if init.Property is {} prop {
+                    if StatementBinder.SourcePropertyRunsUserCode(prop, receiverType: nil, isWrite: true) {
+                        return true
+                    }
+                } else if init.Field == nil {
+                    return true
+                }
                 if TypeSymbol.IsByRefLike(init.MemberType) {
                     if HasFunctionLocalReferentScope(
                         init.Value,
@@ -3741,6 +3769,9 @@ internal partial class StatementBinder {
                         return true
                     }
                     initializedMembers.Add(init.MemberName)
+                    if init.Property?.BackingField is {} backingField {
+                        initializedMembers.Add(backingField.Name)
+                    }
                     hasProvenSource = true
                 }
             }

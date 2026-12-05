@@ -455,6 +455,8 @@ import System.Runtime.CompilerServices
 
 ref struct Wrapper {
     var Data readonly span[byte]
+    var Tag int32
+    prop Label int32 { get; set; }
 }
 
 struct Holder {
@@ -550,7 +552,7 @@ func ViaLocalFunc() byte {
 }
 
 func ViaWrapper() ref readonly byte {
-    let wrapped = Wrapper{Data: u8"AB".Slice(1, 1)}
+    let wrapped = Wrapper{Data: u8"AB".Slice(1, 1), Tag: 1, Label: 2}
     return ref wrapped.Data[0]
 }
 
@@ -961,6 +963,33 @@ func Bad() ref readonly byte {
     let holder = BadCtor(u8"A")
     return ref holder.Data[0]
 }`, "GS0254", 11)
+    @InlineData(`ref struct CustomSetterHolder {
+    var Data readonly span[byte]
+    prop Reset int32 {
+        set {
+            var buf span[byte] = stackalloc [1]byte
+            this.Data = buf
+        }
+    }
+}
+func Bad() ref readonly byte {
+    let holder = CustomSetterHolder{Data: u8"A", Reset: 0}
+    return ref holder.Data[0]
+}`, "GS0254", 13)
+    @InlineData(`ref struct CustomSetterHolder {
+    var Data readonly span[byte]
+    prop Reset int32 {
+        set {
+            var buf span[byte] = stackalloc [1]byte
+            this.Data = buf
+        }
+    }
+}
+func Bad() ref readonly byte {
+    var holder = CustomSetterHolder{Data: u8"A"}
+    holder.Reset = 0
+    return ref holder.Data[0]
+}`, "GS0254", 14)
     @InlineData(`func Bad() ref byte {
     let value = u8"A"
     return ref value[0]
