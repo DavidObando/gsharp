@@ -1,0 +1,551 @@
+// Copyright (C) GSharp Authors. All rights reserved.
+
+package Cs2Gs.Tests
+
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Pipeline
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import Microsoft.CodeAnalysis
+import System
+import System.Collections.Generic
+import System.IO
+import System.Linq
+import Xunit
+
+/// Issue #6409: regression coverage for `gsharp-csharp` self-migration
+/// (`Formatting.Tests` runtime parity, `LanguageServer` compile, `Core.Tests` compile).
+open class Issue6409GSharpCSharpSelfMigTests {
+    @Fact
+    func StringFormat_ParamsObjectArray_SelectsParamsOverloadAndPreservesLiveMutationsNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System;
+using System.Globalization;
+
+public sealed class MutatingArg
+{
+    private readonly object[] _arr;
+    public MutatingArg(object[] arr) { _arr = arr; }
+    public override string ToString()
+    {
+        _arr[1] = "from-tostring";
+        return "arg0";
+    }
+}
+
+public sealed class MutatingProvider : IFormatProvider, ICustomFormatter
+{
+    private readonly object[] _arr;
+    public MutatingProvider(object[] arr) { _arr = arr; }
+    public object? GetFormat(Type? formatType) => formatType == typeof(ICustomFormatter) ? this : null;
+    public string Format(string? format, object? arg, IFormatProvider? formatProvider)
+    {
+        if (Equals(arg, "trigger"))
+        {
+            _arr[1] = "from-provider";
+        }
+        return arg?.ToString() ?? "";
+    }
+}
+
+public static class P
+{
+    static string FormatReport(string format, object[] messageArguments)
+        => string.Format(format, messageArguments);
+
+    static string FormatCulture(string format, string[] items)
+        => string.Format(CultureInfo.InvariantCulture, format, items);
+
+    static string FormatFreshDerived(string format)
+        => string.Format(format, new string[] { "x", "y" });
+
+    static string FormatReorderedMutating(object[] arr)
+        => string.Format(args: arr, format: MutateAndGetFormat(arr));
+
+    static string MutateAndGetFormat(object[] arr)
+    {
+        arr[0] = "reordered";
+        return "{0}/{1}";
+    }
+
+    static string FormatNullable(string format, object[]? args)
+    {
+        try
+        {
+            return string.Format(format, args!);
+        }
+        catch (ArgumentNullException ex)
+        {
+            return "ANE:" + ex.ParamName;
+        }
+    }
+
+    public static void Main()
+    {
+        var a = FormatReport("Unexpected {0}, expected {1}.", new object[] { "A", "B" });
+        var b = FormatCulture("{0}-{1}", new[] { "left", "right" });
+        var c = FormatFreshDerived("{0}+{1}");
+        var mutating = new object[] { "placeholder", "original" };
+        mutating[0] = new MutatingArg(mutating);
+        var d = FormatReport("{0}|{1}", mutating);
+        var providerArr = new object[] { "trigger", "before" };
+        var e = string.Format(new MutatingProvider(providerArr), "{0}|{1}", providerArr);
+        var reorderedArr = new object[] { "old", "stay" };
+        var f = FormatReorderedMutating(reorderedArr);
+        var g = FormatNullable("{0}", null);
+        Console.Write($"{a}|{b}|{c}|{d}|{e}|{f}|{g}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "Unsafe.As[[]object?](messageArguments)",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL)
+    }
+
+    @Fact
+    func StringFormat_AndMethodBaseInvoke_ExpressionTreeNegativeControls_ReportUnsupported() {
+        let (_, formatExprDiagnostics) = Translate(`
+#nullable enable
+using System;
+using System.Linq.Expressions;
+
+public static class P
+{
+    public static Expression<Func<object[], string>> Make()
+        => arr => string.Format("{0}", arr);
+}
+`)
+        Assert.Contains(
+            formatExprDiagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        let (_, invokeExprDiagnostics) = Translate(`
+#nullable enable
+using System;
+using System.Linq.Expressions;
+using System.Reflection;
+
+public static class P
+{
+    public static Expression<Func<MethodInfo, object[], object?>> Make()
+        => (m, arr) => m.Invoke(null, arr);
+}
+`)
+        Assert.Contains(
+            invokeExprDiagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+    }
+
+    @Fact
+    func ObliviousTaskWrapper_ReturningGenericNullableInferredTask_PromotesEnvelopeAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Threading.Tasks;
+
+#nullable enable
+public sealed class HoverResult
+{
+    public string Text;
+    public HoverResult(string text) { Text = text; }
+}
+
+public static class EnabledComputer
+{
+    public static HoverResult? Compute(bool found)
+        => found ? new HoverResult("ok") : null;
+}
+
+#nullable disable
+public static class ObliviousServer
+{
+    private static async Task<T> ReadAsync<T>(Func<T> compute, T missing)
+    {
+        await Task.Yield();
+        return compute() ?? missing;
+    }
+
+    private static HoverResult ComputeLocal(bool found)
+        => found ? new HoverResult("local") : null;
+
+    public static Task<HoverResult> HoverAsync(bool found)
+        => ReadAsync(() => EnabledComputer.Compute(found), null);
+
+    public static Task<HoverResult> LocalAsync(bool found)
+        => ReadAsync(() => ComputeLocal(found), null);
+}
+
+public static class P
+{
+    public static void Main()
+    {
+        var h1 = ObliviousServer.HoverAsync(true).GetAwaiter().GetResult();
+        var h2 = ObliviousServer.HoverAsync(false).GetAwaiter().GetResult();
+        var l1 = ObliviousServer.LocalAsync(true).GetAwaiter().GetResult();
+        var l2 = ObliviousServer.LocalAsync(false).GetAwaiter().GetResult();
+        Console.Write($"{h1?.Text ?? "nil"}|{h2?.Text ?? "nil"}|{l1?.Text ?? "nil"}|{l2?.Text ?? "nil"}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "Task[HoverResult?]",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ObliviousCaller_EnabledTupleDictionaryLambda_PreservesNullableLambdaParameterAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    public static void Main()
+    {
+        var result = Evaluate();
+        var msg = result.Variables.Single(kv => kv.Key == "msg");
+        var missing = result.Variables.Single(kv => kv.Key == "empty");
+        Console.Write($"{result.Count}|{msg.Value}|{(missing.Value == null ? "nil" : "set")}");
+    }
+
+#nullable enable annotations
+    private static (int Count, IReadOnlyDictionary<string, object?> Variables) Evaluate()
+    {
+        return (2, new Dictionary<string, object?> { ["msg"] = "hello", ["empty"] = null });
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "KeyValuePair[string, object?]",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ImmutableArrayNonNullToNullableElement_CastUpAndNullArgCreate_PreservesRuntimeAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Immutable;
+
+#nullable enable
+public sealed class Sym
+{
+    public string Name;
+    public Sym(string name) { Name = name; }
+}
+
+public static class Consumer
+{
+    public static string Take(ImmutableArray<Sym?> items)
+        => items.IsDefault ? "default" : $"{items.Length}:{(items[0]?.Name ?? "nil")}:{(items.Length > 1 ? (items[1]?.Name ?? "nil") : "-")}";
+
+    public static string InvokeCallback(Func<ImmutableArray<Sym?>> callback)
+        => Take(callback());
+    public static ImmutableArray<Sym> BuildIndependent<U>()
+        => ImmutableArray.Create(new Sym("Ind:" + typeof(U).Name));
+
+    public static ImmutableArray<T> WrapOptional<T>(T value, T? optional) where T : class?
+        => ImmutableArray.Create(value);
+
+    public static string TakeNonNullStrings(ImmutableArray<string> items)
+        => $"{items.Length}:{items[0]}";
+}
+
+#nullable disable
+public static class P
+{
+    private static string AssertSame<T>(ImmutableArray<T> expected, ImmutableArray<T> actual)
+        => $"{expected.Length == actual.Length}:{expected.IsDefault == actual.IsDefault}";
+
+    private static string Pick(string mode)
+    {
+        var s1 = new Sym("A");
+        var s2 = new Sym("B");
+        var args = mode switch
+        {
+            "absent" => default,
+            "present" => ImmutableArray.Create<Sym>(s1, s2),
+            "null-slot" => ImmutableArray.Create<Sym>(s1, null),
+            "leading-null" => ImmutableArray.Create<Sym>(null, s2),
+            _ => ImmutableArray.Create<Sym>(s1),
+        };
+        return Consumer.Take(args);
+    }
+
+    public static void Main()
+    {
+        ImmutableArray<Sym> recovered = ImmutableArray.Create<Sym>(new Sym("R"));
+        var fromLambda = Consumer.InvokeCallback(() => recovered);
+        var direct = Consumer.Take(recovered);
+        ImmutableArray<Sym?> nullableActual = ImmutableArray.Create<Sym?>(new Sym("R"));
+        var genericMatch = AssertSame(recovered, nullableActual);
+        var independent = Consumer.Take(Consumer.BuildIndependent<string?>());
+        var wrapped = Consumer.TakeNonNullStrings(Consumer.WrapOptional<string>("ok", null));
+        var wrappedInferred = Consumer.TakeNonNullStrings(Consumer.WrapOptional("ok2", null));
+        Console.Write($"{fromLambda}|{direct}|{genericMatch}|{independent}|{wrapped}|{wrappedInferred}|{Pick("absent")}|{Pick("present")}|{Pick("null-slot")}|{Pick("leading-null")}");
+    }
+}
+`, verifyAssembly: VerifyStrictIL)
+    }
+
+    @Fact
+    func ObliviousEnumerateOnlyArrayLocal_WithObliviousNullableRhs_EmitsIEnumerableAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Linq;
+using System.Reflection;
+
+public sealed class Marker { }
+
+public static class P
+{
+    static string Read(bool useNullable)
+    {
+        Type[] types;
+        if (useNullable)
+        {
+            var ex = new ReflectionTypeLoadException(new Type[] { typeof(string), null }, Array.Empty<Exception>());
+            types = ex.Types.Where(t => t is not null).ToArray();
+        }
+        else
+        {
+            types = typeof(Marker).Assembly.GetTypes();
+        }
+
+        var count = 0;
+        foreach (var type in types)
+        {
+            if (type.Name == "Marker" || type.Name == "String")
+            {
+                count++;
+            }
+        }
+        return count.ToString();
+    }
+
+    public static void Main()
+    {
+        Console.Write($"{Read(false)}|{Read(true)}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert
+                    .True(
+                    printed.Contains("IEnumerable[Type?]", StringComparison.Ordinal) || printed.Contains(
+                        "IEnumerable[System.Type?]",
+                        StringComparison.Ordinal
+                    ),
+                    "expected IEnumerable[Type?] in:\n" + printed
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func MethodBaseInvoke_NonNullAndNullableObjectArray_PreservesAliasMutationNamedArgsAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+
+public static class P
+{
+    private static object[] _alias;
+    private static readonly List<string> _log = new List<string>();
+
+    public static int Add(int a, int b) => a + b;
+    public static int Zero() => 42;
+    public static int Bump(ref int x, out string label)
+    {
+        x += 5;
+        label = "updated";
+        return x;
+    }
+
+    public static object MutateThroughAlias(object x)
+    {
+        _alias[0] = "after";
+        return x;
+    }
+
+    private static object[] EvalArgs(object[] args)
+    {
+        _log.Add("args");
+        return args;
+    }
+
+    private static object EvalTarget(object target)
+    {
+        _log.Add("target");
+        return target;
+    }
+
+    static object InvokeWithNullableArgs(MethodInfo method, object[] args)
+        => method.Invoke(null, args);
+
+    static object InvokeWithParams(MethodInfo method, params object[] arguments)
+        => method.Invoke(null, arguments);
+
+    static object InvokeNamedForward(MethodInfo method, object target, object[] args)
+        => method.Invoke(obj: EvalTarget(target), parameters: EvalArgs(args));
+
+    static object InvokeNamedReordered(MethodInfo method, object target, object[] args)
+        => method.Invoke(parameters: EvalArgs(args), obj: EvalTarget(target));
+
+    public static void Main()
+    {
+        var add = typeof(P).GetMethod(nameof(Add));
+        var zero = typeof(P).GetMethod(nameof(Zero));
+        var bump = typeof(P).GetMethod(nameof(Bump));
+        var mutate = typeof(P).GetMethod(nameof(MutateThroughAlias));
+        var getLen = typeof(Array).GetMethod(nameof(Array.GetLength));
+        var r1 = InvokeWithParams(add, 3, 4);
+        var r2 = InvokeWithNullableArgs(zero, null);
+        var r3 = InvokeWithNullableArgs(add, new object[] { 10, 20 });
+        var refArgs = new object[] { 7, "init" };
+        var r4 = InvokeWithNullableArgs(bump, refArgs);
+        var aliasArgs = new object[] { "before" };
+        _alias = aliasArgs;
+        var r5 = InvokeWithNullableArgs(mutate, aliasArgs);
+        var r6 = InvokeNamedForward(add, null, new object[] { 1, 2 });
+        var r7 = InvokeNamedReordered(getLen, new string[] { "a", "b", "c" }, new object[] { 0 });
+        Console.Write($"{r1}|{r2}|{r3}|{r4}:{refArgs[0]}:{refArgs[1]}|{r5}:{aliasArgs[0]}|{r6}|{r7}|{string.Join(",", _log)}");
+    }
+}
+`, verifyAssembly: VerifyStrictIL)
+    }
+
+    @Fact
+    func SourceIteratorWithNullableYields_PassedToConstrainedGenericIEnumerable_ReportsStoreBridgeAndPreservesStrictIL() {
+        let source = `
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+
+#nullable enable
+public static class Resolver
+{
+    public static int CountValid<T>(IEnumerable<T> candidates) where T : MethodBase
+        => candidates.Count(c => c is not null);
+}
+
+#nullable disable
+public static class P
+{
+    public static void Alpha() { }
+    public static void Beta() { }
+
+    private static IEnumerable<MethodInfo> Candidates()
+    {
+        yield return typeof(P).GetMethod(nameof(Alpha), BindingFlags.Public | BindingFlags.Static);
+        yield return typeof(P).GetMethod(nameof(Beta), BindingFlags.Public | BindingFlags.Static);
+    }
+
+    public static void Main()
+    {
+        var all = Candidates();
+        var count = Resolver.CountValid(all);
+        Console.Write(count);
+    }
+}
+`
+        LiteralConstructionRuntimeParity.AssertMatches(
+            source,
+            verifyAssembly: VerifyStrictIL,
+            nullableContextOptions: NullableContextOptions.Disable
+        )
+
+        let (_, diagnostics) = Translate(source)
+        Assert.Contains(
+            diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                d.Message?.Contains("enumerable-element", StringComparison.Ordinal) == true && d.Message?.Contains(
+                "parameter 'candidates'",
+                StringComparison.Ordinal
+            ) == true
+        )
+
+        let (_, nullYieldDiagnostics) = Translate(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+
+#nullable enable
+public static class Resolver
+{
+    public static int CountValid<T>(IEnumerable<T> candidates) where T : MethodBase
+        => candidates.Count(c => c is not null);
+}
+
+#nullable disable
+public static class P
+{
+    private static IEnumerable<MethodInfo> Candidates()
+    {
+        yield return null;
+    }
+
+    public static int Run() => Resolver.CountValid(Candidates());
+}
+`)
+        Assert.Contains(
+            nullYieldDiagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                d.Message?.Contains("enumerable-element", StringComparison.Ordinal) == true && d.Message?.Contains(
+                "parameter 'candidates'",
+                StringComparison.Ordinal
+            ) == true
+        )
+    }
+
+    shared {
+        private func Translate(source string)(Printed string, Diagnostics IReadOnlyList[TranslationDiagnostic]) {
+            let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})
+            Assert.True(
+                project.BoundWithoutErrors,
+                "inline source should bind with no C# errors: " + string.Join(
+                    Environment.NewLine,
+                    project.ErrorDiagnostics
+                )
+            )
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
+            return (GSharpPrinter.Print(unit), context.Diagnostics)
+        }
+
+        private func VerifyStrictIL(assembly string) {
+            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
+            for reference in Directory.EnumerateFiles(
+                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
+                "*.dll"
+            ) {
+                arguments.Add("-r")
+                arguments.Add(reference)
+            }
+            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
+            Assert.False(result.TimedOut, result.Output)
+            Assert.True(result.ExitCode == 0, result.Output)
+        }
+    }
+}

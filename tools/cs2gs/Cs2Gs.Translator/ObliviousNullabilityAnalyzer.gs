@@ -2230,6 +2230,40 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func HasProjectedReturnResult(method IMethodSymbol) bool ->
     !SymbolEqualityComparer.Default.Equals(method.ReturnType, SymbolValueType(method))
 
+    // A C# iterator method (`yield return`) always returns a non-null state-machine
+    // `IEnumerable<T>`; its taint in this analyzer represents its yielded element `T`,
+    // never a nullable outer `IEnumerable<T>?` envelope.
+    private func IsSourceIteratorEnvelope(owner Compilation, method IMethodSymbol) bool {
+        let original = method.OriginalDefinition
+        if original.ReturnType is not INamedTypeSymbol enumerable ||
+            !enumerable.IsGenericType ||
+            enumerable.Name != "IEnumerable" {
+            return false
+        }
+        let bodySource = original.PartialImplementationPart ?? original
+        if bodySource.DeclaringSyntaxReferences.IsDefaultOrEmpty {
+            return false
+        }
+        for reference in bodySource.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is MethodDeclarationSyntax methodDecl {
+                let effective = TranslationContext.GetEffectiveDeclaration(
+                    methodDecl,
+                    owner
+                ) as MethodDeclarationSyntax ??
+                    methodDecl
+                let body SyntaxNode? = cast[SyntaxNode](effective.Body) ?? effective.ExpressionBody
+                if body != nil &&
+                    body
+                    .DescendantNodes((n SyntaxNode) -> !(n is LocalFunctionStatementSyntax))
+                    .OfType[YieldStatementSyntax]()
+                    .Any() {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private func CollectSourceOwnerClosure(compilation Compilation) List[CSharpCompilation] {
         let owners = List[CSharpCompilation]()
         let pending = Queue[Compilation]()
@@ -10297,7 +10331,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                                     (
                                     flow.AwaitDepth == 0 &&
                                         flow.Symbol is IMethodSymbol method &&
-                                        HasProjectedReturnResult(method)
+                                        (
+                                        HasProjectedReturnResult(method) ||
+                                            IsSourceIteratorEnvelope(model.Compilation, method)
+                                    )
                                 ) {
                                     continue
                                 }
@@ -13630,8 +13667,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                     if target != nil && ReturnContractIsNullable(owner, method) {
                         tainted.Add(target)
                     }
-                    // A method's taint denotes its logical result, not the returned envelope.
-                    if HasProjectedReturnResult(method) {
+                    // A method's taint denotes its logical result (or yielded element for
+                    // an iterator), not the returned envelope.
+                    if HasProjectedReturnResult(method) || IsSourceIteratorEnvelope(owner, method) {
                         continue
                     }
                 }

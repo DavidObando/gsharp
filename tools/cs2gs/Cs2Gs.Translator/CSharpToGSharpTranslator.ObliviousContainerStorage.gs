@@ -1438,7 +1438,18 @@ partial class CSharpToGSharpTranslator {
             let activeFlow = flow ?? this.ObliviousContainerFlowState()
             let activeCompilation = compilation ?? this.context.Compilation
             let sink ISymbol? = AccessorStorage(resolved)
-            let positions = this.EffectiveDeclaredPositions(activeFlow, sink, activeCompilation)
+            var positions = this.EffectiveDeclaredPositions(activeFlow, sink, activeCompilation)
+            if positions == nil && activeFlow.IsSealed && sink is ILocalSymbol && activeFlow.Inferred.TryGetValue(
+                sink.OriginalDefinition,
+                out var inferred
+            ) &&
+                inferred.Nullable.Count > 0 {
+                let nested = HashSet[string](inferred.Nullable, System.StringComparer.Ordinal)
+                nested.Remove("")
+                if nested.Count > 0 {
+                    positions = nested
+                }
+            }
             let type ITypeSymbol? = StorageType(sink?.OriginalDefinition)
             if sink is IMethodSymbol method && method.IsAsync && IsGenericTaskLike(type) {
                 let result = HashSet[string](System.StringComparer.Ordinal)
@@ -1951,6 +1962,7 @@ partial class CSharpToGSharpTranslator {
             let promoteTopLevel = awaited.Remove("") &&
                 awaitedType.IsReferenceType &&
                 awaitedType is not ITypeParameterSymbol &&
+                CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(awaitedType) &&
                 awaitedType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None
             var result = if awaited.Count == 0 {
                 type
@@ -3262,6 +3274,9 @@ partial class CSharpToGSharpTranslator {
                 if symbol is IPropertySymbol efProp && this.IsObliviousEfEntityProperty(efProp, model.Compilation) {
                     positions.Nullable.Add("")
                 }
+                if symbol is IMethodSymbol iterMethod && this.IsPromotedSourceIteratorMethod(iterMethod) {
+                    positions.Nullable.Add("0")
+                }
                 // A local that a G# nil test narrows reads as non-null at its top level,
                 // so a generic call or local that takes its type from it does too.
                 if positions.Nullable.Contains("") && value is IdentifierNameSyntax && this.IsNarrowedLocalRead(value) {
@@ -3977,6 +3992,37 @@ partial class CSharpToGSharpTranslator {
                     lambdas.Add((argumentParameter, lambda))
                     continue
                 }
+                if argumentValue != nil &&
+                    parameterType is ITypeParameterSymbol nullTp &&
+                    Unparenthesize(argumentValue) is LiteralExpressionSyntax nullLit &&
+                    nullLit.IsKind(SyntaxKind.NullLiteralExpression) {
+                    var safeNullArg = true
+                    if call is InvocationExpressionSyntax nullInv && model.GetOperation(
+                        nullInv
+                    ) is IInvocationOperation nullOp {
+                        let tpIndex = nullOp.TargetMethod.OriginalDefinition.TypeParameters.IndexOf(nullTp)
+                        let boundArg ITypeSymbol? = if tpIndex >= 0 &&
+                            tpIndex < nullOp.TargetMethod.TypeArguments.Length {
+                            nullOp.TargetMethod.TypeArguments[tpIndex]
+                        } else {
+                            nil
+                        }
+                        if boundArg != nil && this.ReturnSinkPromotionInvalidatesAnyArgument(
+                            nullOp,
+                            nullTp,
+                            "",
+                            boundArg
+                        ) {
+                            safeNullArg = false
+                        }
+                    }
+                    if safeNullArg {
+                        let nullPos = ObliviousPositionSet()
+                        nullPos.Nullable.Add("")
+                        Unify(parameterType, argumentParameter.Type, nullPos, found)
+                    }
+                    continue
+                }
                 var argumentPositions = this.ConvertedObliviousPositionsOf(argumentValue, model, flow)
                 if !spelled && argumentPositions != nil && argumentValue != nil {
                     let unwrappedArg = Unparenthesize(argumentValue)
@@ -4035,6 +4081,10 @@ partial class CSharpToGSharpTranslator {
                     )
                 }
             }
+            let callReturnsGenericTaskLike = call is InvocationExpressionSyntax taskCall && model.GetOperation(
+                taskCall
+            ) is IInvocationOperation taskCallOp &&
+                IsGenericTaskLike(taskCallOp.TargetMethod.ReturnType)
             for (parameter, lambda) in lambdas {
                 let invoke IMethodSymbol? = GetDelegateInvokeMethod(parameter.OriginalDefinition.Type)
                 if invoke == nil || invoke.ReturnsVoid {
@@ -4048,7 +4098,36 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 for result in LambdaResults(lambda) {
-                    let resultPositions = this.ConvertedObliviousPositionsOf(result, model, flow)
+                    var resultPositions = this.ConvertedObliviousPositionsOf(result, model, flow)
+                    if callReturnsGenericTaskLike && !model.GetNullableContext(result.SpanStart).HasFlag(
+                        NullableContext.AnnotationsEnabled
+                    ) &&
+                        ArgumentStorageSymbol(result, model) is IMethodSymbol resultMethod &&
+                        !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(resultMethod) &&
+                        !this.IsPromotedSourceIteratorMethod(resultMethod) {
+                        let resultReturn = StorageType(UnreducedDefinition(resultMethod))
+                        let isTopLevelNullable = (
+                            resultReturn != nil &&
+                                resultReturn.IsReferenceType &&
+                                resultReturn.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        ) ||
+                            (
+                            resultReturn != nil &&
+                                resultReturn.IsReferenceType &&
+                                resultReturn.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                                ObliviousNullabilityAnalyzer.IsTainted(
+                                this.context.Compilation,
+                                resultMethod,
+                                this.context.SiblingCompilations
+                            )
+                        )
+                        if isTopLevelNullable {
+                            let withTop = ObliviousPositionSet()
+                            withTop.UnionWith(resultPositions)
+                            withTop.Nullable.Add("")
+                            resultPositions = withTop
+                        }
+                    }
                     if resultPositions == nil {
                         continue
                     }
@@ -6778,9 +6857,9 @@ partial class CSharpToGSharpTranslator {
                     let positions = HashSet[string](System.StringComparer.Ordinal)
                     for position in substituted.Nullable {
                         if position == "" &&
-                            IsNonNullReferencePosition(lambdaParameter.Type) ||
+                            IsNonNullReferencePosition(lambdaParameter.Type, includeOblivious: true) ||
                             position != "" &&
-                            IsPromotablePosition(lambdaParameter.Type, position) {
+                            IsPromotablePosition(lambdaParameter.Type, position, includeOblivious: true) {
                             positions.Add(position)
                         }
                     }
