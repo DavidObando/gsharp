@@ -878,6 +878,95 @@ func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly sp
     }
     return safe
 }`)
+    @InlineData("try-always-throws-finally-taints-enclosing-catch-continuation", `package P
+import System
+func Bad(safe readonly span[byte], scoped other readonly span[byte], flag bool) readonly span[byte] {
+    var s = safe
+    try {
+        try {
+            throw Exception()
+        } finally {
+            s = other
+        }
+    } catch {
+    }
+    if flag {
+        return safe
+    }
+    return s
+}`)
+    @InlineData("struct-literal-unscoped-ref-custom-setter-return-escape", `package P
+import System.Diagnostics.CodeAnalysis
+ref struct Holder {
+    var Data readonly span[byte]
+    @UnscopedRef
+    prop Capture int32 {
+        set {
+            let _ = value
+        }
+    }
+}
+func Bad() Holder {
+    return Holder{ Capture: 0 }
+}`)
+    @InlineData("goto-into-nested-switch-arm-falls-through-to-following-return", `package P
+func Bad(scoped other readonly span[byte], mode int32) readonly span[byte] {
+    var s = other
+    goto Inside
+    switch mode {
+        case var x when x > 0 {
+            let _ = x
+        }
+        default {
+            Inside:
+            let _ = 1
+        }
+    }
+    return s
+}`)
+    @InlineData("managed-pointer-observes-subsequent-target-taint", `package P
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    var p = &s
+    s = other
+    return *p
+}`)
+    @InlineData("property-pattern-unscoped-ref-returning-getter-taints-own-member", `package P
+import System.Diagnostics.CodeAnalysis
+ref struct Holder {
+    var Data readonly span[byte]
+    @UnscopedRef
+    prop MutableRef ref readonly readonly span[byte] {
+        get {
+            return ref this.Data
+        }
+    }
+}
+func Bad(safe readonly span[byte]) readonly span[byte] {
+    let h = Holder{ Data: safe }
+    if h is { MutableRef: var d } {
+        return d
+    }
+    return u8"ok"
+}`)
+    @InlineData("outer-catch-filter-taints-inner-finally-after-throwing-addressof", `package P
+import System
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Bad(ref dst readonly span[byte], safe readonly span[byte], scoped other readonly span[byte], arr []int32, idx int32) {
+    var s = safe
+    try {
+        try {
+            let _ = &arr[idx]
+        } finally {
+            dst = s
+        }
+    } catch (e Exception) when TaintLocalAndFalse(ref s, other) {
+        let _ = e
+    }
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -1209,6 +1298,51 @@ func Good(ref dst readonly span[byte], safe readonly span[byte], scoped other re
         MayThrow()
     } catch (e Exception) when TaintLocalAndFalse(ref s, other) {
         let _ = e
+    }
+}`)
+    @InlineData("struct-literal-non-unscoped-custom-setter-allowed", `package P
+ref struct Holder {
+    var tag int32
+    var Data readonly span[byte]
+    prop Tag int32 {
+        set {
+            this.tag = value
+        }
+    }
+}
+func Good(safe readonly span[byte]) Holder {
+    return Holder{ Data: safe, Tag: 0 }
+}`)
+    @InlineData("managed-pointer-observes-subsequent-target-safe-overwrite", `package P
+func Good(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = other
+    let p = &s
+    s = safe
+    return *p
+}`)
+    @InlineData("switch-pattern-definite-safe-overwrite-clears-taint-on-failure", `package P
+func ClearAndInt(out dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 1
+}
+func Good(safe readonly span[byte], scoped other readonly span[byte], x int32) readonly span[byte] {
+    var s = other
+    switch x {
+        case ClearAndInt(out s, safe) {
+            return safe
+        }
+        default {
+            return s
+        }
+    }
+}`)
+    @InlineData("span-ref-returning-indexer-write-allowed", `package P
+import System
+func DoubleElements(s Span[int32]) {
+    var i = 0
+    for i < s.Length {
+        s[i] = s[i] * 2
+        i = i + 1
     }
 }`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
