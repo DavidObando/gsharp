@@ -88,9 +88,288 @@ partial class Binder {
         internal let ReferencedAssemblies List[AssemblyIdentity] = List[AssemblyIdentity]()
     }
 
+    private class SignatureBlobValidator {
+        private let reader MetadataReader
+        private let typeDefCount int32
+        private let typeRefCount int32
+        private let typeSpecCount int32
+        private let typeSpecMetrics Dictionary[TypeSpecificationHandle, (Height int32, Nodes int32)] = Dictionary[
+            TypeSpecificationHandle,
+            (Height int32, Nodes int32)
+        ]()
+        private let visiting HashSet[TypeSpecificationHandle] = HashSet[TypeSpecificationHandle]()
+
+        internal init(reader MetadataReader) {
+            this.reader = reader
+            this.typeDefCount = reader.GetTableRowCount(TableIndex.TypeDef)
+            this.typeRefCount = reader.GetTableRowCount(TableIndex.TypeRef)
+            this.typeSpecCount = reader.GetTableRowCount(TableIndex.TypeSpec)
+        }
+
+        internal func ValidateAll() {
+            for var row = 1; row <= typeSpecCount; row++ {
+                ValidateTypeSpec(MetadataTokens.TypeSpecificationHandle(row), 0)
+            }
+            for handle in reader.TypeDefinitions {
+                if MetadataTokens.GetRowNumber(handle) == 1 {
+                    continue
+                }
+                let td = reader.GetTypeDefinition(handle)
+                if !td.BaseType.IsNil {
+                    ValidateEntityHandle(td.BaseType, 0)
+                }
+                for ifaceHandle in td.GetInterfaceImplementations() {
+                    ValidateEntityHandle(reader.GetInterfaceImplementation(ifaceHandle).Interface, 0)
+                }
+                for gpHandle in td.GetGenericParameters() {
+                    for constraintHandle in reader.GetGenericParameter(gpHandle).GetConstraints() {
+                        ValidateEntityHandle(reader.GetGenericParameterConstraint(constraintHandle).Type, 0)
+                    }
+                }
+            }
+            for handle in reader.FieldDefinitions {
+                var blob = reader.GetBlobReader(reader.GetFieldDefinition(handle).Signature)
+                let header = blob.ReadSignatureHeader()
+                if header.Kind != SignatureKind.Field {
+                    throw BadImageFormatException("invalid field signature header")
+                }
+                ValidateType(ref blob, 0)
+            }
+            for handle in reader.MethodDefinitions {
+                let md = reader.GetMethodDefinition(handle)
+                var blob = reader.GetBlobReader(md.Signature)
+                ValidateMethodSignature(ref blob, 0)
+                for gpHandle in md.GetGenericParameters() {
+                    for constraintHandle in reader.GetGenericParameter(gpHandle).GetConstraints() {
+                        ValidateEntityHandle(reader.GetGenericParameterConstraint(constraintHandle).Type, 0)
+                    }
+                }
+            }
+            for handle in reader.PropertyDefinitions {
+                var blob = reader.GetBlobReader(reader.GetPropertyDefinition(handle).Signature)
+                let header = blob.ReadSignatureHeader()
+                if header.Kind != SignatureKind.Property {
+                    throw BadImageFormatException("invalid property signature header")
+                }
+                let paramCount = blob.ReadCompressedInteger()
+                if paramCount < 0 || paramCount > blob.RemainingBytes {
+                    throw BadImageFormatException("invalid property signature parameter count")
+                }
+                var totalNodes = ValidateType(ref blob, 0).Nodes
+                for var i = 0; i < paramCount; i++ {
+                    totalNodes += ValidateType(ref blob, 0).Nodes
+                    if totalNodes > MaxFixedArraySignatureNodes {
+                        throw BadImageFormatException("property signature exceeds complexity limit")
+                    }
+                }
+            }
+            for handle in reader.EventDefinitions {
+                let eventType = reader.GetEventDefinition(handle).Type
+                if !eventType.IsNil {
+                    ValidateEntityHandle(eventType, 0)
+                }
+            }
+        }
+
+        private func ValidateEntityHandle(handle EntityHandle, depth int32)(Height int32, Nodes int32) {
+            if handle.IsNil {
+                throw BadImageFormatException("nil type handle in signature")
+            }
+            let row = MetadataTokens.GetRowNumber(handle)
+            if handle.Kind == HandleKind.TypeDefinition {
+                if row <= 0 || row > typeDefCount {
+                    throw BadImageFormatException("out-of-range TypeDef handle in signature")
+                }
+                return (1, 1)
+            }
+            if handle.Kind == HandleKind.TypeReference {
+                if row <= 0 || row > typeRefCount {
+                    throw BadImageFormatException("out-of-range TypeRef handle in signature")
+                }
+                return (1, 1)
+            }
+            if handle.Kind == HandleKind.TypeSpecification {
+                return ValidateTypeSpec(cast[TypeSpecificationHandle](handle), depth)
+            }
+            throw BadImageFormatException("unexpected handle kind in signature")
+        }
+
+        private func ValidateTypeSpec(handle TypeSpecificationHandle, depth int32)(Height int32, Nodes int32) {
+            let row = MetadataTokens.GetRowNumber(handle)
+            if row <= 0 || row > typeSpecCount {
+                throw BadImageFormatException("out-of-range TypeSpec handle in signature")
+            }
+            if typeSpecMetrics.TryGetValue(handle, out var cached) {
+                if depth + cached.Height > MaxFixedArraySignatureDepth {
+                    throw BadImageFormatException("TypeSpec signature exceeds nesting depth limit")
+                }
+                return cached
+            }
+            if depth >= MaxFixedArraySignatureDepth {
+                throw BadImageFormatException("TypeSpec signature exceeds nesting depth limit")
+            }
+            if !visiting.Add(handle) {
+                throw BadImageFormatException("cyclic TypeSpec signature")
+            }
+            try {
+                var blob = reader.GetBlobReader(reader.GetTypeSpecification(handle).Signature)
+                let metrics = ValidateType(ref blob, depth + 1)
+                let recordedHeight = metrics.Height + 1
+                let recordedNodes = metrics.Nodes + 1
+                if recordedHeight > MaxFixedArraySignatureDepth || recordedNodes > MaxFixedArraySignatureNodes {
+                    throw BadImageFormatException("TypeSpec signature exceeds complexity limit")
+                }
+                let recorded = (recordedHeight, recordedNodes)
+                typeSpecMetrics[handle] = recorded
+                return recorded
+            } finally {
+                visiting.Remove(handle)
+            }
+        }
+
+        private func ValidateMethodSignature(ref blob BlobReader, depth int32)(Height int32, Nodes int32) {
+            if depth >= MaxFixedArraySignatureDepth {
+                throw BadImageFormatException("method signature exceeds nesting depth limit")
+            }
+            let header = blob.ReadSignatureHeader()
+            if header.Kind != SignatureKind.Method {
+                throw BadImageFormatException("invalid method signature header")
+            }
+            if header.IsGeneric {
+                let genArity = blob.ReadCompressedInteger()
+                if genArity < 0 {
+                    throw BadImageFormatException("invalid generic method arity")
+                }
+            }
+            let paramCount = blob.ReadCompressedInteger()
+            if paramCount < 0 || paramCount > blob.RemainingBytes {
+                throw BadImageFormatException("invalid method signature parameter count")
+            }
+            let ret = ValidateType(ref blob, depth + 1)
+            var maxHeight = ret.Height
+            var totalNodes = ret.Nodes + 1
+            var sawSentinel = false
+            for var i = 0; i < paramCount; i++ {
+                if blob.RemainingBytes <= 0 {
+                    throw BadImageFormatException("truncated method signature")
+                }
+                let peek = blob.ReadByte()
+                if peek == 0x41 {
+                    if sawSentinel {
+                        throw BadImageFormatException("duplicate vararg sentinel in method signature")
+                    }
+                    sawSentinel = true
+                } else {
+                    blob.Offset = blob.Offset - 1
+                }
+                let param = ValidateType(ref blob, depth + 1)
+                if param.Height > maxHeight {
+                    maxHeight = param.Height
+                }
+                totalNodes += param.Nodes
+                if totalNodes > MaxFixedArraySignatureNodes {
+                    throw BadImageFormatException("method signature exceeds complexity limit")
+                }
+            }
+            return (maxHeight + 1, totalNodes)
+        }
+
+        private func ValidateType(ref blob BlobReader, depth int32)(Height int32, Nodes int32) {
+            if depth >= MaxFixedArraySignatureDepth {
+                throw BadImageFormatException("signature exceeds nesting depth limit")
+            }
+            if blob.RemainingBytes <= 0 {
+                throw BadImageFormatException("truncated type signature")
+            }
+            let code = blob.ReadByte()
+            if (code >= 0x01 && code <= 0x0E) || code == 0x16 || code == 0x18 || code == 0x19 || code == 0x1C {
+                return (1, 1)
+            }
+            if code == 0x0F || code == 0x10 || code == 0x1D || code == 0x45 {
+                let inner = ValidateType(ref blob, depth + 1)
+                return (inner.Height + 1, inner.Nodes + 1)
+            }
+            if code == 0x11 || code == 0x12 {
+                let target = ValidateEntityHandle(blob.ReadTypeHandle(), depth + 1)
+                return (target.Height + 1, target.Nodes + 1)
+            }
+            if code == 0x13 || code == 0x1E {
+                let index = blob.ReadCompressedInteger()
+                if index < 0 {
+                    throw BadImageFormatException("invalid generic parameter index in signature")
+                }
+                return (1, 1)
+            }
+            if code == 0x14 {
+                let elem = ValidateType(ref blob, depth + 1)
+                let _ = blob.ReadCompressedInteger()
+                let numSizes = blob.ReadCompressedInteger()
+                if numSizes < 0 || numSizes > blob.RemainingBytes {
+                    throw BadImageFormatException("invalid array sizes count in signature")
+                }
+                for var i = 0; i < numSizes; i++ {
+                    let _ = blob.ReadCompressedInteger()
+                }
+                let numLoBounds = blob.ReadCompressedInteger()
+                if numLoBounds < 0 || numLoBounds > blob.RemainingBytes {
+                    throw BadImageFormatException("invalid array lower bounds count in signature")
+                }
+                for var i = 0; i < numLoBounds; i++ {
+                    let _ = blob.ReadCompressedSignedInteger()
+                }
+                return (elem.Height + 1, elem.Nodes + 1)
+            }
+            if code == 0x15 {
+                let kind = blob.ReadByte()
+                if kind != 0x11 && kind != 0x12 {
+                    throw BadImageFormatException("invalid generic instantiation target kind")
+                }
+                let genTarget = ValidateEntityHandle(blob.ReadTypeHandle(), depth + 1)
+                let argCount = blob.ReadCompressedInteger()
+                if argCount <= 0 || argCount > blob.RemainingBytes {
+                    throw BadImageFormatException("invalid generic argument count in signature")
+                }
+                var maxHeight = genTarget.Height
+                var totalNodes = genTarget.Nodes + 1
+                for var i = 0; i < argCount; i++ {
+                    let arg = ValidateType(ref blob, depth + 1)
+                    if arg.Height > maxHeight {
+                        maxHeight = arg.Height
+                    }
+                    totalNodes += arg.Nodes
+                    if totalNodes > MaxFixedArraySignatureNodes {
+                        throw BadImageFormatException("generic signature exceeds complexity limit")
+                    }
+                }
+                return (maxHeight + 1, totalNodes)
+            }
+            if code == 0x1B {
+                let fn = ValidateMethodSignature(ref blob, depth + 1)
+                return (fn.Height + 1, fn.Nodes + 1)
+            }
+            if code == 0x1F || code == 0x20 {
+                let mod = ValidateEntityHandle(blob.ReadTypeHandle(), depth + 1)
+                let inner = ValidateType(ref blob, depth + 1)
+                let maxHeight = if mod.Height > inner.Height {
+                    mod.Height
+                } else {
+                    inner.Height
+                }
+                let totalNodes = mod.Nodes + inner.Nodes + 1
+                if totalNodes > MaxFixedArraySignatureNodes {
+                    throw BadImageFormatException("modified signature exceeds complexity limit")
+                }
+                return (maxHeight + 1, totalNodes)
+            }
+            throw BadImageFormatException("unsupported signature element type code")
+        }
+    }
+
     shared {
         private const MaxFixedArrayForwarderHops int32 = 32
         private const MaxFixedArrayNestingDepth int32 = 256
+        private const MaxFixedArraySignatureDepth int32 = 256
+        private const MaxFixedArraySignatureNodes int32 = 16384
 
         private func TryResolveCachedClosureTarget(
             origin Assembly,
@@ -413,6 +692,7 @@ partial class Binder {
                     ValidateDefinedTypeNestingDepth(reader)
                     ValidateExportedTypeNestingDepth(reader)
                     ValidateTypeReferenceNestingDepth(reader)
+                    SignatureBlobValidator(reader).ValidateAll()
                     let meta = ParsedForwarderTargetMetadata()
                     let seenRefs = HashSet[AssemblyIdentity]()
                     for refHandle in reader.AssemblyReferences {
