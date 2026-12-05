@@ -2251,7 +2251,7 @@ internal partial class MethodBodyEmitter {
             !StatementBinder.IsFixedVariable(
             buffer,
             this.IsHeapPromotedFixedBufferVariable,
-            allowTemporaryValues: this.asyncFieldMap == nil && this.iteratorEmitCtx == nil
+            allowTemporaryValues: this.asyncFieldMap == nil && !this.isRuntimeAsync && this.iteratorEmitCtx == nil
         ) {
             EmitDiagnosticException.ThrowDiagnostic(
                 node.FixedBufferEscapeSyntax,

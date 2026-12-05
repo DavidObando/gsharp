@@ -220,6 +220,25 @@ inner.Ping()`
             using let stream = File.OpenRead(assemblyPath)
             using let pe = PEReader(stream)
             let metadata = pe.GetMetadataReader()
+            if RuntimeAsyncTestHarness.IsEnabled {
+                let asyncMain = metadata
+                    .MethodDefinitions
+                    .Select((handle MethodDefinitionHandle) -> metadata.GetMethodDefinition(handle))
+                    .Single(
+                    (method MethodDefinition) -> metadata.GetString(method.Name) == "<Main>$$Async" &&
+                        (int32(method.ImplAttributes) & 0x2000) != 0
+                )
+                let body = pe.GetMethodBody(asyncMain.RelativeVirtualAddress)
+                let cleanupRegions = body
+                    .ExceptionRegions
+                    .Where((region ExceptionRegion) -> region.Kind == ExceptionRegionKind.Finally)
+                    .ToArray()
+                Assert.Contains(
+                    cleanupRegions,
+                    (outer ExceptionRegion) -> cleanupRegions.Any((inner ExceptionRegion) -> Contains(outer, inner))
+                )
+                return
+            }
             let moveNext = metadata
                 .TypeDefinitions
                 .Select((handle TypeDefinitionHandle) -> metadata.GetTypeDefinition(handle))

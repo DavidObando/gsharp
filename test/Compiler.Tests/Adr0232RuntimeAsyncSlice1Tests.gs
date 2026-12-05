@@ -995,6 +995,10 @@ public async func Work(x int32) int32 {
         )
         let defaultPe = File.ReadAllBytes(defaultPath)
         let defaultPdb = File.ReadAllBytes(Path.ChangeExtension(defaultPath, ".pdb"))
+        if RuntimeAsyncTestHarness.IsEnabled {
+            AssertHasRuntimeAsyncFlag(defaultPath, "<Program>", "Work", expected: true)
+            Assert.Empty(StateMachineTypeNames(defaultPath))
+        }
         let explicitOffPath = work.CompileLibrary(
             "ProbeBytes.dll",
             "Default.gs",
@@ -1002,8 +1006,10 @@ public async func Work(x int32) int32 {
             runtimeAsync: false,
             extraArgs: []string{"/assemblyname:ProbeBytes", "/runtime-async-", "/debug:portable", "/deterministic+"}
         )
-        Assert.Equal(defaultPe, File.ReadAllBytes(explicitOffPath))
-        Assert.Equal(defaultPdb, File.ReadAllBytes(Path.ChangeExtension(explicitOffPath, ".pdb")))
+        if !RuntimeAsyncTestHarness.IsEnabled {
+            Assert.Equal(defaultPe, File.ReadAllBytes(explicitOffPath))
+            Assert.Equal(defaultPdb, File.ReadAllBytes(Path.ChangeExtension(explicitOffPath, ".pdb")))
+        }
         AssertHasRuntimeAsyncFlag(explicitOffPath, "<Program>", "Work", expected: false)
         Assert.NotEmpty(StateMachineTypeNames(explicitOffPath))
     }
