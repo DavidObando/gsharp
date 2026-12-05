@@ -73,13 +73,72 @@ partial class Binder {
         }
     }
 
-    private class GenericArgSubstitutionFormula {
-        internal let ConstNodes int32
-        internal let VarWeights List[(VarIndex int32, Weight int32)]?
+    private class GenericArgTemplate {
+        internal let VarIndex int32
+        internal let Tag string
+        internal let Children List[GenericArgTemplate]?
 
-        internal init(constNodes int32, varWeights List[(VarIndex int32, Weight int32)]?) {
-            ConstNodes = constNodes
-            VarWeights = varWeights
+        internal init(varIndex int32, tag string, children List[GenericArgTemplate]?) {
+            VarIndex = varIndex
+            Tag = tag
+            Children = children
+        }
+    }
+
+    private class ConstructedIdentityInterner {
+        private let table Dictionary[string, int32] = Dictionary[string, int32](StringComparer.Ordinal)
+        private let sizes List[int32] = List[int32]()
+
+        internal func Intern(tag string, childIds[]int32, nodeSize int32) int32 {
+            let key = if childIds.Length == 0 {
+                tag
+            } else {
+                let sb = System.Text.StringBuilder(tag)
+                sb.Append('[')
+                for var i = 0; i < childIds.Length; i++ {
+                    if i > 0 {
+                        sb.Append(',')
+                    }
+                    sb.Append(childIds[i])
+                }
+                sb.Append(']')
+                sb.ToString()
+            }
+            if table.TryGetValue(key, out var existing) {
+                return existing
+            }
+            let id = sizes.Count
+            sizes.Add(nodeSize)
+            table[key] = id
+            return id
+        }
+
+        internal func GetSize(id int32) int32 -> sizes[id]
+
+        internal func Instantiate(template GenericArgTemplate, env[]int32) int32 {
+            if template.VarIndex >= 0 {
+                return if template.VarIndex < env.Length {
+                    env[template.VarIndex]
+                } else {
+                    Intern("RV:" + template.VarIndex.ToString(), Array.Empty[int32](), 1)
+                }
+            }
+            if template.Children is not{} children || children.Count == 0 {
+                return Intern(template.Tag, Array.Empty[int32](), 1)
+            }
+            let childIds = [children.Count]int32
+            var size int64 = 1
+            for var i = 0; i < children.Count; i++ {
+                let childId = Instantiate(children[i], env)
+                childIds[i] = childId
+                size += int64(sizes[childId])
+                if size > MaxFixedArraySignatureNodes {
+                    throw BadImageFormatException(
+                        "fixed-array generic inheritance exceeds the metadata complexity limit"
+                    )
+                }
+            }
+            return Intern(template.Tag, childIds, int32(size))
         }
     }
 
@@ -98,7 +157,7 @@ partial class Binder {
                     TargetAssembly AssemblyIdentity?,
                     TargetFullName string,
                     TargetTopLevelName string,
-                    GenericArgs List[GenericArgSubstitutionFormula]?
+                    GenericArgs List[GenericArgTemplate]?
                 )
             ]
         ] = Dictionary[
@@ -108,7 +167,7 @@ partial class Binder {
                     TargetAssembly AssemblyIdentity?,
                     TargetFullName string,
                     TargetTopLevelName string,
-                    GenericArgs List[GenericArgSubstitutionFormula]?
+                    GenericArgs List[GenericArgTemplate]?
                 )
             ]
         ](StringComparer.Ordinal)
@@ -209,7 +268,13 @@ partial class Binder {
         private func ValidateInspectedCustomAttributes() {
             for handle in reader.CustomAttributes {
                 let ca = reader.GetCustomAttribute(handle)
-                if !TryReadCustomAttributeCtor(ca.Constructor, out var attrNs, out var attrName, out var sigHandle) {
+                if !FixedArrayAbi.TryReadCustomAttributeTypeName(
+                    reader,
+                    ca.Constructor,
+                    out var attrNs,
+                    out var attrName,
+                    out var sigHandle
+                ) {
                     continue
                 }
                 if attrNs == "System.Runtime.CompilerServices" && attrName == "NullableAttribute" {
@@ -222,91 +287,6 @@ partial class Binder {
                     ValidateAssemblyMetadataAttribute(sigHandle, ca.Value)
                 }
             }
-        }
-
-        private func TryReadCustomAttributeCtor(
-            ctorHandle EntityHandle,
-            out attrNs string,
-            out attrName string,
-            out sigHandle BlobHandle
-        ) bool {
-            attrNs = ""
-            attrName = ""
-            sigHandle = default(BlobHandle)
-            if ctorHandle.Kind == HandleKind.MethodDefinition {
-                let md = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctorHandle))
-                let declaring = md.GetDeclaringType()
-                if declaring.IsNil {
-                    return false
-                }
-                let td = reader.GetTypeDefinition(declaring)
-                attrNs = reader.GetString(td.Namespace)
-                attrName = reader.GetString(td.Name)
-                sigHandle = md.Signature
-                return true
-            }
-            if ctorHandle.Kind == HandleKind.MemberReference {
-                let mr = reader.GetMemberReference(cast[MemberReferenceHandle](ctorHandle))
-                if TryReadAttributeTypeName(mr.Parent, out attrNs, out attrName) {
-                    sigHandle = mr.Signature
-                    return true
-                }
-            }
-            return false
-        }
-
-        private func TryReadAttributeTypeName(handle EntityHandle, out attrNs string, out attrName string) bool {
-            attrNs = ""
-            attrName = ""
-            var current = handle
-            for var step = 0; step < MaxFixedArraySignatureDepth; step++ {
-                if current.IsNil {
-                    return false
-                }
-                if current.Kind == HandleKind.TypeReference {
-                    let tr = reader.GetTypeReference(cast[TypeReferenceHandle](current))
-                    attrNs = reader.GetString(tr.Namespace)
-                    attrName = reader.GetString(tr.Name)
-                    return true
-                }
-                if current.Kind == HandleKind.TypeDefinition {
-                    let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](current))
-                    attrNs = reader.GetString(td.Namespace)
-                    attrName = reader.GetString(td.Name)
-                    return true
-                }
-                if current.Kind == HandleKind.TypeSpecification {
-                    var blob = reader.GetBlobReader(
-                        reader.GetTypeSpecification(cast[TypeSpecificationHandle](current)).Signature
-                    )
-                    if blob.RemainingBytes <= 0 {
-                        return false
-                    }
-                    var code = blob.ReadByte()
-                    while (code == 0x1F || code == 0x20) && blob.RemainingBytes > 0 {
-                        let _ = blob.ReadTypeHandle()
-                        if blob.RemainingBytes <= 0 {
-                            return false
-                        }
-                        code = blob.ReadByte()
-                    }
-                    if code == 0x15 {
-                        if blob.RemainingBytes <= 0 {
-                            return false
-                        }
-                        let _ = blob.ReadByte()
-                        current = blob.ReadTypeHandle()
-                        continue
-                    }
-                    if code == 0x11 || code == 0x12 {
-                        current = blob.ReadTypeHandle()
-                        continue
-                    }
-                    return false
-                }
-                return false
-            }
-            return false
         }
 
         private func ReadAttributeCtorParamCount(sigHandle BlobHandle, out sigBlob BlobReader) int32 {
@@ -762,90 +742,6 @@ partial class Binder {
             validatedClosureKeys.UnionWith(inFlightKeys)
         }
 
-        private func MakeUnitParamSizes(arity int32)[]int32 {
-            if arity <= 0 {
-                return Array.Empty[int32]()
-            }
-            let sizes = [arity]int32
-            for var i = 0; i < arity; i++ {
-                sizes[i] = 1
-            }
-            return sizes
-        }
-
-        private func AreParamSizesDominated(current[]int32, cached[]int32) bool {
-            if current.Length != cached.Length {
-                return false
-            }
-            for var i = 0; i < current.Length; i++ {
-                if current[i] > cached[i] {
-                    return false
-                }
-            }
-            return true
-        }
-
-        private func IsDominatedByAny(current[]int32, validatedVectors List[[]int32]) bool {
-            for cached in validatedVectors {
-                if AreParamSizesDominated(current, cached) {
-                    return true
-                }
-            }
-            return false
-        }
-
-        private func RecordValidatedParamSizes(validatedVectors List[[]int32], validated[]int32) {
-            for var i = validatedVectors.Count - 1; i >= 0; i-- {
-                if AreParamSizesDominated(validatedVectors[i], validated) {
-                    validatedVectors.RemoveAt(i)
-                }
-            }
-            if validatedVectors.Count >= 16 {
-                validatedVectors.RemoveAt(0)
-            }
-            validatedVectors.Add(validated)
-        }
-
-        private func EvaluateGenericArgSizes(formulas List[GenericArgSubstitutionFormula], parentSizes[]int32)[]int32 {
-            let result = [formulas.Count]int32
-            var total int64 = 1
-            for var i = 0; i < formulas.Count; i++ {
-                let formula = formulas[i]
-                var size int64 = formula.ConstNodes
-                if formula.VarWeights is {} weights {
-                    for (varIdx, weight) in weights {
-                        let parentSize = if varIdx >= 0 && varIdx < parentSizes.Length {
-                            parentSizes[varIdx]
-                        } else {
-                            1
-                        }
-                        size += int64(weight) * int64(parentSize)
-                        if size > MaxFixedArraySignatureNodes {
-                            throw BadImageFormatException(
-                                "fixed-array generic inheritance exceeds the metadata complexity limit"
-                            )
-                        }
-                    }
-                }
-                if size <= 0 {
-                    size = 1
-                }
-                if size > MaxFixedArraySignatureNodes {
-                    throw BadImageFormatException(
-                        "fixed-array generic inheritance exceeds the metadata complexity limit"
-                    )
-                }
-                total += size
-                if total > MaxFixedArraySignatureNodes {
-                    throw BadImageFormatException(
-                        "fixed-array generic inheritance exceeds the metadata complexity limit"
-                    )
-                }
-                result[i] = int32(size)
-            }
-            return result
-        }
-
         private func ValidateInheritanceClosure(
             assemblyOrder List[string],
             parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
@@ -854,12 +750,28 @@ partial class Binder {
                 ReferenceResolver.ResolvedForwarderTarget?
             ]
         ) {
-            let validatedStates = Dictionary[
-                (AssemblyKey string, FullName string),
-                (Height int32, GenericRelCount int32, ValidatedVectors List[[]int32])
-            ]()
+            let validatedHeights = Dictionary[(AssemblyKey string, FullName string), int32]()
             let visiting = HashSet[(AssemblyKey string, FullName string)]()
-            var remainingClosureSteps = 500000
+            for assemblyKey in assemblyOrder {
+                if !parsedTargets.TryGetValue(assemblyKey, out var meta) {
+                    continue
+                }
+                for fullName in meta.InheritanceTypeNames {
+                    let _ = ValidateTypeDefCyclesAndHeights(
+                        assemblyKey,
+                        fullName,
+                        0,
+                        parsedTargets,
+                        resolvedClosureTargets,
+                        validatedHeights,
+                        visiting
+                    )
+                }
+            }
+            let interner = ConstructedIdentityInterner()
+            var remainingClosureSteps = 2000000
+            let distinctSeen = HashSet[int32]()
+            let queue = Queue[(AssemblyKey string, FullName string, Env[]int32)]()
             for assemblyKey in assemblyOrder {
                 if !parsedTargets.TryGetValue(assemblyKey, out var meta) {
                     continue
@@ -870,56 +782,101 @@ partial class Binder {
                     } else {
                         0
                     }
+                    let rootEnv = if arity > 0 {
+                        let arr = [arity]int32
+                        for var i = 0; i < arity; i++ {
+                            arr[i] = interner.Intern("RV:" + i.ToString(), Array.Empty[int32](), 1)
+                        }
+                        arr
+                    } else {
+                        Array.Empty[int32]()
+                    }
+                    distinctSeen.Clear()
+                    queue.Clear()
+                    let rootId = interner.Intern(assemblyKey + "::" + fullName, rootEnv, 1 + arity)
+                    distinctSeen.Add(rootId)
+                    queue.Enqueue((assemblyKey, fullName, rootEnv))
                     var remainingRootSteps = 65536
-                    let _ = VisitInheritanceNode(
-                        assemblyKey,
-                        fullName,
-                        0,
-                        MakeUnitParamSizes(arity),
-                        ref remainingRootSteps,
-                        ref remainingClosureSteps,
-                        parsedTargets,
-                        resolvedClosureTargets,
-                        validatedStates,
-                        visiting
-                    )
+                    while queue.Count > 0 {
+                        let (curKey, curName, curEnv) = queue.Dequeue()
+                        if !parsedTargets.TryGetValue(curKey, out var curMeta) || !curMeta.InheritanceEdges.TryGetValue(
+                            curName,
+                            out var edges
+                        ) {
+                            continue
+                        }
+                        for (targetAsm, targetFullName, targetTopLevelName, genericArgs) in edges {
+                            remainingRootSteps--
+                            remainingClosureSteps--
+                            if remainingRootSteps <= 0 || remainingClosureSteps <= 0 {
+                                throw BadImageFormatException(
+                                    "fixed-array inheritance hierarchy exceeds the metadata complexity limit"
+                                )
+                            }
+                            let nextKey = ResolveInheritanceTargetAssembly(
+                                curKey,
+                                targetAsm,
+                                targetTopLevelName,
+                                targetFullName,
+                                parsedTargets,
+                                resolvedClosureTargets
+                            )
+                            var totalSize int64 = 1
+                            let nextEnv = if genericArgs != nil {
+                                let arr = [genericArgs.Count]int32
+                                for var j = 0; j < genericArgs.Count; j++ {
+                                    let argId = interner.Instantiate(genericArgs[j], curEnv)
+                                    arr[j] = argId
+                                    totalSize += int64(interner.GetSize(argId))
+                                    if totalSize > MaxFixedArraySignatureNodes {
+                                        throw BadImageFormatException(
+                                            "fixed-array generic inheritance exceeds the metadata complexity limit"
+                                        )
+                                    }
+                                }
+                                arr
+                            } else {
+                                Array.Empty[int32]()
+                            }
+                            let targetTag = (nextKey ?? ("U:" + (targetAsm?.Name ?? ""))) + "::" + targetFullName
+                            let targetId = interner.Intern(targetTag, nextEnv, int32(totalSize))
+                            if !distinctSeen.Add(targetId) {
+                                continue
+                            }
+                            if distinctSeen.Count > MaxFixedArraySignatureNodes {
+                                throw BadImageFormatException(
+                                    "fixed-array constructed relationship hierarchy exceeds the metadata complexity limit"
+                                )
+                            }
+                            if nextKey != nil {
+                                queue.Enqueue((nextKey, targetFullName, nextEnv))
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        private func VisitInheritanceNode(
+        private func ValidateTypeDefCyclesAndHeights(
             assemblyKey string,
             fullName string,
             depth int32,
-            paramSizes[]int32,
-            ref remainingRootSteps int32,
-            ref remainingClosureSteps int32,
             parsedTargets Dictionary[string, ParsedForwarderTargetMetadata],
             resolvedClosureTargets Dictionary[
                 (OriginKey string, Target AssemblyIdentity),
                 ReferenceResolver.ResolvedForwarderTarget?
             ],
-            validatedStates Dictionary[
-                (AssemblyKey string, FullName string),
-                (Height int32, GenericRelCount int32, ValidatedVectors List[[]int32])
-            ],
+            validatedHeights Dictionary[(AssemblyKey string, FullName string), int32],
             visiting HashSet[(AssemblyKey string, FullName string)]
-        )(Height int32, GenericRelCount int32) {
-            remainingRootSteps--
-            remainingClosureSteps--
-            if remainingRootSteps <= 0 || remainingClosureSteps <= 0 {
-                throw BadImageFormatException("fixed-array inheritance hierarchy exceeds the metadata complexity limit")
-            }
+        ) int32 {
             let node = (assemblyKey, fullName)
-            if validatedStates.TryGetValue(node, out var cachedState) {
-                if depth + cachedState.Height > MaxFixedArrayNestingDepth {
+            if validatedHeights.TryGetValue(node, out var cachedHeight) {
+                if depth + cachedHeight > MaxFixedArrayNestingDepth {
                     throw BadImageFormatException(
                         "fixed-array inheritance hierarchy exceeds the metadata complexity limit"
                     )
                 }
-                if IsDominatedByAny(paramSizes, cachedState.ValidatedVectors) {
-                    return (cachedState.Height, cachedState.GenericRelCount)
-                }
+                return cachedHeight
             }
             if depth >= MaxFixedArrayNestingDepth {
                 throw BadImageFormatException("fixed-array inheritance hierarchy exceeds the metadata complexity limit")
@@ -928,13 +885,12 @@ partial class Binder {
                 throw BadImageFormatException("cyclic fixed-array type inheritance: " + fullName)
             }
             var maxChildHeight = 0
-            var genericRelCount int64 = 0
             try {
                 if parsedTargets.TryGetValue(assemblyKey, out var meta) && meta.InheritanceEdges.TryGetValue(
                     fullName,
                     out var edges
                 ) {
-                    for (targetAsm, targetFullName, targetTopLevelName, genericArgs) in edges {
+                    for (targetAsm, targetFullName, targetTopLevelName, _) in edges {
                         let nextKey = ResolveInheritanceTargetAssembly(
                             assemblyKey,
                             targetAsm,
@@ -943,47 +899,18 @@ partial class Binder {
                             parsedTargets,
                             resolvedClosureTargets
                         )
-                        let nextSizes = if genericArgs != nil {
-                            EvaluateGenericArgSizes(genericArgs, paramSizes)
-                        } else if nextKey != nil && parsedTargets.TryGetValue(nextKey, out var nextMeta) &&
-                            nextMeta.DefinedGenericArities.TryGetValue(targetFullName, out var nextArity) &&
-                            nextArity > 0 {
-                            MakeUnitParamSizes(nextArity)
-                        } else {
-                            Array.Empty[int32]()
-                        }
                         if nextKey != nil {
-                            let child = VisitInheritanceNode(
+                            let childHeight = ValidateTypeDefCyclesAndHeights(
                                 nextKey,
                                 targetFullName,
                                 depth + 1,
-                                nextSizes,
-                                ref remainingRootSteps,
-                                ref remainingClosureSteps,
                                 parsedTargets,
                                 resolvedClosureTargets,
-                                validatedStates,
+                                validatedHeights,
                                 visiting
                             )
-                            if child.Height > maxChildHeight {
-                                maxChildHeight = child.Height
-                            }
-                            if genericArgs != nil {
-                                genericRelCount += 1 + int64(child.GenericRelCount)
-                            } else if int64(child.GenericRelCount) > genericRelCount {
-                                genericRelCount = int64(child.GenericRelCount)
-                            }
-                            if genericRelCount > MaxFixedArraySignatureNodes {
-                                throw BadImageFormatException(
-                                    "fixed-array constructed relationship hierarchy exceeds the metadata complexity limit"
-                                )
-                            }
-                        } else if genericArgs != nil {
-                            genericRelCount += 1
-                            if genericRelCount > MaxFixedArraySignatureNodes {
-                                throw BadImageFormatException(
-                                    "fixed-array constructed relationship hierarchy exceeds the metadata complexity limit"
-                                )
+                            if childHeight > maxChildHeight {
+                                maxChildHeight = childHeight
                             }
                         }
                     }
@@ -995,26 +922,8 @@ partial class Binder {
             if depth + height > MaxFixedArrayNestingDepth {
                 throw BadImageFormatException("fixed-array inheritance hierarchy exceeds the metadata complexity limit")
             }
-            let relCount = int32(genericRelCount)
-            if validatedStates.TryGetValue(node, out var existingState) {
-                let mergedHeight = if height > existingState.Height {
-                    height
-                } else {
-                    existingState.Height
-                }
-                let mergedRels = if relCount > existingState.GenericRelCount {
-                    relCount
-                } else {
-                    existingState.GenericRelCount
-                }
-                RecordValidatedParamSizes(existingState.ValidatedVectors, paramSizes)
-                validatedStates[node] = (mergedHeight, mergedRels, existingState.ValidatedVectors)
-            } else {
-                let frontier = List[[]int32]()
-                frontier.Add(paramSizes)
-                validatedStates[node] = (height, relCount, frontier)
-            }
-            return (height, relCount)
+            validatedHeights[node] = height
+            return height
         }
 
         private func ResolveInheritanceTargetAssembly(
@@ -1066,55 +975,66 @@ partial class Binder {
             throw InvalidDataException("fixed-array type-forwarder chain exceeds the metadata complexity limit")
         }
 
-        private func ReadGenericArgFormula(reader MetadataReader, ref blob BlobReader) GenericArgSubstitutionFormula {
-            var constNodes = 0
-            var varWeights Dictionary[int32, int32]? = nil
-            AccumulateGenericArgFormula(reader, ref blob, 0, ref constNodes, ref varWeights)
-            if varWeights == nil || varWeights.Count == 0 {
-                return GenericArgSubstitutionFormula(constNodes, nil)
+        private func ReadTypeHandleTag(reader MetadataReader, originKey string, handle EntityHandle) string {
+            if handle.Kind == HandleKind.TypeDefinition {
+                return "D:" + originKey + ":" + SpellTypeDefinition(reader, cast[TypeDefinitionHandle](handle))
             }
-            let list = List[(VarIndex int32, Weight int32)](varWeights.Count)
-            for (varIdx, weight) in varWeights.OrderBy((entry KeyValuePair[int32, int32]) -> entry.Key) {
-                list.Add((varIdx, weight))
+            if handle.Kind == HandleKind.TypeReference {
+                let parts = List[string]()
+                var refHandle = cast[TypeReferenceHandle](handle)
+                var resScope = default(EntityHandle)
+                var topName = ""
+                for var depth = 0; depth < MaxFixedArrayNestingDepth; depth++ {
+                    let tr = reader.GetTypeReference(refHandle)
+                    resScope = tr.ResolutionScope
+                    if resScope.Kind == HandleKind.TypeReference {
+                        parts.Add(MetadataTypeNameReader.Escape(reader.GetString(tr.Name)))
+                        refHandle = cast[TypeReferenceHandle](resScope)
+                        continue
+                    }
+                    topName = MetadataTypeNameReader.QualifyEscaped(
+                        reader.GetString(tr.Namespace),
+                        reader.GetString(tr.Name)
+                    )
+                    break
+                }
+                var fullName = topName
+                for var i = parts.Count - 1; i >= 0; i-- {
+                    fullName = fullName + "+" + parts[i]
+                }
+                if resScope.Kind == HandleKind.AssemblyReference {
+                    let asmRef = reader.GetAssemblyReference(cast[AssemblyReferenceHandle](resScope))
+                    return "R:" + reader.GetString(asmRef.Name).ToUpperInvariant() + ":" + fullName
+                }
+                return "D:" + originKey + ":" + fullName
             }
-            return GenericArgSubstitutionFormula(constNodes, list)
+            return "H:" + originKey + ":" + MetadataTokens.GetToken(handle).ToString()
         }
 
-        private func AccumulateGenericArgFormula(
+        private func ReadGenericArgTemplate(
             reader MetadataReader,
+            originKey string,
             ref blob BlobReader,
-            depth int32,
-            ref constNodes int32,
-            ref varWeights Dictionary[int32, int32]?
-        ) {
+            depth int32
+        ) GenericArgTemplate {
             if depth >= MaxFixedArraySignatureDepth || blob.RemainingBytes <= 0 {
                 throw BadImageFormatException("fixed-array generic signature exceeds metadata limits")
             }
             let code = blob.ReadByte()
             if (code >= 0x01 && code <= 0x0E) || code == 0x16 || code == 0x18 || code == 0x19 || code == 0x1C {
-                constNodes++
-                return
+                return GenericArgTemplate(-1, "P:" + code.ToString(), nil)
             }
             if code == 0x13 {
-                let varIdx = blob.ReadCompressedInteger()
-                let weightsMap = varWeights ?? Dictionary[int32, int32]()
-                varWeights = weightsMap
-                if weightsMap.TryGetValue(varIdx, out var existing) {
-                    weightsMap[varIdx] = existing + 1
-                } else {
-                    weightsMap[varIdx] = 1
-                }
-                return
+                return GenericArgTemplate(blob.ReadCompressedInteger(), "", nil)
             }
             if code == 0x1E {
-                let _ = blob.ReadCompressedInteger()
-                constNodes++
-                return
+                return GenericArgTemplate(-1, "MV:" + blob.ReadCompressedInteger().ToString(), nil)
             }
             if code == 0x0F || code == 0x10 || code == 0x1D || code == 0x45 {
-                constNodes++
-                AccumulateGenericArgFormula(reader, ref blob, depth + 1, ref constNodes, ref varWeights)
-                return
+                let child = ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1)
+                let children = List[GenericArgTemplate](1)
+                children.Add(child)
+                return GenericArgTemplate(-1, "W:" + code.ToString(), children)
             }
             if code == 0x11 || code == 0x12 {
                 let h = blob.ReadTypeHandle()
@@ -1122,16 +1042,13 @@ partial class Binder {
                     var tsBlob = reader.GetBlobReader(
                         reader.GetTypeSpecification(cast[TypeSpecificationHandle](h)).Signature
                     )
-                    AccumulateGenericArgFormula(reader, ref tsBlob, depth + 1, ref constNodes, ref varWeights)
-                } else {
-                    constNodes++
+                    return ReadGenericArgTemplate(reader, originKey, ref tsBlob, depth + 1)
                 }
-                return
+                return GenericArgTemplate(-1, ReadTypeHandleTag(reader, originKey, h), nil)
             }
             if code == 0x14 {
-                constNodes++
-                AccumulateGenericArgFormula(reader, ref blob, depth + 1, ref constNodes, ref varWeights)
-                let _ = blob.ReadCompressedInteger()
+                let elem = ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1)
+                let rank = blob.ReadCompressedInteger()
                 let numSizes = blob.ReadCompressedInteger()
                 for var i = 0; i < numSizes; i++ {
                     let _ = blob.ReadCompressedInteger()
@@ -1140,41 +1057,43 @@ partial class Binder {
                 for var i = 0; i < numLoBounds; i++ {
                     let _ = blob.ReadCompressedSignedInteger()
                 }
-                return
+                let children = List[GenericArgTemplate](1)
+                children.Add(elem)
+                return GenericArgTemplate(-1, "A:" + rank.ToString(), children)
             }
             if code == 0x15 {
-                constNodes++
                 let _ = blob.ReadByte()
-                let _ = blob.ReadTypeHandle()
+                let genHandle = blob.ReadTypeHandle()
+                let genTag = ReadTypeHandleTag(reader, originKey, genHandle)
                 let argCount = blob.ReadCompressedInteger()
+                let children = List[GenericArgTemplate](argCount)
                 for var i = 0; i < argCount; i++ {
-                    AccumulateGenericArgFormula(reader, ref blob, depth + 1, ref constNodes, ref varWeights)
+                    children.Add(ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1))
                 }
-                return
+                return GenericArgTemplate(-1, "G:" + genTag, children)
             }
             if code == 0x1B {
-                constNodes++
                 let header = blob.ReadSignatureHeader()
                 if header.IsGeneric {
                     let _ = blob.ReadCompressedInteger()
                 }
                 let paramCount = blob.ReadCompressedInteger()
-                AccumulateGenericArgFormula(reader, ref blob, depth + 1, ref constNodes, ref varWeights)
+                let children = List[GenericArgTemplate](paramCount + 1)
+                children.Add(ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1))
                 for var i = 0; i < paramCount; i++ {
                     let peek = blob.ReadByte()
                     if peek != 0x41 {
                         blob.Offset = blob.Offset - 1
                     }
-                    AccumulateGenericArgFormula(reader, ref blob, depth + 1, ref constNodes, ref varWeights)
+                    children.Add(ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1))
                 }
-                return
+                return GenericArgTemplate(-1, "FN", children)
             }
             if code == 0x1F || code == 0x20 {
                 let _ = blob.ReadTypeHandle()
-                AccumulateGenericArgFormula(reader, ref blob, depth + 1, ref constNodes, ref varWeights)
-                return
+                return ReadGenericArgTemplate(reader, originKey, ref blob, depth + 1)
             }
-            constNodes++
+            return GenericArgTemplate(-1, "U:" + code.ToString(), nil)
         }
 
         private func SpellTypeDefinition(reader MetadataReader, handle TypeDefinitionHandle) string {
@@ -1199,14 +1118,14 @@ partial class Binder {
             throw BadImageFormatException("fixed-array type hierarchy exceeds the metadata complexity limit")
         }
 
-        private func TryReadInheritanceTarget(reader MetadataReader, handle EntityHandle)(
+        private func TryReadInheritanceTarget(reader MetadataReader, originKey string, handle EntityHandle)(
             TargetAssembly AssemblyIdentity?,
             TargetFullName string,
             TargetTopLevelName string,
-            GenericArgs List[GenericArgSubstitutionFormula]?
+            GenericArgs List[GenericArgTemplate]?
         )? {
             var current = handle
-            var genericArgs List[GenericArgSubstitutionFormula]? = nil
+            var genericArgs List[GenericArgTemplate]? = nil
             for var step = 0; step < MaxFixedArraySignatureDepth; step++ {
                 if current.IsNil {
                     return nil
@@ -1272,11 +1191,11 @@ partial class Binder {
                         let nextTarget = blob.ReadTypeHandle()
                         let argCount = blob.ReadCompressedInteger()
                         if genericArgs == nil && argCount > 0 {
-                            let formulas = List[GenericArgSubstitutionFormula](argCount)
+                            let templates = List[GenericArgTemplate](argCount)
                             for var i = 0; i < argCount; i++ {
-                                formulas.Add(ReadGenericArgFormula(reader, ref blob))
+                                templates.Add(ReadGenericArgTemplate(reader, originKey, ref blob, 0))
                             }
-                            genericArgs = formulas
+                            genericArgs = templates
                         }
                         current = nextTarget
                         continue
@@ -1513,17 +1432,17 @@ partial class Binder {
                                 TargetAssembly AssemblyIdentity?,
                                 TargetFullName string,
                                 TargetTopLevelName string,
-                                GenericArgs List[GenericArgSubstitutionFormula]?
+                                GenericArgs List[GenericArgTemplate]?
                             )
                         ]? = nil
                         if !definition.BaseType.IsNil {
-                            if TryReadInheritanceTarget(reader, definition.BaseType) is {} baseTarget {
+                            if TryReadInheritanceTarget(reader, identityKey, definition.BaseType) is {} baseTarget {
                                 edges = List[
                                     (
                                         TargetAssembly AssemblyIdentity?,
                                         TargetFullName string,
                                         TargetTopLevelName string,
-                                        GenericArgs List[GenericArgSubstitutionFormula]?
+                                        GenericArgs List[GenericArgTemplate]?
                                     )
                                 ]()
                                 edges.Add(baseTarget)
@@ -1532,6 +1451,7 @@ partial class Binder {
                         for ifaceHandle in definition.GetInterfaceImplementations() {
                             if TryReadInheritanceTarget(
                                 reader,
+                                identityKey,
                                 reader.GetInterfaceImplementation(ifaceHandle).Interface
                             ) is {} ifaceTarget {
                                 if edges == nil {
@@ -1540,7 +1460,7 @@ partial class Binder {
                                             TargetAssembly AssemblyIdentity?,
                                             TargetFullName string,
                                             TargetTopLevelName string,
-                                            GenericArgs List[GenericArgSubstitutionFormula]?
+                                            GenericArgs List[GenericArgTemplate]?
                                         )
                                     ]()
                                 }

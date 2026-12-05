@@ -2254,6 +2254,179 @@ using System.Runtime.CompilerServices;
         }
     }
 
+    @Fact
+    func MarkedAssemblySharedGenericDiamond14LevelsCompilesCleanly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let sb = System.Text.StringBuilder()
+        sb.AppendLine("using System.Reflection;")
+        sb.AppendLine("[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]")
+        sb.AppendLine("public interface SharedL0<T> { }")
+        sb.AppendLine("public interface SharedR0<T> { }")
+        for var n = 1; n <= 14; n++ {
+            let prev = (n - 1).ToString()
+            sb.AppendLine(
+                "public interface SharedL" + n.ToString() + "<T> : SharedL" + prev + "<T>, SharedR" + prev + "<T> { }"
+            )
+            sb.AppendLine(
+                "public interface SharedR" + n.ToString() + "<T> : SharedL" + prev + "<T>, SharedR" + prev + "<T> { }"
+            )
+        }
+        let markedPath = fixture.CompileCSharp(sb.ToString(), "SharedGenericDiamond14")
+        let sourcePath = Path.Combine(fixture.Directory, "shared-generic-diamond-14.gs")
+        let outputPath = Path.Combine(fixture.Directory, "shared-generic-diamond-14.dll")
+        File.WriteAllText(sourcePath, "package SharedGenericDiamondConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        Assert.True(exitCode == 0, output)
+    }
+
+    @Fact
+    func InMemoryMarkedFacadeWithTypeSpecAssemblyMetadataParentRejectsMalformedTarget() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "InMemTsMarkerTarget_" + tag
+        let facadeName = "InMemTsMarkerFacade_" + tag
+        let targetPath = fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class InMemTsTargetApi {
+    public static Branch<int,Empty<int>,Leaf<int>> Value;
+}
+`, targetName)
+        let targetBytes = File.ReadAllBytes(targetPath)
+        let facadeBytes = EmitSyntheticTypeSpecMarkerForwarderBytes(facadeName, targetName, "InMemTsTargetApi")
+        let alc = AssemblyLoadContext("in-mem-ts-marker-test", isCollectible: true)
+        try {
+            let loadedTarget = alc.LoadFromStream(MemoryStream(targetBytes, writable: false))
+            let loadedFacade = alc.LoadFromStream(MemoryStream(facadeBytes, writable: false))
+            Assert.True(string.IsNullOrEmpty(loadedFacade.Location))
+            Assert.Contains(
+                loadedFacade.GetCustomAttributesData(),
+                (a CustomAttributeData) -> a.AttributeType.FullName == "System.Reflection.AssemblyMetadataAttribute"
+            )
+            let snapshot = ReferenceResolver
+                .CaptureHostAssemblies()
+                .Append(loadedTarget)
+                .Append(loadedFacade)
+                .ToImmutableArray()
+            using let resolver = ReferenceResolver.WithRuntimeReferences(nil, snapshot)
+            let compilation = GSharp
+                .Core
+                .CodeAnalysis
+                .Compilation
+                .Compilation(
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package InMemTsMarkerConsumer\nfunc Main() { }\n"))
+            )
+            using let image = MemoryStream()
+            let result = compilation.Emit(image)
+            Assert.False(result.Success)
+            let diagnostic = Assert.Single(
+                result.Diagnostics.Where((item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630")
+            )
+            Assert.Contains(facadeName, diagnostic.Message, StringComparison.Ordinal)
+        } finally {
+            alc.Unload()
+        }
+    }
+
+    private func EmitSyntheticTypeSpecMarkerForwarderBytes(
+        assemblyName string,
+        targetAssemblyName string,
+        forwardedTypeName string
+    )[]uint8 {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let targetRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString(targetAssemblyName),
+            Version(0, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let attrTypeRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let tsBlob = BlobBuilder()
+        tsBlob.WriteByte(0x12)
+        tsBlob.WriteCompressedInteger((MetadataTokens.GetRowNumber(attrTypeRef) << 2) | 1)
+        let attrTypeSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(tsBlob))
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let ctorRef = metadata.AddMemberReference(
+            attrTypeSpec,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig)
+        )
+        let attrBlob = BlobBuilder()
+        attrBlob.WriteUInt16(1)
+        attrBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        attrBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        attrBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(attrBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddExportedType(
+            TypeAttributes.Public | cast[TypeAttributes](0x00200000),
+            default(StringHandle),
+            metadata.GetOrAddString(forwardedTypeName),
+            targetRef,
+            0
+        )
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
+    }
+
     private func EmitSyntheticGenericInterfaceDiamondAssembly(
         outputPath string,
         assemblyName string,

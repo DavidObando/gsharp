@@ -291,33 +291,104 @@ internal class FixedArrayAbi {
             return value
         }
 
-        private func IsMetadataAttribute(reader MetadataReader, attribute CustomAttribute) bool {
-            let parent = switch attribute.Constructor.Kind {
-                case HandleKind.MemberReference:
-                reader.GetMemberReference(cast[MemberReferenceHandle](attribute.Constructor)).Parent
-                case HandleKind.MethodDefinition:
-                cast[EntityHandle](
-                    reader.GetMethodDefinition(cast[MethodDefinitionHandle](attribute.Constructor)).GetDeclaringType()
-                )
-                default: default(EntityHandle)
-            }
-            if parent.IsNil {
+        internal func TryReadCustomAttributeTypeName(
+            reader MetadataReader,
+            ctorHandle EntityHandle,
+            out attrNs string,
+            out attrName string,
+            out sigHandle BlobHandle
+        ) bool {
+            attrNs = ""
+            attrName = ""
+            sigHandle = default(BlobHandle)
+            var parent = default(EntityHandle)
+            if ctorHandle.Kind == HandleKind.MethodDefinition {
+                let md = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctorHandle))
+                parent = md.GetDeclaringType()
+                sigHandle = md.Signature
+            } else if ctorHandle.Kind == HandleKind.MemberReference {
+                let mr = reader.GetMemberReference(cast[MemberReferenceHandle](ctorHandle))
+                parent = mr.Parent
+                sigHandle = mr.Signature
+            } else {
                 return false
             }
-            if parent.Kind == HandleKind.TypeReference {
-                let type = reader.GetTypeReference(cast[TypeReferenceHandle](parent))
-                return reader.GetString(type.Namespace) == "System.Reflection" && reader.GetString(
-                    type.Name
-                ) == "AssemblyMetadataAttribute"
-            }
-            if parent.Kind == HandleKind.TypeDefinition {
-                let type = reader.GetTypeDefinition(cast[TypeDefinitionHandle](parent))
-                return reader.GetString(type.Namespace) == "System.Reflection" && reader.GetString(
-                    type.Name
-                ) == "AssemblyMetadataAttribute"
-            }
-            return false
+            return TryReadAttributeParentName(reader, parent, out attrNs, out attrName)
         }
+
+        internal func TryReadAttributeParentName(
+            reader MetadataReader,
+            handle EntityHandle,
+            out attrNs string,
+            out attrName string
+        ) bool {
+            attrNs = ""
+            attrName = ""
+            var current = handle
+            var visiting HashSet[TypeSpecificationHandle]? = nil
+            let typeSpecCount = reader.GetTableRowCount(TableIndex.TypeSpec)
+            for var step = 0; step < MaxDepth; step++ {
+                if current.IsNil {
+                    return false
+                }
+                if current.Kind == HandleKind.TypeReference {
+                    let tr = reader.GetTypeReference(cast[TypeReferenceHandle](current))
+                    attrNs = reader.GetString(tr.Namespace)
+                    attrName = reader.GetString(tr.Name)
+                    return true
+                }
+                if current.Kind == HandleKind.TypeDefinition {
+                    let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](current))
+                    attrNs = reader.GetString(td.Namespace)
+                    attrName = reader.GetString(td.Name)
+                    return true
+                }
+                if current.Kind == HandleKind.TypeSpecification {
+                    let tsHandle = cast[TypeSpecificationHandle](current)
+                    let row = MetadataTokens.GetRowNumber(tsHandle)
+                    if row <= 0 || row > typeSpecCount {
+                        throw BadImageFormatException("out-of-range TypeSpec attribute parent")
+                    }
+                    let seen = visiting ?? HashSet[TypeSpecificationHandle]()
+                    visiting = seen
+                    if !seen.Add(tsHandle) {
+                        throw BadImageFormatException("cyclic TypeSpec attribute parent")
+                    }
+                    var blob = reader.GetBlobReader(reader.GetTypeSpecification(tsHandle).Signature)
+                    if blob.RemainingBytes <= 0 {
+                        throw BadImageFormatException("truncated TypeSpec attribute parent")
+                    }
+                    var code = blob.ReadByte()
+                    while (code == 0x1F || code == 0x20) && blob.RemainingBytes > 0 {
+                        let _ = blob.ReadTypeHandle()
+                        if blob.RemainingBytes <= 0 {
+                            throw BadImageFormatException("truncated modified TypeSpec attribute parent")
+                        }
+                        code = blob.ReadByte()
+                    }
+                    if code == 0x15 {
+                        if blob.RemainingBytes <= 0 {
+                            throw BadImageFormatException("truncated generic TypeSpec attribute parent")
+                        }
+                        let _ = blob.ReadByte()
+                        current = blob.ReadTypeHandle()
+                        continue
+                    }
+                    if code == 0x11 || code == 0x12 {
+                        current = blob.ReadTypeHandle()
+                        continue
+                    }
+                    return false
+                }
+                return false
+            }
+            throw BadImageFormatException("TypeSpec attribute parent exceeds depth limit")
+        }
+
+        private func IsMetadataAttribute(reader MetadataReader, attribute CustomAttribute) bool ->
+        TryReadCustomAttributeTypeName(reader, attribute.Constructor, out var attrNs, out var attrName, out _) &&
+            attrNs == "System.Reflection" &&
+            attrName == "AssemblyMetadataAttribute"
 
         private func SameElement(left TypeSymbol, right TypeSymbol) bool -> left.ClrType == right.ClrType &&
             NullableFlagsBuilder.Build(left).SequenceEqual(NullableFlagsBuilder.Build(right))

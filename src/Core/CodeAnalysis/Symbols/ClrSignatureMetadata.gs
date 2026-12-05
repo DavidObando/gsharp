@@ -247,18 +247,15 @@ internal shared class ClrSignatureMetadata {
         var flags = default(ImmutableArray[uint8])
         for handle in attributes {
             let attribute = reader.GetCustomAttribute(handle)
-            let parent = switch attribute.Constructor.Kind {
-                case HandleKind.MemberReference: reader.GetMemberReference(
-                    cast[MemberReferenceHandle](attribute.Constructor)
-                )
-                    .Parent
-                case HandleKind.MethodDefinition:
-                cast[EntityHandle](
-                    reader.GetMethodDefinition(cast[MethodDefinitionHandle](attribute.Constructor)).GetDeclaringType()
-                )
-                default: default(EntityHandle)
-            }
-            if parent.IsNil || TypeName(reader, parent) != "System.Runtime.CompilerServices.NullableAttribute" {
+            if !FixedArrayAbi.TryReadCustomAttributeTypeName(
+                reader,
+                attribute.Constructor,
+                out var attrNs,
+                out var attrName,
+                out _
+            ) ||
+                attrNs != "System.Runtime.CompilerServices" ||
+                attrName != "NullableAttribute" {
                 continue
             }
             if !flags.IsDefault {
@@ -302,19 +299,15 @@ internal shared class ClrSignatureMetadata {
     ) ImmutableArray[string?] {
         for handle in attributes {
             let attribute = reader.GetCustomAttribute(handle)
-            let parent = switch attribute.Constructor.Kind {
-                case HandleKind.MemberReference: reader.GetMemberReference(
-                    cast[MemberReferenceHandle](attribute.Constructor)
-                )
-                    .Parent
-                case HandleKind.MethodDefinition:
-                cast[EntityHandle](
-                    reader.GetMethodDefinition(cast[MethodDefinitionHandle](attribute.Constructor)).GetDeclaringType()
-                )
-                default: default(EntityHandle)
-            }
-            if parent.IsNil ||
-                TypeName(reader, parent) != "System.Runtime.CompilerServices.TupleElementNamesAttribute" {
+            if !FixedArrayAbi.TryReadCustomAttributeTypeName(
+                reader,
+                attribute.Constructor,
+                out var attrNs,
+                out var attrName,
+                out _
+            ) ||
+                attrNs != "System.Runtime.CompilerServices" ||
+                attrName != "TupleElementNamesAttribute" {
                 continue
             }
             try {
