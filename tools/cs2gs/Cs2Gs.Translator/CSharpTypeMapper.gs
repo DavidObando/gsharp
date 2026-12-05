@@ -92,10 +92,11 @@ class CSharpTypeMapper {
     // of its shapes exactly once.
     private let declaredAnonymousShapes HashSet[string] = HashSet[string](StringComparer.Ordinal)
 
-    private let anonymousShapeContracts ObliviousNullabilityAnalyzer.ScopedCompilationCache[
-        Dictionary[(Shape string, Input string), IReadOnlyList[GTypeReference]]
+    private let anonymousShapeContracts ObliviousNullabilityAnalyzer
+        .ScopedCompilationCache[
+        Dictionary[(Shape string, Input string, Sealed bool), IReadOnlyList[GTypeReference]]
     ] = ObliviousNullabilityAnalyzer
-        .ScopedCompilationCache[Dictionary[(Shape string, Input string), IReadOnlyList[GTypeReference]]]()
+        .ScopedCompilationCache[Dictionary[(Shape string, Input string, Sealed bool), IReadOnlyList[GTypeReference]]]()
     private let synthesizedTypeAliases Dictionary[string, string] = Dictionary[string, string](StringComparer.Ordinal)
     private let barePrintedMetadataTypes List[(SimpleName string, Symbol INamedTypeSymbol)] = List[
         (SimpleName string, Symbol INamedTypeSymbol)
@@ -2934,9 +2935,17 @@ class CSharpTypeMapper {
         using let analysis = ObliviousNullabilityAnalyzer.UseCatalogScope(context)
         let contracts = this.anonymousShapeContracts.GetValue(
             context.Compilation,
-            (owner Compilation) -> Dictionary[(Shape string, Input string), IReadOnlyList[GTypeReference]]()
+            (owner Compilation) -> Dictionary[
+                (Shape string, Input string, Sealed bool),
+                IReadOnlyList[GTypeReference]
+            ]()
         )
         let shapeKey = AnonymousShapeKey(properties)
+        let flowPositions = CSharpToGSharpTranslator.TryGetSealedAnonymousShapePositions(
+            context,
+            shapeKey,
+            out var flowSealed
+        )
         let inputKey = (
             shapeKey,
             string.Join(
@@ -2944,7 +2953,8 @@ class CSharpTypeMapper {
                 mappedPropertyTypes!!.Select(
                     (type GTypeReference) -> AnonymousIncomingContractKey(type, this.anonymousTypeRegistry)
                 )
-            )
+            ),
+            flowSealed
         )
         if contracts.TryGetValue(inputKey, out var existing) {
             return existing
@@ -2970,6 +2980,20 @@ class CSharpTypeMapper {
                     if (acceptsNil[index]) {
                         merged[index] = WithNullable(merged[index], true)!!
                     }
+                }
+            }
+        }
+        if flowPositions != nil {
+            for var index = 0; index < merged.Count && index < flowPositions.Count; index++ {
+                if flowPositions[index].Count > 0 {
+                    merged[index] = NormalizeAnonymousProjectedStorage(
+                        properties[index].Type,
+                        CSharpToGSharpTranslator.PromoteAnonymousNestedPositions(
+                            merged[index],
+                            properties[index].Type,
+                            flowPositions[index]
+                        )
+                    )
                 }
             }
         }

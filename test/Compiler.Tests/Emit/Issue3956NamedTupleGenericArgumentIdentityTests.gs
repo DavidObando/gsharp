@@ -136,8 +136,43 @@ Console.WriteLine(Api.Calls)
         Assert.Equal(NullabilityState.NotNull, metadata.ReadState)
         Assert.Equal(NullabilityState.Nullable, metadata.GenericTypeArguments[0].ReadState)
         Assert.Equal(NullabilityState.NotNull, metadata.GenericTypeArguments[1].GenericTypeArguments[0].ReadState)
+        // #6394 (maintainer decision): `IView` is `out U`, and `(C, int32) -> (C?, int32)` is the
+        // tuple widening a top-level tuple accepts. Both views are one runtime type, so the
+        // variant slot accepts it. It was an unsafe control row here before that decision.
+        let widened = `package TupleAssessmentUser5413
+import TupleAssessment5413
+public class C {}
+public func Widen(view IView[string, System.ValueTuple[C, int32]]) IView[string?, (C?, int32)] {
+return view
+}
+`
+        let widenedImage = CompileTupleDriver(
+            fixture.Directory,
+            "Widened",
+            widened,
+            selected,
+            references,
+            nil,
+            library: true
+        )
+        let widenedVerification = List[string]{
+            "tool",
+            "run",
+            "ilverify",
+            "--",
+            widenedImage,
+            "-s",
+            "System.Private.CoreLib"
+        }
+        for path in references.Concat([]string{contract}) {
+            widenedVerification.Add("-r")
+            widenedVerification.Add(path)
+        }
+        let widenedVerified = RunTupleDriver(widenedVerification)
+        Assert.True(widenedVerified.Code == 0, Encoding.UTF8.GetString(widenedVerified.Output) + widenedVerified.Error)
         for pair in[]([]string){
-            []string{"System.ValueTuple[C, int32]", "(C?, int32)"},
+            []string{"System.ValueTuple[C?, int32]", "(C, int32)"},
+            []string{"System.ValueTuple[List[C], int32]", "(List[C?], int32)"},
             []string{"System.ValueTuple[C, int32]", "(C, int32?)"},
             []string{"System.ValueTuple[C, int32]?", "(C, int32)"},
             []string{"System.ValueTuple[C, int32]", "(C, int32)?"},
@@ -173,11 +208,15 @@ return view
         Assert.NotEmpty(references)
         var imported = "System.ValueTuple[C, int32]"
         var native = "(C, int32)"
+        // #6394 (maintainer decision): the innermost `C -> C?` widening is accepted in the `out U`
+        // slot, so the deep reference control is now a narrowing (`C? -> C`) and stays rejected.
+        var narrowed = "System.ValueTuple[C?, int32]"
         var nullable = "(C?, int32)"
         var optional = "(C, int32?)"
         // One nested child keeps source size linear while exposing repeated traversal at every level.
         for var depth = 0; depth < 36; depth++ {
             imported = "System.ValueTuple[" + imported + ", int32]"
+            narrowed = "System.ValueTuple[" + narrowed + ", int32]"
             native = "(" + native + ", int32)"
             nullable = "(" + nullable + ", int32)"
             optional = "(" + optional + ", int32)"
@@ -217,12 +256,21 @@ return view
         }
         Assert.Equal(assembly.GetType("DeepTupleIdentity.C", throwOnError: true), tuple)
         Assert.Equal(NullabilityState.NotNull, metadata.ReadState)
-        for rejectedType in[]string{nullable, optional} {
+        let widened = `package DeepTupleIdentity
+import System
+import TupleAssessment5413
+public class C {}
+public func Widen(view IView[string, ` + imported + `]) IView[string?, ` + nullable + `] {
+return view
+}
+`
+        CompileTupleDriver(fixture.Directory, "DeepWidened", widened, contract, references, nil, library: true)
+        for pair in[]([]string){[]string{narrowed, native}, []string{imported, optional}} {
             let rejected = `package DeepTupleIdentity
 import System
 import TupleAssessment5413
 public class C {}
-public func Reject(view IView[string, ` + imported + `]) IView[string?, ` + rejectedType + `] {
+public func Reject(view IView[string, ` + pair[0] + `]) IView[string?, ` + pair[1] + `] {
 return view
 }
 `

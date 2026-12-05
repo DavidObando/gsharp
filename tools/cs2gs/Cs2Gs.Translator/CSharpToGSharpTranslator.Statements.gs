@@ -324,7 +324,7 @@ partial class CSharpToGSharpTranslator {
                         // null-checked or null-assigned in its scope is really nullable.
                         if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol localSymbol {
                             type = this.PromoteIfUsedAsNullable(type, localSymbol)
-                            if localAcceptsNil ||
+                            if localAcceptsNil || this.ObliviousFlowLocalHasNullableTopLevel(localSymbol) ||
                                 (
                                 declarator.Initializer?.Value is {} localInitializer &&
                                     IsNullOrSuppressedNull(localInitializer) &&
@@ -620,21 +620,35 @@ partial class CSharpToGSharpTranslator {
             .GetNullableContext(initializer.SpanStart)
             .HasFlag(NullableContext.AnnotationsEnabled) &&
             (
-            this
-                .context
-                .GetTypeInfo(initializer)
-                .Nullability
-                .Annotation == Microsoft
-                .CodeAnalysis
-                .NullableAnnotation
-                .Annotated ||
-                ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
-                this.context.GetSymbolInfo(initializer).Symbol,
-                this.context.Compilation
+            (
+                ObliviousLocalPreservesFlowTopLevel(local, initializer, this.context.SemanticModel) &&
+                    (
+                    this.ReadsObliviousContainerStorageElement(initializer) ||
+                        this.ObliviousFlowLocalHasNullableTopLevel(local)
+                )
             ) ||
-                this.ShouldPromoteToNullableReference(this.context.GetSymbolInfo(initializer).Symbol)
-        ) &&
-            ObliviousNullabilityAnalyzer.IsSemanticallyNullableInitializer(initializer, this.context.SemanticModel)
+                (
+                (
+                    this
+                        .context
+                        .GetTypeInfo(initializer)
+                        .Nullability
+                        .Annotation == Microsoft
+                        .CodeAnalysis
+                        .NullableAnnotation
+                        .Annotated ||
+                        ObliviousNullabilityAnalyzer.IsImportedStatedNullablePosition(
+                        this.context.GetSymbolInfo(initializer).Symbol,
+                        this.context.Compilation
+                    ) ||
+                        this.ShouldPromoteToNullableReference(this.context.GetSymbolInfo(initializer).Symbol)
+                ) &&
+                    ObliviousNullabilityAnalyzer.IsSemanticallyNullableInitializer(
+                    initializer,
+                    this.context.SemanticModel
+                )
+            )
+        )
 
         private func LocalInitializerMakesStorageNullable(local ILocalSymbol) bool -> local
             .DeclaringSyntaxReferences
