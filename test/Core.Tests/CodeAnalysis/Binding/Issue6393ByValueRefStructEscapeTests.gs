@@ -1201,6 +1201,40 @@ func Bad(ref dst readonly span[byte], safe readonly span[byte], scoped other rea
         let _ = e
     }
 }`)
+    @InlineData("ref-returning-call-alias-captures-pre-arg-pointer-target-for-stores", `package P
+import System
+func Forward(ref dst ReadOnlySpan[byte], tag int32) ref ReadOnlySpan[byte] {
+    let _ = tag
+    return ref dst
+}
+func Bad(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) ReadOnlySpan[byte] {
+    var a = safe
+    var b = safe
+    var p = &a
+    var ref r = Forward(ref (*p), {
+        p = &b
+        0
+    })
+    r = other
+    return a
+}`)
+    @InlineData("ref-returning-call-alias-captures-pre-arg-pointer-target-for-reads", `package P
+import System
+func Forward(ref dst ReadOnlySpan[byte], tag int32) ref ReadOnlySpan[byte] {
+    let _ = tag
+    return ref dst
+}
+func Bad(safe ReadOnlySpan[byte], scoped other ReadOnlySpan[byte]) ReadOnlySpan[byte] {
+    var a = safe
+    var b = safe
+    var p = &a
+    let ref readonly r = Forward(ref (*p), {
+        p = &b
+        0
+    })
+    a = other
+    return r
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -1673,6 +1707,26 @@ func Good(safe readonly span[byte], scoped other readonly span[byte], flag bool)
     var p = &a
     Store(ref (if flag { *p } else { b }), other)
     return safe
+}`)
+    @InlineData("property-pattern-irrefutable-leading-member-does-not-poison-later-safe-overwrite", `package P
+struct Pair {
+    var A int32
+    var B int32
+}
+func ClearAndInt(out dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 1
+}
+func Good(safe readonly span[byte], scoped other readonly span[byte], p Pair) readonly span[byte] {
+    var s = other
+    switch p {
+        case { A: _, B: ClearAndInt(out s, safe) } {
+            return safe
+        }
+        default {
+            return s
+        }
+    }
 }`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
         let diagnostics = Bind(source)
