@@ -82,10 +82,12 @@ func Main() {
         "GS0155",
         "comparer"
     )
+    // Issue #6395: GS0155, not GS0156. GS0156 said that an explicit conversion exists, but that
+    // checked cast is the unsound view that #6395 rejects, so no conversion exists.
     @InlineData(
         "nested-invariant",
         "func Bad(rows List[(int32, List[string])]) IEnumerable[(int32, List[string?])] {\n    return rows\n}",
-        "GS0156",
+        "GS0155",
         "rows"
     )
     @InlineData(

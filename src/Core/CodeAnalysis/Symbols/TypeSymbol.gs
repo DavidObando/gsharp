@@ -1302,8 +1302,7 @@ open partial class TypeSymbol : Symbol {
                     !ContainsTypeParameter(symbolic) &&
                     !ContainsSameCompilationUserType(symbolic) &&
                     !ContainsFunctionPointer(symbolic) &&
-                    !FunctionTypeSymbol.ContainsOptionalContract(symbolic) &&
-                    MatchesClosedClrType(symbolic, closedClr)
+                    !FunctionTypeSymbol.ContainsOptionalContract(symbolic) && MatchesClosedClrType(symbolic, closedClr)
             }
             if left is ImportedTypeSymbol &&
                 right is ImportedTypeSymbol &&
@@ -1385,25 +1384,31 @@ open partial class TypeSymbol : Symbol {
                 if !NullableLifting.IsAnyValueTypeNullable(nullable) {
                     return MatchesClosedClrType(underlying, clr)
                 }
-                return clr.IsConstructedGenericType &&
-                    string.Equals(
-                        clr.GetGenericTypeDefinition().FullName,
-                        "System.Nullable`1",
-                        StringComparison.Ordinal
-                    ) &&
+                return clr.IsConstructedGenericType && string.Equals(
+                    clr.GetGenericTypeDefinition().FullName,
+                    "System.Nullable`1",
+                    StringComparison.Ordinal
+                ) &&
                     MatchesClosedClrType(underlying, clr.GetGenericArguments()[0])
             }
             if symbolic is ImportedTypeSymbol imported &&
                 imported.OpenDefinition is {} openDefinition &&
                 !imported.TypeArguments.IsDefaultOrEmpty {
-                return clr.IsConstructedGenericType &&
-                    ClrTypeUtilities.AreSame(openDefinition, clr.GetGenericTypeDefinition()) &&
+                return clr.IsConstructedGenericType && ClrTypeUtilities.AreSame(
+                    openDefinition,
+                    clr.GetGenericTypeDefinition()
+                ) &&
                     MatchClosedClrArguments(imported.TypeArguments, clr.GetGenericArguments())
             }
             if symbolic is TupleTypeSymbol tuple && tuple.ElementTypes.Length <= 7 {
                 return clr.IsConstructedGenericType &&
-                    (clr.GetGenericTypeDefinition().FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ??
-                    false) &&
+                    (
+                    clr
+                        .GetGenericTypeDefinition()
+                        .FullName
+                        ?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ??
+                        false
+                ) &&
                     MatchClosedClrArguments(tuple.ElementTypes, clr.GetGenericArguments())
             }
             return !ContainsValueTypeNullable(symbolic) &&
