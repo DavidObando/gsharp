@@ -4718,7 +4718,7 @@ internal partial class ExpressionBinder {
         let element TypeSymbol? = GetArraySliceElementType(target.Type)
         if element != nil {
             let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-            let reuseTarget = TryGetNonNegativeConstantSystemIndex(indexValue, out _, out _) &&
+            let reuseTarget = TryGetNonNegativeConstantFromEndIndex(indexValue, out _) &&
                 CanReuseCountedIndexReceiverWithoutSpill(target, allowCountedClr: false)
             let srcRef BoundExpression = if reuseTarget {
                 target
@@ -4776,7 +4776,7 @@ internal partial class ExpressionBinder {
             }
             if TryFindCountedIntIndexer(clrType, out var lengthMember, out var intIndexer) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-                let reuseTarget = TryGetNonNegativeConstantSystemIndex(indexValue, out _, out _) &&
+                let reuseTarget = TryGetNonNegativeConstantFromEndIndex(indexValue, out _) &&
                     CanReuseCountedIndexReceiverWithoutSpill(target, allowCountedClr: true)
                 let srcRef BoundExpression = if reuseTarget {
                     target
@@ -5209,26 +5209,22 @@ internal partial class ExpressionBinder {
         return true
     }
 
-    // Issue #6402: a direct `System.Index(c, fromEnd)` with a non-negative int32
-    // constant cannot throw, so `length - c` matches `Index.GetOffset`.
-    private func TryGetNonNegativeConstantSystemIndex(
-        indexValue BoundExpression,
-        out constantOffset int32,
-        out isFromEnd bool
-    ) bool {
+    // Issue #6402: a direct `System.Index(c, true)` with a non-negative int32
+    // constant cannot throw, so `length - c` preserves `length` evaluation and
+    // matches `Index.GetOffset`. From-start indices stay on `Index.GetOffset`
+    // so counted receivers still evaluate `Length`/`Count`.
+    private func TryGetNonNegativeConstantFromEndIndex(indexValue BoundExpression, out constantOffset int32) bool {
         if indexValue is BoundClrConstructorCallExpression ctor && ClrTypeUtilities.AreSame(
             ctor.ClrType,
             typeof(Index)
         ) &&
             ctor.Arguments.Length == 2 &&
             TryGetNonNegativeConstantInt32(ctor.Arguments[0], out var offset) &&
-            ctor.Arguments[1] is BoundLiteralExpression{Value: bool fromEnd} {
+            ctor.Arguments[1] is BoundLiteralExpression{Value: true} {
             constantOffset = offset
-            isFromEnd = fromEnd
             return true
         }
         constantOffset = 0
-        isFromEnd = false
         return false
     }
 
@@ -5272,13 +5268,9 @@ internal partial class ExpressionBinder {
         length BoundExpression,
         statements ImmutableArray[BoundStatement].Builder
     ) BoundExpression {
-        if TryGetNonNegativeConstantSystemIndex(indexValue, out var constantOffset, out var isFromEnd) {
-            let offsetLiteral = BoundLiteralExpression(nil, constantOffset)
-            if !isFromEnd {
-                return offsetLiteral
-            }
+        if TryGetNonNegativeConstantFromEndIndex(indexValue, out var constantOffset) {
             let subtractOp = BoundBinaryOperator.Bind(SyntaxKind.MinusToken, TypeSymbol.Int32, TypeSymbol.Int32)!!
-            return BoundBinaryExpression(nil, length, subtractOp, offsetLiteral)
+            return BoundBinaryExpression(nil, length, subtractOp, BoundLiteralExpression(nil, constantOffset))
         }
         let indexLocal = DeclareRangeTemp("index", indexValue.Type, indexValue, statements)
         // System.Index always declares the exact GetOffset(int) instance method.

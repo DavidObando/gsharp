@@ -324,6 +324,76 @@ public func Main() int32 {
     }
 
     @Fact
+    func FromStartIndex_PreservesCountGetterEvaluation_OnReadsAndWrites() {
+        using let work = Workspace()
+        let source = `package Probe.CountedFromStart6402
+
+import System
+import System.Collections
+import System.Collections.Generic
+
+class LoggingList : IList[int32] {
+    private let items []int32 = []int32{10, 20, 30}
+    public var CountReads int32 = 0
+
+    public prop Count int32 {
+        get {
+            this.CountReads = this.CountReads + 1
+            return this.items.Length
+        }
+    }
+
+    public prop IsReadOnly bool -> false
+
+    public prop this[index int32] int32 {
+        get -> this.items[index]
+        set { this.items[index] = value }
+    }
+
+    public func IndexOf(item int32) int32 -> Array.IndexOf(this.items, item)
+    public func Insert(index int32, item int32) { throw NotSupportedException() }
+    public func RemoveAt(index int32) { throw NotSupportedException() }
+    public func Add(item int32) { throw NotSupportedException() }
+    public func Clear() { throw NotSupportedException() }
+    public func Contains(item int32) bool -> this.IndexOf(item) >= 0
+    public func CopyTo(array []int32, arrayIndex int32) { Array.Copy(this.items, 0, array, arrayIndex, this.items.Length) }
+    public func Remove(item int32) bool { throw NotSupportedException() }
+    public func GetEnumerator() IEnumerator[int32] -> (cast[IEnumerable[int32]](this.items)).GetEnumerator()
+    func (IEnumerable) GetEnumerator() IEnumerator -> this.GetEnumerator()
+}
+
+public func Main() int32 {
+    let logger = LoggingList()
+    let list IList[int32] = logger
+
+    let inlineRead = list[Index(1, false)]
+    let afterInlineRead = logger.CountReads
+
+    list[Index(1, false)] = 99
+    let afterInlineWrite = logger.CountReads
+
+    let saved = Index(1, false)
+    let savedRead = list[saved]
+    let afterSavedRead = logger.CountReads
+
+    list[saved] = 77
+    let afterSavedWrite = logger.CountReads
+
+    let fromEndRead = list[^1]
+    let afterFromEndRead = logger.CountReads
+
+    Console.WriteLine(
+        "$inlineRead,$afterInlineRead,$afterInlineWrite,$savedRead,$afterSavedRead,$afterSavedWrite,$fromEndRead,$afterFromEndRead,${list[1]}"
+    )
+    return 0
+}`
+        let appPath = work.CompileApp("Probe.CountedFromStart6402.dll", "CountedFromStart6402.gs", source)
+        IlVerifier.Verify(appPath, Array.Empty[string]())
+        let stdout = work.Run(appPath, expectedExitCode: 0)
+        Assert.Equal("20,1,2,99,3,4,30,5,77" + Environment.NewLine, stdout)
+    }
+
+    @Fact
     func DotNet11BclTypes_ImportCompileIlVerifyAndExecuteOnNet11() {
         using let work = Workspace()
         let source = `package Probe.Bcl6402
