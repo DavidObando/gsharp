@@ -6322,6 +6322,42 @@ class Conversion {
                 !nested.IsImplicit
         }
 
+        /// Issue #6394: reports whether a value-tuple argument in a variant interface slot
+        /// widens only by the tuple rule that top-level tuple conversions use.
+        /// @remarks CLR variance does not apply to a value-type argument, but a tuple pair that
+        /// differs only in element reference nullability is one runtime type, so the view
+        /// needs no variance conversion. An `out` slot reads whole tuples, so the source tuple
+        /// must widen to the target tuple; an `in` slot writes whole tuples, so the target
+        /// tuple must widen to the source tuple. Each element uses
+        /// (cref:IsRepresentationPreservingTupleWidening), so a nested invariant container
+        /// (`(int32, List[string])` against `(int32, List[string?])`) is still rejected.
+        /// A nullable value tuple is not a tuple shape here, and stays with the invariant relation.
+        /// @param variance The declared variance of the slot; must not be `None`.
+        /// @param source The source view's argument.
+        /// @param target The target view's argument.
+        /// @returns `true` when the pair is a sound tuple widening for the slot.
+        private func IsVariantTupleArgumentWidening(
+            variance TypeParameterVariance,
+            source TypeSymbol,
+            target TypeSymbol
+        ) bool {
+            let from = if variance == TypeParameterVariance.In {
+                target
+            } else {
+                source
+            }
+            let to = if variance == TypeParameterVariance.In {
+                source
+            } else {
+                target
+            }
+            return TupleTypeSymbol.TryGetTupleShape(from, out var fromElements) && TupleTypeSymbol.TryGetTupleShape(
+                to,
+                out var toElements
+            ) &&
+                IsRepresentationPreservingTupleWidening(fromElements, toElements)
+        }
+
         // Only a container view uses declaration-site variance. Nested invariant arguments retain all stated contracts.
         private func RelatePlatformViewArgument(
             container TypeSymbol?,
@@ -6354,6 +6390,9 @@ class Conversion {
             if variance != TypeParameterVariance.None {
                 if HaveIdenticalTypeArgumentContracts(source, target) {
                     return PlatformArgumentRelation.Same
+                }
+                if IsVariantTupleArgumentWidening(variance, source, target) {
+                    return PlatformArgumentRelation.Widening
                 }
                 if IsReferenceTypeArgument(source) && IsReferenceTypeArgument(target) {
                     if IsRejectedFixedArrayShapeMismatch(source, target) {
