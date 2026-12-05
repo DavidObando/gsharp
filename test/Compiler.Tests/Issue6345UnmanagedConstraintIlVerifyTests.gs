@@ -11,6 +11,8 @@ import System
 import System.Collections.Generic
 import System.IO
 import System.Linq
+import System.Reflection
+import System.Reflection.Emit
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
@@ -80,7 +82,8 @@ public class Runner {
     shared {
         public func Run() int32 {
             let a = LocalUnmanaged[int32](1)
-            return a + 1
+            let b = 2
+            return a + b
         }
     }
 }
@@ -88,8 +91,9 @@ public class Runner {
             let dll = CompileLibrary(dir, "Probe6345Shadow.dll", source, Array.Empty[string]())
             IlVerifier.Verify(dll)
 
-            // Corrupt Run's first instruction (`ldc.i4.1` = 0x17) into `pop` (0x26):
-            // a real StackUnderflow in the same method that triggers BadTypeSpec.
+            // Mutate the post-call `ldc.i4.2` (0x18, emitted after `call LocalUnmanaged<int32>` + `stloc`)
+            // into `pop` (0x26): the initial ilverify pass aborts at the unmanaged call with BadTypeSpec
+            // before reaching this instruction, and only the shadow pass catches the StackUnderflow.
             let bytes = File.ReadAllBytes(dll)
             {
                 using let pe = PEReader(MemoryStream(bytes, writable: false))
@@ -100,15 +104,149 @@ public class Runner {
                     .Single((m MethodDefinition) -> md.GetString(m.Name) == "Run")
                 let body = pe.GetMethodBody(run.RelativeVirtualAddress)
                 let il = body.GetILBytes() ?? throw XunitException("Run has no IL body")
-                Assert.Equal(uint8(0x17), il[0])
+                let instructions = IlInstructionReader.Read(il)
+                let callInstr = Assert.Single(instructions.Where((i IlInstruction) -> i.OpCode == OpCodes.Call))
+                let postCallLoadTwo = Assert.Single(
+                    instructions.Where((i IlInstruction) -> i.Offset > callInstr.Offset && i.OpCode == OpCodes.Ldc_I4_2)
+                )
+                Assert.Equal(uint8(0x18), il[postCallLoadTwo.Offset])
                 let codeOffset = GetMethodCodeOffset(pe, bytes, run.RelativeVirtualAddress)
                 Assert.True(codeOffset >= 0)
-                bytes[codeOffset] = uint8(0x26)
+                bytes[codeOffset + postCallLoadTwo.Offset] = uint8(0x26)
             }
             File.WriteAllBytes(dll, bytes)
 
-            let error = Assert.Throws[XunitException](() -> IlVerifier.Verify(dll))
+            let reports = List[string]()
+            let error = Assert.Throws[XunitException](
+                () -> IlVerifier.Verify(dll, report: (details string) -> reports.Add(details))
+            )
             Assert.Contains("Stack underflow", error.Message, StringComparison.Ordinal)
+            Assert.Equal(2, reports.Count)
+            Assert.Contains("[BadTypeSpec]", reports[0], StringComparison.Ordinal)
+            Assert.DoesNotContain("Stack underflow", reports[0], StringComparison.Ordinal)
+            Assert.Contains("Stack underflow", reports[1], StringComparison.Ordinal)
+            Assert.DoesNotContain("[BadTypeSpec]", reports[1], StringComparison.Ordinal)
+        } finally {
+            TryDelete(dir)
+        }
+    }
+
+    @Fact
+    func SameModuleTwoUnmanagedTypeSpecs_BothPatchedAndShadowVerified() {
+        if !IlVerifier.IsEnabled {
+            return
+        }
+        let dir = Directory.CreateTempSubdirectory("gs_ilv_6345_two_specs_").FullName
+        try {
+            let dll = Path.Combine(dir, "TwoUnmanagedSameModule.dll")
+            WriteTwoUnmanagedTypeSpecsAssembly(dll)
+            {
+                using let pe = PEReader(File.OpenRead(dll))
+                let md = pe.GetMetadataReader()
+                Assert.Equal(2, md.GetTableRowCount(TableIndex.TypeSpec))
+                Assert.Equal(2, md.GetTableRowCount(TableIndex.GenericParamConstraint))
+                let gpc1 = md.GetGenericParameterConstraint(MetadataTokens.GenericParameterConstraintHandle(1)).Type
+                let gpc2 = md.GetGenericParameterConstraint(MetadataTokens.GenericParameterConstraintHandle(2)).Type
+                Assert.Equal(HandleKind.TypeSpecification, gpc1.Kind)
+                Assert.Equal(HandleKind.TypeSpecification, gpc2.Kind)
+                Assert.NotEqual(gpc1, gpc2)
+            }
+            let reports = List[string]()
+            IlVerifier.Verify(dll, report: (details string) -> reports.Add(details))
+            Assert.Equal(2, reports.Count)
+            Assert.Contains("[BadTypeSpec]", reports[0], StringComparison.Ordinal)
+            Assert.Contains("0x1B000001", reports[0], StringComparison.Ordinal)
+            Assert.Contains("All Classes and Methods in", reports[1], StringComparison.Ordinal)
+            Assert.Contains("Verified.", reports[1], StringComparison.Ordinal)
+        } finally {
+            TryDelete(dir)
+        }
+    }
+
+    @Fact
+    func CombinedFilterInFinallyAndUnmanagedConstraint_VerifiesInBothDiscoveryOrders() {
+        if !IlVerifier.IsEnabled {
+            return
+        }
+        let dir = Directory.CreateTempSubdirectory("gs_ilv_6345_combo_").FullName
+        try {
+            // Order 1: filter-in-finally triggers StackUnderflow first, hiding the unmanaged call in the filter body.
+            let filterFirstSource = `package Probe6345FilterFirst
+import System
+
+func LocalUnmanaged[T unmanaged](x T) int32 -> 7
+
+public class Runner {
+    shared {
+        public func Run() int32 {
+            var res = 0
+            try {
+                res = 1
+            } finally {
+                try {
+                    throw InvalidOperationException("x")
+                } catch (ex InvalidOperationException) when ex.Message == "x" && LocalUnmanaged[int32](1) == 7 {
+                    res = 2
+                }
+            }
+            return res
+        }
+    }
+}
+`
+            let filterFirstDll = CompileLibrary(
+                dir,
+                "Probe6345FilterFirst.dll",
+                filterFirstSource,
+                Array.Empty[string]()
+            )
+            let filterFirstReports = List[string]()
+            IlVerifier.Verify(filterFirstDll, report: (details string) -> filterFirstReports.Add(details))
+            Assert.Equal(3, filterFirstReports.Count)
+            Assert.Contains("[StackUnderflow]", filterFirstReports[0], StringComparison.Ordinal)
+            Assert.DoesNotContain("[BadTypeSpec]", filterFirstReports[0], StringComparison.Ordinal)
+            Assert.Contains("[BadTypeSpec]", filterFirstReports[1], StringComparison.Ordinal)
+            Assert.DoesNotContain("[StackUnderflow]", filterFirstReports[1], StringComparison.Ordinal)
+            Assert.Contains("All Classes and Methods in", filterFirstReports[2], StringComparison.Ordinal)
+
+            // Order 2: unmanaged call triggers BadTypeSpec first, hiding the filter-in-finally later in the method.
+            let unmanagedFirstSource = `package Probe6345UnmanagedFirst
+import System
+
+func LocalUnmanaged[T unmanaged](x T) int32 -> 7
+
+public class Runner {
+    shared {
+        public func Run() int32 {
+            var res = LocalUnmanaged[int32](1)
+            try {
+                res = res + 1
+            } finally {
+                try {
+                    throw InvalidOperationException("x")
+                } catch (ex InvalidOperationException) when ex.Message == "x" {
+                    res = res + 2
+                }
+            }
+            return res
+        }
+    }
+}
+`
+            let unmanagedFirstDll = CompileLibrary(
+                dir,
+                "Probe6345UnmanagedFirst.dll",
+                unmanagedFirstSource,
+                Array.Empty[string]()
+            )
+            let unmanagedFirstReports = List[string]()
+            IlVerifier.Verify(unmanagedFirstDll, report: (details string) -> unmanagedFirstReports.Add(details))
+            Assert.Equal(3, unmanagedFirstReports.Count)
+            Assert.Contains("[BadTypeSpec]", unmanagedFirstReports[0], StringComparison.Ordinal)
+            Assert.DoesNotContain("[StackUnderflow]", unmanagedFirstReports[0], StringComparison.Ordinal)
+            Assert.Contains("[StackUnderflow]", unmanagedFirstReports[1], StringComparison.Ordinal)
+            Assert.DoesNotContain("[BadTypeSpec]", unmanagedFirstReports[1], StringComparison.Ordinal)
+            Assert.Contains("All Classes and Methods in", unmanagedFirstReports[2], StringComparison.Ordinal)
         } finally {
             TryDelete(dir)
         }
@@ -284,6 +422,161 @@ public class Runner {
                     Directory.Delete(dir, recursive: true)
                 }
             } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        private func WriteTwoUnmanagedTypeSpecsAssembly(outputPath string) {
+            let md = MetadataBuilder()
+            let ilStream = BlobBuilder()
+            let methodBodies = MethodBodyStreamEncoder(ilStream)
+
+            md.AddModule(
+                generation: 0,
+                moduleName: md.GetOrAddString("TwoUnmanagedSameModule.dll"),
+                mvid: md.GetOrAddGuid(Guid("11111111-2222-3333-4444-555555555555")),
+                encId: default(GuidHandle),
+                encBaseId: default(GuidHandle)
+            )
+            md.AddAssembly(
+                name: md.GetOrAddString("TwoUnmanagedSameModule"),
+                version: Version(1, 0, 0, 0),
+                culture: default(StringHandle),
+                publicKey: default(BlobHandle),
+                flags: default(AssemblyFlags),
+                hashAlgorithm: AssemblyHashAlgorithm.Sha1
+            )
+            let corlibRef = md.AddAssemblyReference(
+                name: md.GetOrAddString("System.Private.CoreLib"),
+                version: Version(10, 0, 0, 0),
+                culture: default(StringHandle),
+                publicKeyOrToken: md.GetOrAddBlob([]uint8{0x7C, 0xEC, 0x85, 0xD7, 0xBE, 0xA7, 0x79, 0x8E}),
+                flags: default(AssemblyFlags),
+                hashValue: default(BlobHandle)
+            )
+            let objectRef = md.AddTypeReference(corlibRef, md.GetOrAddString("System"), md.GetOrAddString("Object"))
+            let valueTypeRef = md.AddTypeReference(
+                corlibRef,
+                md.GetOrAddString("System"),
+                md.GetOrAddString("ValueType")
+            )
+            let unmanagedTypeRef = md.AddTypeReference(
+                corlibRef,
+                md.GetOrAddString("System.Runtime.InteropServices"),
+                md.GetOrAddString("UnmanagedType")
+            )
+
+            // Emit TWO distinct TypeSpec rows encoding modreq(UnmanagedType) ValueType.
+            let constraintBlob = BlobBuilder()
+            constraintBlob.WriteByte(uint8(SignatureTypeCode.RequiredModifier))
+            constraintBlob.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(unmanagedTypeRef))
+            constraintBlob.WriteByte(uint8(SignatureTypeKind.Class))
+            constraintBlob.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(valueTypeRef))
+            let constraintSig = md.GetOrAddBlob(constraintBlob)
+            let typeSpec1 = md.AddTypeSpecification(constraintSig)
+            let typeSpec2 = md.AddTypeSpecification(constraintSig)
+
+            // Module type + Runner type.
+            md.AddTypeDefinition(
+                attributes: default(TypeAttributes),
+                namespace: default(StringHandle),
+                name: md.GetOrAddString("<Module>"),
+                baseType: default(EntityHandle),
+                fieldList: MetadataTokens.FieldDefinitionHandle(1),
+                methodList: MetadataTokens.MethodDefinitionHandle(1)
+            )
+            md.AddTypeDefinition(
+                attributes: TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit,
+                namespace: md.GetOrAddString("TwoUnmanaged"),
+                name: md.GetOrAddString("Runner"),
+                baseType: objectRef,
+                fieldList: MetadataTokens.FieldDefinitionHandle(1),
+                methodList: MetadataTokens.MethodDefinitionHandle(1)
+            )
+
+            let genericIntSigBlob = BlobBuilder()
+            BlobEncoder(genericIntSigBlob).MethodSignature(genericParameterCount: 1, isInstanceMethod: false)
+                .Parameters(0, (r ReturnTypeEncoder) -> r.Type().Int32(), (_ ParametersEncoder) -> { })
+            let genericIntSig = md.GetOrAddBlob(genericIntSigBlob)
+
+            let firstIl = InstructionEncoder(BlobBuilder())
+            firstIl.OpCode(ILOpCode.Ldc_i4_1)
+            firstIl.OpCode(ILOpCode.Ret)
+            let firstBody = methodBodies.AddMethodBody(firstIl, maxStack: 1)
+            let firstMethod = md.AddMethodDefinition(
+                attributes: MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: md.GetOrAddString("First"),
+                signature: genericIntSig,
+                bodyOffset: firstBody,
+                parameterList: MetadataTokens.ParameterHandle(1)
+            )
+
+            let secondIl = InstructionEncoder(BlobBuilder())
+            secondIl.OpCode(ILOpCode.Ldc_i4_2)
+            secondIl.OpCode(ILOpCode.Ret)
+            let secondBody = methodBodies.AddMethodBody(secondIl, maxStack: 1)
+            let secondMethod = md.AddMethodDefinition(
+                attributes: MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: md.GetOrAddString("Second"),
+                signature: genericIntSig,
+                bodyOffset: secondBody,
+                parameterList: MetadataTokens.ParameterHandle(1)
+            )
+
+            let gp1 = md.AddGenericParameter(
+                parent: firstMethod,
+                attributes: GenericParameterAttributes.NotNullableValueTypeConstraint | GenericParameterAttributes.DefaultConstructorConstraint,
+                name: md.GetOrAddString("T"),
+                index: 0
+            )
+            md.AddGenericParameterConstraint(gp1, typeSpec1)
+            let gp2 = md.AddGenericParameter(
+                parent: secondMethod,
+                attributes: GenericParameterAttributes.NotNullableValueTypeConstraint | GenericParameterAttributes.DefaultConstructorConstraint,
+                name: md.GetOrAddString("T"),
+                index: 0
+            )
+            md.AddGenericParameterConstraint(gp2, typeSpec2)
+
+            let intArgSpecBlob = BlobBuilder()
+            BlobEncoder(intArgSpecBlob).MethodSpecificationSignature(1).AddArgument().Int32()
+            let intArgSpec = md.GetOrAddBlob(intArgSpecBlob)
+            let firstSpec = md.AddMethodSpecification(firstMethod, intArgSpec)
+            let secondSpec = md.AddMethodSpecification(secondMethod, intArgSpec)
+
+            let runIl = InstructionEncoder(BlobBuilder())
+            runIl.OpCode(ILOpCode.Call)
+            runIl.Token(firstSpec)
+            runIl.OpCode(ILOpCode.Call)
+            runIl.Token(secondSpec)
+            runIl.OpCode(ILOpCode.Add)
+            runIl.OpCode(ILOpCode.Ret)
+            let runBody = methodBodies.AddMethodBody(runIl, maxStack: 2)
+            let runSigBlob = BlobBuilder()
+            BlobEncoder(runSigBlob).MethodSignature(isInstanceMethod: false).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Int32(),
+                (_ ParametersEncoder) -> { }
+            )
+            md.AddMethodDefinition(
+                attributes: MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: md.GetOrAddString("Run"),
+                signature: md.GetOrAddBlob(runSigBlob),
+                bodyOffset: runBody,
+                parameterList: MetadataTokens.ParameterHandle(1)
+            )
+
+            let peBuilder = ManagedPEBuilder(
+                header: PEHeaderBuilder.CreateLibraryHeader(),
+                metadataRootBuilder: MetadataRootBuilder(md),
+                ilStream: ilStream,
+                flags: CorFlags.ILOnly
+            )
+            let peBlob = BlobBuilder()
+            let _ = peBuilder.Serialize(peBlob)
+            using let outStream = File.Create(outputPath)
+            peBlob.WriteContentTo(outStream)
         }
     }
 }

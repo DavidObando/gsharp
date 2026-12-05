@@ -61,18 +61,20 @@ internal class IlVerifyUnmanagedConstraintRule {
             tokens = InspectAssembly(assemblyPath)
             this.inspectedByModule[moduleName] = tokens
         }
-        if !tokens.TryGetValue(token, out var valueTypeHandle) {
+        if !tokens.ContainsKey(token) {
             return false
         }
         if !this.matchedTokensByPath.TryGetValue(assemblyPath, out var matchedTokens) {
-            matchedTokens = Dictionary[int32, EntityHandle]()
+            // Queue every validated unmanaged-constraint TypeSpec in this module:
+            // callers exclude the whole module on the shadow pass, so leaving a
+            // second eligible row unpatched would fail valid chained calls.
+            matchedTokens = Dictionary[int32, EntityHandle](tokens)
             this.matchedTokensByPath[assemblyPath] = matchedTokens
             this.matchedPathsOrder.Add(assemblyPath)
         }
         if this.matchedModuleNameSet.Add(moduleName) {
             this.matchedModuleNames.Add(moduleName)
         }
-        matchedTokens[token] = valueTypeHandle
         return true
     }
 

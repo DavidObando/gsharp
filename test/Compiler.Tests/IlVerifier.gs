@@ -269,7 +269,9 @@ internal shared class IlVerifier {
                     ignoredErrorCodes,
                     includedScope,
                     excludedScope,
-                    report
+                    report,
+                    allowUnmanagedConstraint,
+                    excludedUnmanagedModules
                 )
             }
             return
@@ -368,7 +370,9 @@ internal shared class IlVerifier {
         ignoredErrorCodes IEnumerable[string]?,
         includedScope string?,
         excludedScope string?,
-        report Action[string]?
+        report Action[string]?,
+        allowUnmanagedConstraint bool,
+        excludedUnmanagedModules HashSet[string]?
     ) {
         let shadowDir = Directory.CreateTempSubdirectory("gs_ilv_shadow_").FullName
         let shadowPath = Path.Combine(shadowDir, Path.GetFileName(assemblyPath))
@@ -387,7 +391,9 @@ internal shared class IlVerifier {
                 includedScope,
                 excludedScope,
                 report,
-                allowFilterInFinally: false
+                allowFilterInFinally: false,
+                allowUnmanagedConstraint: allowUnmanagedConstraint,
+                excludedUnmanagedModules: excludedUnmanagedModules
             )
         } finally {
             try {
