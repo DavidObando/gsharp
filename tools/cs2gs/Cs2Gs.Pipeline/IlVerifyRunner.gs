@@ -83,21 +83,32 @@ open class IlVerifyRunner {
         }
         let initialExit = exit
         let outputs = List[string]{output}
-        // The #4489 rule reads every method body, so load it only once a
-        // parsed StackUnderflow needs it; a clean run skips that pass.
+        // The #4489 and #6345 rules read assembly metadata, so load them only
+        // once a parsed StackUnderflow or BadTypeSpec needs them.
         var filterInFinallyRule IlVerifyFilterInFinallyRule? = nil
+        var unmanagedConstraintRule IlVerifyUnmanagedConstraintRule? = nil
         var droppedFilterInFinally = false
+        var droppedUnmanagedConstraint = false
         let FilterFalsePositives = func (parsed IEnumerable[IlVerifyError]) IReadOnlyList[IlVerifyError] {
-            let kept = FilterIgnored(parsed).ToList()
-            if !kept.Any((e IlVerifyError) -> string.Equals(e.Code, "StackUnderflow", StringComparison.Ordinal)) {
-                return kept
+            var kept IReadOnlyList[IlVerifyError] = FilterIgnored(parsed).ToList()
+            if kept.Any((e IlVerifyError) -> string.Equals(e.Code, "StackUnderflow", StringComparison.Ordinal)) {
+                filterInFinallyRule ??= IlVerifyFilterInFinallyRule.Load(assemblyPath)
+                let filtered = FilterKnownFalsePositives(filterInFinallyRule, kept)
+                if filtered.Count < kept.Count {
+                    droppedFilterInFinally = true
+                }
+                kept = filtered
             }
-            filterInFinallyRule ??= IlVerifyFilterInFinallyRule.Load(assemblyPath)
-            let filtered = FilterKnownFalsePositives(filterInFinallyRule, kept)
-            if filtered.Count < kept.Count {
-                droppedFilterInFinally = true
+            if kept.Any((e IlVerifyError) -> string.Equals(e.Code, "BadTypeSpec", StringComparison.Ordinal)) {
+                unmanagedConstraintRule ??= IlVerifyUnmanagedConstraintRule.Load(assemblyPath, references)
+                let filtered = kept.Where((e IlVerifyError) -> !unmanagedConstraintRule!!.Matches(e.Code, e.RawLine))
+                    .ToList()
+                if filtered.Count < kept.Count {
+                    droppedUnmanagedConstraint = true
+                }
+                kept = filtered
             }
-            return filtered
+            return kept
         }
         let errors = List[IlVerifyError](FilterFalsePositives(ParseErrors(output)))
         let excludedMembers = List[string]()
@@ -135,13 +146,31 @@ open class IlVerifyRunner {
         var shadowVerified = true
         var shadowExit = 0
         var shadowOutput = string.Empty
-        if droppedFilterInFinally {
-            shadowVerified = this.VerifyShadowFilterInFinally(
+        if droppedUnmanagedConstraint {
+            shadowVerified = this.VerifyShadowUnmanagedConstraint(
                 assemblyPath,
-                verifierArgs,
+                references,
+                unmanagedConstraintRule!!,
                 excludedMembers,
                 usedGlobalTool,
                 globalToolExecutable,
+                excludedUnmanagedModules: nil,
+                allowFilterInFinally: true,
+                out var shadowErrors,
+                out shadowOutput,
+                out shadowExit
+            )
+            if shadowErrors.Count > 0 {
+                errors.AddRange(shadowErrors)
+            }
+        } else if droppedFilterInFinally {
+            shadowVerified = this.VerifyShadowFilterInFinally(
+                assemblyPath,
+                references,
+                excludedMembers,
+                usedGlobalTool,
+                globalToolExecutable,
+                excludedUnmanagedModules: nil,
                 out var shadowErrors,
                 out shadowOutput,
                 out shadowExit
@@ -151,7 +180,7 @@ open class IlVerifyRunner {
             }
         }
         var combinedOutput = CombineOutputs(outputs, excludedMembers)
-        if droppedFilterInFinally && !shadowVerified {
+        if (droppedFilterInFinally || droppedUnmanagedConstraint) && !shadowVerified {
             let shadowHeader = "[IlVerifyRunner] Shadow verification failed (exit $shadowExit)."
             combinedOutput = if string.IsNullOrEmpty(shadowOutput) {
                 combinedOutput + Environment.NewLine + shadowHeader
@@ -255,12 +284,127 @@ open class IlVerifyRunner {
         return (result.ExitCode, result.Output)
     }
 
-    private func VerifyShadowFilterInFinally(
+    private func VerifyShadowUnmanagedConstraint(
         assemblyPath string,
-        verifierArgs IReadOnlyList[string],
+        references IReadOnlyList[string],
+        rule IlVerifyUnmanagedConstraintRule,
         excludedMembers IReadOnlyList[string],
         usedGlobalTool bool,
         globalToolExecutable string?,
+        excludedUnmanagedModules HashSet[string]?,
+        allowFilterInFinally bool,
+        out shadowErrors IReadOnlyList[IlVerifyError],
+        out shadowOutput string,
+        out shadowExit int32
+    ) bool {
+        shadowErrors = Array.Empty[IlVerifyError]()
+        shadowOutput = string.Empty
+        shadowExit = -1
+        let nextExcluded = if excludedUnmanagedModules != nil {
+            HashSet[string](excludedUnmanagedModules, StringComparer.Ordinal)
+        } else {
+            HashSet[string](StringComparer.Ordinal)
+        }
+        for moduleName in rule.MatchedModuleNames {
+            nextExcluded.Add(moduleName)
+        }
+        let shadowDir = Directory.CreateTempSubdirectory("gs_ilv_unmanaged_shadow_").FullName
+        try {
+            if !rule.TryWritePatchedAssemblies(
+                assemblyPath,
+                references,
+                shadowDir,
+                out var shadowAssemblyPath,
+                out var shadowReferences
+            ) {
+                shadowOutput = "Could not construct unmanaged-constraint shadow assembly for '$assemblyPath'."
+                return false
+            }
+            let shadowVerifierArgs = BuildShadowVerifierArgs(shadowAssemblyPath, shadowReferences, excludedMembers)
+            var rawShadowOutput string? = nil
+            if usedGlobalTool {
+                shadowExit, rawShadowOutput = this.RunGlobalTool(globalToolExecutable!!, shadowVerifierArgs)
+            } else {
+                let dotnetArgs = List[string]{"tool", "run", "ilverify"}
+                dotnetArgs.AddRange(shadowVerifierArgs)
+                shadowExit, rawShadowOutput = this.RunDotnet(dotnetArgs)
+            }
+            shadowOutput = (rawShadowOutput ?? string.Empty).Replace(
+                Path.GetFullPath(shadowAssemblyPath),
+                assemblyPath,
+                StringComparison.Ordinal
+            )
+                .Replace(shadowAssemblyPath, assemblyPath, StringComparison.Ordinal)
+            let parsed = ParseErrors(shadowOutput)
+            var kept IReadOnlyList[IlVerifyError] = FilterIgnored(parsed).ToList()
+            if shadowExit == 0 && kept.Count == 0 {
+                return true
+            }
+            if shadowExit == 2 && parsed.Count > 0 && ReadSummaryErrorCount(shadowOutput) == parsed.Count {
+                if kept.Count == 0 {
+                    return true
+                }
+                if kept.Any((e IlVerifyError) -> string.Equals(e.Code, "BadTypeSpec", StringComparison.Ordinal)) {
+                    let nextRule = IlVerifyUnmanagedConstraintRule.Load(
+                        shadowAssemblyPath,
+                        shadowReferences,
+                        nextExcluded
+                    )
+                    let afterNext = kept.Where((e IlVerifyError) -> !nextRule.Matches(e.Code, e.RawLine)).ToList()
+                    if afterNext.Count < kept.Count {
+                        return this.VerifyShadowUnmanagedConstraint(
+                            shadowAssemblyPath,
+                            shadowReferences,
+                            nextRule,
+                            excludedMembers,
+                            usedGlobalTool,
+                            globalToolExecutable,
+                            nextExcluded,
+                            allowFilterInFinally: allowFilterInFinally,
+                            out shadowErrors,
+                            out shadowOutput,
+                            out shadowExit
+                        )
+                    }
+                }
+                if allowFilterInFinally && kept.Any(
+                    (e IlVerifyError) -> string.Equals(e.Code, "StackUnderflow", StringComparison.Ordinal)
+                ) {
+                    let filterRule = IlVerifyFilterInFinallyRule.Load(shadowAssemblyPath)
+                    let afterFilter = FilterKnownFalsePositives(filterRule, kept)
+                    if afterFilter.Count == 0 {
+                        return this.VerifyShadowFilterInFinally(
+                            shadowAssemblyPath,
+                            shadowReferences,
+                            excludedMembers,
+                            usedGlobalTool,
+                            globalToolExecutable,
+                            excludedUnmanagedModules: nextExcluded,
+                            out shadowErrors,
+                            out shadowOutput,
+                            out shadowExit
+                        )
+                    }
+                }
+            }
+            shadowErrors = kept
+            return false
+        } finally {
+            try {
+                if Directory.Exists(shadowDir) {
+                    Directory.Delete(shadowDir, recursive: true)
+                }
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private func VerifyShadowFilterInFinally(
+        assemblyPath string,
+        references IReadOnlyList[string],
+        excludedMembers IReadOnlyList[string],
+        usedGlobalTool bool,
+        globalToolExecutable string?,
+        excludedUnmanagedModules HashSet[string]?,
         out shadowErrors IReadOnlyList[IlVerifyError],
         out shadowOutput string,
         out shadowExit int32
@@ -275,12 +419,7 @@ open class IlVerifyRunner {
                 shadowOutput = "Could not construct shadow assembly for '$assemblyPath'."
                 return false
             }
-            let shadowVerifierArgs = List[string](verifierArgs)
-            shadowVerifierArgs[0] = shadowPath
-            for member in excludedMembers {
-                shadowVerifierArgs.Add("--exclude")
-                shadowVerifierArgs.Add("^" + Regex.Escape(member) + "$$")
-            }
+            let shadowVerifierArgs = BuildShadowVerifierArgs(shadowPath, references, excludedMembers)
             var rawShadowOutput string? = nil
             if usedGlobalTool {
                 shadowExit, rawShadowOutput = this.RunGlobalTool(globalToolExecutable!!, shadowVerifierArgs)
@@ -296,14 +435,41 @@ open class IlVerifyRunner {
             )
                 .Replace(shadowPath, assemblyPath, StringComparison.Ordinal)
             let parsed = ParseErrors(shadowOutput)
-            shadowErrors = FilterIgnored(parsed)
-            if shadowExit == 0 && shadowErrors.Count == 0 {
+            let kept = FilterIgnored(parsed).ToList()
+            if shadowExit == 0 && kept.Count == 0 {
                 return true
             }
-            return shadowExit == 2 &&
-                parsed.Count > 0 &&
-                shadowErrors.Count == 0 &&
-                ReadSummaryErrorCount(shadowOutput) == parsed.Count
+            if shadowExit == 2 && parsed.Count > 0 && ReadSummaryErrorCount(shadowOutput) == parsed.Count {
+                if kept.Count == 0 {
+                    return true
+                }
+                if kept.Any((e IlVerifyError) -> string.Equals(e.Code, "BadTypeSpec", StringComparison.Ordinal)) {
+                    let unmanagedRule = IlVerifyUnmanagedConstraintRule.Load(
+                        shadowPath,
+                        references,
+                        excludedUnmanagedModules
+                    )
+                    let afterUnmanaged = kept.Where((e IlVerifyError) -> !unmanagedRule.Matches(e.Code, e.RawLine))
+                        .ToList()
+                    if afterUnmanaged.Count < kept.Count {
+                        return this.VerifyShadowUnmanagedConstraint(
+                            shadowPath,
+                            references,
+                            unmanagedRule,
+                            excludedMembers,
+                            usedGlobalTool,
+                            globalToolExecutable,
+                            excludedUnmanagedModules,
+                            allowFilterInFinally: false,
+                            out shadowErrors,
+                            out shadowOutput,
+                            out shadowExit
+                        )
+                    }
+                }
+            }
+            shadowErrors = kept
+            return false
         } finally {
             try {
                 if Directory.Exists(shadowDir) {
@@ -311,6 +477,27 @@ open class IlVerifyRunner {
                 }
             } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private func BuildShadowVerifierArgs(
+        shadowAssemblyPath string,
+        references IReadOnlyList[string],
+        excludedMembers IReadOnlyList[string]
+    ) List[string] {
+        let shadowVerifierArgs = List[string]{shadowAssemblyPath, "-s", "System.Private.CoreLib", "--verbose"}
+        for reference in references {
+            shadowVerifierArgs.Add("-r")
+            shadowVerifierArgs.Add(reference)
+        }
+        for code in KnownIlVerifyFalsePositives {
+            shadowVerifierArgs.Add("-g")
+            shadowVerifierArgs.Add(code)
+        }
+        for member in excludedMembers {
+            shadowVerifierArgs.Add("--exclude")
+            shadowVerifierArgs.Add("^" + Regex.Escape(member) + "$$")
+        }
+        return shadowVerifierArgs
     }
 
     shared {

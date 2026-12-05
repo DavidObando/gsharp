@@ -161,12 +161,7 @@ public async func Main() int32 {
         Assert.Empty(StateMachineTypeNames(appPath))
         Assert.False(HasCustomAttribute(appPath, "System.Runtime.CompilerServices.AsyncStateMachineAttribute"))
 
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "DisposeAsync|ReturnInsideTryWithSyncFinallyAsync|ReturnVoidInsideTryAsync|ValueTaskReturnInsideTryAsync|AwaitInCatchWithSyncFinallyAsync|AwaitInFinallyWithEarlyReturnAsync|UsingAwaitUsingAndDeferAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
 
         let expectedLog = "sync-fin;sync-fin;void-try;void-fin;vt-fin;catch:caught;after-catch-fin;try-ret;async-fin;body;async-disp:a1;sync-disp:s1;defer;"
         Assert.Equal("41,True,7,19,23,5|" + expectedLog + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
@@ -290,12 +285,7 @@ public async func Main() int32 {
         Assert.Contains(("StepAsync", "AsyncHelpers::Await"), calls)
         Assert.Contains(("AddAsync", "AsyncHelpers::Await"), calls)
 
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "StepAsync|AddAsync|BoolAsync|NullStrAsync|DirectAdjacencyAsync|CompoundAllAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
 
         // sum=5, fromStruct=100+40+6=146, cond=7, nested=17, adj=15 => total=190
         Assert.Equal("190|A,B,C,D,E,F,G,H,I,J,K,D1," + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
@@ -405,12 +395,7 @@ public async func Main() int32 {
         AssertHasRuntimeAsyncFlag(safePath, "<Program>", "ArrayElementRefWithSideEffectIndexAsync", expected: true)
         AssertHasRuntimeAsyncFlag(safePath, "<Program>", "Main", expected: true)
         Assert.Empty(StateMachineTypeNames(safePath))
-        IlVerifier.Verify(
-            safePath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "AddressOfAndReseatAcrossAwaitAsync|ArrayElementRefWithSideEffectIndexAsync|\\.Main$"
-        )
+        IlVerifier.Verify(safePath, Array.Empty[string]())
 
         // r1 = 15 + 27 = 42; r2 = 250 + 1000 = 1250; r3 = 12 (live .NET 11 proves fixed-before-await works)
         Assert.Equal("42,1250,12" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
@@ -509,12 +494,7 @@ public async func Main() int32 {
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
         Assert.Empty(StateMachineTypeNames(appPath))
 
-        IlVerifier.Verify(
-            appPath,
-            []string{localChannels},
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "ProduceAsync|ConsumeChannelAndSelectAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, []string{localChannels})
 
         // 10 + 20 + 7 + 7 = 44
         Assert.Equal("44" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
@@ -626,12 +606,7 @@ public async func Main() int32 {
         Assert.Empty(StateMachineTypeNames(appPath))
         Assert.False(HasCustomAttribute(appPath, "System.Runtime.CompilerServices.AsyncStateMachineAttribute"))
 
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "MutateBeforeAndAfterAwaitAsync|MutateBeforeSyncReturnAsync|MutateViaHelperCallAsync|MutateViaRefFieldAcrossAwaitAsync|CaptureThisInLambdaAsync|SwapAndReadAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
 
         // r1: before=15, after=15, delta=100 => 15000 + 150 + 100 = 15250; caller stays 5 throughout.
         // r2=999 (caller 5); r3=77 (caller 5); r4=16 (caller 5); r5=8 (caller 5).
@@ -735,12 +710,7 @@ public async func Main() int32 {
         )
         Assert.Contains(asyncMethods, (name string) -> name.Contains("Invoke"))
 
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "RunNestedAsync|TopLevelLambdaAndLocalHostAsync|\\.Main$|Invoke|lambda|Local"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
 
         // r1=12, r2=14, captured=14, r3=10, r4=8, r5=16, r6=gen, r7=nc|p:42
         Assert.Equal("12,14,14,10,8,16,gen,nc|p:42" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
@@ -922,12 +892,7 @@ public async func Main() int32 {
         )
         AssertHasRuntimeAsyncFlag(appPath, "BaseWorker", explicitImplMethod, expected: true)
 
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "DefaultWorkHelperAsync|StaticWorkHelperAsync|AbstractWorkAsync|ComputeAsync|SyncBaseAsync|ExplicitAsync|CallStaticIfaceAsync|Invoke|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
 
         // r1=17, r2=58, r3=19, r4=20, r5=106, r6=205, r7=12, r8=18
         Assert.Equal("17,58,19,20,106,205,12,18" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
@@ -1139,12 +1104,7 @@ public async func Main() int32 {
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "ThrowFromSyncCatchAsync", expected: true)
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
         Assert.Empty(StateMachineTypeNames(appPath))
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "ThrowFromSyncCatchAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
         Assert.Equal(
             "from-sync-catch|orig-arg|sync-catch:orig-arg;lifted-fin;sync-catch:orig-arg;lifted-fin;" +
                 Environment.NewLine,
@@ -1201,12 +1161,7 @@ public async func Main() int32 {
         let derivedMethods = MethodNamesOfType(appPath, "DerivedCalc")
         Assert.DoesNotContain(derivedMethods, (name string) -> name.StartsWith("<>n__", StringComparison.Ordinal))
 
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "ComputeAsync|GetArgumentAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
 
         // (2 + 3) * 10 + (4 + 3) = 57
         Assert.Equal("57" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
@@ -1302,12 +1257,7 @@ public async func Main() int32 {
         AssertHasRuntimeAsyncFlag(appPath, "RefCounter", "ReadBeforeAwaitAsync", expected: true)
         AssertHasRuntimeAsyncFlag(appPath, "<Program>", "Main", expected: true)
         Assert.Empty(StateMachineTypeNames(appPath))
-        IlVerifier.Verify(
-            appPath,
-            Array.Empty[string](),
-            ignoredErrorCodes: IlVerifier.KnownIssues.RuntimeAsync,
-            ignoredErrorScope: "ReadBeforeAwaitAsync|\\.Main$"
-        )
+        IlVerifier.Verify(appPath, Array.Empty[string]())
         // result = (7 + 10) + 5 = 22; caller rc.Value stays 7 (by-value snapshot preserved).
         Assert.Equal("22,7" + Environment.NewLine, work.Run(appPath, expectedExitCode: 0))
     }
