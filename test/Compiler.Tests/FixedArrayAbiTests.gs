@@ -2150,6 +2150,51 @@ using System.Runtime.CompilerServices;
         }
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func MarkedAssemblyGenericInheritanceParetoCacheDoesNotSynthesizeUnvalidatedJoin(includeBoth bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let sb = System.Text.StringBuilder()
+        sb.AppendLine("using System.Reflection;")
+        sb.AppendLine("[assembly: AssemblyMetadata(\"GSharp.FixedArrays\", \"1\")]")
+        sb.AppendLine("public class PPair<A, B> { }")
+        sb.AppendLine("public class PWrap<T> { }")
+        sb.AppendLine("public class PBase<A, B> { }")
+        sb.AppendLine("public class PC<T, U> : PBase<PPair<T, T>, PPair<U, U>> { }")
+        let emitInflator = func (prefix string, targetBase string) {
+            for var i = 0; i < 11; i++ {
+                sb.AppendLine(
+                    "public class " + prefix + i.ToString() + "<X> : " + prefix + (i + 1).ToString() +
+                        "<PPair<X, X>> { }"
+                )
+            }
+            sb.AppendLine(
+                "public class " + prefix + "11<X> : " + prefix + "12<PWrap<PWrap<PWrap<PWrap<PWrap<X>>>>>> { }"
+            )
+            sb.AppendLine("public class " + prefix + "12<X> : " + targetBase + " { }")
+        }
+        emitInflator("PLeft", "PC<X, int>")
+        emitInflator("PRight", "PC<int, X>")
+        if includeBoth {
+            emitInflator("PBoth", "PC<X, X>")
+        }
+        let markedPath = fixture.CompileCSharp(sb.ToString(), "ParetoCache_" + includeBoth.ToString())
+        let sourcePath = Path.Combine(fixture.Directory, "pareto-" + includeBoth.ToString() + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, "pareto-" + includeBoth.ToString() + ".dll")
+        File.WriteAllText(sourcePath, "package ParetoConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        if includeBoth {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        } else {
+            Assert.True(exitCode == 0, output)
+        }
+    }
+
     private func EmitSyntheticModuleScopedForwarderCycleHostAssembly(
         outputPath string,
         assemblyName string,

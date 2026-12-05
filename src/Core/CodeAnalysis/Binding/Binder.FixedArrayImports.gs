@@ -741,19 +741,25 @@ partial class Binder {
             return true
         }
 
-        private func MergeMaxParamSizes(current[]int32, cached[]int32)[]int32 {
-            if current.Length != cached.Length {
-                return current
-            }
-            let merged = [current.Length]int32
-            for var i = 0; i < current.Length; i++ {
-                merged[i] = if current[i] > cached[i] {
-                    current[i]
-                } else {
-                    cached[i]
+        private func IsDominatedByAny(current[]int32, validatedVectors List[[]int32]) bool {
+            for cached in validatedVectors {
+                if AreParamSizesDominated(current, cached) {
+                    return true
                 }
             }
-            return merged
+            return false
+        }
+
+        private func RecordValidatedParamSizes(validatedVectors List[[]int32], validated[]int32) {
+            for var i = validatedVectors.Count - 1; i >= 0; i-- {
+                if AreParamSizesDominated(validatedVectors[i], validated) {
+                    validatedVectors.RemoveAt(i)
+                }
+            }
+            if validatedVectors.Count >= 16 {
+                validatedVectors.RemoveAt(0)
+            }
+            validatedVectors.Add(validated)
         }
 
         private func EvaluateGenericArgSizes(formulas List[GenericArgSubstitutionFormula], parentSizes[]int32)[]int32 {
@@ -806,7 +812,7 @@ partial class Binder {
         ) {
             let validatedStates = Dictionary[
                 (AssemblyKey string, FullName string),
-                (Height int32, MaxParamSizes[]int32)
+                (Height int32, ValidatedVectors List[[]int32])
             ]()
             let visiting = HashSet[(AssemblyKey string, FullName string)]()
             for assemblyKey in assemblyOrder {
@@ -846,7 +852,10 @@ partial class Binder {
                 (OriginKey string, Target AssemblyIdentity),
                 ReferenceResolver.ResolvedForwarderTarget?
             ],
-            validatedStates Dictionary[(AssemblyKey string, FullName string), (Height int32, MaxParamSizes[]int32)],
+            validatedStates Dictionary[
+                (AssemblyKey string, FullName string),
+                (Height int32, ValidatedVectors List[[]int32])
+            ],
             visiting HashSet[(AssemblyKey string, FullName string)]
         ) int32 {
             remainingSteps--
@@ -860,7 +869,7 @@ partial class Binder {
                         "fixed-array inheritance hierarchy exceeds the metadata complexity limit"
                     )
                 }
-                if AreParamSizesDominated(paramSizes, cachedState.MaxParamSizes) {
+                if IsDominatedByAny(paramSizes, cachedState.ValidatedVectors) {
                     return cachedState.Height
                 }
             }
@@ -925,9 +934,12 @@ partial class Binder {
                 } else {
                     existingState.Height
                 }
-                validatedStates[node] = (mergedHeight, MergeMaxParamSizes(paramSizes, existingState.MaxParamSizes))
+                RecordValidatedParamSizes(existingState.ValidatedVectors, paramSizes)
+                validatedStates[node] = (mergedHeight, existingState.ValidatedVectors)
             } else {
-                validatedStates[node] = (height, paramSizes)
+                let frontier = List[[]int32]()
+                frontier.Add(paramSizes)
+                validatedStates[node] = (height, frontier)
             }
             return height
         }
