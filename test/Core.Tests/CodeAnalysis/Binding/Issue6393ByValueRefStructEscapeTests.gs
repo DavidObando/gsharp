@@ -967,6 +967,84 @@ func Bad(ref dst readonly span[byte], safe readonly span[byte], scoped other rea
         let _ = e
     }
 }`)
+    @InlineData("outer-catch-filter-taints-inner-finally-after-throwing-unbox-conversion", `package P
+import System
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Bad(ref dst readonly span[byte], safe readonly span[byte], scoped other readonly span[byte], obj object) {
+    var s = safe
+    try {
+        try {
+            let _ = int32(obj)
+        } finally {
+            dst = s
+        }
+    } catch (e Exception) when TaintLocalAndFalse(ref s, other) {
+        let _ = e
+    }
+}`)
+    @InlineData("outer-catch-filter-taints-inner-finally-after-throwing-class-field-store", `package P
+import System
+class Box {
+    var Value int32
+}
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Bad(ref dst readonly span[byte], safe readonly span[byte], scoped other readonly span[byte], box Box) {
+    var s = safe
+    try {
+        try {
+            box.Value = 0
+        } finally {
+            dst = s
+        }
+    } catch (e Exception) when TaintLocalAndFalse(ref s, other) {
+        let _ = e
+    }
+}`)
+    @InlineData("managed-pointer-to-ref-span-param-indirect-store-escape", `package P
+func Bad(ref dst readonly span[byte], scoped other readonly span[byte]) {
+    let p = &dst
+    *p = other
+}`)
+    @InlineData("managed-pointer-to-scoped-ref-span-param-indirect-store-escape", `package P
+func Bad(scoped ref dst readonly span[byte], scoped other readonly span[byte]) {
+    let p = &dst
+    *p = other
+}`)
+    @InlineData("managed-pointer-to-scoped-out-span-param-indirect-store-escape", `package P
+func Bad(scoped out dst readonly span[byte], scoped other readonly span[byte]) {
+    dst = u8"ok"
+    let p = &dst
+    *p = other
+}`)
+    @InlineData("indirect-assignment-captures-destination-before-rhs-retargets-pointer", `package P
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var a = safe
+    var b = safe
+    var p = &a
+    *p = {
+        p = &b
+        other
+    }
+    return a
+}`)
+    @InlineData("unscoped-ref-param-helper-mutates-and-returns-ref-holder-escape", `package P
+import System.Diagnostics.CodeAnalysis
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func Capture(@UnscopedRef ref h Holder) ref Holder {
+    return ref h
+}
+func Bad(safe readonly span[byte]) Holder {
+    var h = Holder{ Data: safe }
+    return Capture(ref h)
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -1345,6 +1423,53 @@ func DoubleElements(s Span[int32]) {
         i = i + 1
     }
 }`)
+    @InlineData("outer-catch-filter-does-not-taint-inner-finally-after-non-throwing-widening-conversion", `package P
+import System
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Good(ref dst readonly span[byte], safe readonly span[byte], scoped other readonly span[byte], x int32) {
+    var s = safe
+    try {
+        try {
+            let _ = int64(x)
+        } finally {
+            dst = s
+        }
+    } catch (e Exception) when TaintLocalAndFalse(ref s, other) {
+        let _ = e
+    }
+}`)
+    @InlineData("non-throwing-try-definite-safe-overwrite-ignores-unreachable-catch", `package P
+func Good(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = other
+    try {
+        s = safe
+    } catch {
+    }
+    return s
+}`)
+    @InlineData("non-throwing-try-definite-safe-overwrite-clears-finally-diagnostic-entry", `package P
+func Good(ref dst readonly span[byte], safe readonly span[byte], scoped other readonly span[byte]) {
+    var s = other
+    try {
+        s = safe
+    } finally {
+        dst = s
+    }
+}`)
+    @InlineData("indirect-assignment-preserves-rhs-pointer-retargeting-for-subsequent-read", `package P
+func Good(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var a = safe
+    var b = safe
+    var p = &a
+    *p = {
+        p = &b
+        other
+    }
+    return *p
+}`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -1505,6 +1630,102 @@ func BadMutableProp(safe readonly span[byte]) readonly span[byte] {
             "Expected only GS0219 for mutable [UnscopedRef] h.MutableSpanRef, got: " + string.Join(
                 ", ",
                 badMutableProp.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+    }
+
+    @Fact
+    func ImportedInterpolatedStringRefStructHandler_ChecksScopedAndShortCircuitContracts() {
+        using let fixture = CSharpFixture(`using System;
+using System.Runtime.CompilerServices;
+namespace Issue6393InterpContracts;
+[InterpolatedStringHandler]
+public ref struct CapturingSpanHandler
+{
+    private ReadOnlySpan<byte> _stored;
+    public CapturingSpanHandler(int literalLength, int formattedCount) { _stored = default; }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted(ReadOnlySpan<byte> value) { _stored = value; }
+    public ReadOnlySpan<byte> Stored => _stored;
+}
+[InterpolatedStringHandler]
+public ref struct ScopedSpanHandler
+{
+    public ScopedSpanHandler(int literalLength, int formattedCount) { }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted(scoped ReadOnlySpan<byte> value) { _ = value.Length; }
+}
+[InterpolatedStringHandler]
+public ref struct GatedSpanHandler
+{
+    public GatedSpanHandler(int literalLength, int formattedCount, out bool shouldAppend)
+    {
+        shouldAppend = literalLength > 0;
+    }
+    public void AppendLiteral(string s) { }
+    public void AppendFormatted(int value) { _ = value; }
+}
+public static class InterpApi
+{
+    public static ReadOnlySpan<byte> Read(CapturingSpanHandler handler) => handler.Stored;
+    public static ReadOnlySpan<byte> ReadScoped(ScopedSpanHandler handler, ReadOnlySpan<byte> safe) => safe;
+    public static int UseGated(GatedSpanHandler handler) => 0;
+}`)
+        let badCapture = BindWithReferences(`package P
+import Issue6393InterpContracts
+func Bad(scoped other readonly span[byte]) readonly span[byte] {
+    return InterpApi.Read("${other}")
+}`, fixture.AssemblyPath)
+        Assert.True(
+            badCapture.Length > 0 && badCapture.All((d Diagnostic) -> d.Id == "GS0219"),
+            "Expected only GS0219 for capturing ref-struct interpolated string handler, got: " + string.Join(
+                ", ",
+                badCapture.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+        let badGated = BindWithReferences(`package P
+import Issue6393InterpContracts
+func Clear(out dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 1
+}
+func BadGated(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = other
+    let _ = InterpApi.UseGated("${Clear(out s, safe)}")
+    return s
+}`, fixture.AssemblyPath)
+        Assert.True(
+            badGated.Length > 0 && badGated.All((d Diagnostic) -> d.Id == "GS0219"),
+            "Expected only GS0219 for gated ref-struct interpolated string handler skipping safe overwrite, got: " +
+                string.Join(", ", badGated.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
+        )
+        let goodScoped = BindWithReferences(`package P
+import Issue6393InterpContracts
+func GoodScoped(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    return InterpApi.ReadScoped("${other}", safe)
+}`, fixture.AssemblyPath)
+        Assert.True(
+            goodScoped.IsEmpty,
+            "Expected no diagnostics for scoped AppendFormatted handler, got: " + string.Join(
+                ", ",
+                goodScoped.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+        let goodPlainString = BindWithReferences(`package P
+func Clear(out dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 1
+}
+func GoodPlain(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = other
+    let _ = "${Clear(out s, safe)}"
+    return s
+}`, fixture.AssemblyPath)
+        Assert.True(
+            goodPlainString.IsEmpty,
+            "Expected no diagnostics for plain string interpolation definite safe overwrite, got: " + string.Join(
+                ", ",
+                goodPlainString.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
             )
         )
     }
