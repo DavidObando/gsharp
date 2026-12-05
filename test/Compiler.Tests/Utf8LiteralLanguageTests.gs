@@ -1191,6 +1191,13 @@ func ViaReadOnlyIndexerInSpanParam(in s readonly span[byte]) ref readonly byte {
 func ViaRefToDescriptorForwarding(ref s readonly span[byte]) ref readonly readonly span[byte] {
     return ref Updated.ForwardSpan(s)
 }
+func ViaConditionalRefToDescriptorForwarding(
+    flag bool,
+    ref left readonly span[byte],
+    ref right readonly span[byte]
+) ref readonly readonly span[byte] {
+    return ref Updated.ForwardSpan(in flag ? left : right)
+}
 func ViaScopedInLiteralArg() ref readonly byte {
     let local = u8"D"
     return ref Updated.PickScopedIn(u8"A", in local)[0]
@@ -1199,8 +1206,11 @@ func Main() {
     let ref readonly fromLiteralArg = ViaReadOnlyIndexerLiteralArg()
     let ref readonly fromScopedIgnored = ViaReadOnlyIndexerScopedIgnored(u8"Z")
     var literalSpan = u8"C"
+    var otherSpan = u8"E"
     let ref readonly fromInSpan = ViaReadOnlyIndexerInSpanParam(literalSpan)
     let ref readonly forwardedSpan = ViaRefToDescriptorForwarding(ref literalSpan)
+    let ref readonly condForwardedTrue = ViaConditionalRefToDescriptorForwarding(true, ref literalSpan, ref otherSpan)
+    let ref readonly condForwardedFalse = ViaConditionalRefToDescriptorForwarding(false, ref literalSpan, ref otherSpan)
     let ref readonly fromScopedIn = ViaScopedInLiteralArg()
     GC.Collect()
     GC.WaitForPendingFinalizers()
@@ -1212,15 +1222,22 @@ func Main() {
     Console.WriteLine(int32(fromScopedIgnored))
     Console.WriteLine(int32(fromInSpan))
     Console.WriteLine(int32(forwardedSpan[0]))
+    Console.WriteLine(int32(condForwardedTrue[0]))
+    Console.WriteLine(int32(condForwardedFalse[0]))
     Console.WriteLine(int32(fromScopedIn))
     Console.WriteLine(Unsafe.AreSame(u8"B"[0], fromLiteralArg))
     Console.WriteLine(Unsafe.AreSame(u8"A"[0], fromScopedIgnored))
     Console.WriteLine(Unsafe.AreSame(u8"C"[0], fromInSpan))
     Console.WriteLine(Unsafe.AreSame(u8"C"[0], forwardedSpan[0]))
+    Console.WriteLine(Unsafe.AreSame(u8"C"[0], condForwardedTrue[0]))
+    Console.WriteLine(Unsafe.AreSame(u8"E"[0], condForwardedFalse[0]))
     Console.WriteLine(Unsafe.AreSame(u8"D"[0], fromScopedIn))
 }`, "Utf8ImportAllowed", true, "/r:" + updated)
         IlVerifier.Verify(allowed, []string{updated})
-        Assert.Equal("66\n65\n65\n66\n65\n67\n67\n68\nTrue\nTrue\nTrue\nTrue\nTrue\n", fixture.Run(allowed))
+        Assert.Equal(
+            "66\n65\n65\n66\n65\n67\n67\n67\n69\n68\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n",
+            fixture.Run(allowed)
+        )
     }
 
     private func CompileImportedUtf8Contracts(fixture NativeSliceLanguageTests.Fixture)(

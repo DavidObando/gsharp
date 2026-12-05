@@ -1168,10 +1168,11 @@ internal shared class RefCapabilities {
                 if unpairedIsByRef {
                     refBuilder.Add(unpairedOperand)
                 }
-                if TypeSymbol.IsByRefLike(unpairedOperand.Type) &&
+                let unpairedPointeeType = UnwrapByRefType(unpairedOperand.Type)
+                if TypeSymbol.IsByRefLike(unpairedPointeeType) &&
                     (
                     !unpairedIsByRef ||
-                        !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, unpairedOperand.Type)
+                        !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, unpairedPointeeType)
                 ) {
                     byValueBuilder.Add(unpairedOperand)
                 }
@@ -1186,17 +1187,24 @@ internal shared class RefCapabilities {
             } else {
                 arg
             }
-            let isByRefLike = TypeSymbol.IsByRefLike(parameter.Type) || TypeSymbol.IsByRefLike(argOperand.Type)
+            let argPointeeType = UnwrapByRefType(argOperand.Type)
+            let isByRefLike = TypeSymbol.IsByRefLike(parameter.Type) || TypeSymbol.IsByRefLike(argPointeeType)
             if isByRef && parameter.GetEffectiveRefScope() != ParameterRefScope.FunctionLocal {
                 refBuilder.Add(argOperand)
             }
             if isByRefLike && parameter.CanEscapeIncomingValueToCaller() &&
-                (!isByRef || !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, argOperand.Type)) {
+                (!isByRef || !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, argPointeeType)) {
                 byValueBuilder.Add(argOperand)
             }
         }
         byRefArguments = refBuilder.ToImmutable()
         byValueByRefLikeArguments = byValueBuilder.ToImmutable()
+    }
+
+    private func UnwrapByRefType(type TypeSymbol) TypeSymbol -> if type is ByRefTypeSymbol byRef {
+        byRef.PointeeType
+    } else {
+        type
     }
 
     internal func IsDescriptorForwardingRefReturn(
@@ -1207,16 +1215,13 @@ internal shared class RefCapabilities {
         if !requireRefReturn || returnType == nil {
             return false
         }
-        let pointeeReturn = if returnType is ByRefTypeSymbol byRef {
-            byRef.PointeeType
-        } else {
-            returnType
-        }
+        let pointeeReturn = UnwrapByRefType(returnType)
+        let pointeeArg = UnwrapByRefType(argType)
         if !TypeSymbol.IsByRefLike(pointeeReturn) {
             return false
         }
         let bareReturn = pointeeReturn.StripToBareShape()
-        let bareArg = argType.StripToBareShape()
+        let bareArg = pointeeArg.StripToBareShape()
         return NativeProtocolMetadata.TypesMatch(bareReturn, bareArg) && !MayContainByRefLikeRefField(bareArg)
     }
 
