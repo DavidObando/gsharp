@@ -421,6 +421,10 @@ partial class Binder {
                     ValidateNullableContextAttribute(sigHandle, ca.Value)
                 } else if attrNs == "System.Runtime.CompilerServices" && attrName == "TupleElementNamesAttribute" {
                     ValidateTupleElementNamesAttribute(sigHandle, ca.Value)
+                } else if attrNs == "System.Runtime.CompilerServices" && attrName == "DecimalConstantAttribute" {
+                    ValidateDecimalConstantAttribute(sigHandle, ca.Value)
+                } else if attrNs == "System.Runtime.CompilerServices" && attrName == "DateTimeConstantAttribute" {
+                    ValidateDateTimeConstantAttribute(sigHandle, ca.Value)
                 } else if attrNs == "System.Reflection" && attrName == "AssemblyMetadataAttribute" {
                     ValidateAssemblyMetadataAttribute(sigHandle, ca.Value)
                 }
@@ -511,6 +515,42 @@ partial class Binder {
                 throw BadImageFormatException("truncated NullableContextAttribute(byte) value")
             }
             let _ = valBlob.ReadByte()
+            RequireNoNamedArgs(ref valBlob)
+        }
+
+        private func ValidateDecimalConstantAttribute(sigHandle BlobHandle, valueHandle BlobHandle) {
+            let paramCount = ReadAttributeCtorParamCount(sigHandle, out var sigBlob)
+            if paramCount != 5 || sigBlob.RemainingBytes != 5 {
+                throw BadImageFormatException("invalid DecimalConstantAttribute constructor signature")
+            }
+            let p0 = sigBlob.ReadByte()
+            let p1 = sigBlob.ReadByte()
+            let p2 = sigBlob.ReadByte()
+            let p3 = sigBlob.ReadByte()
+            let p4 = sigBlob.ReadByte()
+            let isUnsigned = p0 == 0x05 && p1 == 0x05 && p2 == 0x09 && p3 == 0x09 && p4 == 0x09
+            let isSigned = p0 == 0x05 && p1 == 0x05 && p2 == 0x08 && p3 == 0x08 && p4 == 0x08
+            if !isUnsigned && !isSigned {
+                throw BadImageFormatException("unsupported DecimalConstantAttribute constructor parameter types")
+            }
+            ReadCustomAttributeProlog(valueHandle, out var valBlob)
+            if valBlob.RemainingBytes < 14 {
+                throw BadImageFormatException("truncated DecimalConstantAttribute payload")
+            }
+            valBlob.Offset = valBlob.Offset + 14
+            RequireNoNamedArgs(ref valBlob)
+        }
+
+        private func ValidateDateTimeConstantAttribute(sigHandle BlobHandle, valueHandle BlobHandle) {
+            let paramCount = ReadAttributeCtorParamCount(sigHandle, out var sigBlob)
+            if paramCount != 1 || sigBlob.RemainingBytes != 1 || sigBlob.ReadByte() != 0x0A {
+                throw BadImageFormatException("invalid DateTimeConstantAttribute constructor signature")
+            }
+            ReadCustomAttributeProlog(valueHandle, out var valBlob)
+            if valBlob.RemainingBytes < 8 {
+                throw BadImageFormatException("truncated DateTimeConstantAttribute payload")
+            }
+            valBlob.Offset = valBlob.Offset + 8
             RequireNoNamedArgs(ref valBlob)
         }
 
@@ -1555,8 +1595,12 @@ partial class Binder {
         )(Types[]Type, MissingImage bool) {
             let collected = HashSet[Type]()
             if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var assemblyMetadata) {
-                for type in assembly.GetExportedTypes() {
-                    collected.Add(type)
+                try {
+                    for type in assembly.GetExportedTypes() {
+                        collected.Add(type)
+                    }
+                } catch (NotSupportedException) {
+                    throw InvalidDataException("fixed-array contract metadata image is unavailable")
                 }
                 return (
                     collected

@@ -1903,6 +1903,239 @@ public static class SecondMarkedConsumer { }
         Assert.Contains("MarkedNestedNullableAttr_" + suffix, output, StringComparison.Ordinal)
     }
 
+    @Fact
+    func MarkedAssemblyMalformedDecimalConstantAttributeFailsClosedBeforeReflection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let markedPath = EmitSyntheticNestedObjectDecimalConstantAttributeAssembly(
+            Path.Combine(fixture.Directory, "MarkedNestedDecimalAttr.dll"),
+            "MarkedNestedDecimalAttr"
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "nested-decimal-attr.gs")
+        let outputPath = Path.Combine(fixture.Directory, "nested-decimal-attr.dll")
+        File.WriteAllText(sourcePath, "package NestedDecimalAttrConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains("MarkedNestedDecimalAttr", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func MarkedAssemblyValidDecimalConstantOptionalParametersCompileCleanly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let markedPath = fixture.CompileCSharp(`
+using System;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public static class ValidDecimalOptionalApi {
+    public static decimal UnsignedCtor(decimal d = 1.5m) => d;
+    public static object? SignedCtor([Optional, DecimalConstant(2, 1, -1, 0, 1)] object? x) => x;
+    public static object? DateTimeCtor([Optional, DateTimeConstant(630822816000000000L)] object? dt) => dt;
+}
+`, "ValidDecimalOptionalMarked")
+        let sourcePath = Path.Combine(fixture.Directory, "valid-decimal-optional.gs")
+        let outputPath = Path.Combine(fixture.Directory, "valid-decimal-optional.dll")
+        File.WriteAllText(sourcePath, "package ValidDecimalOptionalConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        Assert.True(exitCode == 0, output)
+    }
+
+    @Fact
+    func MarkedDynamicAssemblyInHostSnapshotReportsGS0630WithoutThrowing() {
+        let asmName = AssemblyName("MarkedDynamicHost_" + Guid.NewGuid().ToString("N"))
+        let asmBuilder = System
+            .Reflection
+            .Emit
+            .AssemblyBuilder
+            .DefineDynamicAssembly(asmName, System.Reflection.Emit.AssemblyBuilderAccess.Run)
+        let metaCtor = typeof(AssemblyMetadataAttribute).GetConstructor([]Type{typeof(string), typeof(string)})!!
+        asmBuilder.SetCustomAttribute(
+            System
+                .Reflection
+                .Emit
+                .CustomAttributeBuilder(metaCtor, []object{FixedArrayAbi.CapabilityKey, FixedArrayAbi.Revision})
+        )
+        let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(asmBuilder).ToImmutableArray()
+        using let resolver = ReferenceResolver.WithRuntimeReferences(nil, snapshot)
+        let compilation = GSharp
+            .Core
+            .CodeAnalysis
+            .Compilation
+            .Compilation(
+            resolver,
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Syntax
+                .SyntaxTree
+                .Parse(GSharp.Core.CodeAnalysis.Text.SourceText.From("package DynamicHostConsumer\nfunc Main() { }\n"))
+        )
+        let diagnostics = compilation.GetDiagnostics()
+        Assert.Contains(
+            diagnostics,
+            (diag GSharp.Core.CodeAnalysis.Diagnostic) -> diag.Id == "GS0630" && diag.Message.Contains(
+                "metadata image is unavailable",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    private func EmitSyntheticNestedObjectDecimalConstantAttributeAssembly(
+        outputPath string,
+        assemblyName string
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let attributeRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtorRef = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let capabilityBlob = BlobBuilder()
+        capabilityBlob.WriteUInt16(1)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        capabilityBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let decCtorSig = BlobBuilder()
+        BlobEncoder(decCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().Object()
+        )
+        let decCtorHandle = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(decCtorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("DecimalConstantAttribute"),
+            attributeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            decCtorHandle
+        )
+        let paramHandle = metadata.AddParameter(
+            ParameterAttributes.Optional | ParameterAttributes.HasDefault,
+            metadata.GetOrAddString("p"),
+            1
+        )
+        metadata.AddConstant(paramHandle, nil)
+        let methodSig = BlobBuilder()
+        BlobEncoder(methodSig).MethodSignature(isInstanceMethod: false).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().Object()
+        )
+        let methodHandle = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("M"),
+            metadata.GetOrAddBlob(methodSig),
+            -1,
+            paramHandle
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            default(StringHandle),
+            metadata.GetOrAddString("MalformedDecimalApi"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            methodHandle
+        )
+        // Deeply nested tagged object[] payload (50,000 levels) for DecimalConstantAttribute(object).
+        let deepBlob = BlobBuilder()
+        deepBlob.WriteUInt16(1)
+        for var i = 0; i < 50000; i++ {
+            deepBlob.WriteByte(0x1D)
+            deepBlob.WriteByte(0x51)
+            deepBlob.WriteInt32(1)
+        }
+        deepBlob.WriteByte(0x08)
+        deepBlob.WriteInt32(0)
+        deepBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(paramHandle, decCtorHandle, metadata.GetOrAddBlob(deepBlob))
+        let peBuilder = System
+            .Reflection
+            .PortableExecutable
+            .ManagedPEBuilder(
+            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+        return outputPath
+    }
+
     private func EmitSyntheticNestedObjectNullableAttributeAssembly(
         outputPath string,
         assemblyName string,
@@ -2559,7 +2792,12 @@ try {
         using let process = Process.Start(psi)!!
         let stdoutTask = process.StandardOutput.ReadToEndAsync()
         let stderrTask = process.StandardError.ReadToEndAsync()
-        Assert.True(process.WaitForExit(30000), "OwnerHostMismatchChild timed out")
+        if !process.WaitForExit(30_000) {
+            try {
+                process.Kill(entireProcessTree: true)
+            } catch (Exception) { }
+            Assert.Fail("OwnerHostMismatchChild timed out")
+        }
         let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
         Assert.True(process.ExitCode == 0, output)
         Assert.Contains("REJECTED:", output, StringComparison.Ordinal)
