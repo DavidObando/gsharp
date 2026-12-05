@@ -440,6 +440,10 @@ internal shared class RefCapabilities {
             case call is BoundUserInstanceCallExpression {
                 return receiver.Type is not(StructSymbol and {IsClass: false}) || call.Method.HasUnscopedRef
             }
+            case chain is BoundConstructorChainingExpression {
+                return receiver.Type is not(StructSymbol and {IsClass: false}) ||
+                    chain.SelectedConstructor.Function.HasUnscopedRef
+            }
             case property is BoundPropertyAccessExpression {
                 let getter = property.Property.GetterSymbol
                 return getter == nil || receiver.Type is not(StructSymbol and {IsClass: false}) || getter.HasUnscopedRef
@@ -1225,7 +1229,7 @@ internal shared class RefCapabilities {
         return NativeProtocolMetadata.TypesMatch(bareReturn, bareArg) && !MayContainByRefLikeRefField(bareArg)
     }
 
-    private func MayContainByRefLikeRefField(type TypeSymbol) bool {
+    internal func MayContainByRefLikeRefField(type TypeSymbol) bool {
         if type is StructSymbol {
             // G# forbids byref fields in native structs (GS9006).
             return false

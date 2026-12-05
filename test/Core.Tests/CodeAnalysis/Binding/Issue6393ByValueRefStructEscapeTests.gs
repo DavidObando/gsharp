@@ -505,6 +505,143 @@ func Bad(ref dst readonly span[byte], safe readonly span[byte], scoped other rea
         dst = s
     }
 }`)
+    @InlineData("stackalloc-count-mutation-escape", `package P
+func Overwrite(ref dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 1
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    let buf = stackalloc [Overwrite(ref s, other)]byte
+    let _ = buf.Length
+    return s
+}`)
+    @InlineData("stackalloc-initializer-mutation-escape", `package P
+func Overwrite(ref dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 1
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    let buf = stackalloc [1]int32{Overwrite(ref s, other)}
+    let _ = buf.Length
+    return s
+}`)
+    @InlineData("convenience-ctor-delegation-scoped-arg", `package P
+ref struct Holder {
+    var Data readonly span[byte]
+    init(next readonly span[byte]) {
+        this.Data = next
+    }
+    convenience init(scoped next readonly span[byte], marker int32) {
+        init(next)
+        let _ = marker
+    }
+}`)
+    @InlineData("receiver-mutated-during-argument-evaluation", `package P
+ref struct Holder {
+    var Data readonly span[byte]
+    func Read(ignored int32) readonly span[byte] {
+        let _ = ignored
+        return this.Data
+    }
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var h = Holder{ Data: safe }
+    return h.Read({
+        h.Data = other
+        0
+    })
+}`)
+    @InlineData("in-arg-mutated-during-later-argument-evaluation", `package P
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func ReadScopedIn(scoped in h Holder, ignored int32) readonly span[byte] {
+    let _ = ignored
+    return h.Data
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var h = Holder{ Data: safe }
+    return ReadScopedIn(in h, {
+        h.Data = other
+        0
+    })
+}`)
+    @InlineData("unscoped-ref-holder-self-storage-escape", `package P
+import System.Diagnostics.CodeAnalysis
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func StoreSelf(@UnscopedRef ref h Holder) { }
+func Bad(safe readonly span[byte]) Holder {
+    var h = Holder{ Data: safe }
+    StoreSelf(ref h)
+    return h
+}`)
+    @InlineData("switch-explicit-fallthrough-escape", `package P
+func Bad(safe readonly span[byte], scoped other readonly span[byte], mode int32) readonly span[byte] {
+    var s = safe
+    switch mode {
+        case 1 {
+            s = other
+            fallthrough
+        }
+        case 2 {
+            return s
+        }
+        default {
+            return safe
+        }
+    }
+}`)
+    @InlineData("switch-default-before-later-guarded-case-statement", `package P
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte], mode int32) readonly span[byte] {
+    var s = safe
+    switch mode {
+        default {
+            return s
+        }
+        case 1 when TaintLocalAndFalse(ref s, other) {
+            return safe
+        }
+    }
+}`)
+    @InlineData("switch-default-before-later-guarded-case-expression", `package P
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte], mode int32) readonly span[byte] {
+    var s = safe
+    return switch mode {
+        default: s
+        case 1 when TaintLocalAndFalse(ref s, other): safe
+    }
+}`)
+    @InlineData("catch-filter-mutation-propagates-to-later-catch", `package P
+import System
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func MayThrow() { }
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = safe
+    try {
+        MayThrow()
+    } catch (e Exception) when TaintLocalAndFalse(ref s, other) {
+        let _ = e
+        return safe
+    } catch {
+        return s
+    }
+    return safe
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -680,6 +817,79 @@ func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly s
     }
     return s
 }`)
+    @InlineData("try-finally-definite-overwrite-with-side-effect-in-finally", `package P
+func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var s = other
+    var touched = 0
+    try {
+        s = safe
+    } finally {
+        touched = 1
+    }
+    let _ = touched
+    return s
+}`)
+    @InlineData("convenience-ctor-delegation-to-scoped-ctor", `package P
+ref struct MeasureHolder {
+    var Len int32
+    init(scoped next readonly span[byte]) {
+        this.Len = next.Length
+    }
+    convenience init(scoped next readonly span[byte], marker int32) {
+        init(next)
+        let _ = marker
+    }
+}`)
+    @InlineData("byval-arg-not-affected-by-later-argument-mutation", `package P
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func ReadVal(h Holder, ignored int32) readonly span[byte] {
+    let _ = ignored
+    return h.Data
+}
+func Good(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var h = Holder{ Data: safe }
+    return ReadVal(h, {
+        h.Data = other
+        0
+    })
+}`)
+    @InlineData("unscoped-ref-holder-forwarded-caller-storage", `package P
+import System.Diagnostics.CodeAnalysis
+ref struct Holder {
+    var Data readonly span[byte]
+}
+func StoreSelf(@UnscopedRef ref h Holder) { }
+func Forward(@UnscopedRef ref h Holder) {
+    StoreSelf(ref h)
+}`)
+    @InlineData("switch-irrefutable-guard-definite-safe-overwrite-statement", `package P
+func Good(safe readonly span[byte], scoped other readonly span[byte], mode int32) readonly span[byte] {
+    var s = other
+    switch mode {
+        case _ when {
+            s = safe
+            false
+        } {
+            return safe
+        }
+        default {
+            return s
+        }
+    }
+}`)
+    @InlineData("switch-irrefutable-guard-definite-safe-overwrite-expression", `package P
+func Good(safe readonly span[byte], scoped other readonly span[byte], mode int32) readonly span[byte] {
+    var s = other
+    return switch mode {
+        case _ when {
+            s = safe
+            false
+        }: safe
+        default: s
+    }
+}`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -745,6 +955,72 @@ func Good(ref h ClrHolder, scoped other readonly span[byte]) {
             "Expected no diagnostics for scoped index parameter, got: " + string.Join(
                 ", ",
                 goodScopedDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+    }
+
+    @Fact
+    func ImportedRefReturningSpanCallAndProperty_PropagatesPointeeValueScope() {
+        using let fixture = CSharpFixture(`using System;
+using System.Diagnostics.CodeAnalysis;
+namespace Issue6393RefReturnContracts;
+public ref struct RefPropHolder
+{
+    public ReadOnlySpan<byte> Data;
+    [UnscopedRef]
+    public ref readonly ReadOnlySpan<byte> SpanRef => ref Data;
+}
+public static class RefApi
+{
+    public static ref readonly ReadOnlySpan<byte> ForwardSpan(in ReadOnlySpan<byte> s) => ref s;
+}`)
+        let badCall = BindWithReferences(`package P
+import Issue6393RefReturnContracts
+func Bad(scoped s readonly span[byte]) readonly span[byte] {
+    return RefApi.ForwardSpan(in s)
+}`, fixture.AssemblyPath)
+        Assert.True(
+            badCall.Length > 0 && badCall.All((d Diagnostic) -> d.Id == "GS0219"),
+            "Expected only GS0219 for RefApi.ForwardSpan(in scoped s), got: " + string.Join(
+                ", ",
+                badCall.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+        let badProp = BindWithReferences(`package P
+import Issue6393RefReturnContracts
+func BadProp(scoped h RefPropHolder) readonly span[byte] {
+    return h.SpanRef
+}`, fixture.AssemblyPath)
+        Assert.True(
+            badProp.Length > 0 && badProp.All((d Diagnostic) -> d.Id == "GS0219"),
+            "Expected only GS0219 for scoped h.SpanRef, got: " + string.Join(
+                ", ",
+                badProp.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+        let goodCall = BindWithReferences(`package P
+import Issue6393RefReturnContracts
+func Good(safe readonly span[byte]) readonly span[byte] {
+    return RefApi.ForwardSpan(in safe)
+}`, fixture.AssemblyPath)
+        Assert.True(
+            goodCall.IsEmpty,
+            "Expected no diagnostics for RefApi.ForwardSpan(in safe), got: " + string.Join(
+                ", ",
+                goodCall.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+        let goodProp = BindWithReferences(`package P
+import Issue6393RefReturnContracts
+func GoodProp(safe readonly span[byte]) readonly span[byte] {
+    let h = RefPropHolder{ Data: safe }
+    return h.SpanRef
+}`, fixture.AssemblyPath)
+        Assert.True(
+            goodProp.IsEmpty,
+            "Expected no diagnostics for caller-safe h.SpanRef, got: " + string.Join(
+                ", ",
+                goodProp.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
             )
         )
     }
