@@ -384,10 +384,69 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// (cref:SuppressMemberLookupCascadeIn{T}). The bag itself keeps
     /// those entries so (cref:Count) and (cref:TruncateTo) retain
     /// their exact meaning for the binder's speculative-rebind paths.
-    private func Visible() IEnumerable[Diagnostic] -> if cascadeSuppressed.Count == 0 && reboundSuppressed.Count == 0 {
-        cast[IEnumerable[Diagnostic]](diagnostics)
-    } else {
-        diagnostics.Where((d Diagnostic) -> !cascadeSuppressed.Contains(d) && !reboundSuppressed.Contains(d))
+    /// Issue #6396: the argument cascade (see (cref:IsArgumentCascade)) is
+    /// filtered here in the same way.
+    private func Visible() IEnumerable[Diagnostic] {
+        let unsuppressed = if cascadeSuppressed.Count == 0 && reboundSuppressed.Count == 0 {
+            cast[IEnumerable[Diagnostic]](diagnostics)
+        } else {
+            diagnostics.Where((d Diagnostic) -> !cascadeSuppressed.Contains(d) && !reboundSuppressed.Contains(d))
+        }
+        if !diagnostics.Any((d Diagnostic) -> d.Id == DiagnosticDescriptors.UnableToFindFunction.Id) {
+            return unsuppressed
+        }
+        return unsuppressed.Where((d Diagnostic) -> !IsArgumentCascade(d)).ToList()
+    }
+
+    /// Issue #6396: marks the errors reported since [`startCount`](paramref) as
+    /// the rejection of an explicitly typed lambda parameter by the delegate
+    /// parameter of a call candidate. That candidate exists, so a GS0159 for the
+    /// same call only repeats this error (see (cref:IsArgumentCascade)). The mark
+    /// is kept on the diagnostic itself, so it holds after the binder moves the
+    /// diagnostic to another bag or holds it for a literal target.
+    /// @param startCount The diagnostic count before the parameter was reported.
+    internal func MarkLambdaParameterMismatchSince(startCount int32) {
+        let start = Math.Clamp(startCount, 0, diagnostics.Count)
+        for var i = start; i < diagnostics.Count; i++ {
+            if diagnostics[i].Severity == DiagnosticSeverity.Error {
+                LambdaParameterMismatches.AddOrUpdate(diagnostics[i], LambdaParameterMismatches)
+            }
+        }
+    }
+
+    /// Issue #6396: whether [`candidate`](paramref) is a GS0159 that only
+    /// repeats an explicitly typed lambda parameter mismatch in the same call.
+    /// A call reports GS0159 at the call syntax when no candidate takes its
+    /// arguments. When a lambda parameter mismatch (see
+    /// (cref:MarkLambdaParameterMismatchSince)) is reported strictly inside that
+    /// span, a candidate exists and the lambda is why it does not apply, so
+    /// GS0159 would name a function that exists. Every call path that reports
+    /// GS0159 shares this rule. Other errors inside the call, such as an unknown
+    /// type argument or a lambda arity mismatch, keep GS0159. As with
+    /// (cref:SuppressMemberLookupCascadeIn{T}), the entry stays in the bag, so
+    /// (cref:Count), (cref:TruncateTo) and (cref:HasErrorSince), and so every
+    /// binding decision, are unchanged.
+    /// @param candidate The diagnostic to test.
+    /// @returns `true` when the diagnostic is hidden as a cascade.
+    private func IsArgumentCascade(candidate Diagnostic) bool {
+        if candidate.Id != DiagnosticDescriptors.UnableToFindFunction.Id {
+            return false
+        }
+        let owner = candidate.Location
+        for other in diagnostics {
+            if !object.ReferenceEquals(other, candidate) && LambdaParameterMismatches.TryGetValue(other, out _) &&
+                other.Severity == DiagnosticSeverity.Error &&
+                !cascadeSuppressed.Contains(other) && !reboundSuppressed.Contains(other) && object.ReferenceEquals(
+                other.Location.Text,
+                owner.Text
+            ) &&
+                other.Location.Span.Start >= owner.Span.Start &&
+                other.Location.Span.End <= owner.Span.End &&
+                other.Location.Span.Length < owner.Span.Length {
+                return true
+            }
+        }
+        return false
     }
 
     private func Add(diagnostic Diagnostic) {
@@ -1146,6 +1205,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     }
 
     shared {
+        // Issue #6396: the diagnostics that (cref:MarkLambdaParameterMismatchSince) marked.
+        private let LambdaParameterMismatches ConditionalWeakTable[Diagnostic, object] = ConditionalWeakTable[
+            Diagnostic,
+            object
+        ]()
+
         internal let EquivalenceComparer IEqualityComparer[Diagnostic] = EqualityComparer[Diagnostic].Create(
             (left Diagnostic?, right Diagnostic?) -> object.ReferenceEquals(left, right) ||
                 (left != nil && right != nil && AreEquivalent(left, right)),
