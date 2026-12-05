@@ -1966,6 +1966,230 @@ namespace Corpus.Issue6353MethodGroupTopLevel
         AssertBinds(methodGroupTopLevelRendered)
     }
 
+    @Fact
+    func ReviewRound6Regressions_NestedDelegateArray_ConditionalConversion_InferredAndAsyncFactories_TupleSink_SuppressedConversion_DelegateProjection_AndEchoMethodGroup() {
+        // 1. Nested delegate elements inside array/collection literals with mixed fixed non-null
+        // and nullable callbacks must report Unsupported without promoting incompatible array contracts.
+        let nestedArrayDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353NestedDelegateArray
+{
+    public class Host
+    {
+#nullable enable
+        private static Task<string> FixedNonNull() => Task.FromResult("ok");
+#nullable disable
+
+        public void Run(Func<Task<string>>[] callbacks) { _ = callbacks; }
+
+        public void Drive()
+        {
+            Run(new Func<Task<string>>[]
+            {
+                FixedNonNull,
+                async () => { await Task.Yield(); return null; },
+            });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            nestedArrayDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "mixed fixed non-null and nullable delegate elements",
+                StringComparison.Ordinal
+            ) == true
+        )
+
+        // 2. Conditional expression `Run(flag ? boxA : boxB)` whose whole result undergoes an enabled
+        // implicit `Box -> Func<Task<string>>` conversion must stay a leaf and report Unsupported.
+        let condConvDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353ConditionalImplicitConv
+{
+#nullable enable
+    public sealed class Box
+    {
+        public static implicit operator Func<Task<string>>(Box box) => () => Task.FromResult("ok");
+    }
+#nullable disable
+
+    public class Host
+    {
+        public void Run(Func<Task<string>> cb) { _ = cb(); }
+
+        public void Drive(bool flag, Box boxA, Box boxB)
+        {
+            Run(flag ? boxA : boxB);
+            Run(async () => { await Task.Yield(); return null; });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            condConvDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("mixed caller/subscriber", StringComparison.Ordinal) == true
+        )
+
+        // 3. Inferred delegate local `var cb = () => value` and async factory `async Task<Func<string>> MakeAsync()`
+        // returning `() => value` must preserve null without `value!!` (runtime execution check).
+        let inferredAndAsyncRendered = Render(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353InferredAndAsyncLambdaExec
+{
+    public static class Host
+    {
+        private static async Task<Func<string>> MakeAsync()
+        {
+            await Task.Yield();
+            string value = null;
+            return () => value;
+        }
+
+        public static string Run()
+        {
+            string value = null;
+            var cb = () => value;
+            var r1 = cb();
+            var made = MakeAsync().GetAwaiter().GetResult();
+            var r2 = made();
+            return (r1 == null ? "local-ok" : r1) + ":" + (r2 == null ? "async-ok" : r2);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.DoesNotContain("value!!", inferredAndAsyncRendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            inferredAndAsyncRendered,
+            "Console.WriteLine(Corpus.Issue6353InferredAndAsyncLambdaExec.Host.Run())",
+            "local-ok:async-ok"
+        )
+
+        // 4. Tuple-wrapped hierarchy sink projection: after one caller promotes
+        // `Func<(IEnumerable<KeyValuePair<string, string>>, int)>`, another returning
+        // `(new Dictionary<string, string>(), 0)` must promote `Dictionary[string, string?]()`.
+        let tupleSinkRendered = Render(`using System;
+using System.Collections.Generic;
+
+namespace Corpus.Issue6353TupleHierarchySink
+{
+    public class Host
+    {
+#nullable enable
+        private static Dictionary<string, string?> GetDict() => new Dictionary<string, string?>();
+#nullable disable
+
+        public void Take(Func<(IEnumerable<KeyValuePair<string, string>>, int)> provider) { _ = provider(); }
+
+        public void Drive()
+        {
+            Take(() => (GetDict(), 0));
+            Take(() => (new Dictionary<string, string>(), 0));
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("Dictionary[string, string?]()", tupleSinkRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("Dictionary[string, string]()", tupleSinkRendered, StringComparison.Ordinal)
+        AssertBinds(tupleSinkRendered)
+
+        // 5. Suppressed operand feeding an enabled implicit conversion returning `Target?`:
+        // `Take(() => source!)` must still promote `Take(Func<Target> cb)` to `() -> Target?`.
+        let suppressedConvRendered = Render(`using System;
+
+namespace Corpus.Issue6353SuppressedConversion
+{
+#nullable enable
+    public sealed class Target { }
+    public sealed class Source
+    {
+        public static implicit operator Target?(Source s) => null;
+    }
+#nullable disable
+
+    public class Host
+    {
+        public void Take(Func<Target> cb) { _ = cb(); }
+
+        public void Drive(Source source)
+        {
+            Take(() => source!);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains("func Take(cb () -> Target?)", suppressedConvRendered, StringComparison.Ordinal)
+        AssertBinds(suppressedConvRendered)
+
+        // 6. Stored enabled `Func<Dictionary<string, string?>>` flowing into oblivious
+        // `Func<IEnumerable<KeyValuePair<string, string>>>` must project 0.1 -> 0.0.1.
+        let storedDelegateProjRendered = Render(`using System;
+using System.Collections.Generic;
+
+namespace Corpus.Issue6353StoredDelegateProjection
+{
+    public class Host
+    {
+        public void Take(Func<IEnumerable<KeyValuePair<string, string>>> provider) { _ = provider(); }
+
+#nullable enable
+        public void Drive(Func<Dictionary<string, string?>> source)
+        {
+            Take(source);
+            Take((Func<IEnumerable<KeyValuePair<string, string>>>)source);
+        }
+#nullable disable
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            "func Take(provider () -> IEnumerable[KeyValuePair[string, string?]])",
+            storedDelegateProjRendered,
+            StringComparison.Ordinal
+        )
+        AssertBinds(storedDelegateProjRendered)
+
+        // 7. Enabled `string? Fixed(string value)` passed to oblivious `Run(Echo<string> cb)` where
+        // `delegate T Echo<T>(T value)`: return is nullable, but input requires non-null `string`,
+        // so translation must freeze and report Unsupported instead of promoting to `Echo<string?>`.
+        let echoMethodGroupDiags = TranslateDiagnostics(`using System;
+
+namespace Corpus.Issue6353EchoMethodGroupInput
+{
+    public delegate T Echo<T>(T value);
+
+    public class Host
+    {
+#nullable enable
+        public static string? Fixed(string value) => value.Length > 0 ? value : null;
+#nullable disable
+
+        public string Run(Echo<string> cb) => cb("ok");
+
+        public void Drive()
+        {
+            _ = Run(Fixed);
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(
+            echoMethodGroupDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "oblivious delegate parameter 'cb'",
+                StringComparison.Ordinal
+            ) == true &&
+                d.Message?.Contains("requires a non-null parameter", StringComparison.Ordinal) == true
+        )
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()
