@@ -4242,6 +4242,7 @@ partial class CSharpToGSharpTranslator {
                 array.ElementType.IsReferenceType &&
                 (
                 this.IsWidenedArrayElementStorage(storage, string.Join(".", Enumerable.Repeat("0", depth + 1))) ||
+                    (depth == 0 && this.IsFreshLocalArrayPromotedToNullableElement(storage as ILocalSymbol)) ||
                     this.ImplicitArrayExpressionHasPromotedNullableElement(expression)
             ) {
                 return MakeNullable(mappedElement)

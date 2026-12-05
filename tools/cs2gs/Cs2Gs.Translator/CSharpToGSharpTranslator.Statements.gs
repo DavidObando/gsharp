@@ -155,6 +155,13 @@ partial class CSharpToGSharpTranslator {
                         replacements
                     )
                     try {
+                        let repairedEnumerateTarget ITypeSymbol? = if hasExplicitType {
+                            this.GetEnumerateOnlyNullableElementArrayTargetType(
+                                this.context.GetDeclaredSymbol(declarator) as ILocalSymbol
+                            )
+                        } else {
+                            nil
+                        }
                         initializer = this.CoerceCovariantArrayConversion(
                             declarator.Initializer!!.Value,
                             this.CoercePointerConversion(
@@ -163,7 +170,9 @@ partial class CSharpToGSharpTranslator {
                                     declarator.Initializer!!.Value,
                                     this.TranslateExpression(declarator.Initializer!!.Value)
                                 )
-                            )
+                            ),
+                            repairedEnumerateTarget ??
+                                this.context.GetTypeInfo(declarator.Initializer!!.Value).ConvertedType
                         )
                     } finally {
                         this.ReleaseHoistedAssignments(initializerEmbedded, replacements)
@@ -264,6 +273,10 @@ partial class CSharpToGSharpTranslator {
                         .TryGetValue(declaredLocal, out var projectedDeclaredLocalType) &&
                         projectedDeclaredLocalType != nil {
                         declaredType = projectedDeclaredLocalType
+                    }
+                    if this.GetEnumerateOnlyNullableElementArrayTargetType(declaredLocal) is {} repairedDeclaredType {
+                        declaredType = repairedDeclaredType
+                        emitType = true
                     }
                     if !emitType && initializer != nil && declaredType != nil {
                         // Preserve the explicit type only when it differs from the
@@ -719,6 +732,14 @@ partial class CSharpToGSharpTranslator {
                 }
                 if element != nil && !object.ReferenceEquals(element, mappedArray.ElementType) {
                     mapped = ArrayTypeReference(element, mappedArray.Rank){IsNullable = mappedArray.IsNullable}
+                }
+            }
+            if local.Type is IArrayTypeSymbol &&
+                mapped is ArrayTypeReference promotedFreshArray &&
+                !promotedFreshArray.ElementType.IsNullable &&
+                this.IsFreshLocalArrayPromotedToNullableElement(local) {
+                mapped = ArrayTypeReference(MakeNullable(promotedFreshArray.ElementType)!!, promotedFreshArray.Rank){
+                    IsNullable = promotedFreshArray.IsNullable
                 }
             }
             return this.PromoteIfUsedAsNullable(mapped, local)
@@ -7886,9 +7907,17 @@ partial class CSharpToGSharpTranslator {
                 this.TranslateExpression(assignment.Right)
             )
             value = this.CoerceCompoundAssignmentRhs(assignment, value)
+            let repairedAssignmentTarget ITypeSymbol? = if assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) {
+                this.GetEnumerateOnlyNullableElementArrayTargetType(
+                    this.context.GetSymbolInfo(assignment.Left).Symbol as ILocalSymbol
+                )
+            } else {
+                nil
+            }
             value = this.CoerceCovariantArrayConversion(
                 assignment.Right,
-                this.CoercePointerConversion(assignment.Right, value)
+                this.CoercePointerConversion(assignment.Right, value),
+                repairedAssignmentTarget ?? this.context.GetTypeInfo(assignment.Right).ConvertedType
             )
             // Issues #4500 and #4525: a write into an element of an array
             // cs2gs emits as `T?` accepts nil, so none of the null-forgiveness
