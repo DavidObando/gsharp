@@ -8707,6 +8707,7 @@ partial class Binder {
             // ADR-0063 §9 / issue #2766: an aggregate may declare multiple init(...) constructors; each
             // body is bound independently.
             for structSym in globalScope.Structs {
+                StatementBinder.ValidateByRefLikeStructInitialization(structSym, diagnostics)
                 if structSym.ExplicitConstructors.IsDefaultOrEmpty {
                     continue
                 }

@@ -2835,7 +2835,12 @@ internal partial class StatementBinder {
             if Found || node == nil {
                 return
             }
-            if node is BoundStackAllocExpression || TypeSymbol.IsByRefLike(node.Type) {
+            let type = if node.Type is ByRefTypeSymbol byRef {
+                byRef.PointeeType
+            } else {
+                node.Type
+            }
+            if node is BoundStackAllocExpression || TypeSymbol.IsByRefLike(type) {
                 Found = true
                 return
             }
@@ -2846,7 +2851,12 @@ internal partial class StatementBinder {
             if Found {
                 return
             }
-            if TypeSymbol.IsByRefLike(node.Variable.Type) {
+            let type = if node.Variable.Type is ByRefTypeSymbol byRef {
+                byRef.PointeeType
+            } else {
+                node.Variable.Type
+            }
+            if TypeSymbol.IsByRefLike(type) {
                 Found = true
                 return
             }
@@ -2862,6 +2872,16 @@ internal partial class StatementBinder {
         private var enclosingCatchFilterTaints HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol](
             ReferenceEqualityComparer.Instance
         )
+        private let readOnlyPointerTargets Dictionary[LocalVariableSymbol, BoundExpression] = Dictionary[
+            LocalVariableSymbol,
+            BoundExpression
+        ](ReferenceEqualityComparer.Instance)
+        private let tryFilterPrepassCache Dictionary[
+            BoundTryStatement,
+            (Input HashSet[LocalVariableSymbol], Taints HashSet[LocalVariableSymbol])
+        ] = Dictionary[BoundTryStatement, (Input HashSet[LocalVariableSymbol], Taints HashSet[LocalVariableSymbol])](
+            ReferenceEqualityComparer.Instance
+        )
 
         internal init(function FunctionSymbol?, diagnostics DiagnosticBag?, fallbackLocalIsScoped bool = false) {
             this.function = function
@@ -2871,6 +2891,16 @@ internal partial class StatementBinder {
 
         internal func Analyze(block BoundBlockStatement) {
             let _ = AnalyzeBlock(block, NewState(), emitDiagnostics: true)
+        }
+
+        internal func ValidateFieldInitializer(field FieldSymbol, initializer BoundExpression) {
+            let state = NewState()
+            let initScoped = EvaluateExpression(initializer, state, emitDiagnostics: true)
+            if initScoped &&
+                (TypeSymbol.IsByRefLike(UnwrapByRefType(initializer.Type)) || TypeSymbol.IsByRefLike(field.Type)) {
+                let location = initializer.Syntax?.Location ?? default(TextLocation)
+                ReportStoreEscape(location, initializer.Type)
+            }
         }
 
         internal func EvaluatePure(expression BoundExpression) bool -> EvaluateExpression(
@@ -2931,13 +2961,232 @@ internal partial class StatementBinder {
             UnionInto(existing, source)
         }
 
+        private func CollectNestedLabels(statement BoundStatement?, sink HashSet[BoundLabel]) {
+            if statement == nil {
+                return
+            }
+            switch statement {
+                case lbl is BoundLabelStatement {
+                    sink.Add(lbl.Label)
+                }
+                case block is BoundBlockStatement {
+                    for s in block.Statements {
+                        CollectNestedLabels(s, sink)
+                    }
+                }
+                case ifStmt is BoundIfStatement {
+                    CollectNestedLabels(ifStmt.ThenStatement, sink)
+                    CollectNestedLabels(ifStmt.ElseStatement, sink)
+                }
+                case sw is BoundPatternSwitchStatement {
+                    for arm in sw.Arms {
+                        CollectNestedLabels(arm.Body, sink)
+                    }
+                }
+                case tryStmt is BoundTryStatement {
+                    CollectNestedLabels(tryStmt.TryBlock, sink)
+                    for clause in tryStmt.CatchClauses {
+                        CollectNestedLabels(clause.Body, sink)
+                    }
+                    CollectNestedLabels(tryStmt.FinallyBlock, sink)
+                }
+                case fixedStmt is BoundFixedStatement {
+                    CollectNestedLabels(fixedStmt.Body, sink)
+                }
+                case loop is BoundLoopStatement {
+                    switch loop {
+                        case forRange is BoundForRangeStatement {
+                            CollectNestedLabels(forRange.Body, sink)
+                        }
+                        case awaitForRange is BoundAwaitForRangeStatement {
+                            CollectNestedLabels(awaitForRange.Body, sink)
+                        }
+                        case forInf is BoundForInfiniteStatement {
+                            CollectNestedLabels(forInf.Body, sink)
+                        }
+                        case forEllipsis is BoundForEllipsisStatement {
+                            CollectNestedLabels(forEllipsis.Body, sink)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func StatementContainsAnyLabel(
+            statement BoundStatement?,
+            labels Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]?
+        ) bool {
+            if statement == nil || labels == nil || labels.Count == 0 {
+                return false
+            }
+            let found = HashSet[BoundLabel]()
+            CollectNestedLabels(statement, found)
+            for lbl in found {
+                if labels.ContainsKey(lbl) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func StatementCanThrow(statement BoundStatement?) bool {
+            if statement == nil {
+                return false
+            }
+            switch statement {
+                case block is BoundBlockStatement {
+                    for s in block.Statements {
+                        if StatementCanThrow(s) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case decl is BoundVariableDeclaration {
+                    return decl.Initializer != nil && ExpressionCanThrow(decl.Initializer)
+                }
+                case exprStmt is BoundExpressionStatement {
+                    return ExpressionCanThrow(exprStmt.Expression)
+                }
+                case ret is BoundReturnStatement {
+                    return ret.Expression != nil && ExpressionCanThrow(ret.Expression)
+                }
+                case BoundLabelStatement or BoundGotoStatement {
+                    return false
+                }
+                case condGoto is BoundConditionalGotoStatement {
+                    return ExpressionCanThrow(condGoto.Condition)
+                }
+                case ifStmt is BoundIfStatement {
+                    return ExpressionCanThrow(ifStmt.Condition) ||
+                        StatementCanThrow(ifStmt.ThenStatement) ||
+                        StatementCanThrow(ifStmt.ElseStatement)
+                }
+                case tryStmt is BoundTryStatement {
+                    return StatementCanThrow(tryStmt.TryBlock) || tryStmt.CatchClauses.Any(
+                        (c BoundCatchClause) -> StatementCanThrow(c.Body)
+                    ) ||
+                        StatementCanThrow(tryStmt.FinallyBlock)
+                }
+                default {
+                    return true
+                }
+            }
+        }
+
+        private func ExpressionCanThrow(expression BoundExpression?) bool {
+            if expression == nil {
+                return false
+            }
+            switch expression {
+                case BoundLiteralExpression or
+                    BoundDefaultExpression or
+                    BoundUtf8StringExpression or
+                    BoundVariableExpression or
+                    BoundAddressOfExpression or
+                    BoundTypeOfExpression or
+                    BoundSizeOfExpression or
+                    BoundFunctionLiteralExpression or
+                    BoundMethodGroupExpression or
+                    BoundClrMethodGroupExpression or
+                    BoundErrorExpression {
+                    return false
+                }
+                case assign is BoundAssignmentExpression {
+                    return ExpressionCanThrow(assign.Expression)
+                }
+                case fieldAssign is BoundFieldAssignmentExpression {
+                    return (
+                        fieldAssign.ReceiverExpression != nil && ExpressionCanThrow(fieldAssign.ReceiverExpression)
+                    ) ||
+                        ExpressionCanThrow(fieldAssign.Value)
+                }
+                case fa is BoundFieldAccessExpression {
+                    return fa.Receiver != nil &&
+                        (Binder.IsReferenceTypeForConstraint(fa.Receiver.Type) || ExpressionCanThrow(fa.Receiver))
+                }
+                case conv is BoundConversionExpression {
+                    return ExpressionCanThrow(conv.Expression)
+                }
+                case cond is BoundConditionalExpression {
+                    return ExpressionCanThrow(cond.Condition) ||
+                        ExpressionCanThrow(cond.WhenTrue) ||
+                        ExpressionCanThrow(cond.WhenFalse)
+                }
+                case block is BoundBlockExpression {
+                    for s in block.Statements {
+                        if StatementCanThrow(s) {
+                            return true
+                        }
+                    }
+                    return ExpressionCanThrow(block.Expression)
+                }
+                default {
+                    return true
+                }
+            }
+        }
+
+        private func StatementContainsThrowingFinally(statement BoundStatement?) bool {
+            if statement == nil {
+                return false
+            }
+            switch statement {
+                case block is BoundBlockStatement {
+                    for s in block.Statements {
+                        if StatementContainsThrowingFinally(s) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case tryStmt is BoundTryStatement {
+                    if tryStmt.FinallyBlock != nil && StatementCanThrow(tryStmt.FinallyBlock) {
+                        return true
+                    }
+                    if StatementContainsThrowingFinally(tryStmt.TryBlock) {
+                        return true
+                    }
+                    for clause in tryStmt.CatchClauses {
+                        if StatementContainsThrowingFinally(clause.Body) {
+                            return true
+                        }
+                    }
+                    return StatementContainsThrowingFinally(tryStmt.FinallyBlock)
+                }
+                case ifStmt is BoundIfStatement {
+                    return StatementContainsThrowingFinally(ifStmt.ThenStatement) ||
+                        StatementContainsThrowingFinally(ifStmt.ElseStatement)
+                }
+                case sw is BoundPatternSwitchStatement {
+                    for arm in sw.Arms {
+                        if StatementContainsThrowingFinally(arm.Body) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case fixedStmt is BoundFixedStatement {
+                    return StatementContainsThrowingFinally(fixedStmt.Body)
+                }
+                default {
+                    return false
+                }
+            }
+        }
+
         private func AnalyzeBlock(
             block BoundBlockStatement,
             entryState HashSet[LocalVariableSymbol],
             emitDiagnostics bool,
-            outerJumpExits Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]? = nil
+            outerJumpExits Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]? = nil,
+            incomingLabelJumps Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]? = nil,
+            allowNormalEntry bool = true
         )(ExitState HashSet[LocalVariableSymbol], NormalFallthrough bool) {
-            if !ContainsControlFlowTransfer(block) {
+            if !ContainsControlFlowTransfer(block) && (incomingLabelJumps == nil || incomingLabelJumps.Count == 0) {
+                if !allowNormalEntry {
+                    return (NewState(), false)
+                }
                 let state = CloneState(entryState)
                 var fallsThrough = true
                 for stmt in block.Statements {
@@ -2949,67 +3198,157 @@ internal partial class StatementBinder {
                 return (state, fallsThrough)
             }
             let flattened = Lowerer.Flatten(block)
-            let graph = ControlFlowGraph.CreateWithCompoundGotoReachability(flattened)
+            let externalEntries = if incomingLabelJumps != nil && incomingLabelJumps.Count > 0 {
+                cast[IEnumerable[BoundLabel]?](incomingLabelJumps.Keys)
+            } else {
+                default(IEnumerable[BoundLabel]?)
+            }
+            let graph = ControlFlowGraph.CreateWithCompoundGotoReachability(flattened, externalEntries)
             let localLabelBlocks = Dictionary[BoundLabel, ControlFlowGraph.BasicBlock]()
+            let nestedLabelBlocks = Dictionary[BoundLabel, ControlFlowGraph.BasicBlock]()
             for b in graph.Blocks {
                 if b.Statements.Count > 0 && b.Statements[0] is BoundLabelStatement lbl {
                     localLabelBlocks[lbl.Label] = b
                 }
+                for stmt in b.Statements {
+                    if stmt is BoundPatternSwitchStatement or
+                        BoundTryStatement or
+                        BoundFixedStatement or
+                        BoundLoopStatement {
+                        let nested = HashSet[BoundLabel]()
+                        CollectNestedLabels(stmt, nested)
+                        for lbl in nested {
+                            if !localLabelBlocks.ContainsKey(lbl) {
+                                nestedLabelBlocks[lbl] = b
+                            }
+                        }
+                    }
+                }
             }
             let localExternalJumps = Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]()
+            let nestedIncomingJumps = Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]()
+            if incomingLabelJumps != nil {
+                for entry in incomingLabelJumps {
+                    if localLabelBlocks.ContainsKey(entry.Key) {
+                        RecordJumpState(localExternalJumps, entry.Key, entry.Value)
+                    } else if nestedLabelBlocks.ContainsKey(entry.Key) {
+                        RecordJumpState(nestedIncomingJumps, entry.Key, entry.Value)
+                    }
+                }
+            }
             let inStates = Dictionary[ControlFlowGraph.BasicBlock, HashSet[LocalVariableSymbol]](
                 ReferenceEqualityComparer.Instance
             )
+            let inHasNormalFlow = Dictionary[ControlFlowGraph.BasicBlock, bool](ReferenceEqualityComparer.Instance)
             let outStates = Dictionary[ControlFlowGraph.BasicBlock, HashSet[LocalVariableSymbol]](
                 ReferenceEqualityComparer.Instance
             )
             let blockFallsThrough = Dictionary[ControlFlowGraph.BasicBlock, bool](ReferenceEqualityComparer.Instance)
-            let startState = CloneState(entryState)
-            inStates[graph.Start] = startState
-            outStates[graph.Start] = CloneState(startState)
-            blockFallsThrough[graph.Start] = true
             let worklist = Queue[ControlFlowGraph.BasicBlock]()
             let queued = HashSet[ControlFlowGraph.BasicBlock](ReferenceEqualityComparer.Instance)
-            for edge in graph.Start.Outgoing {
-                if queued.Add(edge.To) {
-                    worklist.Enqueue(edge.To)
+            if allowNormalEntry {
+                let startState = CloneState(entryState)
+                inStates[graph.Start] = startState
+                inHasNormalFlow[graph.Start] = true
+                outStates[graph.Start] = CloneState(startState)
+                blockFallsThrough[graph.Start] = true
+                for edge in graph.Start.Outgoing {
+                    if queued.Add(edge.To) {
+                        worklist.Enqueue(edge.To)
+                    }
+                }
+            }
+            for entry in localExternalJumps {
+                if localLabelBlocks.TryGetValue(entry.Key, out var targetBlock) && queued.Add(targetBlock) {
+                    worklist.Enqueue(targetBlock)
+                }
+            }
+            for entry in nestedIncomingJumps {
+                if nestedLabelBlocks.TryGetValue(entry.Key, out var targetBlock) && queued.Add(targetBlock) {
+                    worklist.Enqueue(targetBlock)
                 }
             }
             while worklist.Count > 0 {
                 let current = worklist.Dequeue()
                 queued.Remove(current)
                 let merged = NewState()
-                var hasReachablePred = false
+                var hasNormalPred = false
                 for edge in current.Incoming {
                     if outStates.TryGetValue(edge.From, out var predOut) {
                         UnionInto(merged, predOut)
-                        hasReachablePred = true
+                        hasNormalPred = true
                     }
                 }
                 if current.Statements.Count > 0 &&
                     current.Statements[0] is BoundLabelStatement leadingLabel &&
                     localExternalJumps.TryGetValue(leadingLabel.Label, out var extJump) {
                     UnionInto(merged, extJump)
-                    hasReachablePred = true
+                    hasNormalPred = true
                 }
-                if !hasReachablePred {
+                let blockNestedJumps = Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]()
+                for entry in nestedIncomingJumps {
+                    if nestedLabelBlocks.TryGetValue(entry.Key, out var ownerBlock) && object.ReferenceEquals(
+                        ownerBlock,
+                        current
+                    ) {
+                        blockNestedJumps[entry.Key] = CloneState(entry.Value)
+                    }
+                }
+                let hasNestedJump = blockNestedJumps.Count > 0
+                if !hasNormalPred && !hasNestedJump {
                     continue
                 }
-                if inStates.TryGetValue(current, out var existingIn) && existingIn.SetEquals(merged) {
+                let prevNormal = inHasNormalFlow.TryGetValue(current, out var existingNormal) && existingNormal
+                if inStates.TryGetValue(current, out var existingIn) && existingIn.SetEquals(merged) &&
+                    prevNormal == hasNormalPred &&
+                    !hasNestedJump {
                     continue
                 }
                 inStates[current] = merged
+                inHasNormalFlow[current] = hasNormalPred
                 let blockOut = CloneState(merged)
                 let blockOuterJumps = Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]()
-                var currentFallsThrough = true
+                var currentFallsThrough = hasNormalPred
                 if !current.IsStart && !current.IsEnd {
-                    for stmt in current.Statements {
-                        if !SimulateStatement(stmt, blockOut, emitDiagnostics: false, blockOuterJumps) {
-                            currentFallsThrough = false
-                            break
+                    if hasNormalPred {
+                        for stmt in current.Statements {
+                            let stmtJumps = if hasNestedJump && StatementContainsAnyLabel(stmt, blockNestedJumps) {
+                                blockNestedJumps
+                            } else {
+                                default(Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]?)
+                            }
+                            if !SimulateStatement(
+                                stmt,
+                                blockOut,
+                                emitDiagnostics: false,
+                                blockOuterJumps,
+                                stmtJumps,
+                                allowNormalEntry: true
+                            ) {
+                                currentFallsThrough = false
+                                break
+                            }
+                        }
+                    } else {
+                        currentFallsThrough = false
+                        for stmt in current.Statements {
+                            if StatementContainsAnyLabel(stmt, blockNestedJumps) {
+                                let nestedOut = NewState()
+                                if SimulateStatement(
+                                    stmt,
+                                    nestedOut,
+                                    emitDiagnostics: false,
+                                    blockOuterJumps,
+                                    blockNestedJumps,
+                                    allowNormalEntry: false
+                                ) {
+                                    UnionInto(blockOut, nestedOut)
+                                    currentFallsThrough = true
+                                }
+                            }
                         }
                     }
-                    if current.Statements.Count > 0 {
+                    if hasNormalPred && current.Statements.Count > 0 {
                         let lastStmt = current.Statements[current.Statements.Count - 1]
                         if lastStmt is BoundGotoStatement g && !localLabelBlocks.ContainsKey(g.Label) {
                             RecordJumpState(blockOuterJumps, g.Label, blockOut)
@@ -3038,11 +3377,27 @@ internal partial class StatementBinder {
                         if (grew || !inStates.ContainsKey(targetBlock)) && queued.Add(targetBlock) {
                             worklist.Enqueue(targetBlock)
                         }
+                    } else if nestedLabelBlocks.TryGetValue(entry.Key, out var nestedBlock) {
+                        var grew = false
+                        if !nestedIncomingJumps.TryGetValue(entry.Key, out var existingNested) {
+                            nestedIncomingJumps[entry.Key] = CloneState(entry.Value)
+                            grew = true
+                        } else {
+                            for item in entry.Value {
+                                if existingNested.Add(item) {
+                                    grew = true
+                                }
+                            }
+                        }
+                        if grew && queued.Add(nestedBlock) {
+                            worklist.Enqueue(nestedBlock)
+                        }
                     } else {
                         RecordJumpState(outerJumpExits, entry.Key, entry.Value)
                     }
                 }
-                if !outStates.TryGetValue(current, out var existingOut) || !existingOut.SetEquals(blockOut) {
+                if currentFallsThrough &&
+                    (!outStates.TryGetValue(current, out var existingOut) || !existingOut.SetEquals(blockOut)) {
                     outStates[current] = blockOut
                     for edge in current.Outgoing {
                         if queued.Add(edge.To) {
@@ -3056,14 +3411,63 @@ internal partial class StatementBinder {
                     if current.IsStart || current.IsEnd {
                         continue
                     }
-                    let blockIn = if inStates.TryGetValue(current, out var convergedIn) {
-                        CloneState(convergedIn)
-                    } else {
-                        NewState()
+                    let hasNormal = inHasNormalFlow.TryGetValue(current, out var norm) && norm
+                    let blockNestedJumps = Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]()
+                    for entry in nestedIncomingJumps {
+                        if nestedLabelBlocks.TryGetValue(entry.Key, out var ownerBlock) && object.ReferenceEquals(
+                            ownerBlock,
+                            current
+                        ) {
+                            blockNestedJumps[entry.Key] = CloneState(entry.Value)
+                        }
                     }
-                    for stmt in current.Statements {
-                        if !SimulateStatement(stmt, blockIn, emitDiagnostics: true, outerJumpExits: nil) {
-                            break
+                    let hasNested = blockNestedJumps.Count > 0
+                    if !hasNormal && !hasNested {
+                        // Still check unreachable top-level blocks with empty state so direct scoped escapes report.
+                        let emptyState = NewState()
+                        for stmt in current.Statements {
+                            if !SimulateStatement(stmt, emptyState, emitDiagnostics: true, outerJumpExits: nil) {
+                                break
+                            }
+                        }
+                        continue
+                    }
+                    if hasNormal {
+                        let blockIn = if inStates.TryGetValue(current, out var convergedIn) {
+                            CloneState(convergedIn)
+                        } else {
+                            NewState()
+                        }
+                        for stmt in current.Statements {
+                            let stmtJumps = if hasNested && StatementContainsAnyLabel(stmt, blockNestedJumps) {
+                                blockNestedJumps
+                            } else {
+                                default(Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]?)
+                            }
+                            if !SimulateStatement(
+                                stmt,
+                                blockIn,
+                                emitDiagnostics: true,
+                                outerJumpExits: nil,
+                                stmtJumps,
+                                allowNormalEntry: true
+                            ) {
+                                break
+                            }
+                        }
+                    } else {
+                        for stmt in current.Statements {
+                            if StatementContainsAnyLabel(stmt, blockNestedJumps) {
+                                let nestedIn = NewState()
+                                let _ = SimulateStatement(
+                                    stmt,
+                                    nestedIn,
+                                    emitDiagnostics: true,
+                                    outerJumpExits: nil,
+                                    blockNestedJumps,
+                                    allowNormalEntry: false
+                                )
+                            }
                         }
                     }
                 }
@@ -3146,11 +3550,20 @@ internal partial class StatementBinder {
             statement BoundStatement,
             state HashSet[LocalVariableSymbol],
             emitDiagnostics bool,
-            outerJumpExits Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]? = nil
+            outerJumpExits Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]? = nil,
+            incomingLabelJumps Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]? = nil,
+            allowNormalEntry bool = true
         ) bool {
             switch statement {
                 case block is BoundBlockStatement {
-                    let (outState, fallsThrough) = AnalyzeBlock(block, state, emitDiagnostics, outerJumpExits)
+                    let (outState, fallsThrough) = AnalyzeBlock(
+                        block,
+                        state,
+                        emitDiagnostics,
+                        outerJumpExits,
+                        incomingLabelJumps,
+                        allowNormalEntry
+                    )
                     ReplaceState(state, outState)
                     return fallsThrough
                 }
@@ -3159,14 +3572,26 @@ internal partial class StatementBinder {
                     if decl.Initializer is {} init {
                         initScoped = EvaluateExpression(init, state, emitDiagnostics)
                     }
-                    if decl.Variable is LocalVariableSymbol local &&
-                        local is not ParameterSymbol &&
-                        local.RefKind == RefKind.None &&
-                        TypeSymbol.IsByRefLike(local.Type) {
-                        if initScoped || IsExplicitlyScopedLocal(local) {
-                            MarkLocalScoped(state, local)
-                        } else {
-                            state.Remove(local)
+                    if decl.Variable is LocalVariableSymbol local && local is not ParameterSymbol {
+                        if local.RefKind != RefKind.None {
+                            let origin = local.ManagedReferenceOrigin
+                            if initScoped && (origin == nil || !IsPureAddressableStorage(origin)) {
+                                MarkLocalScoped(state, local)
+                            } else {
+                                state.Remove(local)
+                            }
+                        } else if TypeSymbol.IsByRefLike(UnwrapByRefType(local.Type)) {
+                            if local.Type is ByRefTypeSymbol &&
+                                local.IsReadOnly &&
+                                decl.Initializer is BoundAddressOfExpression addr &&
+                                IsPureAddressableStorage(addr.Operand) {
+                                readOnlyPointerTargets[local] = addr.Operand
+                            }
+                            if initScoped || IsExplicitlyScopedLocal(local) {
+                                MarkLocalScoped(state, local)
+                            } else {
+                                state.Remove(local)
+                            }
                         }
                     }
                     return decl.Initializer?.Type != TypeSymbol.Never
@@ -3217,40 +3642,44 @@ internal partial class StatementBinder {
                     return thenFalls || elseFalls
                 }
                 case sw is BoundPatternSwitchStatement {
-                    let discScoped = EvaluateExpression(sw.Discriminant, state, emitDiagnostics)
                     let joined = NewState()
                     let fallthroughState = CloneState(state)
                     let armMatchEntries = Dictionary[BoundPatternSwitchArm, HashSet[LocalVariableSymbol]](
                         ReferenceEqualityComparer.Instance
                     )
                     var hasCatchAll = false
-                    for arm in sw.GetDispatchArms() {
-                        let armState = CloneState(fallthroughState)
-                        EvaluatePattern(
-                            arm.Pattern,
-                            sw.Discriminant.Type,
-                            discScoped,
-                            armState,
-                            emitDiagnostics,
-                            visited: nil
-                        )
-                        if arm.Guard is {} guardExpr {
-                            if !arm.PatternMatchesAllInputs {
-                                UnionInto(fallthroughState, armState)
+                    if allowNormalEntry {
+                        let discScoped = EvaluateExpression(sw.Discriminant, state, emitDiagnostics)
+                        ReplaceState(fallthroughState, state)
+                        for arm in sw.GetDispatchArms() {
+                            let armState = CloneState(fallthroughState)
+                            EvaluatePattern(
+                                arm.Pattern,
+                                sw.Discriminant.Type,
+                                discScoped,
+                                armState,
+                                emitDiagnostics,
+                                visited: nil,
+                                out var patternFailState
+                            )
+                            if arm.Guard is {} guardExpr {
+                                if !arm.PatternMatchesAllInputs {
+                                    UnionInto(fallthroughState, patternFailState)
+                                }
+                                let _ = EvaluateExpression(guardExpr, armState, emitDiagnostics)
+                                if arm.PatternMatchesAllInputs {
+                                    ReplaceState(fallthroughState, armState)
+                                } else {
+                                    UnionInto(fallthroughState, armState)
+                                }
+                            } else if !arm.PatternMatchesAllInputs {
+                                UnionInto(fallthroughState, patternFailState)
                             }
-                            let _ = EvaluateExpression(guardExpr, armState, emitDiagnostics)
-                            if arm.PatternMatchesAllInputs {
-                                ReplaceState(fallthroughState, armState)
-                            } else {
-                                UnionInto(fallthroughState, armState)
+                            armMatchEntries[arm] = CloneState(armState)
+                            if arm.IsCatchAll {
+                                hasCatchAll = true
+                                break
                             }
-                        } else if !arm.PatternMatchesAllInputs {
-                            UnionInto(fallthroughState, armState)
-                        }
-                        armMatchEntries[arm] = CloneState(armState)
-                        if arm.IsCatchAll {
-                            hasCatchAll = true
-                            break
                         }
                     }
                     let pendingFallthrough = Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]()
@@ -3264,9 +3693,11 @@ internal partial class StatementBinder {
                             entryLabel,
                             out ftState
                         )
-                        if !hasDispatchEntry && !hasFallthroughEntry {
+                        let hasNestedEntry = StatementContainsAnyLabel(arm.Body, incomingLabelJumps)
+                        if !hasDispatchEntry && !hasFallthroughEntry && !hasNestedEntry {
                             continue
                         }
+                        let bodyNormalEntry = hasDispatchEntry || hasFallthroughEntry
                         let bodyState = NewState()
                         if hasDispatchEntry && dispatchState != nil {
                             UnionInto(bodyState, dispatchState)
@@ -3280,7 +3711,19 @@ internal partial class StatementBinder {
                         } else {
                             default(BoundLabel?)
                         }
-                        if SimulateStatement(arm.Body, bodyState, emitDiagnostics, armJumps) {
+                        let armIncoming = if hasNestedEntry {
+                            incomingLabelJumps
+                        } else {
+                            default(Dictionary[BoundLabel, HashSet[LocalVariableSymbol]]?)
+                        }
+                        if SimulateStatement(
+                            arm.Body,
+                            bodyState,
+                            emitDiagnostics,
+                            armJumps,
+                            armIncoming,
+                            bodyNormalEntry
+                        ) {
                             anyArmFallsThrough = true
                             UnionInto(joined, bodyState)
                         }
@@ -3292,7 +3735,7 @@ internal partial class StatementBinder {
                             }
                         }
                     }
-                    if !hasCatchAll {
+                    if allowNormalEntry && !hasCatchAll {
                         anyArmFallsThrough = true
                         UnionInto(joined, fallthroughState)
                     }
@@ -3310,36 +3753,43 @@ internal partial class StatementBinder {
                         }
                     }
                     if hasCatchFilter {
-                        let preTryAny = CloneState(state)
-                        let preTryState = CloneState(state)
-                        tryTaintedAccumulator = preTryAny
-                        try {
-                            let _ = SimulateStatement(
-                                tryStmt.TryBlock,
-                                preTryState,
-                                emitDiagnostics: false,
-                                outerJumpExits: nil
-                            )
-                        } finally {
-                            tryTaintedAccumulator = prevAcc
-                        }
-                        let preFilterEntry = CloneState(preTryAny)
                         let preFilterTaints = CloneState(savedEnclosingFilterTaints)
-                        for clause in tryStmt.CatchClauses {
-                            if clause.Filter is {} filterExpr {
-                                let filterAny = CloneState(preFilterEntry)
-                                let filterState = CloneState(preFilterEntry)
-                                tryTaintedAccumulator = filterAny
-                                try {
-                                    let _ = EvaluateExpression(filterExpr, filterState, emitDiagnostics: false)
-                                } finally {
-                                    tryTaintedAccumulator = prevAcc
-                                }
-                                UnionInto(preFilterEntry, filterState)
-                                UnionInto(preFilterEntry, filterAny)
-                                UnionInto(preFilterTaints, filterState)
-                                UnionInto(preFilterTaints, filterAny)
+                        if tryFilterPrepassCache.TryGetValue(tryStmt, out var cached) && cached.Input.SetEquals(state) {
+                            UnionInto(preFilterTaints, cached.Taints)
+                        } else {
+                            let preTryAny = CloneState(state)
+                            let preTryState = CloneState(state)
+                            tryTaintedAccumulator = preTryAny
+                            try {
+                                let _ = SimulateStatement(
+                                    tryStmt.TryBlock,
+                                    preTryState,
+                                    emitDiagnostics: false,
+                                    outerJumpExits: nil
+                                )
+                            } finally {
+                                tryTaintedAccumulator = prevAcc
                             }
+                            let preFilterEntry = CloneState(preTryAny)
+                            let computedTaints = NewState()
+                            for clause in tryStmt.CatchClauses {
+                                if clause.Filter is {} filterExpr {
+                                    let filterAny = CloneState(preFilterEntry)
+                                    let filterState = CloneState(preFilterEntry)
+                                    tryTaintedAccumulator = filterAny
+                                    try {
+                                        let _ = EvaluateExpression(filterExpr, filterState, emitDiagnostics: false)
+                                    } finally {
+                                        tryTaintedAccumulator = prevAcc
+                                    }
+                                    UnionInto(preFilterEntry, filterState)
+                                    UnionInto(preFilterEntry, filterAny)
+                                    UnionInto(computedTaints, filterState)
+                                    UnionInto(computedTaints, filterAny)
+                                }
+                            }
+                            tryFilterPrepassCache[tryStmt] = (CloneState(state), computedTaints)
+                            UnionInto(preFilterTaints, computedTaints)
                         }
                         enclosingCatchFilterTaints = preFilterTaints
                     }
@@ -3349,7 +3799,14 @@ internal partial class StatementBinder {
                     let tryState = CloneState(state)
                     var tryFallsThrough = true
                     try {
-                        tryFallsThrough = SimulateStatement(tryStmt.TryBlock, tryState, emitDiagnostics, tryOuterJumps)
+                        tryFallsThrough = SimulateStatement(
+                            tryStmt.TryBlock,
+                            tryState,
+                            emitDiagnostics,
+                            tryOuterJumps,
+                            incomingLabelJumps,
+                            allowNormalEntry
+                        )
                     } finally {
                         tryTaintedAccumulator = prevAcc
                         enclosingCatchFilterTaints = savedEnclosingFilterTaints
@@ -3364,7 +3821,10 @@ internal partial class StatementBinder {
                         UnionInto(normalAfterTryCatch, tryState)
                     }
                     let catchEntryState = CloneState(tryAnyState)
-                    let allCatchAny = CloneState(tryAnyState)
+                    if savedEnclosingFilterTaints.Count > 0 && StatementContainsThrowingFinally(tryStmt.TryBlock) {
+                        UnionInto(catchEntryState, savedEnclosingFilterTaints)
+                    }
+                    let allCatchAny = CloneState(catchEntryState)
                     for clause in tryStmt.CatchClauses {
                         let catchState = CloneState(catchEntryState)
                         if clause.Filter is {} filterExpr {
@@ -3445,7 +3905,11 @@ internal partial class StatementBinder {
                         if emitDiagnostics {
                             let diagFinallyState = CloneState(allCatchAny)
                             UnionInto(diagFinallyState, normalAfterTryCatch)
-                            UnionInto(diagFinallyState, enclosingCatchFilterTaints)
+                            if StatementCanThrow(tryStmt.TryBlock) || tryStmt.CatchClauses.Any(
+                                (c BoundCatchClause) -> StatementCanThrow(c.Body)
+                            ) {
+                                UnionInto(diagFinallyState, savedEnclosingFilterTaints)
+                            }
                             for entry in tryOuterJumps {
                                 UnionInto(diagFinallyState, entry.Value)
                             }
@@ -3583,31 +4047,60 @@ internal partial class StatementBinder {
             return false
         }
 
+        private func PropertyPatternGetterMayTaintReceiverCopy(
+            field BoundPropertyPatternField,
+            subjectType TypeSymbol?
+        ) bool {
+            if !field.IsProperty || subjectType == nil || !TypeSymbol.IsByRefLike(subjectType) {
+                return false
+            }
+            if field.Property is {} prop {
+                let getter = prop.GetterSymbol
+                return !prop.IsAutoProperty &&
+                    (subjectType is not(StructSymbol and {IsClass: false}) || getter == nil || getter.HasUnscopedRef)
+            }
+            if field.ClrMember is PropertyInfo clrProp {
+                let getter = clrProp.GetGetMethod(nonPublic: true)
+                return getter == nil ||
+                    (
+                    !RefCapabilities.IsReadOnlyMethod(getter) &&
+                        (!RefCapabilities.UsesUpdatedEscapeRules(getter) || RefCapabilities.HasUnscopedRef(getter))
+                )
+            }
+            return false
+        }
+
         private func EvaluatePattern(
             pattern BoundPattern?,
             subjectType TypeSymbol?,
             subjectIsFunctionLocal bool,
             state HashSet[LocalVariableSymbol],
             emitDiagnostics bool,
-            visited HashSet[LocalVariableSymbol]?
+            visited HashSet[LocalVariableSymbol]?,
+            out failState HashSet[LocalVariableSymbol]
         ) {
             if pattern == nil {
+                failState = CloneState(state)
                 return
             }
             switch pattern {
                 case constPattern is BoundConstantPattern {
                     let _ = EvaluateExpression(constPattern.Value, state, emitDiagnostics, visited)
+                    failState = CloneState(state)
                 }
                 case relPattern is BoundRelationalPattern {
                     let expr = relPattern.Test ?? relPattern.Value
                     let _ = EvaluateExpression(expr, state, emitDiagnostics, visited)
+                    failState = CloneState(state)
                 }
                 case discard is BoundDiscardPattern {
                     if subjectIsFunctionLocal && discard.Variable is {} v && TypeSymbol.IsByRefLike(v.Type) {
                         MarkLocalScoped(state, v)
                     }
+                    failState = CloneState(state)
                 }
                 case typePattern is BoundTypePattern {
+                    let preFail = CloneState(state)
                     if subjectIsFunctionLocal && TypeSymbol.IsByRefLike(typePattern.Variable.Type) {
                         MarkLocalScoped(state, typePattern.Variable)
                     }
@@ -3618,22 +4111,41 @@ internal partial class StatementBinder {
                             subjectIsFunctionLocal,
                             state,
                             emitDiagnostics,
-                            visited
+                            visited,
+                            out var ppFail
                         )
+                        UnionInto(preFail, ppFail)
                     }
+                    failState = preFail
                 }
                 case propPattern is BoundPropertyPattern {
                     let effectiveSubjectType = subjectType ?? propPattern.Type
+                    let accumulatedFail = CloneState(state)
+                    var currentSubjectScoped = subjectIsFunctionLocal
                     for field in propPattern.Fields {
                         let memberScoped = PropertyPatternMemberHasLocalScope(
                             field,
                             effectiveSubjectType,
-                            subjectIsFunctionLocal
+                            currentSubjectScoped
                         )
-                        EvaluatePattern(field.Pattern, field.Type, memberScoped, state, emitDiagnostics, visited)
+                        if PropertyPatternGetterMayTaintReceiverCopy(field, effectiveSubjectType) {
+                            currentSubjectScoped = true
+                        }
+                        EvaluatePattern(
+                            field.Pattern,
+                            field.Type,
+                            memberScoped,
+                            state,
+                            emitDiagnostics,
+                            visited,
+                            out var fieldFail
+                        )
+                        UnionInto(accumulatedFail, fieldFail)
                     }
+                    failState = accumulatedFail
                 }
                 case listPattern is BoundListPattern {
+                    let accumulatedFail = CloneState(state)
                     for elem in listPattern.Elements {
                         EvaluatePattern(
                             elem,
@@ -3641,9 +4153,12 @@ internal partial class StatementBinder {
                             subjectIsFunctionLocal,
                             state,
                             emitDiagnostics,
-                            visited
+                            visited,
+                            out var elemFail
                         )
+                        UnionInto(accumulatedFail, elemFail)
                     }
+                    failState = accumulatedFail
                 }
                 case slicePattern is BoundSlicePattern {
                     if slicePattern.Pattern is {} subPattern {
@@ -3653,8 +4168,11 @@ internal partial class StatementBinder {
                             subjectIsFunctionLocal,
                             state,
                             emitDiagnostics,
-                            visited
+                            visited,
+                            out failState
                         )
+                    } else {
+                        failState = CloneState(state)
                     }
                 }
                 case binary is BoundBinaryPattern {
@@ -3665,7 +4183,8 @@ internal partial class StatementBinder {
                             subjectIsFunctionLocal,
                             state,
                             emitDiagnostics,
-                            visited
+                            visited,
+                            out var leftFail
                         )
                         EvaluatePattern(
                             binary.Right,
@@ -3673,40 +4192,53 @@ internal partial class StatementBinder {
                             subjectIsFunctionLocal,
                             state,
                             emitDiagnostics,
-                            visited
+                            visited,
+                            out var rightFail
                         )
+                        UnionInto(leftFail, rightFail)
+                        failState = leftFail
                     } else {
-                        let leftState = CloneState(state)
+                        let leftMatch = CloneState(state)
                         EvaluatePattern(
                             binary.Left,
                             subjectType,
                             subjectIsFunctionLocal,
-                            leftState,
+                            leftMatch,
                             emitDiagnostics,
-                            visited
+                            visited,
+                            out var leftFail
                         )
-                        let rightState = CloneState(leftState)
+                        let rightMatch = CloneState(leftFail)
                         EvaluatePattern(
                             binary.Right,
                             subjectType,
                             subjectIsFunctionLocal,
-                            rightState,
+                            rightMatch,
                             emitDiagnostics,
-                            visited
+                            visited,
+                            out var rightFail
                         )
-                        UnionInto(leftState, rightState)
-                        ReplaceState(state, leftState)
+                        UnionInto(leftMatch, rightMatch)
+                        ReplaceState(state, leftMatch)
+                        failState = rightFail
                     }
                 }
                 case negated is BoundNotPattern {
+                    let matchCopy = CloneState(state)
                     EvaluatePattern(
                         negated.Pattern,
                         subjectType,
                         subjectIsFunctionLocal,
-                        state,
+                        matchCopy,
                         emitDiagnostics,
-                        visited
+                        visited,
+                        out var innerFail
                     )
+                    ReplaceState(state, innerFail)
+                    failState = matchCopy
+                }
+                default {
+                    failState = CloneState(state)
                 }
             }
         }
@@ -3731,18 +4263,33 @@ internal partial class StatementBinder {
                         return true
                     }
                     if local.RefKind != RefKind.None {
+                        if state.Contains(local) {
+                            return true
+                        }
                         if local.ManagedReferenceOrigin is {} origin {
                             let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
                             if !seen.Add(local) {
                                 return true
                             }
                             try {
-                                return EvaluateExpression(origin, state, emitDiagnostics: false, seen)
+                                return ReadPostArgumentRefTargetEscapeScope(origin, state, seen)
                             } finally {
                                 seen.Remove(local)
                             }
                         }
                         return false
+                    }
+                    if local.Type is ByRefTypeSymbol && readOnlyPointerTargets.TryGetValue(local, out var ptrTarget) {
+                        let seen = visited ?? HashSet[LocalVariableSymbol](ReferenceEqualityComparer.Instance)
+                        if seen.Add(local) {
+                            try {
+                                if ReadPostArgumentRefTargetEscapeScope(ptrTarget, state, seen) {
+                                    return true
+                                }
+                            } finally {
+                                seen.Remove(local)
+                            }
+                        }
                     }
                     return state.Contains(local) || (fallbackLocalIsScoped && local.IsScoped)
                 }
@@ -3983,11 +4530,12 @@ internal partial class StatementBinder {
                                 discScoped,
                                 armState,
                                 emitDiagnostics,
-                                visited
+                                visited,
+                                out var patternFailState
                             )
                             if arm.Guard is {} guardExpr {
                                 if !arm.PatternMatchesAllInputs {
-                                    UnionInto(fallthroughState, armState)
+                                    UnionInto(fallthroughState, patternFailState)
                                 }
                                 let _ = EvaluateExpression(guardExpr, armState, emitDiagnostics, visited)
                                 if arm.PatternMatchesAllInputs {
@@ -3996,7 +4544,7 @@ internal partial class StatementBinder {
                                     UnionInto(fallthroughState, armState)
                                 }
                             } else if !arm.PatternMatchesAllInputs {
-                                UnionInto(fallthroughState, armState)
+                                UnionInto(fallthroughState, patternFailState)
                             }
                             if EvaluateExpression(arm.Result, armState, emitDiagnostics, visited) {
                                 resultScoped = true
@@ -4038,8 +4586,10 @@ internal partial class StatementBinder {
                         subjectScoped,
                         state,
                         emitDiagnostics,
-                        visited
+                        visited,
+                        out var patternFailState
                     )
+                    UnionInto(state, patternFailState)
                     return false
                 }
                 case lit is BoundStructLiteralExpression {
@@ -4190,7 +4740,9 @@ internal partial class StatementBinder {
                         }
                         return valScoped
                     }
-                    if TypeSymbol.IsByRefLike(assign.Expression.Type) || TypeSymbol.IsByRefLike(assign.Variable.Type) {
+                    if TypeSymbol.IsByRefLike(UnwrapByRefType(assign.Expression.Type)) || TypeSymbol.IsByRefLike(
+                        UnwrapByRefType(assign.Variable.Type)
+                    ) {
                         let loc = assign.Expression.Syntax?.Location ?? assign.Syntax?.Location ?? default(TextLocation)
                         ApplyVariableStore(
                             assign.Variable,
@@ -4243,58 +4795,105 @@ internal partial class StatementBinder {
                     return valScoped
                 }
                 case propAssign is BoundPropertyAssignmentExpression {
-                    if propAssign.Receiver is {} recv {
-                        let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                    if propAssign.Property.IsAutoProperty {
+                        if propAssign.Receiver is {} recv {
+                            let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                        }
+                        let valScoped = EvaluateExpression(propAssign.Value, state, emitDiagnostics, visited)
+                        if valScoped &&
+                            (
+                            TypeSymbol.IsByRefLike(propAssign.Value.Type) || TypeSymbol.IsByRefLike(
+                                propAssign.Property.Type
+                            )
+                        ) {
+                            let loc = propAssign.Value.Syntax?.Location ??
+                                propAssign.Syntax?.Location ??
+                                default(TextLocation)
+                            if propAssign.Receiver is {} recv {
+                                ApplyExpressionStore(
+                                    recv,
+                                    sourceIsFunctionLocal: true,
+                                    isWholeOverwrite: false,
+                                    propAssign.Value.Type,
+                                    loc,
+                                    state,
+                                    emitDiagnostics
+                                )
+                            } else if emitDiagnostics {
+                                ReportStoreEscape(loc, propAssign.Value.Type)
+                            }
+                        }
+                        return valScoped
                     }
-                    let valScoped = EvaluateExpression(propAssign.Value, state, emitDiagnostics, visited)
                     let setter = propAssign.Property.SetterSymbol
-                    let valueParam = if setter != nil && !setter.Parameters.IsDefaultOrEmpty {
-                        setter.Parameters[^1]
+                    let setterParams = setter?.Parameters ?? ImmutableArray[ParameterSymbol].Empty
+                    let paramOffset = if setter?.ExplicitReceiverParameter != nil && setterParams.Length == 2 {
+                        1
                     } else {
-                        default(ParameterSymbol?)
+                        0
                     }
-                    let valueCanEscape = valueParam == nil || valueParam.CanEscapeIncomingValueToCaller()
-                    if valScoped &&
-                        valueCanEscape &&
-                        (
-                        TypeSymbol.IsByRefLike(propAssign.Value.Type) || TypeSymbol.IsByRefLike(
-                            propAssign.Property.Type
-                        )
-                    ) {
+                    let _ = EvaluateCallLike(
+                        propAssign,
+                        propAssign.Receiver,
+                        isReadOnlyMember: false,
+                        setterParams,
+                        paramOffset,
+                        ImmutableArray.Create(propAssign.Value),
+                        TypeSymbol.Void,
+                        state,
+                        emitDiagnostics,
+                        visited,
+                        out var valScoped
+                    )
+                    if propAssign.Receiver == nil && valScoped && TypeSymbol.IsByRefLike(propAssign.Value.Type) &&
+                        (setterParams.IsDefaultOrEmpty || setterParams[^1].CanEscapeIncomingValueToCaller()) &&
+                        emitDiagnostics {
                         let loc = propAssign.Value.Syntax?.Location ??
                             propAssign.Syntax?.Location ??
                             default(TextLocation)
-                        if propAssign.Receiver is {} recv {
-                            ApplyExpressionStore(
-                                recv,
-                                sourceIsFunctionLocal: true,
-                                isWholeOverwrite: false,
-                                propAssign.Value.Type,
-                                loc,
-                                state,
-                                emitDiagnostics
-                            )
-                        } else if emitDiagnostics {
-                            ReportStoreEscape(loc, propAssign.Value.Type)
-                        }
+                        ReportStoreEscape(loc, propAssign.Value.Type)
                     }
                     return valScoped
                 }
                 case clrPropAssign is BoundClrPropertyAssignmentExpression {
+                    if clrPropAssign.Member is PropertyInfo propInfo {
+                        let setter = propInfo.GetSetMethod(nonPublic: true)
+                        let parameters = if setter != nil {
+                            RefCapabilities.ImportParameters(setter.GetParameters())
+                        } else {
+                            ImmutableArray[ParameterSymbol].Empty
+                        }
+                        let isReadOnlySetter = setter != nil && RefCapabilities.IsReadOnlyMethod(setter)
+                        let _ = EvaluateCallLike(
+                            clrPropAssign,
+                            clrPropAssign.Receiver,
+                            isReadOnlySetter,
+                            parameters,
+                            paramOffset: 0,
+                            ImmutableArray.Create(clrPropAssign.Value),
+                            TypeSymbol.Void,
+                            state,
+                            emitDiagnostics,
+                            visited,
+                            out var valScoped
+                        )
+                        if clrPropAssign.Receiver == nil && valScoped && TypeSymbol.IsByRefLike(
+                            clrPropAssign.Value.Type
+                        ) &&
+                            (parameters.IsDefaultOrEmpty || parameters[^1].CanEscapeIncomingValueToCaller()) &&
+                            emitDiagnostics {
+                            let loc = clrPropAssign.Value.Syntax?.Location ??
+                                clrPropAssign.Syntax?.Location ??
+                                default(TextLocation)
+                            ReportStoreEscape(loc, clrPropAssign.Value.Type)
+                        }
+                        return valScoped
+                    }
                     if clrPropAssign.Receiver is {} recv {
                         let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
                     }
                     let valScoped = EvaluateExpression(clrPropAssign.Value, state, emitDiagnostics, visited)
-                    var valueCanEscape = true
-                    if clrPropAssign.Member is PropertyInfo propInfo && propInfo.GetSetMethod(
-                        nonPublic: true
-                    ) is {} setter {
-                        let setParams = setter.GetParameters()
-                        if setParams.Length > 0 && RefCapabilities.IsScoped(setParams[^1]) {
-                            valueCanEscape = false
-                        }
-                    }
-                    if valScoped && valueCanEscape && TypeSymbol.IsByRefLike(clrPropAssign.Value.Type) {
+                    if valScoped && TypeSymbol.IsByRefLike(clrPropAssign.Value.Type) {
                         let loc = clrPropAssign.Value.Syntax?.Location ??
                             clrPropAssign.Syntax?.Location ??
                             default(TextLocation)
@@ -4412,6 +5011,19 @@ internal partial class StatementBinder {
                         if indirectAssign.Pointer is BoundAddressOfExpression addr {
                             ApplyExpressionStore(
                                 addr.Operand,
+                                sourceIsFunctionLocal: true,
+                                isWholeOverwrite: false,
+                                indirectAssign.Value.Type,
+                                loc,
+                                state,
+                                emitDiagnostics
+                            )
+                        } else if indirectAssign.Pointer is BoundVariableExpression{
+                            Variable: LocalVariableSymbol ptrLocal
+                        } &&
+                            readOnlyPointerTargets.TryGetValue(ptrLocal, out var ptrTarget) {
+                            ApplyExpressionStore(
+                                ptrTarget,
                                 sourceIsFunctionLocal: true,
                                 isWholeOverwrite: false,
                                 indirectAssign.Value.Type,
@@ -4943,6 +5555,7 @@ internal partial class StatementBinder {
                     }
                 }
             }
+            var receiverTaintedByCall = false
             if receiver != nil && TypeSymbol.IsByRefLike(receiver.Type) &&
                 RefCapabilities.ReceiverMayBeMutatedByMemberAccess(receiver, isReadOnlyMember) {
                 var foundOther = false
@@ -4957,6 +5570,7 @@ internal partial class StatementBinder {
                     }
                 }
                 if foundOther {
+                    receiverTaintedByCall = true
                     let loc = if otherLoc.Text != nil {
                         otherLoc
                     } else {
@@ -5015,10 +5629,11 @@ internal partial class StatementBinder {
             if !TypeSymbol.IsByRefLike(resultPointeeType) {
                 return false
             }
+            let postCallReceiverValueScoped = receiverValueScoped || receiverTaintedByCall
             let receiverStorageEscapesReturn = receiverRefScoped &&
                 (!isRefReturning || RefCapabilities.MayContainByRefLikeRefField(resultPointeeType))
             return returnFromArgsScoped ||
-                (receiver != nil && TypeSymbol.IsByRefLike(receiver.Type) && receiverValueScoped) ||
+                (receiver != nil && TypeSymbol.IsByRefLike(receiver.Type) && postCallReceiverValueScoped) ||
                 receiverStorageEscapesReturn
         }
 
@@ -6314,6 +6929,43 @@ internal partial class StatementBinder {
             let scanner = ByRefLikePresenceScanner()
             scanner.Visit(body)
             return scanner.Found
+        }
+
+        /// Validates synthesized primary-constructor parameter stores and declared
+        /// field initializers for by-value ref struct escapes (#6393).
+        internal func ValidateByRefLikeStructInitialization(
+            structSym StructSymbol,
+            diagnostics ImmutableArray[Diagnostic].Builder
+        ) {
+            let bag = DiagnosticBag()
+            if TypeSymbol.IsByRefLike(structSym) && !structSym.PrimaryConstructorParameters.IsDefaultOrEmpty {
+                for param in structSym.PrimaryConstructorParameters {
+                    if TypeSymbol.IsByRefLike(param.Type) && param.GetEffectiveValueScope() == ParameterValueScope
+                        .FunctionLocal {
+                        let location = param.DeclaringSyntax?.Location ??
+                            structSym.Declaration?.Identifier.Location ??
+                            default(TextLocation)
+                        bag.ReportByRefLikeEscape(
+                            location,
+                            param.Type,
+                            "be assigned to a target with wider safe-to-escape scope (value has function-local safe-to-escape scope)"
+                        )
+                    }
+                }
+            }
+            if !structSym.InstanceFieldInitializers.IsEmpty {
+                let analyzer = ByRefLikeEscapeAnalyzer(function: nil, bag)
+                for (field, initializer) in BoundProgramOrder.FieldInitializers(structSym.InstanceFieldInitializers) {
+                    analyzer.ValidateFieldInitializer(field, initializer)
+                }
+            }
+            if !structSym.StaticFieldInitializers.IsEmpty {
+                let analyzer = ByRefLikeEscapeAnalyzer(function: nil, bag)
+                for (field, initializer) in BoundProgramOrder.FieldInitializers(structSym.StaticFieldInitializers) {
+                    analyzer.ValidateFieldInitializer(field, initializer)
+                }
+            }
+            diagnostics.AddRange(bag.ToImmutableArray())
         }
 
         /// Validates every by-value ref struct return, field/parameter store, and

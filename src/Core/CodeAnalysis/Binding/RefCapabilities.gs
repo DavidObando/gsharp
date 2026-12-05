@@ -448,6 +448,10 @@ internal shared class RefCapabilities {
                 let getter = property.Property.GetterSymbol
                 return getter == nil || receiver.Type is not(StructSymbol and {IsClass: false}) || getter.HasUnscopedRef
             }
+            case propertyAssign is BoundPropertyAssignmentExpression {
+                let setter = propertyAssign.Property.SetterSymbol
+                return setter == nil || receiver.Type is not(StructSymbol and {IsClass: false}) || setter.HasUnscopedRef
+            }
             case call is BoundImportedInstanceCallExpression when call.ConstrainedReceiverTypeParameter == nil &&
                 call.ConstrainedInterfaceType == nil &&
                 IsConcreteValueType(receiver.Type) &&
@@ -461,11 +465,24 @@ internal shared class RefCapabilities {
                 property.GetGetMethod(nonPublic: true) is {} getter && UsesUpdatedEscapeRules(getter) {
                 return HasUnscopedRef(getter)
             }
+            case assign is BoundClrPropertyAssignmentExpression when assign.Member is PropertyInfo property &&
+                assign.ConstrainedReceiverTypeParameter == nil &&
+                assign.ConstrainedInterfaceType == nil &&
+                IsConcreteValueType(receiver.Type) &&
+                property.GetSetMethod(nonPublic: true) is {} setter && UsesUpdatedEscapeRules(setter) {
+                return HasUnscopedRef(setter)
+            }
             case index is BoundClrIndexExpression when index.ConstrainedReceiverTypeParameter == nil &&
                 index.ConstrainedInterfaceType == nil &&
                 IsConcreteValueType(receiver.Type) &&
                 index.Indexer.GetGetMethod(nonPublic: true) is {} getter && UsesUpdatedEscapeRules(getter) {
                 return IsUnscopedRefIndexerGetter(index.Indexer)
+            }
+            case indexAssign is BoundClrIndexAssignmentExpression when indexAssign.ConstrainedReceiverTypeParameter == nil &&
+                indexAssign.ConstrainedInterfaceType == nil &&
+                IsConcreteValueType(receiver.Type) &&
+                indexAssign.Indexer.GetSetMethod(nonPublic: true) is {} setter && UsesUpdatedEscapeRules(setter) {
+                return HasUnscopedRef(setter) || HasUnscopedRefAttribute(indexAssign.Indexer.GetCustomAttributesData())
             }
             default {
                 return true
