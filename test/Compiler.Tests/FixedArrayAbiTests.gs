@@ -1833,6 +1833,10 @@ using System.Runtime.CompilerServices;
             "OwnerCycleA",
             "LoopCarrierType"
         )
+        let secondMarkedPath = fixture.CompileCSharp(`
+[assembly: System.Reflection.AssemblyMetadata("GSharp.FixedArrays", "1")]
+public static class SecondMarkedConsumer { }
+`, "SecondMarkedOwnerCycleConsumer")
         let sourcePath = Path.Combine(fixture.Directory, "owner-field-cycle-consumer.gs")
         let outputPath = Path.Combine(fixture.Directory, "owner-field-cycle-consumer.dll")
         File.WriteAllText(sourcePath, "package OwnerFieldCycleConsumer\nfunc Main() { }\n")
@@ -1841,6 +1845,7 @@ using System.Runtime.CompilerServices;
             []string{
                 "/out:" + outputPath,
                 "/reference:" + ownerPath,
+                "/reference:" + secondMarkedPath,
                 "/reference:" + cycleAPath,
                 "/reference:" + cycleBPath,
                 sourcePath
@@ -1848,6 +1853,7 @@ using System.Runtime.CompilerServices;
         )
         Assert.Equal(1, exitCode)
         Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains("SecondMarkedOwnerCycleConsumer", output, StringComparison.Ordinal)
         Assert.Contains("cyclic", output, StringComparison.Ordinal)
     }
 

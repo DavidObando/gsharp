@@ -132,11 +132,12 @@ partial class Binder {
             if validatedClosureKeys.Contains(rootKey) {
                 return
             }
+            let inFlightKeys = HashSet[string](StringComparer.OrdinalIgnoreCase)
             let pending = Queue[(Origin Assembly, Key string, Metadata ReferenceResolver.AssemblyMetadataImage)]()
             pending.Enqueue((root, rootKey, rootMetadata))
             while pending.Count > 0 {
                 let (origin, key, metadata) = pending.Dequeue()
-                if !validatedClosureKeys.Add(key) {
+                if validatedClosureKeys.Contains(key) || !inFlightKeys.Add(key) {
                     continue
                 }
                 let parsed = ParseAssemblyMetadata(key, metadata, parsedTargets)
@@ -148,7 +149,8 @@ partial class Binder {
                         references,
                         resolvedClosureTargets
                     )
-                    if resolvedRef != nil && !validatedClosureKeys.Contains(resolvedRef.IdentityKey) {
+                    if resolvedRef != nil && !validatedClosureKeys.Contains(resolvedRef.IdentityKey) &&
+                        !inFlightKeys.Contains(resolvedRef.IdentityKey) {
                         pending.Enqueue(
                             (resolvedRef.LoadedAssembly ?? origin, resolvedRef.IdentityKey, resolvedRef.Metadata)
                         )
@@ -181,7 +183,9 @@ partial class Binder {
                         if !visited.Add(nextResolved.IdentityKey) {
                             throw InvalidDataException("cyclic fixed-array type forwarder: " + fullName)
                         }
-                        if !validatedClosureKeys.Contains(nextResolved.IdentityKey) {
+                        if !validatedClosureKeys.Contains(nextResolved.IdentityKey) && !inFlightKeys.Contains(
+                            nextResolved.IdentityKey
+                        ) {
                             pending.Enqueue(
                                 (
                                     nextResolved.LoadedAssembly ?? curOrigin,
@@ -210,6 +214,7 @@ partial class Binder {
                     }
                 }
             }
+            validatedClosureKeys.UnionWith(inFlightKeys)
         }
 
         private func ValidateFixedArraySignatures(
