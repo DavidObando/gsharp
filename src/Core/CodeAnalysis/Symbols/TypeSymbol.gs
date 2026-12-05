@@ -1275,6 +1275,40 @@ open partial class TypeSymbol : Symbol {
                     )
                 )
             }
+            // Issue #6395: `List[string]` binds to the closed metadata type, which has
+            // no symbolic type arguments, and `List[string?]` binds to a symbolic
+            // construction of the same definition. The two differ only in the
+            // annotations that the CLR type erases. When the symbolic side carries
+            // nothing but reference nullability (no type parameter, same-compilation
+            // user type, function pointer, optional contract or value-type `T?`), its
+            // CLR type is the exact erasure, so the CLR types decide. A value-type
+            // `T?` is excluded because a substituted unconstrained `T?` can erase to
+            // `T` in the CLR type (`List[T?]` with `T = int32` is `List<int>`), while
+            // G# keeps `int32?` and `int32` distinct.
+            if left is ImportedTypeSymbol leftMixed &&
+                right is ImportedTypeSymbol rightMixed &&
+                leftMixed.TypeArguments.IsDefaultOrEmpty != rightMixed.TypeArguments.IsDefaultOrEmpty {
+                let closed = if leftMixed.TypeArguments.IsDefaultOrEmpty {
+                    leftMixed
+                } else {
+                    rightMixed
+                }
+                let symbolic = if leftMixed.TypeArguments.IsDefaultOrEmpty {
+                    rightMixed
+                } else {
+                    leftMixed
+                }
+                return closed.ClrType is {} closedClr &&
+                    closedClr.IsConstructedGenericType &&
+                    !closedClr.ContainsGenericParameters &&
+                    symbolic.ClrType is {} symbolicClr &&
+                    !ContainsTypeParameter(symbolic) &&
+                    !ContainsSameCompilationUserType(symbolic) &&
+                    !ContainsFunctionPointer(symbolic) &&
+                    !FunctionTypeSymbol.ContainsOptionalContract(symbolic) &&
+                    !ContainsValueTypeNullable(symbolic) &&
+                    ClrTypeUtilities.AreSame(closedClr, symbolicClr)
+            }
             if left is ImportedTypeSymbol &&
                 right is ImportedTypeSymbol &&
                 left.ClrType != nil &&
@@ -1333,6 +1367,22 @@ open partial class TypeSymbol : Symbol {
                 return true
             }
             return left.ClrType != nil && right.ClrType != nil && ClrTypeUtilities.AreSame(left.ClrType, right.ClrType)
+        }
+
+        /// Returns `true` when [`type`](paramref) contains a value-type `T?` at any
+        /// structural position (issue #6395).
+        /// @param type The type to inspect.
+        /// @returns `true` when a value-type nullable occurs in the type.
+        private func ContainsValueTypeNullable(type TypeSymbol) bool {
+            if type is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
+                return true
+            }
+            for inner in GetWrappedTypes(type) {
+                if ContainsValueTypeNullable(inner) {
+                    return true
+                }
+            }
+            return false
         }
 
         /// Returns `true` when a symbolic type projection contains information
