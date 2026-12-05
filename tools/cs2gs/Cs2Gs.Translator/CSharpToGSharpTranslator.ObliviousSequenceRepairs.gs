@@ -285,6 +285,17 @@ partial class CSharpToGSharpTranslator {
             if targetParameter != nil && this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true {
                 return false
             }
+            if this.SinkNullablePositions(argument.Expression, targetType).Contains("0") {
+                return false
+            }
+            if argument.Parent?.Parent is InvocationExpressionSyntax receiverCall &&
+                receiverCall.Expression is MemberAccessExpressionSyntax receiverMember &&
+                targetParameter != nil &&
+                MentionsTypeParameter(targetParameter.OriginalDefinition.Type) &&
+                this.context.GetSymbolInfo(Unparenthesize(receiverMember.Expression)).Symbol is {} receiverSymbol &&
+                this.StoredValueContractRequiresType(receiverSymbol) {
+                return false
+            }
             if argument.Parent?.Parent is BaseObjectCreationExpressionSyntax objCreation &&
                 this
                 .EffectiveCreationPositions(objCreation, this.context.GetTypeInfo(objCreation).Type)
@@ -401,6 +412,7 @@ partial class CSharpToGSharpTranslator {
             if predicateParam == nil || this.context.GetDeclaredSymbol(
                 predicateParam
             ) is not IParameterSymbol elemParam ||
+                this.IsSymbolReassigned(elemParam, predicate) ||
                 predicate.Body is not ExpressionSyntax predicateBody ||
                 !PredicateExcludesNull(predicateBody, elemParam, this.context.SemanticModel) {
                 return false
@@ -468,8 +480,14 @@ partial class CSharpToGSharpTranslator {
                 []Parameter{Parameter("item", nullableElementType)},
                 expressionBody: assertedItem
             )
+            let enumerableType = this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+            let enumerableReceiver GExpression = if enumerableType != nil {
+                this.StaticQualifierReceiver(enumerableType, sourceSyntax?.GetLocation() ?? Location.None)
+            } else {
+                IdentifierExpression("Enumerable")
+            }
             return InvocationExpression(
-                MemberAccessExpression(IdentifierExpression("Enumerable"), "Select"),
+                MemberAccessExpression(enumerableReceiver, "Select"),
                 []GExpression{receiver!!, lambda}
             )
         }
@@ -501,13 +519,7 @@ partial class CSharpToGSharpTranslator {
                 if targetType is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named {
                     return false
                 }
-                let isSeq = switch named.OriginalDefinition.SpecialType {
-                    case SpecialType.System_Collections_Generic_IEnumerable_T: true
-                    case SpecialType.System_Collections_Generic_IReadOnlyCollection_T: true
-                    case SpecialType.System_Collections_Generic_IReadOnlyList_T: true
-                    default: false
-                }
-                if !isSeq {
+                if named.OriginalDefinition.SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T {
                     return false
                 }
                 let elem = named.TypeArguments[0]
@@ -589,6 +601,9 @@ partial class CSharpToGSharpTranslator {
                             PredicateExcludesNull(binary.Right, parameter, model)
                     }
                     case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.NotEqualsExpression) {
+                        if model.GetOperation(binary) is not IBinaryOperation{OperatorMethod: nil} {
+                            return false
+                        }
                         let leftIsParam = SymbolEqualityComparer.Default.Equals(
                             model.GetSymbolInfo(Unparenthesize(binary.Left)).Symbol,
                             parameter
@@ -601,18 +616,24 @@ partial class CSharpToGSharpTranslator {
                             (rightIsParam && IsNullOrDefaultLiteral(binary.Left))
                     }
                     case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.IsExpression) {
-                        return SymbolEqualityComparer.Default.Equals(
+                        if !SymbolEqualityComparer.Default.Equals(
                             model.GetSymbolInfo(Unparenthesize(binary.Left)).Symbol,
                             parameter
-                        ) &&
-                            model.GetTypeInfo(binary.Right).Type != nil
+                        ) {
+                            return false
+                        }
+                        if model.GetSymbolInfo(binary.Right).Symbol is ITypeSymbol {
+                            return true
+                        }
+                        let constantValue = model.GetConstantValue(binary.Right)
+                        return constantValue.HasValue && constantValue.Value != nil
                     }
                     case isPattern is IsPatternExpressionSyntax {
                         return SymbolEqualityComparer.Default.Equals(
                             model.GetSymbolInfo(Unparenthesize(isPattern.Expression)).Symbol,
                             parameter
                         ) &&
-                            PatternExcludesNull(isPattern.Pattern)
+                            PatternExcludesNull(isPattern.Pattern, model)
                     }
                     case prefix is PrefixUnaryExpressionSyntax when prefix.IsKind(SyntaxKind.LogicalNotExpression) &&
                         Unparenthesize(prefix.Operand) is InvocationExpressionSyntax notInvocation &&
@@ -632,7 +653,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
-            private func PatternExcludesNull(pattern PatternSyntax) bool {
+            private func PatternExcludesNull(pattern PatternSyntax, model SemanticModel) bool {
                 switch pattern {
                     case DeclarationPatternSyntax {
                         return true
@@ -644,19 +665,30 @@ partial class CSharpToGSharpTranslator {
                         return true
                     }
                     case constant is ConstantPatternSyntax {
-                        // Roslyn parses type references inside `or`/`and` pattern combinators
-                        // (`x is A or B`) as ConstantPatternSyntax; non-null constants also exclude null.
-                        return !IsNullOrDefaultLiteral(constant.Expression)
+                        if IsNullOrDefaultLiteral(constant.Expression) {
+                            return false
+                        }
+                        if model.GetSymbolInfo(constant.Expression).Symbol is ITypeSymbol {
+                            return true
+                        }
+                        let constantValue = model.GetConstantValue(constant.Expression)
+                        return constantValue.HasValue && constantValue.Value != nil
                     }
                     case unary is UnaryPatternSyntax when unary.IsKind(SyntaxKind.NotPattern) {
-                        return unary.Pattern is ConstantPatternSyntax constant &&
-                            IsNullOrDefaultLiteral(constant.Expression)
+                        if unary.Pattern is not ConstantPatternSyntax constant {
+                            return false
+                        }
+                        if IsNullOrDefaultLiteral(constant.Expression) {
+                            return true
+                        }
+                        let constantValue = model.GetConstantValue(constant.Expression)
+                        return constantValue.HasValue && constantValue.Value == nil
                     }
                     case binary is BinaryPatternSyntax when binary.IsKind(SyntaxKind.OrPattern) {
-                        return PatternExcludesNull(binary.Left) && PatternExcludesNull(binary.Right)
+                        return PatternExcludesNull(binary.Left, model) && PatternExcludesNull(binary.Right, model)
                     }
                     case binary is BinaryPatternSyntax when binary.IsKind(SyntaxKind.AndPattern) {
-                        return PatternExcludesNull(binary.Left) || PatternExcludesNull(binary.Right)
+                        return PatternExcludesNull(binary.Left, model) || PatternExcludesNull(binary.Right, model)
                     }
                     default {
                         return false

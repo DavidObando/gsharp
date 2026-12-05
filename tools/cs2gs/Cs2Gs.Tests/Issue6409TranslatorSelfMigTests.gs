@@ -409,6 +409,185 @@ public static class P
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
+    @Fact
+    func ReviewRound1_MultiInterfaceComparer_PromotesOnlyMatchingConstructedInterface() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+internal sealed class MultiComparer :
+    IEqualityComparer<(string A, string B)>,
+    IEqualityComparer<(string Key, object Scope)>
+{
+    public static readonly MultiComparer Instance = new MultiComparer();
+
+    public bool Equals((string A, string B) x, (string A, string B) y) =>
+        x.A == y.A && x.B == y.B;
+
+    public int GetHashCode((string A, string B) obj) =>
+        HashCode.Combine(obj.A, obj.B);
+
+    public bool Equals((string Key, object Scope) x, (string Key, object Scope) y) =>
+        string.Equals(x.Key, y.Key, StringComparison.Ordinal) &&
+        ReferenceEquals(x.Scope, y.Scope);
+
+    public int GetHashCode((string Key, object Scope) obj) =>
+        HashCode.Combine(
+            obj.Key != null ? StringComparer.Ordinal.GetHashCode(obj.Key) : 0,
+            RuntimeHelpers.GetHashCode(obj.Scope));
+}
+
+public static class P
+{
+    private static readonly Dictionary<(string Key, object Scope), bool> Cache =
+        new Dictionary<(string, object), bool>(MultiComparer.Instance);
+
+    static bool Lookup(string key, object scope)
+    {
+        if (scope == null)
+        {
+            return false;
+        }
+        var pair = (key, scope);
+        Cache[pair] = key != null;
+        return Cache[pair];
+    }
+
+    public static void Main()
+    {
+        var s = new object();
+        Console.Write($"{Lookup("x", s)}|{Lookup(null, s)}|{MultiComparer.Instance.Equals(("a", "b"), ("a", "b"))}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "IEqualityComparer[(A string, B string)]",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.Contains(
+                    "IEqualityComparer[(Key string?, Scope object?)]",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ReviewRound1_UserEnumerableCollisionAndPromotedAddRangeReceiver_PreserveRuntimeAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public sealed class Enumerable
+{
+    public static int Tag => 42;
+}
+
+public static class P
+{
+    static string Maybe(string s) => s == null ? null : s;
+
+    static List<string> CopyNonNull(params string[] arguments) =>
+        new List<string>(arguments);
+
+    static int PreserveNullInPromotedList(params string[] arguments)
+    {
+        var result = new List<string> { null };
+        result.AddRange(arguments);
+        return result.Count(x => x == null);
+    }
+
+    public static void Main()
+    {
+        var copied = CopyNonNull(Maybe("a"), Maybe("b"));
+        var nullCount = PreserveNullInPromotedList(Maybe("x"), Maybe(null));
+        Console.Write($"{Enumerable.Tag}|{copied.Count}:{copied[0]}|{nullCount}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "LinqEnumerable.Select(arguments",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.Contains(
+                    "result.AddRange(arguments)",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ReviewRound1_NegativeControls_ReassignedPredicateCustomOperatorConstNullAndNonEnumerableTarget_DoNotRewrite() {
+        let source = `
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public sealed class Weird
+{
+    public static bool operator ==(Weird a, Weird b) => false;
+    public static bool operator !=(Weird a, Weird b) => true;
+    public override bool Equals(object obj) => false;
+    public override int GetHashCode() => 0;
+}
+
+public static class P
+{
+    const string Nil = null;
+
+    static string MaybeStr(string s) => s == null ? null : s;
+    static Weird MaybeWeird(Weird w) => w == null ? null : w;
+
+    static void TakeReadOnlyList(IReadOnlyList<string> items) { }
+
+    public static void ReassignedPredicate(string[] raw)
+    {
+        var dst = new List<string>();
+        dst.AddRange(raw.Select(MaybeStr).Where(item => (item = "fallback") != null && item != null));
+    }
+
+    public static void CustomInequality(Weird[] raw)
+    {
+        var dst = new List<Weird>();
+        dst.AddRange(raw.Select(MaybeWeird).Where(item => item != null));
+    }
+
+    public static void ConstNullPattern(string[] raw)
+    {
+        var dst = new List<string>();
+        dst.AddRange(raw.Select(MaybeStr).Where(item => item is Nil));
+    }
+
+    public static void NonEnumerableTarget(params string[] arguments)
+    {
+        TakeReadOnlyList(arguments);
+    }
+
+    public static void Caller()
+    {
+        NonEnumerableTarget(MaybeStr("a"));
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
+        let printed = GSharpPrinter.Print(unit)
+        Assert.DoesNotContain(".OfType[", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(".Select(arguments", printed, StringComparison.Ordinal)
+    }
+
     shared {
         private func VerifyStrictIL(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}

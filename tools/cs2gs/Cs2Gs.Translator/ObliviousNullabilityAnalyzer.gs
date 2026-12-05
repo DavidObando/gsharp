@@ -9976,9 +9976,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             !IsSourceAssembly(model.Compilation, argType.ContainingAssembly) {
             return
         }
+        let expectedIface = NormalizeContractTupleNames(creationParameter.Type)
         var implementedIface INamedTypeSymbol? = nil
         for candidate in argType.AllInterfaces {
-            if SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, paramIface.OriginalDefinition) {
+            if SymbolEqualityComparer.Default.Equals(NormalizeContractTupleNames(candidate), expectedIface) {
                 implementedIface = candidate
                 break
             }
