@@ -11178,7 +11178,10 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        private func LambdaResultFeedsNullFilteringInvocation(selectorInvocation InvocationExpressionSyntax) bool {
+        private func LambdaResultFeedsNullFilteringInvocation(
+            selectorInvocation InvocationExpressionSyntax,
+            includeNullHelperPredicates bool = false
+        ) bool {
             var node Microsoft.CodeAnalysis.SyntaxNode? = selectorInvocation
             while (
                 node!!.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax or
@@ -11209,7 +11212,7 @@ partial class CSharpToGSharpTranslator {
             }
             // A terminal quantifier can observe nil through a type pattern just
             // as a filter can. Asserting the preceding selector loses that input.
-            if method.Name is not("Where" or "FirstOrDefault" or "Any" or "All") ||
+            if method.Name is not("Where" or "FirstOrDefault" or "Any" or "All" or "Count" or "LongCount") ||
                 filteringInvocation
                 .ArgumentList
                 .Arguments
@@ -11268,8 +11271,10 @@ partial class CSharpToGSharpTranslator {
                 .DescendantNodesAndSelf()
                 .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax]()
                 .Any(
-                (binary Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax) -> binary.IsKind(
-                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression
+                (binary Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax) -> (
+                    binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression) || binary.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression
+                    )
                 ) &&
                     (
                     (
@@ -11281,6 +11286,38 @@ partial class CSharpToGSharpTranslator {
                             this.BindsTo(binary.Left, parameterSymbol)
                     )
                 )
+            ) ||
+                predicate
+                .Body
+                .DescendantNodesAndSelf()
+                .OfType[InvocationExpressionSyntax]()
+                .Any(
+                (call InvocationExpressionSyntax) -> {
+                    if this.context.GetSymbolInfo(call).Symbol is not IMethodSymbol helper {
+                        return false
+                    }
+                    if includeNullHelperPredicates &&
+                        helper.ContainingType?.SpecialType == SpecialType.System_String &&
+                        (helper.Name == "IsNullOrEmpty" || helper.Name == "IsNullOrWhiteSpace") &&
+                        call.ArgumentList.Arguments.Count == 1 {
+                        return this.BindsTo(call.ArgumentList.Arguments[0].Expression, parameterSymbol)
+                    }
+                    if helper.ContainingType?.SpecialType == SpecialType.System_Object &&
+                        helper.Name == "ReferenceEquals" &&
+                        call.ArgumentList.Arguments.Count == 2 {
+                        let first = call.ArgumentList.Arguments[0].Expression
+                        let second = call.ArgumentList.Arguments[1].Expression
+                        return (
+                            first.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) &&
+                                this.BindsTo(second, parameterSymbol)
+                        ) ||
+                            (
+                            second.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) &&
+                                this.BindsTo(first, parameterSymbol)
+                        )
+                    }
+                    return false
+                }
             )
         }
 

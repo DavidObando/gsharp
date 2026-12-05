@@ -588,6 +588,143 @@ public static class P
         Assert.DoesNotContain(".Select(arguments", printed, StringComparison.Ordinal)
     }
 
+    @Fact
+    func ReviewRound2_ExplicitNullableMethodGroupSelect_PreservesNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Linq;
+
+public static class P
+{
+    static string Maybe(string s) => s == "nil" ? null : s;
+
+#nullable enable annotations
+    static bool FirstIsNull(string[] inputs) =>
+        inputs.Select<string, string?>(Maybe).First() == null;
+#nullable disable
+
+    public static void Main()
+    {
+        Console.Write(FirstIsNull(new[] { "nil", "a" }));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "Maybe(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ReviewRound2_NullObservingAnyAndIsNullOrEmptyWhere_PreserveNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static string Maybe(string s) => s == "nil" ? null : s;
+
+    static bool HasNullEquals(string[] inputs) =>
+        inputs.Select(Maybe).Any(x => x == null);
+
+    static bool HasNullRefEquals(string[] inputs) =>
+        inputs.Select(Maybe).Any(x => ReferenceEquals(x, null));
+
+    static List<string> FilterNonEmpty(string[] inputs) =>
+        inputs.Select(Maybe).Where(s => !string.IsNullOrEmpty(s)).ToList();
+
+    public static void Main()
+    {
+        var xs = new[] { "nil", "a", "", "b" };
+        var filtered = FilterNonEmpty(xs);
+        Console.Write($"{HasNullEquals(xs)}|{HasNullRefEquals(xs)}|{filtered.Count}:{filtered[0]},{filtered[1]}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "Maybe(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ReviewRound2_AnnotatedNullableArrayReturn_PreservesMethodGroupNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Linq;
+
+public static class P
+{
+    static string Maybe(string s) => s == "nil" ? null : s;
+
+#nullable enable annotations
+    static string?[] Copy(string[] inputs) =>
+        inputs.Select(Maybe).ToArray();
+#nullable disable
+
+    public static void Main()
+    {
+        var copied = Copy(new[] { "nil", "a" });
+        Console.Write($"{copied.Length}:{(copied[0] == null ? "nil" : copied[0])},{copied[1]}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "Maybe(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ReviewRound2_UnconstrainedWidenedArrayToListCountNull_PreservesNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Linq;
+
+public static class P
+{
+    static string Maybe(string s) => s == "nil" ? null : s;
+
+    static int CountNullSlots(string[] inputs)
+    {
+        var slots = new string[inputs.Length];
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            slots[i] = Maybe(inputs[i]);
+        }
+        return slots.ToList().Count(x => x is null);
+    }
+
+    public static void Main()
+    {
+        Console.Write(CountNullSlots(new[] { "nil", "x", "nil" }));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "Enumerable.Select(slots",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
     shared {
         private func VerifyStrictIL(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}

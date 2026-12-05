@@ -142,6 +142,7 @@ partial class CSharpToGSharpTranslator {
                 method.ReturnsVoid ||
                 !method.ReturnType.IsReferenceType ||
                 method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                effectiveInvoke.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
                 !this.ShouldPromoteToNullableReference(method) ||
                 argument.Parent?.Parent is not InvocationExpressionSyntax invocation {
                 return false
@@ -155,7 +156,7 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
-            if this.LambdaResultFeedsNullFilteringInvocation(invocation) {
+            if this.LambdaResultFeedsNullFilteringInvocation(invocation, includeNullHelperPredicates: true) {
                 return false
             }
             if this.MethodGroupSelectorFlowsToNullableSink(invocation, method.ReturnType) {
@@ -184,6 +185,9 @@ partial class CSharpToGSharpTranslator {
             }
             if current is not ExpressionSyntax expression {
                 return false
+            }
+            if this.SinkNullablePositions(expression, this.context.GetTypeInfo(expression).Type).Contains("0") {
+                return true
             }
             let sink ISymbol? = this.ResolveValueSink(expression)
             let sinkType ITypeSymbol? = switch sink {
@@ -238,15 +242,44 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let receiverExpr = Unparenthesize(member.Expression)
-            if receiverExpr == nil ||
-                this.context.GetTypeInfo(receiverExpr).Type is not IArrayTypeSymbol arrayType ||
-                !arrayType.ElementType.IsReferenceType ||
-                arrayType.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                !this.ExpressionIsObliviousWidenedArray(receiverExpr) {
+            if receiverExpr == nil {
                 return false
             }
             let invocationType ITypeSymbol? = this.context.GetTypeInfo(invocation).Type
-            if this.SinkNullablePositions(invocation, invocationType).Contains("0") {
+            if !this.MaterializerSinkRequiresNonNullElement(invocation, invocationType) {
+                return false
+            }
+            if receiverExpr is InvocationExpressionSyntax whereCall && this.IsNullExcludingWhereOverNullableSequence(
+                whereCall,
+                out var sequenceElementType
+            ) {
+                let nonNullElement = this.typeMapper.Map(
+                    sequenceElementType!!.WithNullableAnnotation(
+                        Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                    ),
+                    this.context,
+                    invocation.GetLocation()
+                )
+                if nonNullElement == nil {
+                    return false
+                }
+                this.typeMapper.TrackSubstitutedNamespace("System.Linq")
+                let whereTranslated = this.TranslateReceiverWithNullForgiveness(member.Expression)
+                let ofTypeCall = InvocationExpression(
+                    MemberAccessExpression(whereTranslated, "OfType"),
+                    Array.Empty[GExpression](),
+                    []GTypeReference{nonNullElement}
+                )
+                translated = InvocationExpression(
+                    MemberAccessExpression(ofTypeCall, "ToList"),
+                    Array.Empty[GExpression]()
+                )
+                return true
+            }
+            if this.context.GetTypeInfo(receiverExpr).Type is not IArrayTypeSymbol arrayType ||
+                !arrayType.ElementType.IsReferenceType ||
+                arrayType.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                !this.ExpressionIsObliviousWidenedArray(receiverExpr) {
                 return false
             }
             let mappedElement GTypeReference? = this.typeMapper.Map(
@@ -268,6 +301,40 @@ partial class CSharpToGSharpTranslator {
             )
             translated = InvocationExpression(MemberAccessExpression(selectCall, "ToList"), Array.Empty[GExpression]())
             return true
+        }
+
+        private func MaterializerSinkRequiresNonNullElement(
+            invocation InvocationExpressionSyntax,
+            invocationType ITypeSymbol?
+        ) bool {
+            if this.SinkNullablePositions(invocation, invocationType).Contains("0") {
+                return false
+            }
+            let sink ISymbol? = this.ResolveValueSink(invocation)
+            if sink == nil {
+                return false
+            }
+            if sink is ILocalSymbol localSink && IsImplicitlyTypedLocal(localSink) {
+                return false
+            }
+            if this.ObliviousContainerPositions(sink)?.Contains("0") == true {
+                return false
+            }
+            let sinkType ITypeSymbol? = switch sink {
+                case m is IMethodSymbol: m.ReturnType
+                case p is IPropertySymbol: p.Type
+                case f is IFieldSymbol: f.Type
+                case l is ILocalSymbol: l.Type
+                case param is IParameterSymbol: param.Type
+                default: default(ITypeSymbol?)
+            }
+            if sinkType is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} namedSink {
+                return false
+            }
+            let elem = namedSink.TypeArguments[0]
+            return elem.IsReferenceType &&
+                elem.TypeKind != TypeKind.TypeParameter &&
+                elem.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated
         }
 
         private func TryBridgeObliviousNullableSequenceArgument(
